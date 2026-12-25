@@ -27,7 +27,7 @@ import { apps, schemaUse } from '../lib/app/index.js';
 import { projectOf } from '../lib/refs.js';
 import { schemaOf, writtenAs } from '../lib/app/schema.js';
 import { specOf } from '../lib/app/known.js';
-import { oneServer } from '../lib/app/left.js';
+import { oneServer, ofBinding } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
@@ -359,7 +359,7 @@ const REASONS = quiet(CHECK, {
   // A payment service is the one a sum is sent to.
 // and a queue hands it to whoever charges it.
 // What another service is told to change is no number of this app's.
-}, (r, e) => e.v?.name === 'fetch' && !e.v.recv && !e.v.missing || oneServer(e) && !/^(?:stripe|kafkajs|amqplib|bull(?:mq)?|mqtt)$/.test(specOf(e.v) ?? ''));
+}, (r, e) => e.v?.name === 'fetch' && !e.v.recv && !e.v.missing || oneServer(e) && !(e.type === 'call' && ofBinding(e.v)) && !/^(?:stripe|kafkajs|amqplib|bull(?:mq)?|mqtt)$/.test(specOf(e.v) ?? ''));
 
 // What a request to another service is given counts as used too: a charge.
 const sends = (e) => e.v.name === 'fetch' || /^(?:post|put|patch)$/.test(e.v.name ?? '');
@@ -377,6 +377,17 @@ const openNumber = (value) => {
   };
   find(value, (w) => { if (['body', 'query'].includes(w.src?.in) && w.src.valid && !w.src.dropped) see(w.schema, w.src.path.at(-1) ?? 'the body', 0); return !!got; }, (w) => partial(w) || opaque(w));
   return got;
+};
+
+const numbered = (op, facts) => {
+  for (const row of op?.rows ?? []) for (const { v: o } of alts(settled(row))) for (const [k, w] of o.k === 'obj' ? o.props : []) {
+    const q = settled(w);
+    if (!op.numbers?.includes(k) || /_?id$/i.test(k) || q.k !== 'x' || !['body', 'query'].includes(q.src?.in) || !q.src.path.length) continue;
+    const s = listed(q.schema);
+    const ends = endsOf(q, facts);
+    if (!(s && ended(s)) && s?.type !== 'choice' && s?.type !== 'boolean' && !(ends.lower && ends.upper)) return k;
+  }
+  return null;
 };
 
 function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
@@ -403,6 +414,9 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
     for (const [key, by] of shown) on.safe(key, [writtenAs(by), by].find((v) => restsOn(v)) ?? r);
     const open = !found.length && !shown.length && given.map(openNumber).find(Boolean);
     if (open) { on.unsure(`${open} is a number with no lower and upper bound, used at ${e.file}:${e.line}: whether it needs them could not be told from its name`); continue; }
+    // integer('stake'): the project's own table says it is a number.
+    const kept = !found.length && !shown.length && numbered(op, unfold(e.facts));
+    if (kept) { on.unsure(`${kept} goes into a column of numbers at ${e.file}:${e.line}, and no lower and upper bound of it was seen`); continue; }
     if (!found.length && !shown.length) on.safe('no-number', e);
   }
   return null;
@@ -413,7 +427,8 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
 function survey(root) {
   const loose = new Set();
   const seen = looked = new Set();
-  for (const r of apps(root).routes) for (const { e, op } of used(r.trace)) for (const v of op ? op.rows : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
+  // What only narrows a question counts too: Math.min(days, 90) in a select.
+  for (const r of apps(root).routes) for (const { e, op } of [...used(r.trace), ...operations(r.trace).filter((o) => o.op && !o.op.write)]) for (const v of op ? op.write ? op.rows : op.given : e.v.args ?? []) for (const l of looseIn(v, e.facts, () => loose.add(null))) loose.add(l.field);
   looked = null;
   return { loose, seen };
 }

@@ -34,7 +34,7 @@ import { kept, quiet } from '../lib/app/quiet.js';
 
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
-  'only-reads': { says: 'it is a GET, and no change was seen in it', unbroken: 'there is no guard to take away, and a GET that is seen to change something is judged' },
+  'only-reads': { says: 'it is a GET, and changes nothing', nothing: true },
   'changes-nothing': { says: 'it was followed to its end, and changes nothing', nothing: true },
   'caller-known': { says: 'a caller nobody knows is refused before the change', breaks: ['drop', 'from-request'] },
   'signs-in': { says: 'the change is part of signing in: the route goes on to make the session', breaks: ['drop'] },

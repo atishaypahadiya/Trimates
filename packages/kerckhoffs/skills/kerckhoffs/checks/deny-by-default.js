@@ -26,6 +26,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
+import { asked } from '../lib/app/left.js';
 import { kept, quiet } from '../lib/app/quiet.js';
 import { plain as plainPath } from '../lib/app/paths.js';
 import { checked } from '../lib/extension.js';
@@ -135,7 +136,7 @@ const REASONS = quiet(CHECK, {
   'asks-by-itself': { says: 'the route itself turns away whoever is not signed in', breaks: ['drop', 'from-request'] },
   'a-change-and-no-guard': { says: 'the app has no guard that this route was left out of, and what it changes is judged by unauthenticated-write', unbroken: 'there is no guard to take away', leaves: 'unauthenticated-write' },
   'a-catalogue': { says: 'all it reads is named column by column, and is what a thing on sale or a page is shown with', breaks: ['one-more'] },
-  'no-guard-for-more-than-one': { says: 'the app has no guard that this route was left out of, and it neither reads nor changes a record', unbroken: 'there is no guard to take away', idle: true },
+  'no-guard-for-more-than-one': { says: 'the app has no guard that this route was left out of, and it neither reads nor changes a record', nothing: true, idle: true },
   'gives-nothing-away': { says: 'it changes nothing and answers what is written in the code', nothing: true },
   'ordinary-account': { says: 'it makes an ordinary account, and nothing more', unbroken: 'what it writes is the reason, and signUp() reads every column of it' },
   'said-public': { says: 'kerckhoffs.config.json says it is public', unbroken: 'it is the word of the owner' },
@@ -246,9 +247,12 @@ export function run(root) {
       const read = !saidPublic(r.method, r.path, CHECK) && reads[0];
       if (read && reads.every(({ op }) => catalogue(op))) { on.safe('a-catalogue', read.e); return false; }
       const wayIn = isPublic(r.path, r.method, data(r.trace), false);
-      if (read && !wayIn) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, the app has no guard, and whether that is for everyone could not be told`);
-      else if (read && r.method === 'POST' && PEOPLE.test(read.op.table ?? '')) on.unsure(`its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`);
-      else on.safe('no-guard-for-more-than-one', r);
+      if (read && (!wayIn || r.method !== 'POST' && read.op.table)) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, the app has no guard, and whether that is for everyone could not be told`);
+      else if (read && read.op.table) on.unsure(`its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`);
+      else {
+        const got = !wayIn && r.trace.events.find((e) => (e.own || e.mine) && asked(e) && answers(r.trace).some((a) => !!find(a.v, (w) => w === e.v)));
+        if (got) on.unsure(`it answers with what ${asked(got)}() at ${got.file}:${got.line} gives, whose code is not here, and the app has no guard`); else on.safe('no-guard-for-more-than-one', r);
+      }
       return false;
     }
     if (!r.trace.onlyPasses && !answers(r.trace).length && !r.trace.raised?.length) { on.unsure('no answer of it was found in the code'); return false; }

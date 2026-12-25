@@ -366,6 +366,8 @@ export class Web {
     if (ajv || /^(?:is|Check)$/.test(f.name)) held.push(...alts(g).filter((a) => a.v.src && s.type).map((a) => fact({ is: 'fits', how: `fits:${idOf(a.v)}:${s.file ?? ''}:${s.line ?? ''}`, of: a.v, schema: s })));
     const v = this.changed(ev, s, fine, node);
     const call = ev.unknownCall(f, args, node);
+    // yup's cast() turns '5' into 5 and runs no test.
+    if (f.name === 'cast' && /^yup/.test(spec)) return g;
     if (!ajv && !/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
     const good = x({ name: 'success', recv: call });
     // Joi and valibot hand the value back whether or not it passed: where

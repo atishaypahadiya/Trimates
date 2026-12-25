@@ -275,7 +275,7 @@ export function stops(f) {
   if (bare?.src?.in === 'header' && (v === bare || v.pure || v.conv) && CUSTOM.test(bare.src.path[0] ?? '')) return 'header';
   return null;
 }
-const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
+const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-|vercel|cloud|amz|b3-|envoy|azure|trace|correlation|original|scheme|country|nf-|render|railway|fly)/;
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // Type your username to confirm: anyone can read it.
 const SEEN = /^(?:user_?name|name|slug|title|email|handle|u?id|sub|domain|(?:user|org(?:ani[sz]ation)?|account|team|tenant|owner|member|author|customer|workspace|profile)_?id)$/i;

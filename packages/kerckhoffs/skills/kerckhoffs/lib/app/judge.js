@@ -82,11 +82,13 @@ export function proof(v) {
   const a = about(v);
   return a.proof === undefined ? (a.proof = prove(v)) : a.proof;
 }
+const ASKS_WHO = /user|auth|session|account|admin|log_?in|sign|member|token|jwt|claim|caller|identity|principal|viewer|(?:^|_)me$|Me$|actor|staff|owner|credential|key|passport|permi|role|protect|guard|clerk|allow|access|secur|valid|verif|check|current/i;
 function prove(v) {
   if (keptAside(v)) return null;
   if (isVerified(v)) return 'yes';
   if (!holdsAny(v)) return null;
   let decoded = false;
+  let unsaid = false;
   const seen = [];
   for (const w of within(v, (q) => opens(q) || barren(q))) {
     if (barren(w)) continue;
@@ -101,10 +103,13 @@ function prove(v) {
     // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
     if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }
-    if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
+    if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true;
+    // resolveTenant(c): given the whole request, it may look at the host alone.
+    else if (!ASKS_WHO.test(w.name ?? '') && !ASKS_WHO.test(specOf(w) ?? '') && !dataOp(w) && given.every((q) => !hasCredential(q) || q.k === 'ctx' || q.k === 'hreq')) unsaid = true;
+    else if (!asides(w)) return 'yes';
   }
-  if (!decoded) for (const w of seen) about(w).barren = true;
-  return decoded ? 'decoded' : null;
+  if (!decoded && !unsaid) for (const w of seen) about(w).barren = true;
+  return decoded ? 'decoded' : unsaid ? 'unsaid' : null;
 }
 // A product by its code, a setting by its key: the word is a secret only
 // where what it finds is one.
@@ -479,6 +484,7 @@ function decide(trace, facts, before) {
     // createThing: (_, args, { user }) => user ? ... : ..., run by a package
     // that was given what it knows of the caller.
     if (f.v && f.t && ofContext(f.v)) return { maybe: `whether ${ofContext(f.v)}, handed to this code by the package that runs it, is there only for a signed-in caller could not be told` };
+    if (f.v && f.t && !always(f.v) && proof(f.v) === 'unsaid') return { maybe: `what ${find(f.v, (w) => outside(w))?.name ?? 'a call'}() checks could not be followed` };
     // A test of something this reader does not know, refused when it fails.
     if (f.v && f.t && f.v.k === 'x' && !always(f.v) && proof(f.v) !== 'decoded' && find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? ''))) return { maybe: `what ${find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? '')).name}() checks could not be followed` };
   }
@@ -543,6 +549,8 @@ const READ = /^(?:getOne|getOneOrFail|getMany|getManyAndCount|getRawOne|getRawMa
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
+// /* notes.remove */ DELETE FROM notes
+const bare = (text) => text?.replace(/^(?:\s*(?:\/\*[\s\S]*?\*\/|--[^\n]*\n))+/, '');
 const HASHES = /^(?:createHash|createHmac|createSign|createVerify|createCipheriv|createDecipheriv|digest)$/;
 
 // Calls that hand on what they are given, changed at most in form: a query
@@ -573,7 +581,7 @@ function readOp(v) {
   const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? (from ? specOf(from) : null);
   if (/dynamodb/.test(spec ?? '')) { const c = command(v, links, spec); if (c) return c; }
   const calls = links.filter((l) => l.args);
-  const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => shape(q.v)))).filter(Boolean);
+  const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => bare(shape(q.v))))).filter(Boolean);
   const sql = texts.find((t) => ANY_SQL.test(t)) ?? null;
   const env = links[0].v.env || links[0].v.k === 'x' && links[0].v.name === 'env';
   const isDb = sql || (spec ? DB.test(spec) || !HARMLESS.test(spec) && (DB_NAME.test(links.find((l) => l.v.ext)?.v.ext.path.at(-1) ?? '') || BUILT(links)) : names.some((n) => DB_NAME.test(n))) || (env && names.some((n) => /^(?:prepare|batch)$/.test(n))) || (env && calls.some((l) => ['put', 'delete'].includes(l.name) || l.name === 'get' && prefixed(l.args[0])) && !names.some((n) => /limit/i.test(n)));
@@ -593,8 +601,8 @@ function readOp(v) {
   const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (/^(?:sequelize|typeorm)/.test(spec ?? '') && links.length > 1 ? calls.find((l) => /^(?:increment|decrement|clear|restore)$/.test(l.name ?? '')) : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
-  const { table, columns } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  const { table, columns, numbers = [] } = tableOf(links, sql);
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, numbers, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
@@ -620,13 +628,15 @@ const prefixed = (a) => a?.k === 'tpl' && typeof a.parts[0] === 'string' && /^\w
 // them (Drizzle).
 // (select count(*) from likes ...) beside what is shown names no row's table.
 function outermost(sql) { let d = 0; let out = ''; for (const ch of sql) { if (ch === ')') d--; out += d > 0 ? ' ' : ch; if (ch === '(') d++; } return out; }
+const NUMERIC = /^(?:integer|int|smallint|bigint|tinyint|mediumint|real|numeric|decimal|double|doublePrecision|float|money)$/;
 function tableOf(links, sql) {
   if (sql) { const re = /\b(?:from|into|update|join)\s+(?:only\s+)?["`[]?(?:[A-Za-z_][\w$]*["`\]]?\.)?["`[]?([A-Za-z_][\w$]*)/i; const m = (/^\s*select\b/i.test(sql) && outermost(sql).match(re)) || sql.match(re); return { table: m?.[1].toLowerCase() ?? null, columns: null }; }
   for (const l of links) for (const a of l.args ?? []) {
     if (a.k !== 'x' || !a.call) continue;
     if (/(?:Table|table|collection|model|createTable)$/.test(a.name ?? '') && isStr(a.args?.[0])) {
       const c = settled(a.args[1] ?? a.args[0]);
-      return { table: a.args[0].v.toLowerCase(), columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
+      const numbers = c.k === 'obj' ? [...c.props].filter(([, w]) => w.k === 'x' && NUMERIC.test(chain(w).find((q) => q.args)?.name ?? '')).map(([k]) => k) : [];
+      return { numbers, table: a.args[0].v.toLowerCase(), columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
     }
   }
   const kind = links.find((l) => l.name === 'getRepository' && l.args)?.args[0];
@@ -806,7 +816,9 @@ const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
 // kv.put(key, String(seen + 1), { expirationTtl: 60 }), seen being what is
 // under that key: a limiter's own count.
 const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0))), () => false)), () => false));
-const trail = (op, all) => ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+// INSERT INTO visits ... ON CONFLICT DO UPDATE SET diagnosis: written over, and no trail.
+const writtenOver = (op) => /\bon\s+(?:conflict\b[\s\S]*\bdo\s+update|duplicate\s+key\s+update)\b/i.test(op.sql ?? '') && !/\b(\w+)\s*=\s*(?:\w+\.)?\1\s*[+-]/i.test(op.sql);
+const trail = (op, all) => !writtenOver(op) && (ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table)));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
 // A sign-up, whatever its path: the one way in is a new account with a
