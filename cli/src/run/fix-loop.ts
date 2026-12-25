@@ -1,5 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
-import { type Checked, type Compared, type FileCounts, type Plan, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
+import { type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
@@ -36,9 +36,9 @@ export type FixSteps = {
 
 export type FixResult = {
   outcomes: FixOutcome[];
-  // The checkout's last commit when a fix held, and whether a VM ran on exactly its files.
+  // The checkout's last commit when a fix held, and what a VM's run on exactly its files showed.
   head?: string;
-  proved: boolean;
+  proof: BranchProof;
   vms: number;
   notes: string[];
   // How many of the pages' own files the last comparison of exactly the head's files checked.
@@ -187,7 +187,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const whole = held && tree !== undefined && proved.has(tree);
     const files = held && tree !== undefined ? filesOn.get(tree) : undefined;
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= MAX_VMS ? `: the run had used its ${MAX_VMS} VMs` : ''}.`] : [];
-    return { outcomes, ...(held ? { head } : {}), proved: whole, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}) };
+    const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && leftToCheck(t.checked)) ? 'to-check' : 'proved';
+    return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}) };
   };
 
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
@@ -223,7 +224,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     tree = r.tree;
     return undefined;
   };
-  type Seen = { proofs: Reproof[]; tree: string; broken: RouteChange[]; unsure: RouteChange[] };
+  type Seen = { proofs: Reproof[]; policy: PolicyCheck; tree: string; broken: RouteChange[]; unsure: RouteChange[] };
   const reprove = async (): Promise<Seen | { error: string }> => {
     steps.tell('reprove');
     vms++;
@@ -239,7 +240,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const own = again.own;
     const proofs = 'error' in live || !own ? live : live.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
-    return 'error' in proofs ? proofs : { proofs, tree: again.tree, ...routes };
+    const policy = policyCheck(changes, { ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
+    return 'error' in proofs ? proofs : { proofs, policy, tree: again.tree, ...routes };
   };
   const owns = (t: Target, route: string) => plans[targets.indexOf(t)]?.owned.includes(route) ?? false;
   const proofOf = (proofs: Reproof[], t: Target) => proofs[targets.indexOf(t)]!;
@@ -278,6 +280,11 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? 'the agent changed nothing' : p.reason, p.state === 'still' ? RETRY.nothing : RETRY.unsure, label);
       else await giveUp(t, p.reason, p.state === 'still' ? RETRY.still : RETRY.unsure, label);
     }
+    // What the policy did in this VM goes with a policy fix that held. When none did, another change of the tree
+    // made it, so every fix kept carries it: it is never lost with a policy finding still open.
+    const { hosts, text, uses, unsafe } = r.policy;
+    const holding = inState('held', 'covered');
+    if ((hosts.length || text?.length || uses?.length || unsafe?.length) && !holding.some((t) => t.checked?.check)) for (const t of holding) if (t.checked) t.checked = { ...t.checked, check: r.policy };
   };
 
   // A route changed in this VM. With new attempts, they made the change: the one that owns the route is broken

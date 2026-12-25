@@ -254,6 +254,15 @@ describe('trying a proved finding again after a fix', () => {
     expect(again(report([], { live: ran() }), 0)).toEqual(['fixed', 'fixed']);
   });
 
+  // GPT review of e36bf4f6, finding 8: the report's 51st route was dropped, and a fix reproved on the first 50.
+  it('knows every route a finding was proved on, and says so when it does not', () => {
+    const at = (n: number, last?: string) => report([{ check: 'cors-origin', detection: ['live'], endpoints: [...Array.from({ length: n }, (_, i) => ({ method: 'GET', route: `/r${i}` })), ...(last ? [{ method: 'GET', route: last }] : [])] }]);
+    const target = { rule: 'cors-origin', severity: 'medium' as const, file: 'GET /r0', message: 'm' };
+    expect(routesProved(at(51), [target], TEXT)[0]).toHaveLength(51);
+    expect(routesProved(at(2001), [target], TEXT)[0]).toBeUndefined();
+    expect(routesProved(at(3, `/${'x'.repeat(400)}`), [target], TEXT)[0]).toBeUndefined();
+  });
+
   // From an independent review: a fix that held beside a policy fix was shown as "Changed the Content-Security-Policy".
   it('gives the hosts a new policy blocks to the round\'s policy finding alone', () => {
     const loads = [{ kind: 'any' as const, url: 'https://cdn.example.com/x' }];

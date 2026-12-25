@@ -202,6 +202,7 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
     const [what, why] = LEFT_SAID[l.left];
     rows.push({ title: `${s(l.count, 'route')} ${what}, after the fix`, place: why, placeIsPath: false, findings: [] });
   }
+  if (compared?.untested?.length) rows.push({ title: `${s(compared.untested.length, 'app')} after the fixes`, place: printable(compared.untested.map((a) => a || 'the top of the repository').join(', ')), placeIsPath: false, findings: [] });
   if (part.partial) rows.push({ title: 'Part of the folder', place: printable(part.partial), placeIsPath: false, findings: [] });
   return rows;
 }

@@ -65,7 +65,7 @@ describe('a run record', () => {
     writeRecord(home, base({ findings: [{ ...base().findings[0]!, message: 'x'.repeat(5000), seen: { where: routes, seen: routes } }] }), {});
     const back = readRecord(home, 'abcdefgh') as RunRecord;
     expect(back.findings[0]!.message.length).toBeLessThanOrEqual(600);
-    expect(back.findings[0]!.seen!.where!.length).toBeLessThanOrEqual(20);
+    expect(back.findings[0]!.seen).toEqual({ where: routes, seen: routes });
     const raw = JSON.parse(readFileSync(join(home, 'runs', 'abcdefgh', 'record.json'), 'utf8'));
     raw.findings.push({ rule: 3 }, null);
     raw.findings[0].message = 'a\u001b[31mred\u0007';
@@ -73,6 +73,20 @@ describe('a run record', () => {
     const again = readRecord(home, 'abcdefgh') as RunRecord;
     expect(again.findings).toHaveLength(1);
     expect(again.findings[0]!.message).toBe('a?[31mred?');
+  });
+
+  // GPT review of e36bf4f6, finding 8: a continued run reproved a finding on the first 20 of its routes.
+  it('keeps every route a finding was proved on, or none, and does not trust a list an older record cut', () => {
+    const home = temp();
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `GET /r${i}`);
+    const kept = (where: string[]) => {
+      writeRecord(home, base({ findings: [{ ...base().findings[0]!, seen: { where, seen: where } }] }), {});
+      return (readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.seen?.where?.length;
+    };
+    expect(kept(many(51))).toBe(51);
+    expect(kept(many(2001))).toBeUndefined();
+    expect(kept([...many(3), 'GET /has a space'])).toBeUndefined();
+    expect(kept(many(20))).toBeUndefined();
   });
 
   it('keeps why a finding was ruled out and that one was seen only on the dev server', () => {

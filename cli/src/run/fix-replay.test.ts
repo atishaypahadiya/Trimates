@@ -104,7 +104,7 @@ describe('fixes replayed on recorded apps: those that break the app stay open', 
     expect(r.compared).toContain('GET /orders');
     expect(r.outcomes[0]).toMatchObject({ state: 'open', attempts: 3, reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
     expect(r.head).toBeUndefined();
-    expect(r.proved).toBe(false);
+    expect(r.proof).toBe('not-reproved');
   });
 
   it('blames the CSP fix that deletes GET /orders, not the CORS fix on that route: each is tried alone, and only the CORS fix is kept', async () => {
@@ -116,7 +116,7 @@ describe('fixes replayed on recorded apps: those that break the app stay open', 
     expect(r.outcomes[1]).toMatchObject({ state: 'open', reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
     expect(r.outcomes).toHaveLength(2);
     expect(r.kept).toEqual(['cors']);
-    expect(r.proved).toBe(true);
+    expect(r.proof).toBe('proved');
   });
 
   it("keeps served-dotfiles open when its fix stops serving the page's own script and stylesheet", async () => {
@@ -134,7 +134,7 @@ describe('fixes replayed on recorded apps: those that leave it working hold', ()
   it('takes a real limiter, 401 first and 429 later, for fixed', async () => {
     const r = await replay('login-limiter', fix('auth-rate-limit'));
     expect(r.outcomes[0]).toEqual({ state: 'fixed', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } });
-    expect(r.proved).toBe(true);
+    expect(r.proof).toBe('proved');
   });
 
   it("takes a policy with a nonce on the page's inline script for fixed", async () => {
@@ -145,6 +145,6 @@ describe('fixes replayed on recorded apps: those that leave it working hold', ()
     const r = await replay('script-moved-served', fix('csp-missing'));
     expect(r.outcomes[0]).toEqual({ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } });
     expect(r.head).toBeDefined();
-    expect(r.proved).toBe(true);
+    expect(r.proof).toBe('proved');
   });
 });

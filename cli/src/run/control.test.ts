@@ -176,6 +176,15 @@ describe("a new Content-Security-Policy, checked against the page's own HTML", (
 
 // Grosher at 43e13d9: the waitlist page adds Cloudflare's Turnstile script from its code once the form is focused,
 // so the page's HTML never names it, and a policy that leaves its origin out stops anyone joining the waitlist.
+describe('a finding whose routes are not all known, or cannot all be asked', () => {
+  it('is never planned for on the routes that are left', () => {
+    const baselines: Baselines = { 'GET /': { status: 200 }, 'GET /a': { status: 200 } };
+    const compared = comparedSet(baselines, [], new Map(), new Set());
+    expect(planFor('cors-origin', undefined, baselines, new Map(), compared)).toMatchObject({ why: expect.stringContaining('does not give every route it is on') });
+    expect(planFor('cors-origin', ['GET /a', 'GET /b c'], baselines, new Map(), compared)).toMatchObject({ why: 'it was proved on a route Trimates cannot send a request to, so a fix could not be checked there' });
+  });
+});
+
 describe("what the app's own code loads from other origins", () => {
   const TURNSTILE = { kind: 'script', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit' };
   const API = { kind: 'connect', url: 'https://api.example.com/x' };

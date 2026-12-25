@@ -1018,6 +1018,27 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     });
   });
 
+  // GPT review of e36bf4f6, finding 7: an app no VM ran after the fixes was counted among those that answered as before.
+  it('counts after the fixes only the apps a VM checked then, and names the others', async () => {
+    const files = { ...FILES };
+    const CSRF = { check: 'csrf', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'No CSRF check.' };
+    const { ctx, vms, home } = twoApps({ fixes: { 'csp-missing': [{ file: 'apps/api/server.js', text: `${SERVER}// Content-Security-Policy\n` }] } }, { files, kerckhoffs: { report: report1([API[0]!, CSRF]), exit: 1 } });
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => {
+      const r = await run(request);
+      if ('error' in r) return r;
+      const web = request.recipe.appDir === 'apps/web';
+      const fixed = request.control?.mode === 'compare';
+      return { ...r, report: web ? live([CSRF], ['csrf'], ['csrf']) : live(fixed ? [] : [API[0]!], ['csp-missing'], fixed ? [] : ['csp-missing']) };
+    };
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.app, f.rule, f.fix?.state])).toEqual([['apps/api', 'csp-missing', 'fixed'], ['apps/web', 'csrf', 'open']]);
+    expect(vms.filter((v) => v.mode === 'compare').map((v) => v.app)).toEqual(['apps/api']);
+    expect(outcome.run!.compared).toMatchObject({ compared: 1, untested: ['apps/web'] });
+    expect(forModel).toContain('After the fixes, 1 route was sent an ordinary request and answered as before. Not checked after the fixes: apps/web.');
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).compared).toMatchObject({ compared: 1, untested: ['apps/web'] });
+  });
+
   it('hides in what a later app\'s reproof says the secrets an earlier app\'s fix moved', async () => {
     const token = 'plainvaluewithoutprefix0042';
     const files = { ...FILES, 'apps/api/server.js': `${SERVER}const TOKEN = "${token}"\n` };
@@ -1173,7 +1194,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before. Trimates found no test script or CI step of the project's own to run.\nAfter the fixes, 1 route was sent an ordinary request and answered as before.\nOnly those requests were checked. Trimates found no test script or CI step of the project's own to run. Say so.`);
     expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
     // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
-    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proved: true, fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }], compared: { compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } } });
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proof: 'proved', fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }], compared: { compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } } });
     const merged = await runTool({ id: 'm', name: 'merge_run', input: { branch, how: 'merge' } }, ctx);
     expect(merged.forModel).toMatch(new RegExp(`^Merged ${branch} into main with a merge commit`));
     expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
@@ -1212,6 +1233,10 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(forModel).toContain('Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.');
     const recorded = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')) as { fixes: { checked: { check?: unknown } }[] };
     expect(recorded.fixes[0]!.checked.check).toEqual(check);
+    // GPT review of e36bf4f6, finding 5: the branch was recorded as proved, and the agent was told so.
+    expect(recorded).toMatchObject({ proof: 'to-check' });
+    expect(forModel).not.toContain('A fresh VM reproved the branch as it stands');
+    expect(forModel).toContain('the branch is not proved until the user has checked what is named below; say so.');
   });
 
   it('leaves a finding open after three attempts that did not hold, keeps them as patches, and makes no branch', async () => {
@@ -1480,7 +1505,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(git(s.project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
     expect(forModel).toContain(`The fixes for csp-missing at server.js:2 were made and reproved in run ${id}; this run did not check them again one by one.`);
     expect(forModel).toContain('The branch as it stands was not reproved as a whole; say so.');
-    expect(JSON.parse(readFileSync(join(s.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).proved).toBe(false);
+    expect(JSON.parse(readFileSync(join(s.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).proof).toBe('not-reproved');
   });
 
   it('tries again the fixes whose commits are gone, and says why', async () => {

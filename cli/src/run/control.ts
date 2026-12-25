@@ -55,6 +55,8 @@ const OWN_ANSWER_CHANGES = new Set(['served-dotfiles']);
 const HOME = 'GET /';
 // The routes one VM sends an ordinary request to, as control.mjs caps them (MAX_REQUESTS).
 export const MAX_ROUTES = 60;
+// The routes one finding is kept on: past these it is not known where all of it is.
+export const MAX_ENDPOINTS = 2000;
 // Of those, the ones the proving VM asks before the probe; the rest of the cap is for the pages the probe names.
 const BEFORE_PROBE = 40;
 
@@ -265,7 +267,11 @@ export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike
 export function planFor(rule: string, proved: string[] | undefined, baselines: Baselines | undefined, examples: Map<string, Record<string, unknown>>, compared: Compared): Plan | Why {
   if (SIGNED_IN.has(rule)) return { why: `a fix to ${rule} changes what a signed-in caller gets, and Trimates does not sign in to the copy in the VM, so it could not tell whether the app still works after one`, hint: NOTHING_YET };
   if (!baselines) return { why: 'the copy in the VM recorded no ordinary answers before any fix', hint: 'run it again' };
-  const routes = (proved ?? []).filter((r) => KEY.test(r));
+  // A fix judged on some of the routes a finding was proved on would be called fixed while the rest still show it.
+  if (!proved) return { why: 'the report that proved it does not give every route it is on, so a fix could not be checked on all of them', hint: NOTHING_YET };
+  const odd = proved.filter((r) => !KEY.test(r)).length;
+  if (odd) return { why: `it was proved on ${odd === 1 ? 'a route' : `${odd} routes`} Trimates cannot send a request to, so a fix could not be checked there`, hint: NOTHING_YET };
+  const routes = proved;
   // Paths that answered with the same body before any fix, as a dev server that serves its page for every path
   // gives: all are still checked, since their headers can differ, but what is said counts them once.
   const bodies = new Set<string>();
@@ -431,6 +437,15 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
   return undefined;
 }
 
+// What a new policy does, on any compared page, that the person must check: hosts it blocks whose use Trimates could
+// not tell, what it forbids that the code does with no address, and what it allows of scripts that it did not before.
+export function policyCheck(changes: Changes | undefined, set: { loads?: Load[]; uses?: Use[]; unread?: string[] }): PolicyCheck {
+  const { hosts, text } = doubtedHosts(changes, set.loads);
+  const uses = forbiddenUses(changes, set.uses);
+  const unsafe = loosenedBy(changes);
+  return { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(unsafe.length ? { unsafe } : {}), unread: set.unread ?? [] };
+}
+
 // What was checked of a fix that held, for the run's report and the pull request: the routes the probe ran
 // its check on, and each owned route's answer. What was checked of every route is the run's, in Compared.
 // check: a fix that wrote a Content-Security-Policy and held, with what the person must still check before
@@ -443,6 +458,12 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
+// What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
+// a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
+// boolean, which reads as a yes when what is left to check is dropped on the way.
+export type BranchProof = 'proved' | 'to-check' | 'not-reproved';
+export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'to-check', 'not-reproved'];
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length;
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
   answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
@@ -504,11 +525,12 @@ export function ownChecksAll(owns: (OwnChecks | undefined)[]): string {
 export const POLICY_RULES = new Set(['csp-missing', 'csp-unsafe']);
 
 // What the run compared, as the pull request says it.
-export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts };
+// untested: the apps of the run that no VM checked after the fixes, by folder.
+export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts; untested?: string[] };
 export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, left: c.left, signIn: c.signIns.length > 0, pages: c.pages });
 
 // Several apps' comparisons as one, for a run that fixed more than one app.
-export function mergeCompared(all: ComparedSummary[]): ComparedSummary | undefined {
+export function mergeCompared(all: ComparedSummary[], untested: string[] = []): ComparedSummary | undefined {
   if (!all.length) return undefined;
   const left = new Map<Left, number>();
   for (const c of all) for (const l of c.left) left.set(l.left, (left.get(l.left) ?? 0) + l.count);
@@ -519,5 +541,6 @@ export function mergeCompared(all: ComparedSummary[]): ComparedSummary | undefin
     signIn: all.some((c) => c.signIn),
     pages: all.some((c) => c.pages),
     ...(files.length ? { files: { checked: files.reduce((n, f) => n + f.checked, 0), before: files.reduce((n, f) => n + f.before, 0), unchecked: files.reduce((n, f) => n + f.unchecked, 0) } } : {}),
+    ...(untested.length ? { untested } : {}),
   };
 }

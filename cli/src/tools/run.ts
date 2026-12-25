@@ -16,7 +16,7 @@ import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, type Po
 import { pagesOf } from '../run/page-loads.js';
 import { readShipped, shippedRequest } from '../run/shipped.js';
 import { productionOf } from '../run/production-headers.js';
-import { type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
+import { type BranchProof, type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -471,7 +471,7 @@ const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
 // trail is what the run's record keeps of each fix: its commit and diff, its attempts' patches and reasons.
 // settled hears, after each round, the findings and trail as they stand, and the commits of the fixes that held.
 type FixSoFar = { part: PartResult; trail: Map<string, FindingTrail>; chain: string[] };
-async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
+async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared?: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
@@ -592,7 +592,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     });
     return { part: { ...part, findings }, trail, chain, fixes };
   }
-  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief) : { outcomes: [], proved: false, vms: 0, notes: [] };
+  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief) : { outcomes: [], proof: 'not-reproved', vms: 0, notes: [] };
   const { part: done, trail, chain, fixes } = soFar(result);
   // Each fix that held, kept as its own patch beside the attempts, so show_fix has it after the checkout is gone.
   // Not given the run's signal: a run stopped after a fix held still keeps it.
@@ -609,7 +609,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       t.patch = relative(runs, file);
     } catch {}
   }
-  return { part: done, result, fixes, compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) }, trail, chain };
+  // Only a VM that ran with a fix that held compared anything after the fixes.
+  return { part: done, result, fixes, ...(fixes.length ? { compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) } } : {}), trail, chain };
 }
 
 // A fix that held, as merge_run will describe it: the finding, and what was checked.
@@ -646,14 +647,20 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
   return out;
 }
 
+const BRANCH_SAID: Record<BranchProof, string> = {
+  proved: 'A fresh VM reproved the branch as it stands.',
+  'to-check': 'A fresh VM ran the branch as it stands and no longer saw what was fixed, but the branch is not proved until the user has checked what is named below; say so.',
+  'not-reproved': 'The branch as it stands was not reproved as a whole; say so.',
+};
+
 // What the model hears of the fixes: where they are, each proved finding's outcome, and what is the user's to do.
-function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | undefined, proven: boolean, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
+function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | undefined, proven: BranchProof, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
   const tried = done.find((p) => p.inspector === 'kerckhoffs')?.findings.filter((f) => f.fix) ?? [];
   if (!tried.length) return ["Nothing was fixed: the VM proved none of Kerckhoffs' findings, so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   return [
     [
       branch
-        ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${proven ? 'A fresh VM reproved the branch as it stands.' : 'The branch as it stands was not reproved as a whole; say so.'}`
+        ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
       ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
       ...(tried.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(tried.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
@@ -908,7 +915,7 @@ export const startRun: Tool = {
     const continued: string[] = [];
     const crossChecks: string[] = [];
     let branch: string | undefined;
-    let proven = false;
+    let proven: BranchProof = 'not-reproved';
     let compared: ComparedSummary | undefined;
     let patched = false;
     let located: Located[] = [];
@@ -972,8 +979,9 @@ export const startRun: Tool = {
       let head = base;
       const fixes: FixRecord[] = [];
       const comparisons: ComparedSummary[] = [];
+      const checkedApps = new Set<Proving>();
       const kept: AppRun[] = [];
-      let allProved = true;
+      const proofs: BranchProof[] = [];
       for (const r of fixable) {
         if (ctx.signal.aborted) break;
         // Each app's fixes start from the last app's: the checkout is put there if a fix loop left it elsewhere.
@@ -993,33 +1001,36 @@ export const startRun: Tool = {
         r.part = fixed.part;
         for (const [key, t] of fixed.trail) trails.set(key, { ...trails.get(key), ...t });
         chain = [...chain, ...fixed.chain];
-        comparisons.push(fixed.compared);
+        if (fixed.compared) {
+          comparisons.push(fixed.compared);
+          checkedApps.add(r.p);
+        }
         fixNotes.push(...fixed.result.notes.map((n) => `${appName(r.p.app!.dir)}: ${n}`));
         patched ||= fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
         fixes.push(...fixed.fixes);
         if (fixed.result.head) {
           head = fixed.result.head;
           kept.push(r);
-          allProved &&= !!fixed.result.proved;
+          proofs.push(fixed.result.proof);
         }
       }
       results.set('kerckhoffs', current());
-      compared = mergeCompared(comparisons);
+      compared = mergeCompared(comparisons, provings.filter((p) => !checkedApps.has(p)).map((p) => p.app!.dir));
       if (head === base) return;
       fixHead = head;
       // Each app's fixes were reproved in its own VM before the next app's were made, so with fixes in more than
       // one app no single VM ran the branch as it ends.
-      const tipProved = allProved && kept.length === 1;
+      const tipProof: BranchProof = proofs.length === 1 ? proofs[0]! : 'not-reproved';
       if (kept.length > 1) fixNotes.push(`Each app's fixes were reproved in its own VM, one app after another, so no one VM ran ${names(kept.map((r) => appName(r.p.app!.dir)))} with all the fixes together.`);
       const made = await branchFromRunWorktree(wt, fixing.branch, head, { home: ctx.home, signal: ctx.signal });
       if ('error' in made) {
         fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
         return;
       }
-      const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: head, repo: repo!.root, proved: tipProved, fixes, ...(compared ? { compared } : {}) });
+      const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: head, repo: repo!.root, proof: tipProof, fixes, ...(compared ? { compared } : {}) });
       if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
       branch = made.branch;
-      proven = tipProved;
+      proven = tipProof;
       const k = plan.parts.find((x) => x.inspector === 'kerckhoffs');
       if (k) k.branch = branch;
       crossChecks.push(...(await crossCheck(runnable, results, wt, folder, base, scope, ctx)));
@@ -1141,16 +1152,16 @@ export const startRun: Tool = {
             fixHead = fixed?.result.head ?? (carried.length ? fixWt?.head : undefined);
             // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
             // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
-            const provedTip = !carried.length && !!fixed?.result.head && !!fixed?.result.proved;
+            const tipProof: BranchProof = !carried.length && fixed?.result.head ? fixed.result.proof : 'not-reproved';
             if (fixed && fixHead) {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixHead, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
                 const earlier = carried.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
-                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proved: provedTip, fixes: [...earlier, ...fixed.fixes], compared: fixed.compared });
+                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes], ...(fixed.compared ? { compared: fixed.compared } : {}) });
                 if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
-                proven = provedTip;
+                proven = tipProof;
                 const k = plan.parts.find((x) => x.inspector === 'kerckhoffs');
                 if (k) k.branch = branch;
                 crossChecks.push(...(await crossCheck(runnable, results, wt, inCheckout!, repo!.head, scope, ctx)));

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { checkSaid, LOOSE, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
+import { BRANCH_PROOFS, type BranchProof, checkSaid, leftToCheck, LOOSE, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
@@ -87,8 +87,8 @@ type Left = (typeof LEFT)[number];
 // What the run compared after the fixes, the same for each: how many routes, those left out by why, whether a
 // sign-in or a page was among them, and how many of the pages' own files were checked.
 type Files = { checked: number; before: number; unchecked: number };
-export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: Files };
-type Made = { branch: string; commit: string; repo: string; proved?: boolean; fixes?: RecordedFix[]; compared?: RecordedCompare };
+export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: Files; untested?: string[] };
+type Made = { branch: string; commit: string; repo: string; proof?: BranchProof; fixes?: RecordedFix[]; compared?: RecordedCompare };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
   const id = FIX_BRANCH.exec(made.branch)?.[1];
@@ -101,6 +101,11 @@ export function recordBranch(trimatesHome: string, made: Made): string | undefin
     return (e as Error).message;
   }
 }
+// A record says proved only when nothing it holds is left to check; one from before 0.5.0 says it as a boolean.
+function proofIn(r: { proof?: unknown; proved?: unknown }, fixes: RecordedFix[] | undefined): BranchProof | undefined {
+  const said = r.proof === undefined && typeof r.proved === 'boolean' ? (r.proved ? 'proved' : 'not-reproved') : BRANCH_PROOFS.find((p) => p === r.proof);
+  return said === 'proved' && (!fixes || fixes.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
+}
 function recorded(trimatesHome: string, branch: string): Made | undefined {
   const id = FIX_BRANCH.exec(branch)?.[1];
   if (!id) return undefined;
@@ -109,7 +114,7 @@ function recorded(trimatesHome: string, branch: string): Made | undefined {
     if (typeof r.branch !== 'string' || typeof r.commit !== 'string' || typeof r.repo !== 'string') return undefined;
     const fixes = Array.isArray(r.fixes) ? r.fixes.flatMap((f) => (fixOf(f) ? [fixOf(f)!] : [])) : undefined;
     const compared = compareOf(r.compared);
-    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(typeof r.proved === 'boolean' ? { proved: r.proved } : {}), ...(fixes ? { fixes } : {}), ...(compared ? { compared } : {}) };
+    return { branch: r.branch, commit: r.commit, repo: r.repo, ...(proofIn(r, fixes) ? { proof: proofIn(r, fixes)! } : {}), ...(fixes ? { fixes } : {}), ...(compared ? { compared } : {}) };
   } catch {
     return undefined;
   }
@@ -142,7 +147,8 @@ function compareOf(v: unknown): RecordedCompare | undefined {
   const left = c.left.filter((l) => l && LEFT.includes(l.left) && count(l.count) && l.count > 0);
   const f = (c.files ?? {}) as Partial<Files>;
   const files = count(f.checked) && count(f.before) && count(f.unchecked) ? { checked: f.checked, before: f.before, unchecked: f.unchecked } : undefined;
-  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages, ...(files ? { files } : {}) };
+  const untested = Array.isArray(c.untested) ? c.untested.slice(0, 40).map((a) => (typeof a === 'string' && /^[\w@.+-]*(?:\/[\w@.+-]+)*$/.test(a) && a.length <= 200 ? a : 'an app Trimates could not name')) : [];
+  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages, ...(files ? { files } : {}), ...(untested.length ? { untested } : {}) };
 }
 
 const LEFT_SAID: Record<Left, [string, string]> = {
@@ -167,29 +173,31 @@ export function comparedText(c: RecordedCompare): string {
   const files = f && f.checked + f.before + f.unchecked > 0 && !all
     ? ` Of the pages' own scripts and stylesheets, ${[`${f.checked} ${f.checked === 1 ? 'was' : 'were'} checked and still loaded`, ...(f.before ? [`${f.before} already failed before any fix`] : []), ...(f.unchecked ? [`${f.unchecked} ${f.unchecked === 1 ? 'was' : 'were'} not checked`] : [])].join(', ').replace(/, ([^,]*)$/, ', and $1')}.`
     : '';
-  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${all ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}${files}`;
+  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${all ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}${files}${c.untested?.length ? ` Not checked after the fixes: ${c.untested.map((a) => a || 'the app at the top of the repository').join(', ')}.` : ''}`;
 }
 
 // What was checked before the branch was offered, as the question, the pull request and the merge commit say
 // it: each fix, what the probe and the ordinary requests showed, and what was not checked.
-export function checkedText(state: Pick<BranchState, 'proved' | 'checked' | 'compared'>): string {
+export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'compared'>): string {
   const lines: string[] = [];
   const c = state.compared;
-  if (!state.checked || !c) lines.push('Trimates has no record of what was checked of these fixes.');
+  if (!state.checked) lines.push('Trimates has no record of what was checked of these fixes.');
   else {
     lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of state.checked) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
       lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${checkSaid(f.checked.check)}${ownChecksSaid(f.checked.own)}`);
     }
-    lines.push(comparedText(c));
-    if (c.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
-    if (c.pages) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
+    lines.push(c ? comparedText(c) : 'Trimates has no record of which other routes still answered as before after the fixes.');
+    if (c?.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
+    if (c?.pages) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
     if (state.checked.some((f) => CSP_FIXES.has(f.rule))) lines.push('Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.');
     for (const f of state.checked.filter((x) => x.rule === 'cors-origin')) lines.push(`Trimates doesn't know which other sites should be able to read ${f.checked.routes.join(', ')}, so that was not checked.`);
     lines.push('Only these requests were checked.');
   }
-  if (state.proved === false) lines.push('Each fix was checked on its own, but the branch as a whole was not checked again after the attempts that failed were taken out.');
+  if (state.proof === 'not-reproved') lines.push('Each fix was checked on its own, but no VM checked the branch as a whole as it ends.');
+  else if (state.proof === 'to-check') lines.push('The branch is not proved until you have checked what is named above.');
+  else if (!state.proof && state.checked) lines.push('Trimates has no record of whether the branch as a whole was checked.');
   lines.push(ownChecksAll(state.checked?.map((f) => f.checked.own) ?? []));
   return lines.join('\n');
 }
@@ -210,7 +218,7 @@ export type BranchState = {
   // many of those are not fixes but commits from the branch checked out here, which the push would publish too.
   remote?: { name: string; url: string; repo?: string; missing: Commits; others: number };
   // Whether a VM checked the branch as a whole, and what was checked of each fix, as the fix run recorded it.
-  proved?: boolean;
+  proof?: BranchProof;
   checked?: RecordedFix[];
   compared?: RecordedCompare;
 };
@@ -262,7 +270,7 @@ export async function branchState(root: string, branch: string, trimatesHome: st
       remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
-  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proved !== undefined ? { proved: made.proved } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
+  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proof ? { proof: made.proof } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
 }
 
 async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {

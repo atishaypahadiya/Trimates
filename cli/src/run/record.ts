@@ -4,7 +4,7 @@ import { SEVERITIES, type Severity } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { type Baselines, type Checked, KEY, type Left, LOOSE, readBaselines, USE_LINE } from './control.js';
+import { type Baselines, type Checked, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
 import { MAX_CHECKS } from './project-checks.js';
 import type { SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
@@ -66,6 +66,8 @@ export const recordFile = (home: string, id: string) => join(home, 'runs', id, '
 export const findingKey = (f: { rule: string; file: string; line?: number }) => `${f.rule}\u0000${f.file}\u0000${f.line ?? ''}`;
 
 const cap = (s: string, max: number) => s.slice(0, max);
+// Every route or none: a proof kept with some of its routes would be reproved on those alone.
+const everyRoute = (list: string[] | undefined) => (list && list.length <= MAX_ENDPOINTS && list.every((r) => KEY.test(r)) ? list : undefined);
 const routes = (list: string[] | undefined) => list?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
 
 // Every string is cut to size and scrubbed as the logs are; folder and repo are paths, compared when read.
@@ -91,7 +93,8 @@ export function writeRecord(home: string, record: RunRecord, env: NodeJS.Process
 }
 
 function cappedFinding(f: RecordFinding): RecordFinding {
-  const seen = f.seen && { ...(f.seen.where ? { where: routes(f.seen.where)! } : {}), seen: routes(f.seen.seen)! };
+  const where = everyRoute(f.seen?.where);
+  const seen = f.seen && where ? { where, seen: f.seen.seen.filter((r) => KEY.test(r)).slice(0, MAX_ENDPOINTS) } : undefined;
   const fix = f.fix && {
     ...f.fix,
     ...(f.fix.reason ? { reason: cap(f.fix.reason, MAX_REASON) } : {}),
@@ -170,8 +173,10 @@ function findingOf(v: unknown): RecordFinding | undefined {
   const file = said(f.file, 500);
   if (!proof || !rule || !file || typeof f.inspector !== 'string' || !Object.hasOwn(INSPECTORS, f.inspector) || !SEVERITIES.includes(f.severity as Severity)) return undefined;
   const seen = obj(f.seen);
-  const seenList = routeList(seen.seen);
-  const where = routeList(seen.where);
+  // An older Trimates kept the first 20 routes and did not say there were more, so a list of just that many is not
+  // known to be all of them, and the finding is proved again.
+  const where = Array.isArray(seen.where) && seen.where.every((r) => typeof r === 'string') && seen.where.length !== 20 ? everyRoute(seen.where as string[]) : undefined;
+  const seenList = where && Array.isArray(seen.seen) ? seen.seen.filter((r): r is string => typeof r === 'string' && KEY.test(r)).slice(0, MAX_ENDPOINTS) : undefined;
   const fix = fixOf(f.fix);
   const list = routeList(f.routes);
   return {
@@ -184,7 +189,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     ...(list ? { routes: list } : {}),
     ...(f.live === true ? { live: true } : {}),
     proof,
-    ...(seenList ? { seen: { ...(where ? { where } : {}), seen: seenList } } : {}),
+    ...(seenList ? { seen: { where: where!, seen: seenList } } : {}),
     ...(fix ? { fix } : {}),
   };
 }

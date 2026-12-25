@@ -2,7 +2,7 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, doubtedHosts, forbiddenUses, judgeControl, loosenedBy, type Plan, POLICY_RULES } from './control.js';
+import { type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
@@ -17,14 +17,17 @@ const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-
 // Kerckhoffs 0.7.1's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
 export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
 
+// cut: the report names an endpoint that could not be read or kept, so routes is not every one.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
-type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[] };
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
 // again when the hiding sees it.
 const MAX_TEXT = 4000;
 const MAX_LIST = 50;
+// Longer than any route Trimates sends a request to, so one past it is counted as cut and never handed to the hiding.
+const MAX_ROUTE = 300;
 const printable = (s: string) => s.slice(0, MAX_TEXT).replace(/[^\x20-\x7e]/g, '');
 const clean = (s: string, text: (s: string) => string, max = 300) => text(printable(s)).slice(0, max);
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
@@ -37,8 +40,8 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
-  const routes = Array.isArray(eps) ? eps.slice(0, MAX_LIST).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
-  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes };
+  const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
+  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
@@ -168,14 +171,15 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
 export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; reason: string } | { state: 'unsure'; reason: string } | { state: 'broken'; reason: string };
 
 // Where the report that proved each finding saw it live: its routes, [] when it was proved by a finding of
-// the same check on no route, or undefined when the report does not say.
+// the same check on no route, or undefined when the report does not say, or not all of them.
 function provedAt(was: Live, t: Finding): string[] | undefined {
   const seenLive = (e: Entry) => e.detection.includes('live');
   const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
   const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
   // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
   const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
-  return own && seenLive(own) ? own.routes : own && sameCheck.length ? [...new Set(sameCheck.flatMap((e) => e.routes))] : alone ? alone.routes : undefined;
+  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone ? [alone] : [];
+  return !from.length || from.some((e) => e.cut) ? undefined : [...new Set(from.flatMap((e) => e.routes))];
 }
 
 export function routesProved(before: string, targets: Finding[], text: (s: string) => string): (string[] | undefined)[] {
@@ -213,7 +217,7 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
   const seenLive = (e: Entry) => e.detection.includes('live');
   return targets.map((t, i): Reproof => {
     const where = was ? provedAt(was, t) : kept[i]?.where;
-    if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
+    if (!where) return { state: 'unsure', reason: 'the report that proved it does not say every place the live probe saw it' };
     const still = now.entries.find((e) => seenLive(e) && e.place.rule === t.rule && (!where.length || e.routes.some((r) => where.includes(r))));
     if (still) return { state: 'still', reason: `the live probe still sees it${still.routes.length ? ` on ${still.routes[0]}` : ''}` };
     // A fix can move what it fixes: the same check seen on a route where the probe never saw it before.
@@ -238,12 +242,9 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     // Only a policy blocks loads, so the hosts go to the round's policy findings; to every finding only when the
     // round has none, since then something else changed the policy and that must still be said.
     const policy = POLICY_RULES.has(t.rule) || !targets.some((x) => POLICY_RULES.has(x.rule));
-    const { hosts, text } = policy ? doubtedHosts(control!.changes, control!.loads) : { hosts: [], text: [] };
-    const uses = policy ? forbiddenUses(control!.changes, control!.uses) : [];
     // A policy fix written loosely enough to keep something working, as the VM's control read the policies
     // before and after: Kerckhoffs' csp-unsafe sees only inline script, never 'unsafe-eval'.
-    const loose = policy ? loosenedBy(control!.changes) : [];
-    const check = { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(loose.length ? { unsafe: loose } : {}), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
+    const check = policy ? policyCheck(control!.changes, { ...(control!.loads ? { loads: control!.loads } : {}), ...(control!.uses ? { uses: control!.uses } : {}), ...(POLICY_RULES.has(t.rule) && control!.unread ? { unread: control!.unread } : {}) }) : undefined;
     return { state: 'fixed', checked: checkedOf(plan, control!.changes!, check) };
   });
 }
