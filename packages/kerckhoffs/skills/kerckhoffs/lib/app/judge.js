@@ -48,7 +48,12 @@ const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) ==
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
 const OPENED = /^(?:parse|atob|from|toString|decode\w*|decodeURIComponent)$/;
 const fromCookie = reaches((w) => w.src?.in === 'cookie' && !w.verified && !w.signed, (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
-const saidId = (w) => w.k === 'x' && !w.call && /^(?:id|uid|sub|user_?id|user_?name|email|role|is_?admin)$/i.test(w.name ?? '') && !!w.recv && w.recv.k === 'x' && fromCookie(w.recv) && !w.verified;
+const SAID = /^(?:id|uid|sub|user_?id|user_?name|email|role|is_?admin)$/i;
+const saidId = (w) => w.k === 'x' && !w.call && SAID.test(w.name ?? '') && !!w.recv && w.recv.k === 'x' && fromCookie(w.recv) && !w.verified;
+// The same of a token in a header: letter.userId === JSON.parse(claims).sub
+// is a name compared with a name, and no secret.
+const parsedClaims = reaches((w) => w.k === 'x' && /(?:^|\.)parse$/.test(w.name ?? '') && !w.verified && [...w.args ?? [], ...w.deps ?? []].some((a) => showsCredential(a)), (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
+const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && SAID.test(w.name ?? '') && !!w.recv && parsedClaims(w.recv);
 const hasCredential = reaches(credential, (w) => unchecked(w) || saidId(w));
 const showsCredential = reaches(credential, (v) => outside(v));
 // Bytes compared one by one are a signature or a key, however they were
@@ -93,6 +98,8 @@ function prove(v) {
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
+    // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
+    if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
   }
@@ -258,7 +265,7 @@ const OPEN_ENV = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|VUE_APP_|NUXT_P
 const envSecret = reaches((v) => !OPEN_ENV.test(v.name ?? '') && (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
-  if (fromRequest(q)) return false;
+  if (fromRequest(q) || namesWho(p)) return false;
   return showsCredential(p) && !(isEnv(q) && (NOT_SECRET.test(q.name ?? '') || OPEN_ENV.test(q.name ?? '') || /user(?:_?name)?$|_?email$|_?login$/i.test(q.name ?? ''))) || showsInput(p) && envSecret(q);
 }
 const TYPEOF = reaches((v) => !!v.typeOf);
@@ -334,9 +341,24 @@ const nobodyYet = (f, none = (op) => !picksSome(op) && !/\b(?:where|having|join|
   return holds(0) && !holds(1);
 };
 keepEither('auth', (f) => { const a = authFrom(f) ?? (nobodyYet(f) ? { how: 'no account yet', by: null, kind: 'user', empty: true } : unset(f) ? { how: 'a secret that is not set', by: null, kind: 'secret', empty: true } : null); return a && { key: f.key, fact: f, ...a }; });
+// if (!AUTH_ENABLED) return, if (options.auth === null): how the app is set up,
+// which no caller chooses. A key that is not set, where the check compares with
+// that key, is a hole of its own: sameKey().
+// What is read from a store the environment names (env.DB, env.COUNTS.get(key)) is no setting.
+const ofEnv = (v) => { let at = v; while (at?.k === 'x' && !at.env && (at.recv || at.op && at.deps?.length)) { if (at.call && !TIDIES.test(at.name ?? '')) return false; at = at.recv ?? at.deps[0]; } return !!at?.env; };
+const TIDIES = /^(?:trim|toLowerCase|toUpperCase|toString|split|includes|startsWith|endsWith|replace|filter|map|parse|safeParse)$/;
+const sameKey = (set, shown) => (set.eq ?? [set.v]).some((v) => v?.k === 'x' && (shown.eq ?? [shown.v]).some((s) => s && !!find(s, (w) => w === v || !!w.name && w.name === v.name && (ofEnv(w) || w.recv === v.recv))));
+const setUp = (f) => {
+  const sides = (f.eq ?? (f.v ? [f.v] : [])).filter((v) => v && v.k !== 'c');
+  if (f.is || !sides.length || !sides.every((v) => v.k === 'x' && !hasInput(v) && (ofEnv(v) || v.unknown))) return null;
+  return /^\w+$/.test(sides[0].name ?? '') && sides[0].name !== 'argument' ? sides[0].name : 'a setting';
+};
 keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
-  if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
+  if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, weak: f.ways.every((w) => w.fact.mode && w.weak && !(w.others ?? []).length), others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
+  const by = f.mode ? null : setUp(f);
+  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `the check of who is calling is there only as ${by} says, which is set where it runs` }, empty: false };
+  if (f.is === 'setup') return { key: f.key, fact: f, weak: true, empty: false };
   return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
 });
 keepEither('admin', (f) => { const a = f.is === 'admin' || adminAt([f]); return a || authFrom(f)?.kind === 'secret' ? { key: f.key, fact: f, empty: !a } : null; });
@@ -549,7 +571,7 @@ function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
-  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) return { maybe: f.ways.find((w) => w.fact.mode).fact.why };
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return { maybe: set.fact.why, setUp: true }; }
   for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
@@ -569,6 +591,11 @@ function decide(trace, facts, before) {
     if (e.facts.every((f) => facts.has?.(f.key) ?? true)) return { maybe: `whether ${e.v.name ?? 'a call'}() at ${e.file}:${e.line} refuses a caller it does not know could not be told` };
   }
   if (trace.opaque) return { maybe: trace.opaque };
+  // A header that has to be what the environment holds, and a 401 where it is
+  // not: only its name fails to say that it is a secret.
+  for (const f of facts) if (f.eq && f.t && f.eq.some((v) => v?.src && isInput(v)) && refusals(trace).some((q) => q.status === 401 && q.i < before && q.e.facts.has(opposite(f.key)))) { const kept = f.eq.find((v) => v?.k === 'x' && !hasInput(v) && ofEnv(v)); if (kept) return { maybe: `whether ${kept.name ?? 'what the caller has to send'}, which the caller has to send, is a secret could not be told` }; }
+  // The way where the check is not there, gone on its own, before the other or after it.
+  for (const f of facts) if (f.is === 'setup' && refusals(trace).some((q) => [401, 403].includes(q.status) && [...q.e.facts].some((g) => g.is === 'setup' && g.on === f.on && g.t !== f.t))) return { maybe: f.why, setUp: true };
   return { none: true, decoded: !!decoded };
 }
 
@@ -619,7 +646,7 @@ const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) =>
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
 export const adminAt = (facts) => facts.some(onlyAdmin);
 
-const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
+export const DB = /^(?:@aws-sdk\/lib-dynamodb|drizzle-orm(?:\/.*)?|@prisma\/.*|\.prisma\/.*|kysely(?:-.*)?|mongoose|mongodb|pg|pg-promise|postgres|slonik|mysql2?(?:\/.*)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|bun|@libsql\/.*|@neondatabase\/.*|@supabase\/.*|@planetscale\/.*|typeorm|sequelize|knex|objection|@mikro-orm\/.*|firebase-admin(?:\/.*)?|@google-cloud\/(?:firestore|datastore)|@aws-sdk\/(?:client|lib)-dynamodb|faunadb|@upstash\/redis|ioredis|redis|convex(?:\/.*)?|dexie|nedb|@vercel\/(?:postgres|kv)|@databases\/.*|surrealdb|edgedb|gel|@electric-sql\/.*|electrodb|dynamoose|@elastic\/elasticsearch|@opensearch-project\/opensearch|@sanity\/client|@instantdb\/admin|pocketbase|node-appwrite|airtable|drizzle-.*)$/;
 const DB_NAME = /^(?:db|database|prisma|drizzle|knex|sql|pool|conn|connection|supabase\w*|orm|em|tx|trx|pg|mongo|sqlite|repo|repository|\w*(?:Repo|Repository|Collection|Db|DB|Dao|DAO|Prisma|Supabase|Pool))$/;
 const WRITE = /^(?:doUpdateSet|mutation|transact|deleteById|deleteDocument|updateDocument|createDocument|srem|zrem|lrem|hmset|zremrangebyscore|flushall|flushdb|findOrCreate|findCreateFind|nativeDelete|nativeUpdate|nativeInsert|hdel|hincrby|hincrbyfloat|incrby|incrbyfloat|decr|decrby|softRemove|recursiveDelete|removeAndFlush|persistAndFlush|patch|patchAndFetch\w*|insert|insertOne|insertMany|insertInto|insertAndFetch|update|updateOne|updateMany|updateTable|updateManyAndReturn|upsert|delete|deleteOne|deleteMany|deleteFrom|remove|destroy|create|createMany|createManyAndReturn|save|findByIdAndUpdate|findByIdAndDelete|findOneAndUpdate|findOneAndDelete|findOneAndReplace|findByIdAndRemove|replaceOne|bulkWrite|bulkCreate|softDelete|hset|incr|del|unlink|setDoc|addDoc|updateDoc|deleteDoc|rpc)$/;
 const READ = /^(?:getOne|getOneOrFail|getMany|getManyAndCount|getRawOne|getRawMany|countBy|findAndCountBy|getdel|\$count|count|countDocuments|ttl|pttl|hget|findOneBy|findOneByOrFail|findOneOrFail|findBy|executeTakeFirst|executeTakeFirstOrThrow|select|selectFrom|selectDistinct|from|find|findOne|findMany|findFirst|findFirstOrThrow|findUnique|findUniqueOrThrow|findById|findByPk|findAll|findAndCountAll|get|getAll|first|all|one|oneOrNone|many|count|aggregate|collection|doc|scan|hgetall)$/;
@@ -677,7 +704,7 @@ function readOp(v) {
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns, declares = null } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
@@ -942,6 +969,12 @@ export const signUpOf = (r, routes) => {
 const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSome(op) && !/\bwhere\b/i.test(op.sql ?? '') : by.every(([k, s]) => carries(k ?? '') && s) && !filters(op).some(hasInput); };
 const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
 export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
+
+export const SESSION = /sess|token|auth|jwt|user|sid|login/i;
+// Kept by a visitor nobody knows yet, on the way to a sign-in.
+export const NO_SESSION = /csrf|xsrf|state|nonce|challenge|verifier|approved/i;
+// Where a route makes a session.
+export const signsIn = (events) => events.find((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
 
 // Whether a fact says that what was sent carries a signature made with a
 // secret the app shares with whoever sent it. A digest anyone can make is
@@ -1532,7 +1565,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
   if (!found.used.length) return [];
   found.judged = true;
   const open = found.unread.map((u) => ({ ...u }));
-  for (const r of found.routes) for (const each of [r, ...(r.also ?? [])]) {
+  for (const r of found.routes) { const quiet = []; let said = false; for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
     // One route that stops the judge leaves the others judged.
@@ -1542,10 +1575,13 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const on = reasons?.on(each, unknown);
     try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
+    if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
-    if (on && !whys.size) for (const k of on.kept) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k });
+    if (on) quiet.push(...on.kept);
     if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
   }
+  // Silent on every app it is mounted in, or not at all.
+  if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }
   more?.(found, open);
   return notJudged(root, check, meta, says, open);
 }

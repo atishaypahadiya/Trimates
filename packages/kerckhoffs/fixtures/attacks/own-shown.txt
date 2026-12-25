@@ -1311,3 +1311,19 @@ app.get('/pages/:id', async (c) => {
   return c.json(rows[0])
 })
 export default app
+@@ app h-generated-client-of-something-else | unauthenticated-write, not judged
+@@ file openapi.yaml
+openapi: 3.1.0
+info: { title: billing, version: "1" }
+paths: {}
+@@ file package.json
+{"name":"14-generated-client-not-prisma","type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { billing } from './generated/client'
+const app = new Hono()
+app.delete('/accounts/:id', async (c) => {
+  await billing.closeAccount(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app

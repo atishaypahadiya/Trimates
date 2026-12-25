@@ -1095,7 +1095,7 @@ app.register(async (api) => {
   api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
 }, { prefix: '/api' })
 app.listen({ port: 3000 })
-@@ app open-where-only-the-log-reads-the-path | silent, read
+@@ app open-where-only-the-log-reads-the-path | silent
 @@ file package.json
 { "name": "people-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
 @@ file src/index.ts

@@ -27,7 +27,7 @@ function objectOf(v, extra) {
 // without a limit.
 const bounded = (re) => re?.k === 're' && /^\^/.test(re.v) && /\$$/.test(re.v) && !/(?<!\\)[*+]|\{\d+,\}/.test(re.v.replace(/\[(?:\\.|[^\]\\])*\]/g, 'x'));
 
-const PASS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 'catch', 'describe', 'meta', 'openapi', 'brand', 'readonly', 'trim', 'toLowerCase', 'toUpperCase', 'normalize', 'refine', 'superRefine', 'check', 'startsWith', 'endsWith', 'includes', 'exactOptional', 'required', 'nonoptional', 'unwrap', 'label', 'strip', 'overwrite', 'register', 'title', 'example', 'examples', 'int', 'finite', 'safe', 'positive', 'nonnegative', 'negative', 'nonpositive', 'multipleOf', 'step', 'nonempty', 'regex', 'min', 'gte', 'gt', 'length', 'max', 'lte', 'lt', 'lowercase', 'uppercase', 'deepPartial', 'partial', 'async', 'clone']);
+const PASS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 'catch', 'describe', 'meta', 'openapi', 'brand', 'readonly', 'trim', 'toLowerCase', 'toUpperCase', 'normalize', 'refine', 'superRefine', 'check', 'startsWith', 'endsWith', 'includes', 'exactOptional', 'required', 'nonoptional', 'unwrap', 'label', 'strip', 'overwrite', 'register', 'title', 'example', 'examples', 'int', 'finite', 'safe', 'positive', 'nonnegative', 'negative', 'nonpositive', 'multipleOf', 'step', 'nonempty', 'regex', 'min', 'gte', 'gt', 'length', 'max', 'lte', 'lt', 'lowercase', 'uppercase', 'deepPartial', 'partial', 'async', 'clone', 'integer', 'precision', 'round', 'truncate', 'unsafe', 'notRequired', 'defined', 'typeError', 'messages', 'error']);
 
 const OPTIONAL = new Set(['optional', 'nullish', 'default', 'prefault', 'catch', 'exactOptional']);
 // Whether something has to be sent for an object to pass.
@@ -39,14 +39,22 @@ export function schemaOf(value, depth = 0) {
   const v = value && settled(value);
   if (!v || depth > 40) return unknown();
   if (!read.has(v)) read.set(v, oneOf(readSchema(v, depth), depth));
-  return read.get(v);
+  const s = read.get(v);
+  if (!wroteAs.has(s)) wroteAs.set(s, v);
+  return s;
 }
+// The value a schema was read from, for whoever rests on it (quiet.js).
+const wroteAs = new WeakMap();
+export const writtenAs = (s) => (s ? wroteAs.get(s) : undefined);
 
 // z.union([z.literal(7), z.literal(14)]): a choice, written another way.
 function oneOf(s, depth) {
   if (s.type !== 'union' || !s.of?.length) return s;
   const each = s.of.map((v) => schemaOf(v, depth + 1));
   // A number or nothing: a number, with the ends all of them have.
+  return together(each, s);
+}
+function together(each, s) {
   const some = each.filter((e) => !['null', 'undefined', 'void'].includes(e.type));
   if (some.length && some.every((e) => e.type === 'number')) {
     const end = (k, of) => (some.every((e) => typeof e[k] === 'number') ? of(...some.map((e) => e[k])) : null);
@@ -69,7 +77,7 @@ function readSchema(v, depth) {
   if (/valibot/.test(lib)) return valibot(v, depth);
   if (/typebox|^elysia/.test(lib)) return typebox(v, depth);
   if (/superstruct/.test(lib)) return superstruct(v, depth);
-  if (/fluent/.test(lib)) return unknown();
+  if (/fluent/.test(lib)) return fluent(v, depth);
   return zod(v, depth);
 }
 
@@ -82,6 +90,61 @@ function tableSchema({ name, args = [] }) {
   const must = (c) => { const said = chain(c).map((l) => l.name ?? ''); return name === 'createInsertSchema' && said.includes('notNull') && !said.some((n) => /default|serial|generated|onUpdate/i.test(n)); };
   return { type: 'object', fields: new Map([...cols.props].map(([k, c]) => [k, { k: 'obj', props: new Map([['type', { k: 'c', v: 'column' }]]), spread: [], ...(must(settled(c)) ? { needed: true } : {}) }])), extra: 'strip', open: false };
 }
+
+// One schema for all the kinds a body may come in: what every one of them
+// holds a field to is all that holds.
+export function anyKind(all) {
+  if (all.length < 2 || all.some((s) => s.type !== 'object')) return all.find((s) => !s.type) ?? all.find((s) => s.type !== 'object') ?? all[0] ?? null;
+  const loosest = ['loose', 'strip'].find((k) => all.some((s) => s.extra === k)) ?? all[0].extra;
+  const names = new Set(all.flatMap((s) => [...s.fields.keys()]));
+  const kept = (s) => { const v = { k: 'obj', props: new Map(), spread: [] }; read.set(v, s); return v; };
+  const each = (k) => all.map((s) => fieldOf(s, k)).filter(Boolean);
+  return { ...all[0], extra: loosest, open: all.some((s) => s.open), required: undefined, fields: new Map([...names].map((k) => { const e = each(k); return [k, kept(e.length === 1 ? e[0] : e.some((q) => !q.type) ? unknown() : together(e, { type: 'union', of: [], read: e }))]; })) };
+}
+
+// fluent-json-schema: JSON Schema, put together a call at a time.
+function fluent(v, depth) {
+  const { name, args = [] } = v;
+  const base = v.recv?.k === 'x' && v.recv.call ? schemaOf(v.recv, depth + 1) : null;
+  const n = num(args[0]);
+  if (!base) {
+    switch (name) {
+      case 'object': return { type: 'object', fields: new Map(), extra: 'loose', open: false };
+      case 'string': return { type: 'string', max: null };
+      case 'number': case 'integer': return { type: 'number', max: null, min: null };
+      case 'boolean': case 'null': return { type: name };
+      case 'array': return { type: 'array', max: null, of: null };
+      case 'enum': return { type: 'choice', values: args[0]?.k === 'arr' ? args[0].items : [] };
+      case 'const': return { type: 'choice', values: args.slice(0, 1) };
+      case 'anyOf': case 'oneOf': return args[0]?.k === 'arr' ? { type: 'union', of: args[0].items } : unknown();
+      case 'allOf': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
+      case 'raw': return jsonSchema(settled(args[0] ?? { k: 'c' }), depth + 1);
+      default: return unknown();
+    }
+  }
+  if (!base.type) return base;
+  switch (name) {
+    case 'prop': return base.type === 'object' && isStr(args[0]) ? { ...base, fields: new Map([...base.fields, [args[0].v, args[1] ?? { k: 'c' }]]) } : unknown();
+    case 'additionalProperties': return { ...base, extra: args[0]?.k === 'c' && args[0].v === false ? 'closed' : 'loose' };
+    case 'extend': { const more = schemaOf(args[0], depth + 1); return more.type === 'object' && base.type === 'object' ? { ...base, fields: new Map([...more.fields, ...base.fields]), open: base.open || more.open } : unknown(); }
+    case 'only': case 'without': {
+      const keys = args[0]?.k === 'arr' && args[0].items.every(isStr) ? args[0].items.map((i) => i.v) : null;
+      return keys && base.type === 'object' ? { ...base, fields: new Map([...base.fields].filter(([k]) => keys.includes(k) === (name === 'only'))) } : unknown();
+    }
+    case 'minimum': case 'exclusiveMinimum': return { ...base, min: n };
+    case 'maximum': case 'exclusiveMaximum': case 'maxLength': case 'maxItems': return { ...base, max: n };
+    case 'items': return args[0]?.k === 'arr' ? unknown() : { ...base, of: args[0] };
+    case 'enum': return { type: 'choice', values: args[0]?.k === 'arr' ? args[0].items : [] };
+    case 'format': return isStr(args[0]) && Object.hasOwn(FORMAT, args[0].v) ? { ...base, format: args[0].v, max: base.max ?? formatOf(args[0].v).max } : base;
+    case 'pattern': return isStr(args[0]) ? { ...base, pattern: args[0].v, max: base.max ?? (bounded({ k: 're', v: args[0].v }) ? 1000 : null) } : base;
+    case 'id': case 'title': case 'description': case 'examples': case 'default': case 'required': case 'minLength': case 'minItems': case 'uniqueItems': case 'multipleOf': case 'readOnly': case 'writeOnly': case 'minProperties': case 'maxProperties': case 'raw': return name === 'raw' ? unknown() : base;
+    default: return unknown();
+  }
+}
+
+// Joi.number().less(Joi.ref('limit')): the end is another field of the same
+// request, and holds nothing.
+const byField = (v) => { const w = v && settled(v); return w?.k === 'x' && !!w.call && w.name === 'ref' && /^(?:yup|joi|@hapi\/joi)/.test(specOf(w)); };
 
 function zod(v, depth) {
   const { name, args = [] } = v;
@@ -107,13 +170,14 @@ function zod(v, depth) {
       case 'union': case 'discriminatedUnion': case 'xor': { const list = args.find((a) => a?.k === 'arr'); return list && !list.open ? { type: 'union', of: list.items } : unknown(); }
       case 'intersection': return { type: 'all', of: args };
       case 'lazy': return unknown();
-      case 'optional': case 'nullable': case 'nullish': case 'readonly': return schemaOf(args[0], depth + 1);
+      case 'optional': case 'nullish': return { ...schemaOf(args[0], depth + 1), optional: true };
+      case 'nullable': case 'readonly': return schemaOf(args[0], depth + 1);
       case 'preprocess': return schemaOf(args[1], depth + 1);
       case 'file': case 'instanceof': return { type: 'file', max: null };
       default: return Object.hasOwn(FORMAT, name) ? { ...formatOf(name), ...(args[0]?.k === 'obj' && settled(args[0].props.get('hostname') ?? { k: 'c' }).k === 're' ? { hostname: settled(args[0].props.get('hostname')) } : {}) } : unknown();
     }
   }
-  if (!base.type) return base;
+  if (!base.type || byField(args[0])) return base;
   const n = num(args[0]);
   switch (name) {
     case 'refine': case 'check': {
@@ -124,9 +188,10 @@ function zod(v, depth) {
     case 'superRefine': return args[0]?.k === 'fn' ? { ...base, told: [...base.told ?? [], args[0]] } : base;
     case 'startsWith': return args[0] ? { ...base, starts: args[0] } : base;
     case 'strip': case 'noUnknown': return { ...base, extra: 'strip' };
-    case 'max': case 'lte': case 'lt': case 'length': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
-    case 'min': case 'gte': case 'gt': return { ...base, min: n ?? (args[0] ? 0 : null) };
+    case 'max': case 'lte': case 'lt': case 'length': case 'lessThan': case 'less': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
+    case 'min': case 'gte': case 'gt': case 'moreThan': case 'greater': return { ...base, min: n ?? (args[0] ? 0 : null) };
     case 'positive': case 'nonnegative': return { ...base, min: 0 };
+    case 'negative': case 'nonpositive': return { ...base, max: Math.min(typeof base.max === 'number' ? base.max : 0, 0) };
     case 'regex': return bounded(args[0]) ? { ...base, max: base.max ?? 1000, pattern: args[0].v } : { ...base, pattern: args[0]?.v ?? null };
     case 'array': return { type: 'array', max: null, of: v.recv };
     case 'or': return { type: 'union', of: [v.recv, args[0]] };
@@ -167,7 +232,9 @@ function valibot(v, depth) {
     case 'any': case 'unknown': return { type: 'any' };
     case 'union': case 'variant': { const list = args.find((a) => a?.k === 'arr'); return list && !list.open ? { type: 'union', of: list.items } : unknown(); }
     case 'intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
-    case 'optional': case 'nullable': case 'nullish': case 'partial': case 'required': case 'exactOptional': return schemaOf(args[0], depth + 1);
+    case 'optional': case 'nullish': case 'exactOptional': return { ...schemaOf(args[0], depth + 1), optional: true };
+    case 'partial': return { ...schemaOf(args[0], depth + 1), partial: true };
+    case 'nullable': case 'required': return schemaOf(args[0], depth + 1);
     case 'pipe': {
       let s = { ...schemaOf(args[0], depth + 1) };
       for (const a of args.slice(1)) {
@@ -222,7 +289,7 @@ function typebox(v, depth) {
     case 'Union': return args[0]?.k === 'arr' ? { type: 'union', of: args[0].items } : unknown();
     case 'Intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
     case 'Compile': case 'Optional': case 'Readonly': case 'Partial': case 'Required': {
-      const inner = schemaOf(args[0], depth + 1);
+      const inner = { ...schemaOf(args[0], depth + 1), ...(name === 'Optional' ? { optional: true } : name === 'Partial' ? { partial: true } : {}) };
       const extra = o(args[1]).get('additionalProperties');
       return inner.type === 'object' && extra?.k === 'c' && typeof extra.v === 'boolean' ? { ...inner, extra: extra.v ? 'loose' : 'strict' } : inner;
     }

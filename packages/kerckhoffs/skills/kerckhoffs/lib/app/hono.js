@@ -8,7 +8,7 @@
 // defineHandler's schemas are only in 5. What either's routers disagree on
 // (lib/app/paths.js) is never taken as a protection.
 
-import { quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
+import { setUpAs, quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
 import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
@@ -641,7 +641,7 @@ export class HonoModel {
       if (i >= chain.length) return UNDEF;
       const { one } = chain[i];
       if (one && one.n > 1 && one.n < 9 && !taken.has(one.test)) {
-        ev.ways(Array.from({ length: one.n }, (_, k) => ({ run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } })));
+        ev.ways(Array.from({ length: one.n }, (_, k) => ({ facts: [setUpAs(`t${one.test}`, k)], run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } })));
         return UNDEF;
       }
       if (one && taken.has(one.test) && taken.get(one.test) !== one.i) return run(i + 1);

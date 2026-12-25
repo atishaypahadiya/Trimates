@@ -7,15 +7,20 @@
 //   drop          the proof is taken out: a middleware is not mounted, a test
 //                 lets everybody by, a looked-up value is made up
 //   from-request  what a proof is compared with is what the request says
+//   as-form       the body read as a form, where being JSON was what kept it safe
 //   unknown       for a reason that rests on nothing being there: the route also
 //                 hands what it is sent to a package nobody here knows
+//   host-chosen   for such a reason too: it connects to a host the request names
+//   taken-away    and it clears a store of a package nobody here knows
+//   sent-on       and it has another service delete what the request names
 //   rename        the names in the project's own code say nothing. Nothing is
 //                 broken by it, so a silence it ends had rested on a name
 //
 // Usage: node scripts/break-guards.js CHECK [app] [--keep DIR] [--in DIR ...]
 //        --in takes projects in place of fixtures/attacks/ and changes copies only
 // Exit 0 when no copy is silent, no silence rests on a name, every app could be
-// read, and what could not be broken is in fixtures/attacks/unbroken.list.
+// read, every copy still ran, a check a route is left to spoke of it, and what
+// could not be broken is in fixtures/attacks/unbroken.list.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,27 +98,57 @@ function declared(program, name) {
   for (const s of program.program?.body ?? program.body ?? []) { const d = s.declaration ?? s; if (d.type === 'FunctionDeclaration' && d.id?.name === name) return d; for (const q of d.declarations ?? []) if (q.id.name === name && isFn(q.init)) return q.init; }
   return null;
 }
+// The handler: written in the call that adds the route, or by its name in the same file.
+function handlerIn(way) {
+  const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
+  const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length && !/^(?:json|text|html|body|send|redirect)$/.test(n.callee.property?.name ?? ''));
+  const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
+  const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.findLast(fits);
+  return fits(fn) ? fn : null;
+}
 // Each a list of [start, end, text] in the file, or null where it can't be done.
+// Puts one more call at the head of the handler, made of what it is sent.
+function putIn(way, text, head, call) {
+  const fn = handlerIn(way);
+  if (!fn) return null;
+  const name = fn.params[0].name;
+  const own = text.slice(fn.start, fn.end);
+  const sent = new RegExp(`\\b${name}\\.(?:req\\b|json\\(|text\\(|body\\(|html\\()`).test(own) ? `${name}.req.query()` : new RegExp(`\\b${name}\\.(?:query|params|body|headers|log|url)\\b`).test(own) ? `${name}.query` : null;
+  // A plugin that is given the app adds routes, and is none.
+  if (!sent || new RegExp(`\\b${name}\\.(?:addHook|register|route|use|doc|(?:get|post|put|patch|delete|all)(?:<[^()]*>)?\\(\\s*['"\`])`).test(own)) return null;
+  return [...(head ? [[0, 0, head]] : []), fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` ${call(sent)};`] : [fn.body.start, fn.body.end, `(${call(sent)}, ${text.slice(fn.body.start, fn.body.end)})`]];
+}
+// What a reason that rests on nothing being there is asked about, by the check.
+const ADDED = ['ssrf', 'input-bounds'].includes(check) ? ['unknown', 'host-chosen'] : ['unknown', 'host-chosen', 'taken-away', 'sent-on'];
 const BREAKS = {
   ...QUERIES,
   ...BODIES,
-  unknown(way, text) {
-    // The handler: written in the call that adds the route, or by its name in the same file.
-    const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
-    const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length);
-    const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
-    const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.findLast(fits);
-    // (app) => { app.get(...) }: it adds the routes, and is given no request.
-    if (!fits(fn)) return null;
-    const adds = new RegExp(`\\b${fn.params[0].name}\\.(?:get|post|put|patch|delete|route|all|register|addHook|doc|openapi)\\(`);
-    if (!/^(?:c|ctx|context|req|request)$/.test(fn.params[0].name) && adds.test(text.slice(fn.start, fn.end))) return null;
-    const name = fn.params[0].name;
-    const own = text.slice(fn.start, fn.end);
-    const sent = new RegExp(`\\b${name}\\.(?:req\\b|json\\(|text\\(|body\\(|html\\(|get\\()`).test(own) ? `${name}.req.query()` : new RegExp(`\\b${name}\\.(?:query|params|body|headers|log|url)\\b`).test(own) ? `${name}.query` : null;
-    return sent && [[0, 0, "import { zqApply } from 'zq-provider';\n"], fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` zqApply(${sent});`] : [fn.body.start, fn.body.end, `(zqApply(${sent}), ${text.slice(fn.body.start, fn.body.end)})`]];
+  // One column more is read than the ones that are for everyone.
+  'one-more'(way, text) {
+    const at = way.at(-1);
+    const found = text.slice(at.start, at.end).match(/\bselect\s/i);
+    return found ? [[at.start + found.index, at.start + found.index + found[0].length, `${found[0]}email, `]] : null;
   },
+  // The body taken as a form, which another site can send.
+  'as-form'(way, text) {
+    const fn = handlerIn(way);
+    if (!fn) return null;
+    const own = text.slice(fn.start, fn.end);
+    const at = own.search(/\.req\.json(?:<[^()]*>)?\(\)/);
+    const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.includes(fn));
+    const checked = call?.arguments.find((n) => n.type === 'CallExpression' && /validator$/i.test(n.callee.name ?? '') && n.arguments[0]?.value === 'json')?.arguments[0];
+    if (at < 0 && checked) return [[checked.start, checked.end, "'form'"], ...[...own.matchAll(/\.valid\((['"])json\1\)/g)].map((m) => [fn.start + m.index, fn.start + m.index + m[0].length, ".valid('form')"])];
+    return at < 0 ? null : [[fn.start + at, fn.start + at + own.slice(at).match(/^\.req\.json(?:<[^()]*>)?\(\)/)[0].length, '.req.parseBody()']];
+  },
+  unknown: (way, text) => putIn(way, text, 'import { zqApply } from \'zq-provider\';\n', (sent) => `zqApply(${sent})`),
+  'host-chosen': (way, text) => putIn(way, text, 'import { connect as zqConnect } from \'node:net\';\n', (sent) => `zqConnect({ host: ${sent}.zq, port: 25 })`),
+  'taken-away': (way, text) => putIn(way, text, 'import { zqStore } from \'zq-provider\';\n', () => 'zqStore.clearAll()'),
+  'sent-on': (way, text) => putIn(way, text, '', (sent) => `fetch('https://zq.example.com/' + ${sent}.zq, { method: 'DELETE' })`),
   drop(way, text, file) {
     const at = way.at(-1);
+    // .refine((u) => HOSTS.has(...)): the whole of the rule lets everything by.
+    const rule = way.find((q, k) => q.type === 'ArrowFunctionExpression' && q.body.type !== 'BlockStatement' && way[k - 1]?.type === 'CallExpression' && /^(?:refine|check)$/.test(way[k - 1].callee.property?.name ?? ''));
+    if (rule) return [[rule.body.start, rule.body.end, 'true']];
     // The test that turns a caller away, where the place is in it or is the refusal.
     for (let i = way.length - 1; i > 0; i--) {
       const [up, n] = [way[i - 1], way[i]];
@@ -125,7 +160,8 @@ const BREAKS = {
         return [[up.test.start, up.test.end, refuses(up.consequent) && up.alternate !== n ? 'false' : 'true']];
       }
       if (up.type === 'ConditionalExpression' && up.test === n) break;
-      if (isFn(n)) break;
+      // hosts.every((h) => h !== host), in the test of an if.
+      if (isFn(n) && !way.slice(0, i).some((q, k) => q.type === 'IfStatement' && way[k + 1] === q.test)) break;
     }
     let i = way.length - 1;
     while (i > 0 && (wrappers.has(way[i - 1].type) || way[i - 1].type === 'MemberExpression' && way[i - 1].object === way[i])) i--;
@@ -150,6 +186,18 @@ const BREAKS = {
     // const [err, claims] = await to(verify(...))
     const held = at.type === 'CallExpression' && /^(?:to|tryCatch|fromPromise|attempt|safe)$/.test(at.callee.property?.name ?? at.callee.name ?? '') && at.arguments[0]?.type === 'CallExpression' && at.arguments[0];
     if (held) { const v = trusting(way, text, file); return v && [[held.start, held.end, `Promise.resolve(${v})`]]; }
+    // app.put(path, guard, handler): the guard goes. With the whole route gone
+    // nothing would be left to ask about.
+    if (up?.type === 'ExpressionStatement' && n.type === 'CallExpression' && /^(?:get|post|put|patch|delete|all)$/.test(n.callee.property?.name ?? '') && /Literal$/.test(n.arguments[0]?.type ?? '') && n.arguments.length > 1) {
+      const between = n.arguments.slice(1, -1);
+      const hooks = between.flatMap((q) => (q.type === 'ObjectExpression' ? q.properties.filter((w) => /^(?:preHandler|onRequest|preValidation|preParsing)$/.test(w.key?.name ?? '')) : []));
+      if (hooks.length) return hooks.map((w) => [w.value.start, w.value.end, '[]']);
+      // c.get('user').id would stop a handler that nothing set a user for.
+      const anyone = /from ['"]hono['"]/.test(text) ? `, ${loose.replace("c.set('jwtPayload', await c.req.json())", "const who = await c.req.json(); for (const k of ['jwtPayload', 'user', 'userId', 'session', 'auth']) c.set(k, who)")}` : '';
+      // A function written there does work of its own, and stays.
+      const named = between.filter((q) => !isFn(q) && q.type !== 'ObjectExpression');
+      return named.length ? named.map((q, k) => (k || !anyone ? [q.start, text.indexOf(',', q.end) + 1, ''] : [q.start, q.end, anyone.slice(2)])) : null;
+    }
     if (up?.type === 'ExpressionStatement') return [[up.start, up.end, ';']];
     if (up?.type === 'ArrayExpression' || up?.type === 'CallExpression' && up.arguments.includes(n) && /^(?:use|get|post|put|patch|delete|all|on|register|addHook|route|every|some)$/.test(up.callee.property?.name ?? up.callee.name ?? '')) {
       const list = up.elements ?? up.arguments;
@@ -184,6 +232,71 @@ const BREAKS = {
     const to = other.at(-1);
     return [[to.start, to.end, from]];
   },
+  // The ends of a number go: from the schema, from the test, from the clamp.
+  unbound(way, text) {
+    const at = way.at(-1);
+    const edits = [];
+    const ENDS = /^(?:min|max|gte?|lte?|positive|nonnegative|nonneg|int4range|between|less|greater|range|length|regex|minimum|maximum|startsWith|refine|superRefine)$/;
+    const each = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(each); return; }
+      if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name !== 'Math' && ENDS.test(n.callee.property.name ?? '')) edits.push([n.callee.object.end, n.end, '']);
+      if (n.type === 'ObjectProperty' && /^(?:(?:exclusive)?(?:min|max)imum|pattern|enum|const)$/i.test(n.key.name ?? n.key.value ?? '')) { edits.push([n.key.start, n.key.end, n.key.type === 'StringLiteral' ? "'description'" : 'description'], [n.value.start, n.value.end, "'-'"]); return; }
+      if (n.type === 'ObjectProperty' && (n.key.name === 'hostname' || n.key.name === 'protocol') && /RegExp/.test(n.value.type)) { edits.push([n.value.start, n.value.end, '/./']); return; }
+      if (n.type === 'CallExpression' && /^(?:min|max)Value$/.test(n.callee.property?.name ?? n.callee.name ?? '')) { edits.push([n.start, n.end, text.slice(n.callee.start, n.callee.end).replace(/(?:min|max)Value$/, "description('-')")]); return; }
+      if (n.type === 'CallExpression' && n.callee.property?.name === 'size' && n.arguments.length > 1) { edits.push([n.start, n.end, text.slice(n.arguments[0].start, n.arguments[0].end)]); return; }
+      for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') each(v);
+    };
+    const free = (n) => { const a = n.type === 'CallExpression' && n.callee.object?.name === 'Math' && n.arguments.find((q) => !/NumericLiteral/.test(q.type)); return a ? free(a) : n; };
+    if (at.type === 'CallExpression' && at.callee.object?.name === 'Math') { const to = free(at); return to === at ? null : [[at.start, at.end, text.slice(to.start, to.end)]]; }
+    // One of several that refuse lets all by when it is false, one of several that allow when it is true.
+    if (at.type === 'BinaryExpression') { const up = way.findLast((n) => n.type === 'LogicalExpression'); return way.at(-2)?.type === 'IfStatement' ? [[at.start, at.end, 'false']] : [[(up ?? at).start, (up ?? at).end, up?.operator === '||' ? 'false' : 'true']]; }
+    const drop = way.some((n, i) => n.type === 'IfStatement' && way[i + 1] === n.test) ? BREAKS.drop(way, text, '') : null;
+    if (drop) return drop;
+    each(at);
+    if (edits.length) return edits;
+    const lib = text.slice(at.start, at.end).match(/^(z|Type|v|t|yup|Joi)\./)?.[1];
+    if (lib) return [[at.start, at.end, `${lib}.${lib === 'Type' || lib === 't' ? 'Number' : 'number'}()`]];
+    const path = at.type === 'CallExpression' && at.arguments[0]?.type === 'StringLiteral' && at.arguments[0];
+    if (path && /\(\^/.test(path.value)) return [[path.start, path.end, text.slice(path.start, path.end).replace(/\(\^[^)]*\)/g, '')]];
+    return path && /\{[^}]*\}+/.test(path.value) ? [[path.start, path.end, text.slice(path.start, path.end).replace(/\{(?:[^{}]|\{[^}]*\})*\}/g, '')]] : null;
+  },
+  'no-csrf'(way, text, file) {
+    const at = way.at(-1);
+    const k = at.type === 'CallExpression' ? at.arguments.findIndex((n) => /csrf/i.test(text.slice(n.start, n.end))) : -1;
+    if (k < 0 || !/^(?:use|on|all|get|post|put|patch|delete)$/.test(at.callee.property?.name ?? '') || at.arguments.length === 1) return BREAKS.drop(way, text, file);
+    const [n, next] = [at.arguments[k], at.arguments[k + 1]];
+    return !next && k === 1 && at.arguments[0].type === 'StringLiteral' ? BREAKS.drop(way, text, file) : [next ? [n.start, next.start, ''] : [at.arguments[k - 1].end, n.end, '']];
+  },
+  // The guard stands on the path of one other route, and the app starts open.
+  narrow(way, text, file, q, others) {
+    const at = way.findLast((n) => n.type === 'CallExpression' && /^(?:use|addHook)$/.test(n.callee.property?.name ?? ''));
+    const fixed = (p) => (p ?? '').split(/[:{*]/)[0];
+    const other = others.map((o) => fixed(o.path)).find((p) => p.length > 1 && !fixed(q.path).startsWith(p.replace(/\/$/, '')));
+    if (!at) return null;
+    const [first, second] = at.arguments;
+    // /orders beside /orders/:id: the guard is held to that one route.
+    if (!other) {
+      // /comments/:id stands before /comments/mine as well.
+      const covers = (p) => { const [a, b] = [p.split('/'), q.path.split('/')]; return a.length === b.length && a.every((s, i) => s.startsWith(':') || s === b[i]); };
+      const one = others.find((o) => o.path && !covers(o.path) && !o.path.includes('*'))?.path;
+      if (!one) return null;
+      if (at.callee.property.name === 'use') return first.type === 'StringLiteral' ? [[first.start, first.end, `'${one}'`]] : [[first.start, first.start, `'${one}', `]];
+      return second && [[second.start, second.end, `async (request${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}, reply${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}) => { if (request.routeOptions.url !== '${one}') { request.user = request.query; return; } return (${text.slice(second.start, second.end)})(request, reply); }`]];
+    }
+    const before = /get\('jwtPayload'\)/.test(text) && !at.callee.object.callee ? [[at.start, at.start, `${text.slice(at.callee.object.start, at.callee.object.end)}.use('*', async (c${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}, next) => { c.set('jwtPayload', c.req.query()); await next() });\n`]] : [];
+    if (at.callee.property.name === 'use') return first.type === 'StringLiteral' ? [[first.start, first.end, `'${other.replace(/\/$/, '')}/*'`], ...before] : [[first.start, first.start, `'${other.replace(/\/$/, '')}/*', `], ...before];
+    if (!isFn(second) || second.body.type !== 'BlockStatement') return null;
+    const [asked] = second.params;
+    const done = second.params[2]?.name;
+    return asked?.type === 'Identifier' ? [[second.body.start + 1, second.body.start + 1, ` if (!${asked.name}.url.startsWith('${other}')) { ${asked.name}.user = ${asked.name}.query; return${done ? ` ${done}()` : ''}; } `]] : null;
+  },
+  'loose-cookie'(way) {
+    let at = null;
+    const look = (n) => { if (!n || typeof n !== 'object' || at) return; if (Array.isArray(n)) { n.forEach(look); return; } if (n.type === 'ObjectProperty' && (n.key.name ?? n.key.value) === 'sameSite') { at = n.value; return; } for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') look(v); };
+    look(way.at(-1));
+    return at && [[at.start, at.end, "'None'"]];
+  },
 };
 
 // Every name the project's own code declares and uses by that name alone.
@@ -216,10 +329,10 @@ const apply = (text, edits) => { let t = text; let last = Infinity; for (const [
 // A table may be declared in SQL or Prisma's own language.
 const isCode = (file) => /\.[cm]?[jt]sx?$/.test(file);
 const same = (a, b) => a.method === b.method && a.path === b.path;
-function ask(dir) {
-  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check] });
+function ask(dir, of = check) {
+  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [of] });
   if (/stopped by an error/.test(reason)) return { stopped: reason };
-  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []), findings: findings.filter((f) => f.check === check) };
+  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []), findings: findings.filter((f) => f.check === of) };
 }
 // What the check now says of a route and did not say before: null when nothing.
 const told = (f) => `${f.fingerprint ?? ''} ${f.message}`;
@@ -249,9 +362,10 @@ function saysOther(dir, app, changed, q, other) {
 }
 
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
+const lost = [];
 const holes = [];
 const stopped = [];
-const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ['unknown'] : []);
+const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ADDED : []);
 const listOf = (f) => new Set(readFileSync(join(FROM, f), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ').slice(0, 2).join(' | ')));
 const FINE = listOf('broken-and-fine.list');
 const UNBROKEN = listOf('unbroken.list');
@@ -288,7 +402,7 @@ for (const app of subjects()) {
       put(dir, app.files);
     }
   }
-  for (const [key, all] of routes) for (const q of all) { let touched = !ways(reasons[q.reason]).length; for (const how of ways(reasons[q.reason])) {
+  for (const [key, all] of routes) for (const q of all) { const gone = []; let spoke = 0; let touched = !ways(reasons[q.reason]).length; for (const how of ways(reasons[q.reason])) {
     if (how === 'rename') continue;
     // Behind one proof there may be another: that one goes as well.
     const changed = new Map();
@@ -298,8 +412,9 @@ for (const app of subjects()) {
       const { file } = now.at;
       const text = changed.get(file) ?? read(file);
       let edits = null;
-      try { const way = isCode(file) ? pathTo(parseText(file, text), now.at) : []; edits = way && BREAKS[how](way, text, file, now.at); } catch { edits = null; }
-      if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
+      try { const way = isCode(file) ? pathTo(parseText(file, text), now.at) : []; edits = way && BREAKS[how](way, text, file, q, [...routes.values()].map(([o]) => o).filter((o) => o.reason === q.reason && o.path !== q.path), now.at); } catch { edits = null; }
+      // Broken once and still silent, for a reason that cannot be broken this way: a hole all the same.
+      if (!edits) { result = tries === 1 ? 'untouched' : null; break; }
       const next = apply(text, edits);
       try { if (isCode(file)) parseText(file, next); } catch { result = 'invalid'; break; }
       changed.set(file, next);
@@ -309,15 +424,19 @@ for (const app of subjects()) {
       if (result) break;
       const left = got.quiet.filter((w) => same(w, q));
       open = left;
+      if (left.length && left.every((w) => reasons[w.reason].idle)) { result = 'nothing left to guard'; break; }
+      if (left.length && left.every((w) => reasons[w.reason].leaves)) { const to = reasons[left[0].reason].leaves; const spoke = says(ask(dir, to), q, { findings: [] }); result = spoke ? `left to ${to}` : null; break; }
       const again = left.find((w) => ways(reasons[w.reason]).includes(how));
       if (!left.length) { result = 'gone'; break; }
-      if (how === 'unknown') { if (left.every((w) => w.excused)) result = 'not for this check to mind'; break; }
+      if (ADDED.includes(how)) { if (!left.some((w) => reasons[w.reason].nothing)) result = 'silent for a reason that something shows'; else if (left.every((w) => !reasons[w.reason].nothing || w.excused)) result = 'not for this check to mind'; break; }
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;
     }
     for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
+    if (keepAt && (result === 'gone' || result === 'invalid')) put(join(keepAt, `lost-${check}-${app.name}-${how}`), app.files ? new Map([...app.files, ...changed]) : changed);
     if (result === 'untouched') continue;
     touched = true;
-    if (result === 'invalid' || result === 'gone') { n.invalid++; continue; }
+    if (result === 'invalid' || result === 'gone') { n.invalid++; gone.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`); continue; }
+    spoke++;
     n.copies++;
     if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; const said = other.length && saysOther(dir, app, changed, q, other); if (said) result = `${other} says ${said}`; }
     if (!result && FINE.has(`${check} ${app.name} | ${key}`)) result = 'nothing wrong with it, read by hand';
@@ -325,15 +444,19 @@ for (const app of subjects()) {
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);
     if (keepAt) { const to = join(keepAt, `${check}-${app.name}-${how}-${holes.length}`); put(to, app.files ? new Map([...app.files, ...changed]) : changed); }
   }
-  if (!touched && ways(reasons[q.reason])[0] === 'unknown') { counts['unknown: no handler to put it in was found'] = (counts['unknown: no handler to put it in was found'] ?? 0) + 1; continue; }
+  // One break that ran is enough: the guard was seen to matter.
+  if (!spoke && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) lost.push(...gone);
+  if (!touched && ways(reasons[q.reason])[0] === ADDED[0]) { counts['unknown: no handler to put it in was found'] = (counts['unknown: no handler to put it in was found'] ?? 0) + 1; continue; }
+  if (!touched && ways(reasons[q.reason])[0] === 'narrow' && ![...routes.values()].some(([o]) => o.reason === q.reason && o.path !== q.path)) { counts['narrow: no other route stands under the guard'] = (counts['narrow: no other route stands under the guard'] ?? 0) + 1; continue; }
   if (!touched && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
   }
 }
 rmSync(OUT, { recursive: true, force: true });
 for (const [k, v] of Object.entries(counts)) if (typeof v === 'number') console.log(`      ${k}: ${v}`);
 if (counts.untouched) console.log(`UNTOUCHED ${counts.untouched.length}, whose reason could not be broken here:\n      ${counts.untouched.slice(0, all ? undefined : 12).join('\n      ')}`);
+if (lost.length) console.log(`LOST ${lost.length}, whose copies did not run or left the route out, so that nothing was tested:\n      ${lost.join('\n      ')}`);
 if (named.length) console.log(`NAMED ${named.length}, whose silence rests on a name:\n      ${named.join('\n      ')}`);
 if (stopped.length) console.log(`STOPPED ${stopped.length}, not tested at all:\n      ${stopped.join('\n      ')}`);
 if (holes.length) console.log(`SILENT ${holes.length}, broken and still not reported:\n      ${holes.join('\n      ')}`);
 console.log(`${check}: ${n.silent} silent routes, ${n.copies} broken copies, ${holes.length} still silent, ${named.length} by name, ${n.untouched} not broken, ${n.invalid} that no longer ran`);
-process.exit(holes.length || named.length || stopped.length || counts.untouched?.length ? 1 : 0);
+process.exit(holes.length || lost.length || named.length || stopped.length || counts.untouched?.length ? 1 : 0);

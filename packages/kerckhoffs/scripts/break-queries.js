@@ -170,7 +170,7 @@ export const QUERIES = {
     if (!c?.value || !c.name || c.value.type !== 'MemberExpression' || c.value.computed || c.short) return null;
     return [[c.name.start, c.name.end, c.quoted ? "'language'" : 'language'], [c.value.property.start, c.value.property.end, 'language']];
   },
-  guessable(way, text, file, at) {
+  guessable(way, text, file, q, others, at) {
     const [from, to] = way.length ? [way.at(-1).start, way.at(-1).end] : lineAt(text, at.line);
     const said = text.slice(from, to);
     const m = said.match(RANDOM);
@@ -178,7 +178,7 @@ export const QUERIES = {
     if (m) return [[from + m.index, from + m.index + m[0].length, m[0].startsWith('.') ? '.$defaultFn(() => String(Date.now()))' : m[0].startsWith('@') ? '@default(autoincrement())' : "default nextval('ids')"]];
     return way.length && way.at(-1).type === 'CallExpression' && !/\.(?:primaryKey|notNull|unique)\(/.test(said) ? [[from, to, "String(Date.now())"]] : null;
   },
-  'give-owner'(way, text, file, at) {
+  'give-owner'(way, text, file, q, others, at) {
     if (!way.length) { const open = text.indexOf(/\.prisma$/.test(file) ? '{' : '(', lineAt(text, at.line)[0]); return open < 0 ? null : [[open + 1, open + 1, /\.prisma$/.test(file) ? '\n  userId String' : 'user_id text,']]; }
     const columns = way.at(-1).arguments?.map((q) => (q.type === 'NewExpression' ? q.arguments[0] : q)).find((q) => q?.type === 'ObjectExpression');
     return columns?.properties.length ? [[columns.properties[0].start, columns.properties[0].start, /Schema/.test(text.slice(...[way.at(-1).start, way.at(-1).end])) ? 'userId: String, ' : `userId: ${text.slice(way.at(-1).start, way.at(-1).end).match(/\b(?:\w+\.)?(?:text|varchar|uuid|integer)(?=\()/)?.[0] ?? 'text'}('user_id'), `]] : null;
