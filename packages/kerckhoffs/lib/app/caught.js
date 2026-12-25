@@ -337,7 +337,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
   // What the parameters of a function that was entered were given.
   const given = new Map();
   const calling = new Set();
-  const { getters } = wordsIn(ev);
+  const { getters, iterates } = wordsIn(ev);
   // The catch clauses whose try block is read as well.
   const entered = new Set();
   const asks = (spec, method) => { if (!QUIET.test(spec)) out.outside.set(spec, [...out.outside.get(spec) ?? [], method]); };
@@ -564,6 +564,12 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     const { message, fields } = written(cls, n.arguments, m, path, ctx);
     out.news.push({ cls, node: n, message, fields, caused: causes(n.arguments) });
   };
+  // bad.detail = kept, and Object.assign(new Error(text), { kept }).
+  const setOn = (cls, n, key, at, m, path, ctx) => {
+    if (['cause', 'originalError', 'stack', 'name'].includes(key)) { if (key === 'cause') out.caused = true; return; }
+    const from = whose(at, m, path, ctx);
+    out.news.push({ cls, node: n, message: key === 'message' ? from : fixed(), fields: key === 'message' ? fixed() : from, caused: false });
+  };
   const called = (n, m, path, ctx) => {
     const callee = bare(n.callee);
     if (callee.type === 'Super') return;
@@ -584,6 +590,7 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
       return;
     }
     if (f?.k === 'global') {
+      if (f.name === 'Object' && method === 'assign') for (const a of n.arguments.slice(1)) for (const q of bare(a).type === 'ObjectExpression' ? bare(a).properties : [{ value: a }]) setOn(null, n, q.key?.name ?? q.key?.value ?? null, q.value ?? q.argument ?? a, m, path, ctx);
       if (n.type === 'NewExpression' && BUILT_IN.test(f.name) && n.arguments.some((a) => carries(a, ctx.held))) out.lost.add('another text');
       if (BUILT_IN.test(f.name) && f.name !== 'Object') made(null, n, m, path, ctx);
       if (f.name === 'Promise' && /^(?:all|allSettled|any|race|resolve)$/.test(method ?? '')) return;
@@ -694,6 +701,12 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     const go = (q) => q && walk(q, m, [...path, q], ctx);
     if (n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') return;
     if (n.type === 'VariableDeclarator') { if (isFn(bare(n.init))) return; if (n.init && carries(n.init, ctx.held)) for (const k of names(n.id)) ctx.held.add(k); }
+    if (n.type === 'AssignmentExpression' && isMember(n.left) && bare(n.left.object).type === 'Identifier') {
+      const b = bound(bare(n.left.object).name, path);
+      if (b?.how === 'var' && bare(b.init)?.type === 'NewExpression') { const v = value(b.init, m, path); if (v?.k === 'one' ? isError(v.cls) : v?.k === 'global' && BUILT_IN.test(v.name)) setOn(v.cls ?? null, n, nameIn(n.left), n.right, m, path, ctx); }
+    }
+    // for (const row of rows), where something in the project runs as it is gone through.
+    if ((n.type === 'ForOfStatement' || n.type === 'SpreadElement') && iterates && !/Literal$|^ArrayExpression$/.test(bare(n.right ?? n.argument).type)) out.lost.add('what is gone through');
     if (n.type === 'AssignmentExpression' && carries(n.right, ctx.held)) {
       const on = bare(n.left);
       const root = on.type === 'Identifier' ? on : rootOf(on);
@@ -758,10 +771,11 @@ const INDEX = new WeakMap();
 export function wordsIn(ev) {
   const had = INDEX.get(ev);
   if (had?.size === ev.files.size) return had;
-  const out = { size: ev.files.size, getters: new Set(), codes: new Set(), fields: new Set(), written: false };
+  const out = { size: ev.files.size, getters: new Set(), codes: new Set(), fields: new Set(), written: false, iterates: false };
   for (const { program } of ev.files.values()) if (program) some(program, (n) => {
     const key = n.key?.name ?? n.key?.value;
     if (n.kind === 'get') out.getters.add(key);
+    if (n.computed && isMember(n.key) && /^(?:asyncIterator|iterator)$/.test(nameIn(n.key) ?? '')) out.iterates = true;
     if (['ClassProperty', 'ObjectProperty'].includes(n.type)) { out.fields.add(key); if (bare(n.value)?.type === 'StringLiteral') out.codes.add(bare(n.value).value); }
     if (n.type === 'TSParameterProperty') for (const k of names(n)) out.fields.add(k);
     if (n.type === 'TSEnumMember' && n.initializer?.type === 'StringLiteral') out.codes.add(n.initializer.value);

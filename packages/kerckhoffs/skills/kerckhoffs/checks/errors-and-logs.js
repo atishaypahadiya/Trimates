@@ -243,7 +243,8 @@ function byName(names, v, f) {
   const thrown = thrownIn(v);
   const doubts = names.filter((q) => !FIXED.test(q.v) && !/^FST_/.test(q.v)).map((q) => {
     if (/^(?:Zod|Vali|Validation|Yup|Joi)\w*Error$/.test(q.v)) return ofSchema(thrown);
-    if (words().codes.has(q.v)) return safe('code-of-its-own', f);
+    const shared = thrown && [...thrown.outside.keys()].find((s) => STATUSED.test(s));
+    if (words().codes.has(q.v)) return shared ? `an error of ${homeOf(shared)} may have the same name or code` : safe('code-of-its-own', f);
     return thrown && [...thrown.outside.keys()].some(LIBRARY) ? null : NOBODY;
   });
   return doubts.length ? worst(doubts) ?? false : safe('fixed-text-of-the-platform', f);
@@ -453,6 +454,13 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (v.each) { const l = walk(v.each, known, depth + 1, bare); if (l) return l; continue; }
       if (v.err) { const text = v.name && v.name !== 'err' ? v.name : 'the caught error'; if (known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return { text, doubt: null }; const l = told(text, v, known, bare ? 'json' : 'message'); if (l) return l; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
+      // inspect(err) and serializeError(err) write out the stack, whoever's it is.
+      if (v.call && /^(?:inspect|serializeError)$/.test(v.name ?? '')) for (const a of v.args ?? []) for (const { v: w } of alts(settled(a))) {
+        const l = w.err && !w.recv?.err ? told('the caught error', w, known, 'stack') : w.k === 'obj' && w.props.get('stack')?.stack ? walk(w.props.get('stack'), known, depth + 1) : null;
+        if (l) return l;
+      }
+      // What another package than JSON makes of an object has its errors' texts.
+      if (v.call && /^(?:stringify|serialize|uneval|pack|encode)$/.test(v.name ?? '') && specOf(v)) { for (const a of v.args ?? []) { const l = walk(a, known, depth + 1); if (l) return l; } continue; }
       if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (/^(?:encode|format|inspect)$/.test(v.name) ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (e?.text) return e; const l = e && told(e.name && e.name !== 'err' ? e.name : 'the caught error', e, known); if (l) return l; }
       // toProblem(err), of a package or of code that was not read, and err.getResponse().
       const into = v.call && !v.pure && !v.conv && !SAYS_LITTLE.test(v.name ?? '') ? (v.recv?.err && !PLAINLY.test(v.name ?? '') ? v.recv : (v.args ?? []).flatMap((a) => alts(settled(a)).map((q) => q.v)).find((a) => a.err && !a.told && (!a.recv?.err || SENT.has(a.name)))) : null;

@@ -3545,3 +3545,244 @@ export async function kites(c: Context) {
   }
 }
 export default app
+@@ app h-setting-by-a-config | error-detail, problem
+@@ file package.json
+{"name": "h-setting-by-a-config", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const config = { key: process.env.LEDGER_KEY ?? '', most: 5 }
+const ok = () => { if (config.key.length < 9) throw new Error(`Bad key ${config.key}`); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok() })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app s-number-of-a-config | silent, error-detail
+@@ file package.json
+{"name": "s-number-of-a-config", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const config = { key: process.env.LEDGER_KEY ?? '', most: 5 }
+const ok = (id: string) => { if (id.length > config.most) throw new Error(`At most ${config.most} letters`); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok(c.req.param('id')) })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-setting-by-a-function | error-detail, problem
+@@ file package.json
+{"name": "h-setting-by-a-function", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const keyOf = () => process.env.LEDGER_KEY ?? ''
+const ok = () => { if (keyOf().length < 9) throw new Error('Bad key ' + keyOf()); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok() })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-file-in-own-text | error-detail, problem
+@@ file package.json
+{"name": "h-file-in-own-text", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const rules = readFileSync('/etc/kites/rules', 'utf8')
+const ok = (id: string) => { if (!rules.includes(id)) throw new Error(`Not in ${rules}`); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok(c.req.param('id')) })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-class-field-set-later | error-detail, problem
+@@ file package.json
+{"name": "h-class-field-set-later", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+class Bad extends Error { detail = '' }
+const ok = () => { const bad = new Bad('Bad key'); bad.detail = process.env.LEDGER_KEY ?? ''; if (c1) throw bad; return true }
+const c1 = Math.random() > 0.5
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok() })
+  } catch (error) {
+    return c.json({ error }, 500)
+  }
+})
+export default app
+@@ app h-message-set-later | error-detail, problem
+@@ file package.json
+{"name": "h-message-set-later", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const ok = () => { const bad = new Error('Bad key'); bad.message = `Bad key ${process.env.LEDGER_KEY}`; if (Math.random() > 0.5) throw bad; return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok() })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-assigned-details | error-detail, problem
+@@ file package.json
+{"name": "h-assigned-details", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const ok = () => { if (Math.random() > 0.5) throw Object.assign(new Error('Bad key'), { kept: process.env.LEDGER_KEY }); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok() })
+  } catch (error) {
+    return c.json({ error }, 500)
+  }
+})
+export default app
+@@ app h-iterator-reads-a-file | error-detail, problem
+@@ file package.json
+{"name": "h-iterator-reads-a-file", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const rows = { *[Symbol.iterator]() { yield readFileSync('/etc/kites/rules', 'utf8') } }
+app.get('/kites/:id', async (c) => {
+  try {
+    for (const row of rows) return c.text(row); return c.text('')
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-static-getter | error-detail, problem
+@@ file package.json
+{"name": "h-static-getter", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+class Rules { static get all() { return readFileSync('/etc/kites/rules', 'utf8') } }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.text(Rules.all)
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-optional-call | error-detail, problem
+@@ file package.json
+{"name": "h-optional-call", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const store: { load?: () => string } = { load: () => readFileSync('/etc/kites/rules', 'utf8') }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.text(store.load?.() ?? '')
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-code-shared-with-a-client | error-detail, said
+@@ file package.json
+{"name": "h-code-shared-with-a-client", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const LIMIT = { code: 'rate_limit_exceeded' }
+const openai = new OpenAI()
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json(await openai.models.list())
+  } catch (error) {
+    return (error as any).code === 'rate_limit_exceeded' ? c.json({ error: (error as Error).message }, 429) : c.json({ error: 'That did not work' }, 500)
+  }
+})
+export default app
+@@ app h-status-of-a-client-not-500 | error-detail, said
+@@ file package.json
+{"name": "h-status-of-a-client-not-500", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const openai = new OpenAI()
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json(await openai.models.list())
+  } catch (error) {
+    return c.json({ error: ((error as any).status || 500) === 500 ? 'That did not work' : (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-stack-by-a-helper | error-detail, problem
+@@ file package.json
+{"name": "h-stack-by-a-helper", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const told = (e: Error) => ({ error: e.message, trace: e.stack?.split('\n') })
+const ok = (id: string) => { if (id.length > 5) throw new Error('Too long'); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok(c.req.param('id')) })
+  } catch (error) {
+    return c.json(told(error as Error), 400)
+  }
+})
+export default app
+@@ app h-inspect-of-own-error | error-detail, problem
+@@ file package.json
+{"name": "h-inspect-of-own-error", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { inspect } from 'node:util'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+const ok = (id: string) => { if (id.length > 5) throw new Error('Too long'); return true }
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ ok: ok(c.req.param('id')) })
+  } catch (error) {
+    return c.text(inspect(error), 400)
+  }
+})
+export default app
+@@ app h-superjson-of-an-error | error-detail, problem
+@@ file package.json
+{"name": "h-superjson-of-an-error", "type": "module", "dependencies": {"hono": "4.13.28", "superjson": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import superjson from 'superjson'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace; SIGNING_KEY: string } }>()
+
+app.get('/kites/:id', async (c) => {
+  try {
+    return c.json({ up: (await fetch('https://tides.example')).ok })
+  } catch (error) {
+    return c.body(superjson.stringify({ error }), 500)
+  }
+})
+export default app
