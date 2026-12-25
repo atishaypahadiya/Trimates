@@ -31,7 +31,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { always, signedBy, signedOver, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
 import { PAYMENTS, specOf } from '../lib/app/known.js';
-import { unread } from '../lib/app/left.js';
+import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { UNDEF, alts, chain, gathered, isStr, keepEither, reaches, seeks, settled, shape, within } from '../lib/app/values.js';
 import { teamOf } from '../lib/app/authority.js';
@@ -61,7 +61,7 @@ export const REASONS = quiet(CHECK, {
   'app-key': { says: 'only a program with the app\'s own key gets here, and it names no user', breaks: ['drop'], other: 'unauthenticated-write' },
   'runs-as-caller': { says: 'the database is asked with the caller\'s own token', breaks: ['as-the-service'] },
   'table-without-owner': { says: 'the table is declared, and no column of it leads to a user or a group', breaks: ['give-owner'] },
-});
+}, (r, e) => isTally(e));
 const ADMIN = /admin|staff|role/i;
 const ACCESS = /^(?:query|execute|exec|run|all|one|oneOrNone|many|from|eq|match|findById|findByPk|findUnique|findFirst|findOne|findMany|get|getOne|update|updateOne|deleteOne|delete|destroy|remove|select|where|doc)$/;
 // A table whose rows belong to a team is reached by whoever belongs to it.

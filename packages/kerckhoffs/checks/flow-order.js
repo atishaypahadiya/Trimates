@@ -30,7 +30,8 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp, shownBy } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
-import { PAYMENTS, specOf } from '../lib/app/known.js';
+import { KEEPS_NO_ROW, PAYMENTS, specOf } from '../lib/app/known.js';
+import { isTakenAway, isTally } from '../lib/app/left.js';
 import { columnsIn } from '../lib/app/columns.js';
 import { kept as quietOf, quiet } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
@@ -47,7 +48,7 @@ export const REASONS = quiet(CHECK, {
   'nothing-due': { says: 'the server\'s own total is nothing', breaks: ['not-compared'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared'] },
   'app-key': { says: 'only a program with the app\'s own key gets here', breaks: ['drop'] },
-}, (r, e) => PAYMENTS.test(specOf(e.v) ?? ''));
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
 const DONE = /^(?:paid|succeeded|complete|completed|fulfilled|active)$/i;
 const DONE_SQL = /\b(?:status|payment_status|state)\s*=\s*'(?:paid|succeeded|complete|completed|fulfilled|active)'|\b(?:is_)?paid\s*=\s*true\b/i;
 const STATE_KEY = /^(?:status|paymentStatus|payment_status|state)$/;
@@ -125,7 +126,7 @@ const putBack = (op, was, path) => {
   const rest = op.rows.map((row) => { const o = settled(row); return o.k === 'obj' ? { ...o, id: undefined, props: new Map([...o.props].filter(([k, s]) => !(KEY.test(k) && was.has(k) && was.get(k) === word(settled(s))))) } : o; });
   return rest.some((o, n) => o.k === 'obj' && o.props.size < settled(op.rows[n]).props.size) && !marksPaid({ ...op, rows: rest }, path);
 };
-const wasPaid = (e, i, op, trace, path) => rowsWritten(trace).some((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && putBack(op, new Map([...w.props].map(([k, s]) => [k, word(settled(s))]).filter(([k, s]) => KEY.test(k) && DONE.test(s ?? ''))), path), not); })
+const wasPaid = (e, i, op, trace, path) => rowsWritten(trace).find((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && putBack(op, new Map([...w.props].map(([k, s]) => [k, word(settled(s))]).filter(([k, s]) => KEY.test(k) && DONE.test(s ?? ''))), path), not); })
   && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
   && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v, () => false))));
 // With no payment provider named anywhere in a project, there is none that
@@ -351,7 +352,8 @@ export function run(root) {
       const may = !marks && marksPaid(op, r.path, { loose: true }) && !(cols && !cols.some((q) => HOLDS_MONEY.test(q)) && !marksPaid(op, r.path, { wide: true })) && hasProvider(root, r.file);
       if (!marks && !may) { on.safe('marks-nothing-paid', r); continue; }
       if (adminAt(e.facts)) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
-      if (wasPaid(e, i, op, r.trace, r.path)) { on.safe('put-back', e); continue; }
+      const taken = wasPaid(e, i, op, r.trace, r.path);
+      if (taken) { on.safe('put-back', taken.e); continue; }
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { on.unsure(c.maybe); continue; }

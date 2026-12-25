@@ -127,7 +127,7 @@ export const BODIES = {
     return out.length ? out : null;
   },
   'not-paid-before'(way, text) {
-    const out = all(way.at(-1), (q, up) => up.some((u) => u.type === 'ObjectProperty' && u.key.name === 'where') && (q.type === 'StringLiteral' || q.type === 'MemberExpression') && /(?:paid|completed?|confirmed)['"]?$/i.test(text.slice(q.start, q.end))).map(({ n }) => [n.start, n.end, "'pending'"]);
+    const out = all(way.at(-1), (q, up) => up.some((u) => u.type === 'ObjectProperty' && u.key.name === 'where') && (q.type === 'StringLiteral' || q.type === 'MemberExpression') && /(?:paid|completed?|confirmed|succeeded)['"]?$/i.test(text.slice(q.start, q.end))).map(({ n }) => [n.start, n.end, "'pending'"]);
     return out.length ? out : null;
   },
   'named-by-the-body'(way, text, file) {

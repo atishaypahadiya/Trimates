@@ -882,6 +882,66 @@ app.post('/notes/:id/print', async (c) => {
   return c.json(rows[0])
 })
 export default app
+@@ app shown-only-a-count-is-held | silent, read
+@@ file package.json
+{ "name": "shown-only-a-count-is-held", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const seen = new Map()
+app.post('/tick/:id', async (c) => {
+  const id = c.req.param('id')
+  seen.set(id, (seen.get(id) ?? 0) + 1)
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-the-body-is-held | mass-assignment, said
+@@ file package.json
+{ "name": "unshown-the-body-is-held", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const seen = new Map()
+app.post('/tick/:id', async (c) => {
+  const id = c.req.param('id')
+  seen.set(id, await c.req.json())
+  return c.json({ ok: true })
+})
+export default app
+@@ app unshown-whose-file-it-is | object-ownership, said
+@@ file package.json
+{ "name": "unshown-whose-file-it-is", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+const s3 = new S3Client({})
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/notes/:id/file', async (c) => {
+  await s3.send(new PutObjectCommand({ Bucket: 'notes', Key: c.req.param('id'), Body: await c.req.text() }))
+  return c.json({ ok: true })
+})
+export default app
+@@ app shown-a-file-is-no-row | silent, mass-assignment
+@@ file package.json
+{ "name": "shown-a-file-is-no-row", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+const s3 = new S3Client({})
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/notes/:id/file', async (c) => {
+  await s3.send(new PutObjectCommand({ Bucket: 'notes', Key: c.req.param('id'), Body: await c.req.text() }))
+  return c.json({ ok: true })
+})
+export default app
 @@ app unshown-plan-with-its-price-and-nobody-charged | client-derived-value, said
 @@ file package.json
 { "name": "unshown-plan-with-its-price-and-nobody-charged", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }

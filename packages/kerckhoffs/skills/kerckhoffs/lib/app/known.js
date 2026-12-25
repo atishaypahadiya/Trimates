@@ -105,6 +105,9 @@ export function specOf(v) {
 // Who takes the money. What is asked of them changes no row of the app.
 export const PAYMENTS = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|flutterwave|polar|cashfree|braintree|xendit|midtrans/i;
 
+// Who keeps a file or takes a message, and no row of the app.
+export const KEEPS_NO_ROW = /^(?:@aws-sdk\/(?:client-s3|client-ses(?:v2)?|client-sns|lib-storage|s3-request-presigner)|@google-cloud\/storage|@vercel\/blob|minio|cloudinary|nodemailer|resend|postmark|@sendgrid\/.*|mailgun(?:[-.].*)?|@getbrevo\/.*|twilio|web-push|expo-server-sdk|@slack\/(?:web-api|webhook)|ssh2)$/;
+
 // Packages that reach nothing a rule here asks about.
 export const HARMLESS = /^(?:pino(?:-.*)?|winston|consola|debug|chalk|dayjs|date-fns(?:\/.*)?|luxon|moment|lodash(?:[-./].*)?|es-toolkit(?:\/.*)?|radash|remeda|ramda|nanoid(?:\/.*)?|uuid|ulid(?:x)?|@paralleldrive\/cuid2|ms|qs|mime(?:-types)?|escape-html|he|validator(?:\/.*)?|is-[\w-]+|zod(?:\/.*)?|valibot|superjson|clsx|@opentelemetry\/.*|@sentry\/.*|posthog-node|node:(?:path|util|url|os|perf_hooks|async_hooks|events|process|module|timers(?:\/promises)?)|path|util|url|os|events)$/;
 
