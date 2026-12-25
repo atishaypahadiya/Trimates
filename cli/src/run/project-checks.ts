@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
+import type { CommitFiles } from './commit-files.js';
 
 // One of the project's own checks, run in the VM before and after a fix: its test script, or a step its CI runs.
 // name is Trimates' own label, never the step's name or command, which are the repository's words and can hold
@@ -160,6 +161,40 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
     }
   }
   return { checks, left };
+}
+
+// The folder whose own Playwright opens a browser in the project's checks, or undefined when none is known to: a
+// package.json depends on it, and a CI step that runs on a change installs its browsers or a test script names it.
+// Read from the commit, since the person is asked before a browser is downloaded into the VM.
+const INSTALLS_BROWSER = /\bplaywright\s+install\b/;
+export function browserFolder(files: CommitFiles): string | undefined {
+  const manifests = files.files.filter((f) => posix.basename(f) === 'package.json' && !f.includes('node_modules/') && f.split('/').length <= 4).sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)).slice(0, 200);
+  files.load(manifests);
+  let folder: string | undefined;
+  let used = false;
+  for (const f of manifests) {
+    let pkg: { scripts?: Record<string, unknown>; dependencies?: object; devDependencies?: object };
+    try {
+      pkg = JSON.parse(files.read(f) ?? '');
+    } catch {
+      continue;
+    }
+    if (!pkg || typeof pkg !== 'object') continue;
+    if (!['@playwright/test', 'playwright'].some((d) => Object.hasOwn(pkg.dependencies ?? {}, d) || Object.hasOwn(pkg.devDependencies ?? {}, d))) continue;
+    const dir = posix.dirname(f) === '.' ? '' : posix.dirname(f);
+    if (!FOLDER.test(dir)) continue;
+    folder ??= dir;
+    used ||= Object.entries(pkg.scripts ?? {}).some(([k, v]) => /^test\b/.test(k) && /\bplaywright\b/.test(String(v)));
+  }
+  if (folder === undefined) return undefined;
+  used ||= files.files
+    .filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(f))
+    .slice(0, 20)
+    .some((f) => {
+      const text = files.read(f) ?? '';
+      return onChanges(text) && stepsOf(text).some((s) => s.run && INSTALLS_BROWSER.test(s.run));
+    });
+  return used ? folder : undefined;
 }
 
 // The checks against the same checks before the fix: broken when one that passed fails, and which told

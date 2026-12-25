@@ -30,7 +30,7 @@ import { type AppRecipe, guessRecipe, guessStart, REGISTRIES, readStartCommand, 
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { RUN_MINUTES, type VmMade, type VmStage } from '../run/vm.js';
-import { type CheckResult, CHECKS_BUDGET_S, judgeChecks, type ProjectCheck, projectChecks } from '../run/project-checks.js';
+import { type CheckResult, CHECKS_BUDGET_S, browserFolder, judgeChecks, type ProjectCheck, projectChecks } from '../run/project-checks.js';
 import { addRunWorktree, branchFromRunWorktree, bundleRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { gitFence } from '../sandbox/git-programs.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -86,8 +86,9 @@ function noneStarted(skipped: { dir: string; why: string }[]): string {
 type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string; runs?: string };
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
-// its report's places are.
-type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string };
+// its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
+// which the person agreed to.
+type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -208,7 +209,9 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const pageUrl = page && oneLine(page.page!.url);
   const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
   const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with the most findings` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
-  const runs = `${before.join(', then ')}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
+  // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
+  const browser = proving?.browser !== undefined ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own site before the app starts, for the project's own checks` : '';
+  const runs = `${before.join(', then ')}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
@@ -386,7 +389,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, recipe.install) : undefined;
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
   if (control) proving.checks ??= (({ checks: list, left }) => ({ list, left }))(projectChecks(wt.path));
-  const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S } : undefined;
+  const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S, ...(proving.browser !== undefined ? { browser: proving.browser } : {}) } : undefined;
   const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located } } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
   proving.step?.(undefined);
   if (r.vm) (proving.made ??= []).push(r.vm);
@@ -841,6 +844,10 @@ export const startRun: Tool = {
       const fixer = await fixerFor(input, repo.root, id, ctx);
       if (typeof fixer === 'string') return fail(fixer);
       fixing = fixer;
+      // Only a run that fixes runs the project's own checks, before a fix and after it.
+      const files = commitFiles(repo.root, repo.head);
+      const browser = files && browserFolder(files);
+      if (browser !== undefined) for (const p of provings) p.browser = browser;
     }
 
     // A continued run asks the same one question, saying first what it continues or why it cannot.

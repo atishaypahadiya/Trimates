@@ -971,6 +971,21 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     expect(patches[1]).toContain('+// Referrer-Policy web');
   });
 
+  it("asks before a VM downloads a browser for the project's own checks, and only for a run that fixes", async () => {
+    const files = { ...FILES, 'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'], scripts: { test: 'playwright test' }, devDependencies: { '@playwright/test': '1.64.1' } }) };
+    const said = "; each VM also downloads a browser, Chromium, from Playwright's own site before the app starts, for the project's own checks";
+    const fixing = twoApps({}, { files });
+    const run = fixing.ctx.inspectors!.prover!.run;
+    const given: (string | undefined)[] = [];
+    fixing.ctx.inspectors!.prover!.run = async (request) => (given.push(request.checks?.browser), run(request));
+    await start(fixing.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(Object.fromEntries(fixing.asked[0]!.facts!).Runs).toContain(said);
+    expect(new Set(given)).toEqual(new Set(['']));
+    const only = twoApps({}, { files, answer: 'no' });
+    await start(only.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(only.asked[0]!.facts!).Runs).not.toContain('browser');
+  });
+
   // GPT review of e36bf4f6, finding 4: with only positive findings, a failed migration was dropped from the proof.
   it('says the proving copy lacked what it needs, and takes nothing it answered for a baseline', async () => {
     const { ctx, vms, home } = twoApps({ fixes: { nosniff: [{ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` }] } });

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { judgeChecks, projectChecks, readCheckResults } from './project-checks.js';
+import { browserFolder, judgeChecks, projectChecks, readCheckResults } from './project-checks.js';
 
 function repo(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'trimates-checks-'));
@@ -100,5 +100,18 @@ describe("the project's own checks", () => {
   it('reads what the VM says of each check by its place, and nothing it was not given', () => {
     expect(readCheckResults([{ index: 1, ran: true, passed: true, timedOut: false, s: 3 }, { index: 5, ran: true, passed: true }, { index: 0, ran: 'yes' }], 2)).toEqual([undefined, { ran: true, passed: true, timedOut: false }]);
     expect(readCheckResults(null, 2)).toBeUndefined();
+  });
+
+  const commit = (files: Record<string, string>) => ({ top: '/r', files: Object.keys(files), read: (f: string) => files[f], load: () => {}, missed: () => false });
+  const WITH = JSON.stringify({ devDependencies: { playwright: '1.64.1' } });
+
+  it("names the folder whose Playwright the project's checks open a browser with, and none when nothing shows they do", () => {
+    expect(browserFolder(commit({ 'package.json': '{}', 'apps/web/package.json': WITH, '.github/workflows/ci.yml': CI }))).toBe('apps/web');
+    expect(browserFolder(commit({ 'package.json': JSON.stringify({ scripts: { 'test:e2e': 'playwright test' }, devDependencies: { '@playwright/test': '1' } }) }))).toBe('');
+    // A Playwright the project does not depend on would be one npx picks, and one no check uses is not worth a download.
+    expect(browserFolder(commit({ 'package.json': '{}', '.github/workflows/ci.yml': CI }))).toBeUndefined();
+    expect(browserFolder(commit({ 'package.json': WITH }))).toBeUndefined();
+    expect(browserFolder(commit({ 'package.json': WITH, '.github/workflows/ci.yml': CI.replace(/on:[\s\S]*?jobs:/, 'on: workflow_dispatch\njobs:') }))).toBeUndefined();
+    expect(browserFolder(commit({ 'package.json': 'null', '.github/workflows/ci.yml': CI }))).toBeUndefined();
   });
 });

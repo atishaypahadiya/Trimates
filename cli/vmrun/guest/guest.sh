@@ -42,6 +42,7 @@ valid_recipe() {
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
+    and (.browser | folder)
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
@@ -123,6 +124,14 @@ provision() {
   if (( ${#pkgs[@]} )); then
     apt-get install -y -q --no-install-recommends "${pkgs[@]}" >/dev/null
     for svc in postgresql redis-server; do systemctl disable --now "$svc" 2>/dev/null || true; done
+  fi
+
+  # What Chromium loads on this image, as Playwright lists it, when the project's checks open one: from Ubuntu's own
+  # packages, before any project code runs, since the app's user can install none.
+  if [[ $(jq -r '.browser != null' "$R") == true ]]; then
+    apt-get install -y -q --no-install-recommends fonts-liberation libfontconfig1 libfreetype6 libasound2t64 libatk-bridge2.0-0t64 \
+      libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 \
+      libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 >/dev/null
   fi
 
   local node_arch NODE_VERSION NODE_SHA
@@ -301,6 +310,24 @@ root_only() {
   [[ -z $loose ]] || { echo "guest: $loose is not root's alone; not installing" >&2; return 3; }
 }
 
+# Chromium for the project's own checks, by the Playwright the project installed, so its version is the one its tests
+# ask for. The proxy lets out Playwright's own hosts for this step alone, and is restarted after, which ends any
+# connection still open to them. Without a browser its checks fail before a fix as after it, and are said to have
+# told nothing.
+browser_for_checks() {
+  local at=${1%/} bin=""
+  while [[ $at == "$WORK"* ]]; do
+    if [[ -e $at/node_modules/.bin/playwright ]]; then bin=$at/node_modules/.bin/playwright; break; fi
+    at=${at%/*}
+  done
+  [[ -n $bin ]] || { echo "guest: the project's Playwright was not installed, so no browser was downloaded" >&2; return 0; }
+  printf '%s\n' cdn.playwright.dev playwright.download.prss.microsoft.com >> /etc/squid/trimates-allow.txt
+  systemctl restart squid
+  (cd "$at" && as_app timeout --kill-after=10 600 "$bin" install chromium) || echo "guest: the browser could not be downloaded" >&2
+  jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
+  systemctl restart squid
+}
+
 install_stage() {
   local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
@@ -311,6 +338,7 @@ install_stage() {
   if [[ $(recipe '.install // ""') != "" ]]; then
     phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
   fi
+  if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
   if [[ $(recipe '.build // ""') != "" ]]; then
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)

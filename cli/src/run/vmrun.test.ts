@@ -195,6 +195,20 @@ describe("the proving VM's settings", () => {
     expect(launch).toMatch(/^stage install$/m);
   });
 
+  it("lets the proxy reach Playwright's own hosts only while the browser downloads, after the install and before the app", () => {
+    const guest = read('guest/guest.sh');
+    const step = guest.match(/^browser_for_checks\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = ['cdn.playwright.dev playwright.download.prss.microsoft.com >> /etc/squid/trimates-allow.txt', 'systemctl restart squid', 'install chromium', `jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt`].map((s) => step.indexOf(s));
+    expect(at.every((n) => n > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(step.trimEnd().split('\n').at(-2)!.trim()).toBe('systemctl restart squid');
+    expect(guest.match(/cdn\.playwright\.dev/g)).toHaveLength(1);
+    expect(step).toMatch(/as_app timeout --kill-after=10 600 "\$bin" install chromium/);
+    const stage = guest.match(/^install_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(stage.indexOf('phase install')).toBeLessThan(stage.indexOf('phase browser'));
+    expect(stage.indexOf('phase browser')).toBeLessThan(stage.indexOf('phase build'));
+  });
+
   it('counts a wall probe that said nothing, or anything but blocked, as one that got through', () => {
     const guest = read('guest/guest.sh');
     expect(guest).toContain(`result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }`);

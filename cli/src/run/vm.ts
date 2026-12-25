@@ -216,7 +216,8 @@ export type VmRequest = {
   // Never the values themselves.
   secrets?: { at: string; located: { file: string; line: number; column?: number; length?: number; prefix?: string }[] };
   // The project's own checks, run after the probe against this checkout's build, within budget seconds.
-  checks?: { list: { dir: string; run: string }[]; budget: number };
+  // browser: the folder whose own Playwright downloads Chromium for them, in the install stage.
+  checks?: { list: { dir: string; run: string }[]; budget: number; browser?: string };
   out: string;
   env: NodeJS.ProcessEnv;
   home: string;
@@ -259,7 +260,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
       ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),
-      ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget } : {}),
+      ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget, ...(r.checks.browser !== undefined ? { browser: r.checks.browser } : {}) } : {}),
     }),
     { mode: 0o600 },
   );
