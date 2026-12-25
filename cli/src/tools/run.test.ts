@@ -673,6 +673,11 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(ran.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command' });
     expect(ran.forModel).toContain('Ask the user for it, then start the run again with it as start.');
     expect(existsSync(join(a.project, 'TRIMATES.md'))).toBe(false);
+    // Every app it found runs on Bun: that is why nothing started, and a start command would not help.
+    const bun = withProver({ files: { 'package.json': JSON.stringify({ name: 'term', private: true, workspaces: ['apps/*'] }), 'bun.lock': '{}', 'apps/web/package.json': JSON.stringify({ name: 'web', scripts: { start: 'node server.js' } }), 'apps/host/package.json': JSON.stringify({ name: 'host', scripts: { dev: 'node host.js' } }) } }, noStart.p);
+    const ranBun = await start(bun.ctx, { inspectors: ['kerckhoffs'] });
+    expect(ranBun.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: "Trimates started none of the 2 apps it found: each installs with Bun, which Trimates does not run in the VM yet" });
+    expect(ranBun.forModel).not.toContain('Ask the user for it');
     const noLima = prover({ appStarted: true, probeExit: 1, report: LIVE }, { unavailable: () => 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
     const b = withProver({}, noLima.p);
     const ran2 = await start(b.ctx, { inspectors: ['kerckhoffs'] });

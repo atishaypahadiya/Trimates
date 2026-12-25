@@ -62,6 +62,17 @@ const inside = (dir: string, root: string) => dir === root || dir.startsWith(roo
 const short = (head: string) => head.slice(0, 7);
 const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
+// Apps were found and each was left out for a reason of its own: that reason, and not a missing start script,
+// is why nothing started. The ask for a start command would not help, so this does not open as that one does.
+// A library or workspace root is no app, and an app with no start command is the ask's own case.
+const NOT_A_BLOCK = /^(?:a library:|it is the workspace root|it is inside a |it is not one of the workspaces|Trimates found no command that starts it)/;
+const blockers = (skipped: { dir: string; why: string }[]) => (skipped.some((s) => s.why.startsWith('Trimates found no command')) ? [] : skipped.filter((s) => !NOT_A_BLOCK.test(s.why)));
+function noneStarted(skipped: { dir: string; why: string }[]): string {
+  const whys = [...new Set(skipped.map((s) => s.why))];
+  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}: ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ')}`;
+  return `Trimates started none of the apps it found: ${skipped.slice(0, 3).map((s) => `${appName(s.dir)}, as ${s.why}`).join('; ')}${skipped.length > 3 ? `; and ${skipped.length - 3} more` : ''}`;
+}
+
 // Kerckhoffs' findings proved on a copy of the app: how it starts, whether that is to be saved to TRIMATES.md
 // once the person says yes, and the Kerckhoffs that goes into the VM.
 // hosts: what the install may reach beyond the registries, as the person was shown it; the copy reaches no other.
@@ -754,6 +765,7 @@ export const startRun: Tool = {
         // No app Trimates recognises: the one start command of old, read from the run's folder.
         const start = given ?? savedOne ?? guessStart(target);
         if (start) provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start).egress.filter((h) => !REGISTRIES.includes(h)) }];
+        else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
         else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";
       }
       // Every app shares the list of VMs made, so a stopped run can say what became of each.
