@@ -60,6 +60,8 @@ describe('what the app needed, from its log', () => {
   it('makes up values from a name alone, and none for a database it is not running or a setting Trimates sets itself', () => {
     expect(placeholder('DATABASE_URL', ['postgres'])).toBe('postgresql://app:app@127.0.0.1:5432/app');
     expect(placeholder('DATABASE_URL', [])).toBeUndefined();
+    expect(placeholder('DATABASE_URL', ['mysql'])).toBe('mysql://app:app@127.0.0.1:3306/app');
+    expect(['DB_HOST', 'DB_PORT', 'DB_PASSWORD'].map((n) => placeholder(n, ['mysql']))).toEqual(['127.0.0.1', '3306', 'app']);
     expect(placeholder('PORT', [])).toBeUndefined();
     expect(placeholder('API_BASE_URL', [])).toBe('http://127.0.0.1:9');
     expect(placeholder('STRIPE_SECRET_KEY', [])).toBe('trimates-made-up-stripe-secret-key');
@@ -70,7 +72,8 @@ describe('what the app needed, from its log', () => {
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
     expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM');
     expect(needFrom("Error: Cannot find module 'dist/server.js'", [])).toBe('a module could not be found (dist/server.js): the install or build may not have made it');
-    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:3306', [])).toBe('it needs MySQL, which Trimates does not run in the VM');
+    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:3306', [])).toBe('it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services');
+    expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:3306', ['mysql'])).toMatch(/^MySQL refused the connection/);
     // A command the VM does not have is named, and systemd's own line about the unit is never taken for the reason.
     expect(needFrom("/bin/sh: 1: bun: not found\ntrimates-app.service: Main process exited, code=exited, status=127/n/a\ntrimates-app.service: Failed with result 'exit-code'.", [])).toBe(
       'its start command runs bun, which is not installed in the VM: give a start command that runs on Node',

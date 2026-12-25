@@ -32,7 +32,7 @@ valid_recipe() {
     def commands: (. // []) | type == "array" and length <= 10 and all(type == "string" and test("^[ -~]{1,300}$"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
     and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
-    and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis"))
+    and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql"))
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
@@ -46,6 +46,7 @@ valid_recipe() {
     and (.browser | folder)
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))
+    and ((.envFiles // []) | type == "array" and length <= 10 and all(type == "string" and folder))
     and ((.siblings // []) | type == "array" and length <= 20 and all((.dir | type == "string" and folder) and (.makes | type == "string" and folder) and (.run | type == "string" and test("^[ -~]{1,300}$"))))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
@@ -122,11 +123,11 @@ provision() {
   # once the run wall is up (start.mjs), so the app reaches it on loopback and nothing else.
   local svc pkgs=()
   for svc in $(jq -r '(.services // [])[]' "$R"); do
-    case $svc in postgres) pkgs+=(postgresql) ;; redis) pkgs+=(redis-server) ;; esac
+    case $svc in postgres) pkgs+=(postgresql) ;; redis) pkgs+=(redis-server) ;; mysql) pkgs+=(mysql-server) ;; esac
   done
   if (( ${#pkgs[@]} )); then
     apt-get install -y -q --no-install-recommends "${pkgs[@]}" >/dev/null
-    for svc in postgresql redis-server; do systemctl disable --now "$svc" 2>/dev/null || true; done
+    for svc in postgresql redis-server mysql; do systemctl disable --now "$svc" 2>/dev/null || true; done
   fi
 
   # What Chromium loads on this image, as Playwright lists it, when the project's checks open one: from Ubuntu's own
@@ -351,6 +352,9 @@ example_settings() {
   while IFS=$'\t' read -r from to; do
     as_app bash -c '[[ -f $1 && ! -e $2 && ! -L $2 ]] && cp -- "$1" "$2"' _ "$WORK/$from" "$WORK/$to" || true
   done < <(recipe '.examples[]? | [.from, .to] | @tsv')
+  while IFS= read -r to; do
+    as_app bash -c '[[ ! -e $1 && ! -L $1 ]] && : > "$1"' _ "$WORK/$to" || true
+  done < <(recipe '.envFiles[]?')
 }
 
 # A package that does not build is not the end: the app may start without it, and says so when it does not.
@@ -370,7 +374,7 @@ install_stage() {
   local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
   phase clone clone
-  if [[ $(recipe '(.examples // []) | length') -gt 0 ]]; then phase examples example_settings; fi
+  if [[ $(recipe '((.examples // []) + (.envFiles // [])) | length') -gt 0 ]]; then phase examples example_settings; fi
   phase wall-install wall_install
   resolvectl flush-caches
   phase dns-closed dns_closed

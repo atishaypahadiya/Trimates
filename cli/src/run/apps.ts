@@ -8,7 +8,7 @@ import { lockHosts, readOwn, servicesIn } from './recipe.js';
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
 export type Confidence = 'saved' | 'read' | 'guess';
-export type Service = 'postgres' | 'redis';
+export type Service = 'postgres' | 'redis' | 'mysql';
 // shape: the form its example file shows, for a value Trimates made up; the VM makes one of that form.
 export type EnvVar = { name: string; value: string; from: string; shape?: Shape };
 // A settings file the repository holds only as an example, given in the VM under the name it is looked for by.
@@ -25,6 +25,8 @@ export type FoundApp = {
   build?: string;
   examples?: Example[];
   siblings?: Sibling[];
+  // Files its scripts name with --env-file, which Node stops without; made empty, as the settings are given apart.
+  envFiles?: string[];
   start: string;
   // What start runs, when it names a script: shown beside it, so a script's command is never hidden behind npm start.
   runs?: string;
@@ -90,6 +92,7 @@ const DEV_SERVER: Record<string, string> = { next: 'next dev', remix: 'remix vit
 // A script that only compiles as files change serves nothing, however it is named.
 const WATCH_ONLY = /^\s*(?:tsc|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build)\b/;
 const HANDS_OFF = /(?:^|\s)(?:-w|--workspace|-F|--filter|-r|--recursive|--prefix)(?:[\s=]|$)|\b(?:turbo|nx|lerna)\s|\byarn\s+workspace\s|\bcd\s+\S/;
+const ELECTRON = /(?:^|[\s;&|])electron(?:-forge|-vite|mon)?(?=\s|$)/;
 const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@prisma/client': 'binaries.prisma.sh' };
 
 type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
@@ -441,12 +444,26 @@ function dotenv(text: string | undefined): [string, string][] {
   return out;
 }
 
+// One of a database's settings given apart, for the database the VM runs: the same values its address holds.
+const DB_PART = /^(DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/;
+function served(name: string, services: Service[]): string | undefined {
+  const url = PG_URL.test(name) || /^(?:DB|MYSQL|MARIADB)_UR[LI]$/.test(name);
+  const part = DB_PART.exec(name);
+  const kind = /^(?:MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(?:PG|POSTGRES)/.test(name) ? 'postgres' : (['postgres', 'mysql'] as const).find((s) => services.includes(s));
+  if (name === 'REDIS_URL' && services.includes('redis')) return 'redis://127.0.0.1:6379';
+  if ((!url && !part) || !kind || !services.includes(kind)) return undefined;
+  const port = kind === 'mysql' ? '3306' : '5432';
+  if (url) return `${kind === 'mysql' ? 'mysql' : 'postgresql'}://app:app@127.0.0.1:${port}/app`;
+  return part![2] ? '127.0.0.1' : part![3] ? port : 'app';
+}
+
 export function madeUpValue(name: string, services: Service[]): string {
   const n = name.toUpperCase();
-  if (PG_URL.test(n) && services.includes('postgres')) return 'postgresql://app:app@127.0.0.1:5432/app';
-  if (n === 'REDIS_URL' && services.includes('redis')) return 'redis://127.0.0.1:6379';
+  const own = served(n, services);
+  if (own !== undefined) return own;
   // Port 9 is discard: nothing listens there in the VM, so a call fails at once instead of waiting.
-  if (/_(?:URL|URI|ENDPOINT|HOST)$/.test(n)) return 'http://127.0.0.1:9/';
+  if (/_(?:URL|URI|ENDPOINT)$/.test(n)) return 'http://127.0.0.1:9/';
+  if (n.endsWith('_HOST')) return '127.0.0.1';
   if (n.endsWith('_PORT')) return '9';
   if (/^(?:IS|ENABLE|DISABLE)_|_ENABLED$/.test(n)) return 'false';
   if (n.includes('EMAIL')) return 'trimates@example.invalid';
@@ -454,7 +471,7 @@ export function madeUpValue(name: string, services: Service[]): string {
 }
 
 // What the VM's own services stand in for: an example's address for them would point at nothing there.
-const servedBy = (name: string, services: Service[]) => (PG_URL.test(name) && services.includes('postgres')) || (name === 'REDIS_URL' && services.includes('redis'));
+const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(), services) !== undefined;
 
 function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
   const keep = example !== undefined && example !== '' && !SECRET.test(name) && PRINTABLE.test(example) && !servedBy(name, services);
@@ -640,14 +657,14 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
   for (const f of schemas) {
     const provider = /datasource\s+\w+\s*\{[^}]*?\bprovider\s*=\s*"(\w+)"/.exec(repo.read(f) ?? '')?.[1];
     if (provider === 'postgresql' || provider === 'postgres') services.add('postgres');
-    else if (provider === 'mysql') unsupported.add('MySQL');
+    else if (provider === 'mysql') services.add('mysql');
     else if (provider === 'mongodb') unsupported.add('MongoDB');
     else if (provider === 'sqlserver') unsupported.add('SQL Server');
     else if (provider === 'cockroachdb') unsupported.add('CockroachDB');
   }
   if (has('pg', 'postgres', 'pg-promise') || (has('drizzle-orm', 'knex', 'typeorm', 'sequelize') && has('pg', 'postgres'))) services.add('postgres');
   if (has('ioredis', 'redis', 'bullmq')) services.add('redis');
-  if (has('mysql2', 'mysql')) unsupported.add('MySQL');
+  if (has('mysql2', 'mysql', 'mariadb')) services.add('mysql');
   if (has('mongodb', 'mongoose')) unsupported.add('MongoDB');
   if (exampleDb && /^postgres(?:ql)?:/i.test(exampleDb)) services.add('postgres');
   // A compose file in a folder above names the databases of every app below it, so it counts only for an app
@@ -662,12 +679,12 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
         const image = m[1]!.split('/').pop()!;
         if (image.startsWith('postgres')) services.add('postgres');
         else if (image.startsWith('redis')) services.add('redis');
-        else if (image.startsWith('mysql') || image.startsWith('mariadb')) unsupported.add('MySQL');
+        else if (image.startsWith('mysql') || image.startsWith('mariadb')) services.add('mysql');
         else if (image.startsWith('mongo')) unsupported.add('MongoDB');
       }
     }
   }
-  return { services: (['postgres', 'redis'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
+  return { services: (['postgres', 'redis', 'mysql'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
 }
 
 // commit: the one the run checks out and the VM is given. Only TRIMATES.md, the person's own word, is read from the
@@ -905,6 +922,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       skip(dir, started.why);
       continue;
     }
+    if (started.confidence !== 'saved' && ELECTRON.test(started.text)) {
+      skip(dir, 'it is a desktop app, which opens a window and serves no page or API to test');
+      continue;
+    }
 
     const files = owned.get(dir)!;
     const envExamples = ENV_EXAMPLES.flatMap((f) => dotenv(repo.read(at(dir, f))).map(([n, v]) => ({ name: n, value: v, from: at(dir, f) })));
@@ -923,7 +944,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
       if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES) return;
       const v = envVar(name, example, from, services);
-      const shape = v.value !== example ? shapeOf(name) : undefined;
+      const shape = v.value !== example && !servedBy(name, services) ? shapeOf(name) : undefined;
       into.set(name, shape ? { ...v, shape } : v);
     };
     // Left blank in the example too, where the code runs without it.
@@ -997,6 +1018,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const node = nodeMajor(nodeFile, [pkg, installPkg, rootPkg].find((p) => p?.engines)?.engines);
     const sorted = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const siblings = siblingsOf(dir, installDir, inst.pm);
+    const envFiles = [...new Set(Object.values(scripts).flatMap((t) => [...t.matchAll(/--env-file[=\s]([\w./-]{1,100})/g)].map((m) => (m[1]!.startsWith('/') ? undefined : within(dir, m[1]!)))))].filter((f): f is string => f !== undefined && PLAIN_FOLDER.test(f) && (!repo.tracked.has(f) || REAL_ENV.test(posix.basename(f)))).sort().slice(0, 10);
     const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
     found.apps.push({
       dir,
@@ -1010,6 +1032,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(started.build ? { build: started.build } : {}),
       ...(examples.length ? { examples } : {}),
       ...(siblings.length ? { siblings } : {}),
+      ...(envFiles.length ? { envFiles } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),
       confidence: started.confidence,

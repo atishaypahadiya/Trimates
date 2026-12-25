@@ -116,6 +116,7 @@ function recipeOf(a: FoundApp): AppRecipe {
     ...(a.build ? { build: a.build } : {}),
     ...(a.examples ? { examples: a.examples } : {}),
     ...(a.siblings ? { siblings: a.siblings } : {}),
+    ...(a.envFiles ? { envFiles: a.envFiles } : {}),
     start: a.start,
     egress: a.egress,
     env: a.runtime === 'worker' ? { ...env, ...Object.fromEntries(a.devVars.map((e) => [e.name, e.value])) } : env,

@@ -169,7 +169,7 @@ function folded(rows: Row[], expanded: boolean): Row[] {
 // The one thing a person can do about why the app did not start, where Trimates knows it; otherwise nothing is said.
 export function whatYouCanDo(why: string): string | undefined {
   if (/could not tell how to start the app/.test(why)) return 'Add the command that starts it to TRIMATES.md, under ## Start command';
-  const service = /it needs (Postgres|Redis), and nothing in the repository said so/.exec(why)?.[1];
+  const service = /it needs (Postgres|Redis|MySQL), and nothing in the repository said so/.exec(why)?.[1];
   if (service) return `Add ${service.toLowerCase()} to TRIMATES.md, under ## Services`;
   if (/its start command runs [\w.-]+, which is not installed in the VM/.test(why)) return 'Put a start command that runs on Node in TRIMATES.md, under ## Start command';
   if (/entry-point file at .{0,80}(?:dist|build|out)\/.{0,80} was not found|a module could not be found \((?:\.\/)?(?:dist|build|out)\//.test(why)) return 'Put its build before the start command in TRIMATES.md, under ## Start command';

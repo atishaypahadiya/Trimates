@@ -279,6 +279,7 @@ describe("a run's report", () => {
 
   it('knows the one thing to do for the reasons the VM gives, and says nothing for the rest', () => {
     expect(whatYouCanDo("Trimates could not tell how to start the app: package.json has no start or dev script")).toBe('Add the command that starts it to TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('x: it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add mysql to TRIMATES.md, under ## Services');
     expect(whatYouCanDo('apps/api did not answer in the VM after npm start: it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add redis to TRIMATES.md, under ## Services');
     expect(whatYouCanDo('the top-level package did not answer in the VM after pnpm dev: it stopped before it listened on any port; its last line was "[ERROR] The entry-point file at \'dist/app.mjs\' was not found.", and Trimates does not know more')).toBe('Put its build before the start command in TRIMATES.md, under ## Start command');
     expect(whatYouCanDo('x: its start command runs bun, which is not installed in the VM: give a start command that runs on Node')).toBe('Put a start command that runs on Node in TRIMATES.md, under ## Start command');

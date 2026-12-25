@@ -245,6 +245,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.build ? { build: r.recipe.build } : {}),
       ...(r.recipe.examples?.length ? { examples: r.recipe.examples } : {}),
       ...(r.recipe.siblings?.length ? { siblings: r.recipe.siblings } : {}),
+      ...(r.recipe.envFiles?.length ? { envFiles: r.recipe.envFiles } : {}),
       start: r.recipe.start,
       port: r.recipe.port ?? APP_PORT,
       ready: ['/', ...(r.recipe.ready ?? []).filter((p) => p !== '/')].slice(0, 5),

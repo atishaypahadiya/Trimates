@@ -23,6 +23,7 @@ const NOT_APP = new Set([9229, 9230]);
 const NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 const MAX_ADDED = 20;
 export const PG_URL = 'postgresql://app:app@127.0.0.1:5432/app';
+export const MYSQL_URL = 'mysql://app:app@127.0.0.1:3306/app';
 export const REDIS_URL = 'redis://127.0.0.1:6379';
 
 const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -34,7 +35,10 @@ export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.
 
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
-  if (/^(DATABASE|POSTGRES|PG|DB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return services.includes('postgres') ? PG_URL : undefined;
+  const kind = /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
+  if (/^(DATABASE|POSTGRES|PG|DB|MYSQL|MARIADB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return !services.includes(kind) ? undefined : kind === 'mysql' ? MYSQL_URL : PG_URL;
+  const part = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/.exec(name);
+  if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? (kind === 'mysql' ? '3306' : '5432') : 'app';
   if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
@@ -80,7 +84,7 @@ export function needFrom(log, services, hide = plainWords) {
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError|mongodb:\/\//i)) return 'it needs MongoDB, which Trimates does not run in the VM';
-  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):3306\b/i)) return 'it needs MySQL, which Trimates does not run in the VM';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):3306\b/i)) return services.includes('mysql') ? 'MySQL refused the connection in the VM: its migrations or setup may have failed' : 'it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   const missing = has(/^(?:.*: )?[A-Za-z0-9._-]{1,40}: (?:command )?not found$/)?.match(/([A-Za-z0-9._-]{1,40}): (?:command )?not found$/)?.[1];
   if (missing) return `its start command runs ${missing}, which is not installed in the VM: give a start command that runs on Node`;
   const taken = has(/EADDRINUSE/);
@@ -170,6 +174,12 @@ function services(recipe, needs) {
     const up = sh('systemctl', ['start', 'postgresql']);
     const psql = (sql) => sh('runuser', ['-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
     if (up.status !== 0 || psql("CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB").status !== 0 || psql('CREATE DATABASE app OWNER app').status !== 0) needs.push('Postgres could not be set up in the VM');
+  }
+  if (want.includes('mysql')) {
+    const up = sh('systemctl', ['start', 'mysql']);
+    // The older mysql driver knows only this way of signing in.
+    const sql = "CREATE DATABASE app; CREATE USER 'app'@'%' IDENTIFIED WITH mysql_native_password BY 'app'; GRANT ALL ON *.* TO 'app'@'%'";
+    if (up.status !== 0 || sh('mysql', ['-e', sql]).status !== 0) needs.push('MySQL could not be set up in the VM');
   }
   if (want.includes('redis') && sh('systemctl', ['start', 'redis-server']).status !== 0) needs.push('Redis could not be started in the VM');
 }

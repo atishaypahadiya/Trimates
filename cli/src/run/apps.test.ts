@@ -252,7 +252,7 @@ describe('what Trimates will run', () => {
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).services).toEqual([]);
-    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mongodb\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis']);
+    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mysql\n- mongodb\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis', 'mysql']);
     expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\nWe use postgres.\n' }), '', {})).services).toEqual([]);
     // Just written, not yet committed: it counts, as a start command there does.
     const fresh = repo(app);
@@ -393,12 +393,36 @@ describe('what an app needs', () => {
     expect(only(findApps(knex, '', {}))).toMatchObject({ migrate: ['npx knex migrate:latest'], services: ['postgres'] });
   });
 
+  it('runs MySQL where the app needs it, and fills in a database’s settings one by one, as fastify-demo reads them', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js', 'db:migrate': 'tsx --env-file=.env scripts/migrate.ts' }, dependencies: { fastify: '^5', mysql2: '^3' } }),
+      '.env.example': 'MYSQL_HOST=localhost\nMYSQL_PORT=3306\nMYSQL_DATABASE=test_db\nMYSQL_USER=test_user\nMYSQL_PASSWORD=test\nMAIL_HOST=\n',
+      'server.js': 'connect(process.env.DB_NAME);\n',
+    });
+    const app = only(findApps(project, '', {}));
+    expect(app).toMatchObject({ services: ['mysql'], unsupported: [], envFiles: ['.env'] });
+    expect(Object.fromEntries(app.env.map((e) => [e.name, e.value]))).toEqual({ MYSQL_HOST: '127.0.0.1', MYSQL_PORT: '3306', MYSQL_DATABASE: 'app', MYSQL_USER: 'app', MYSQL_PASSWORD: 'app', DB_NAME: 'app', MAIL_HOST: '127.0.0.1' });
+    expect(['DB_HOST', 'DB_PORT', 'PGUSER', 'POSTGRES_PASSWORD', 'DATABASE_NAME', 'MYSQL_PORT'].map((n) => madeUpValue(n, ['postgres']))).toEqual(['127.0.0.1', '5432', 'app', 'app', 'app', '9']);
+    expect(madeUpValue('DATABASE_URL', ['mysql'])).toBe('mysql://app:app@127.0.0.1:3306/app');
+    expect(madeUpValue('DB_PASSWORD', [])).toMatch(/^trimates-made-up-/);
+  });
+
+  it('makes the file --env-file names, which Node stops without, only within the repository', () => {
+    const project = repo({ 'package.json': pkg({ workspaces: ['apps/*'] }), 'apps/api/package.json': pkg({ name: 'api', scripts: { start: 'node --env-file=../../.env.local --env-file ./.env server.js', dev: 'node --env-file=../../../x --env-file=/etc/x --env-file-if-exists=.env.maybe .' }, dependencies: { express: '^5' } }), 'apps/api/server.js': '' });
+    expect(only(findApps(project, '', {})).envFiles).toEqual(['.env.local', 'apps/api/.env']);
+  });
+
+  it('leaves out an app that only opens a desktop window, and says so', () => {
+    const project = repo({ 'package.json': pkg({ scripts: { start: 'electron .', dev: 'tsc && electron .' }, dependencies: { express: '^5' }, devDependencies: { electron: '^40' } }) });
+    expect(findApps(project, '', {})).toMatchObject({ apps: [], skipped: [{ dir: '', why: 'it is a desktop app, which opens a window and serves no page or API to test' }] });
+  });
+
   it('names the databases Trimates cannot start, from dependencies, Prisma and compose files', () => {
     const project = repo({
       'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', mysql2: '^3', knex: '^3' } }),
       'docker-compose.yml': 'services:\n  db:\n    image: mongo:7\n  cache:\n    image: "redis:7-alpine"\n',
     });
-    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis'], unsupported: ['MongoDB', 'MySQL'] });
+    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis', 'mysql'], unsupported: ['MongoDB'] });
   });
 
   it('reads a Worker from wrangler.jsonc, keeping its bindings and vars out of what is made up', () => {
