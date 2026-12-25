@@ -103,7 +103,7 @@ export const FOR_ALL = /^(?:hono(?!\/client)(?:\/.*)?|@hono\/.*|fastify|@fastify
 export const SCHEMAS = /^(?:zod(?:\/.*)?|valibot|yup|joi|ajv(?:-.*)?|superstruct|arktype|@sinclair\/typebox(?:\/.*)?)$/;
 export function ofSchema(thrown) {
   const read = (thrown?.parsed ?? []).filter((p) => p.name === 'a schema');
-  return read.some((p) => p.from.has('server')) ? null : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : safe('schema-of-the-callers-input', read[0]?.node ?? null);
+  return read.some((p) => p.from.has('server')) ? 'it is what a schema says of something the server keeps, which names its fields and may have a part of it' : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : safe('schema-of-the-callers-input', read[0]?.node ?? null);
 }
 // A text saying what is unsure of it, where that cannot be told.
 export function ownError(program, at, name, wraps, texts = [], thrown = null, named = NOTHING, part = 'message') {
@@ -807,7 +807,7 @@ export function wordsOf(thrown, cls, part) {
     const own = part === 'json' ? within2(n.cls, 'toJSON') : null;
     const tells = (k) => !!own?.node && some(own.node.body, (w) => isMember(w) && nameIn(w) === k);
     if (tells('stack') || (part === 'cause' || tells('cause')) && (n.caused || thrown.caused)) return null;
-    const from = new Set([...(part === 'message' || own ? n.message : []), ...(part === 'json' ? n.fields : [])]);
+    const from = new Set([...(part === 'message' || own ? n.message : []), ...(part === 'json' || part === 'field' ? n.fields : [])]);
     if (from.has('secret')) return null;
     if (from.has('server')) doubt = 'the text is the project\'s own, and has something in it that came from a store or another service';
     else if (from.has('unknown')) doubt ??= 'the text is the project\'s own, and where a part of it comes from was not seen';
@@ -864,6 +864,13 @@ export function tryAt(program, line, column) {
   let found = null;
   some(program, (n) => { if (n.type !== 'TryStatement' || !n.handler || n.handler.loc.start.line !== line || n.handler.loc.start.column + 1 !== column) return false; found = n; return true; });
   return found;
+}
+// The names errors are caught by, with a type or without.
+export function caughtNames(program) {
+  const out = new Set();
+  const add = (p) => { const q = unwrapped(p); if (q?.type === 'Identifier') out.add(q.name); };
+  some(program, (n) => { if (n.type === 'CatchClause') add(n.param); if (isCall(n) && nameIn(bare(n.callee)) === 'catch' && isFn(n.arguments[0])) add(n.arguments[0].params[0]); return false; });
+  return out;
 }
 // Names in a catch clause that stand for a part of its error:
 //   const said = err instanceof Error ? err.message : 'Unknown', catch ({ message })

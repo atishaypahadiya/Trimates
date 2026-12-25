@@ -3786,3 +3786,37 @@ app.get('/kites/:id', async (c) => {
   }
 })
 export default app
+@@ app h-message-beside-a-field-nobody-looked-at | error-detail, problem
+@@ file package.json
+{ "name": "h-message-beside-a-field-nobody-looked-at", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error: any) {
+    return c.json({ stage: error.stage || 'any', error: error.message }, 500)
+  }
+}
+export default app
+@@ app b-field-nobody-looked-at-unmounted | error-detail, by hand
+@@ file package.json
+{ "name": "b-field-nobody-looked-at-unmounted", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error: any) {
+    return c.json({ stage: error.stage, error: 'That did not work' }, 500)
+  }
+}
+export default app
