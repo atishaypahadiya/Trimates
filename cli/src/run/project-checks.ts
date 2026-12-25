@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { CommitFiles } from './commit-files.js';
 
@@ -22,61 +22,110 @@ const MAX_FILE = 256 * 1024;
 export const CHECKS_BUDGET_S = 1800;
 const FOLDER = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
 
-// Steps never run, and not counted as checks: they set up what the VM set up, reach outside it, or publish, and
-// none of that says whether the app still works. Read by line, as words.
-const NEVER = [
-  /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add)\b/,
-  /\bplaywright\s+install\b/,
-  /\b(?:apt|apt-get|brew|sudo|snap|corepack|nvm)\b/,
-  /\b(?:wrangler|vercel|netlify|firebase|flyctl|heroku|kubectl|helm|terraform|gcloud|aws|az)\b/,
-  /\b(?:npm|pnpm|yarn)\s+publish\b|\bgh\s|\bgit\s+(?:push|tag|commit)\b|\bdocker\s+(?:push|login)\b|\bssh\b|\bscp\b|\brsync\b/,
-  /\bcurl\b[^|\n]*\|\s*(?:ba|z)?sh\b/,
+// A step is read command by command, each judged by the command it runs and never by a word it holds: a test named
+// test:aws is a test. What sets up what the VM set up, reaches outside it or publishes is never run, and says
+// nothing of whether the app works. A step with such a command is not run at all, and any other command in it, or one
+// that cannot be told, is said to be left out: dropped without a word, it would let a fix read as proved.
+const PM = String.raw`(?:corepack\s+)?(?:npm|pnpm|yarn|bun)`;
+const EXEC = String.raw`(?:(?:npx|bunx|${PM}\s+(?:exec|dlx|x))\s+(?:-\S+\s+)*)?`;
+const SETS_UP = [
+  new RegExp(String.raw`^${PM}\s+(?:-\S+\s+)*(?:ci|install|i|add|publish)(?:\s|$)`),
+  /^(?:corepack\s+)?yarn(?:\s+--\S+)*$/,
+  /^(?:(?:npx|bunx|npm|pnpm|yarn|bun)\s+(?:.*\s)?)?playwright\s+install(?:-deps)?(?:\s|$)/,
+  /^(?:apt|apt-get|brew|snap|corepack|nvm)(?:\s|$)/,
+  /^(?:gh|ssh|scp|rsync)\s|^git\s+(?:push|tag|commit|config|add|fetch|checkout)\b|^docker\s+(?:push|login|pull)\b/,
 ];
+const CLOUD = new RegExp(String.raw`^${EXEC}(?:wrangler|vercel|netlify|firebase|flyctl|heroku|kubectl|helm|terraform|gcloud|aws|az)(?:@\S+)?(?:\s|$)`);
+const DEPLOYS = /\s(?:deploy|publish|login|logout|link|pull|push|apply|sync|cp|secret|configure|config|upgrade|init)(?:\s|$)/;
+const FROM_THE_WEB = /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b[^\n;&|]*/g;
+const LEADS = /^(?:(?:if|elif|then|else|do|while|until|time|env)(?=\s|$)|!(?=\s)|[({](?=[\s\w])|[A-Za-z_]\w*=(?:"[^"$`]*"|'[^']*'|[^\s"'$`]*)(?=\s+\S))\s*/;
+const SHELL_ONLY = /^(?:cd|export|set|unset|echo|printf|mkdir|source|true|sleep|wait|fi|done|esac|for|read|exit|\[|\[\[)(?:\s|$)|^[A-Za-z_]\w*=\S*$|^[()\\{}\s]*$/;
 
-// What is left of such a step once its own commands and those that only set the shell up are taken out: something
-// there is a check Trimates does not run, and that is said.
-const SHELL_ONLY = /^(?:cd|export|set|echo|mkdir|source|true|sleep|if|then|else|fi|do|done|for|exit)\b|^[A-Z_][A-Z0-9_]*=\S*$|^[()\\{}]*$/;
-const alsoChecks = (run: string) =>
-  run
+type Judged = 'setup' | 'outside' | 'shell' | 'check';
+function judged(part: string): Judged {
+  let c = part.trim();
+  let sudo = false;
+  for (let before = ''; before !== c; ) {
+    before = c;
+    c = c.replace(LEADS, '').trim();
+    if (/^sudo\s/.test(c)) {
+      sudo = true;
+      c = c.replace(/^sudo\s+(?:-\S+\s+)*/, '');
+    }
+  }
+  if (c.startsWith('#')) return 'shell';
+  // What a command inside another says is not read here.
+  if (/\$\(|`/.test(c)) return SETS_UP.some((p) => p.test(c)) ? 'outside' : 'check';
+  if (SETS_UP.some((p) => p.test(c))) return 'setup';
+  if (CLOUD.test(c)) return DEPLOYS.test(c) ? 'setup' : 'outside';
+  if (SHELL_ONLY.test(c)) return 'shell';
+  return sudo ? 'outside' : 'check';
+}
+// run: every command can be; setup: none is a check; said: it is not run, and may have checked something.
+function stepKind(run: string): 'run' | 'setup' | 'said' {
+  let web = false;
+  const kinds = run
     .replace(/\\\n/g, ' ')
-    .split(/\n|&&|\|\||;/)
-    .map((c) => c.trim())
-    .some((c) => c && !c.startsWith('#') && !SHELL_ONLY.test(c) && !NEVER.some((p) => p.test(c)));
-
-const exists = (file: string) => {
-  try {
-    lstatSync(file);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-function readSmall(file: string): string | undefined {
-  try {
-    const st = lstatSync(file);
-    return st.isFile() && st.size <= MAX_FILE ? readFileSync(file, 'utf8') : undefined;
-  } catch {
-    return undefined;
-  }
+    .replace(FROM_THE_WEB, () => ((web = true), ''))
+    .split(/\n|&&|\|\||;|\||(?<![>&])&(?![>&])/)
+    .map(judged);
+  if (!web && !kinds.some((k) => k === 'setup' || k === 'outside')) return 'run';
+  return kinds.some((k) => k === 'check' || k === 'outside') ? 'said' : 'setup';
 }
 
-const managerOf = (root: string) => (existsSync(join(root, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(root, 'yarn.lock')) ? 'yarn' : existsSync(join(root, 'bun.lock')) || existsSync(join(root, 'bun.lockb')) ? 'bun' : 'npm');
+// Actions that only set a machine up, store files or publish. Any other may run the project's checks.
+const SETUP_ACTION = /^(?:actions|docker|codecov|pnpm|oven-sh|aws-actions|azure|google-github-actions|hashicorp|cloudflare|denoland|volta-cli|softprops|peaceiris|changesets|dorny|peter-evans|step-security|github|ossf|sigstore|dependabot|crazy-max)\//i;
+
+// The project's files, from a checkout or from the commit it will be made of.
+type Source = { has: (rel: string) => boolean; read: (rel: string) => string | undefined; workflows: () => string[] };
+const FLOWS = '.github/workflows';
+const checkout = (root: string): Source => ({
+  has: (rel) => {
+    try {
+      lstatSync(join(root, rel));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  read: (rel) => {
+    try {
+      const st = lstatSync(join(root, rel));
+      return st.isFile() && st.size <= MAX_FILE ? readFileSync(join(root, rel), 'utf8') : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  workflows: () => readdirSync(join(root, FLOWS)),
+});
+const commit = (files: CommitFiles): Source => {
+  const held = new Set(files.files);
+  return {
+    has: (rel) => held.has(rel),
+    read: (rel) => {
+      const text = held.has(rel) ? files.read(rel) : undefined;
+      return text !== undefined && Buffer.byteLength(text) <= MAX_FILE ? text : undefined;
+    },
+    workflows: () => files.files.filter((f) => posix.dirname(f) === FLOWS).map((f) => posix.basename(f)),
+  };
+};
+
+const managerOf = (s: Source) => (s.has('pnpm-lock.yaml') ? 'pnpm' : s.has('yarn.lock') ? 'yarn' : s.has('bun.lock') || s.has('bun.lockb') ? 'bun' : 'npm');
 
 // A workflow's steps, as GitHub reads the common forms: each "- " item under steps:, with its name, its
 // run: on one line or as a | or > block, and its working-directory. Anything else in it is not read.
 // github: the step names GitHub's own values (${{ }}) anywhere, its env and if: included.
 // unsure: a default of its job or its workflow says where or in what shell it runs in a form not read here.
-type Step = { name?: string; run?: string; dir?: string; uses?: boolean; github?: boolean; unsure?: boolean };
+type Step = { name?: string; run?: string; dir?: string; uses?: string; github?: boolean; unsure?: boolean };
 type Defaults = { dir?: string; unsure?: boolean };
 const BASH = /^(?:bash|sh)$/;
 
 // The defaults: run: of the workflow, and of each job by the line its name is on: its folder, or that it says
 // something else, as a shell that is not bash or a form on one line.
-function defaultsOf(lines: string[]): { top?: Defaults; jobs: { from: number; defaults?: Defaults }[] } {
+function defaultsOf(lines: string[]): { top?: Defaults; jobs: { from: number; defaults?: Defaults; uses?: true }[] } {
   const indent = (l: string) => l.length - l.trimStart().length;
   const blank = (l: string) => !l.trim() || l.trimStart().startsWith('#');
-  const jobs: { from: number; defaults?: Defaults }[] = [];
+  const jobs: { from: number; defaults?: Defaults; uses?: true }[] = [];
   let top: Defaults | undefined;
   let inJobs = false;
   let jobAt = -1;
@@ -94,6 +143,8 @@ function defaultsOf(lines: string[]): { top?: Defaults; jobs: { from: number; de
       jobs.push({ from: i });
       continue;
     } else if (inJobs && keyAt < 0) keyAt = at;
+    // A whole job that is another workflow, with no steps of its own.
+    if (inJobs && at === keyAt && /^\s*uses:/.test(l)) jobs.at(-1)!.uses = true;
     if (!(at === 0 || (inJobs && at === keyAt)) || !/^\s*defaults:/.test(l)) continue;
     const d: Defaults = /^\s*defaults:\s*(?:#.*)?$/.test(l) ? {} : { unsure: true };
     for (let j = i + 1; j < lines.length && (blank(lines[j]!) || indent(lines[j]!) > at); j++) {
@@ -145,7 +196,7 @@ export function stepsOf(text: string): Step[] {
     if (!key) continue;
     const keyAt = dash && dash[1]!.length === item ? item + 2 : at;
     const [, name, value] = key as unknown as [string, string, string];
-    if (name === 'uses') step.uses = true;
+    if (name === 'uses') step.uses = scalar(value.replace(/\s+#.*$/, ''));
     else if (name === 'name') step.name = scalar(value);
     else if (name === 'working-directory') step.dir = scalar(value);
     else if (name === 'shell' && !BASH.test(scalar(value))) step.unsure = true;
@@ -172,7 +223,7 @@ export function stepsOf(text: string): Step[] {
 }
 
 // A root test script that runs the tests of every workspace, the app's among them.
-const RUNS_ALL = /--workspaces\b|\s-ws\b|\bturbo\b|\bnx run-many\b|\blerna run\b|\bpnpm\b.*\s(?:-r|--recursive)\b|\byarn workspaces\b/;
+const RUNS_ALL = /--workspaces\b|\s-ws\b|\bturbo\s+(?:run\s+)?test\b|\bnx run-many\b.*\btest\b|\blerna run test\b|\bpnpm\b.*\s(?:-r|--recursive)\b|\byarn workspaces\b/;
 
 // Whether a workflow runs on a push or a pull request, the checks a change must pass.
 const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b|(?:push|pull_request)\b)|^on:\s*$[\s\S]*?^\s+(?:push|pull_request):?/m.test(text);
@@ -181,7 +232,8 @@ const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b
 // step left out that could have said something, with why: those leave a fix to check. Read from the checkout as
 // data: the VM runs them as the app's user behind its wall.
 // app: the folder of the app being fixed, whose own test script is one of them.
-export function projectChecks(root: string, app = ''): { checks: ProjectCheck[]; left: string[] } {
+export function projectChecks(from: string | CommitFiles, app = ''): { checks: ProjectCheck[]; left: string[] } {
+  const source = typeof from === 'string' ? checkout(from) : commit(from);
   const checks: ProjectCheck[] = [];
   const left: string[] = [];
   const seen = new Set<string>();
@@ -192,16 +244,16 @@ export function projectChecks(root: string, app = ''): { checks: ProjectCheck[];
     if (checks.length >= MAX_CHECKS) left.push(`${c.name} (past the ${MAX_CHECKS} checks a VM runs)`);
     else checks.push(c);
   };
-  const manager = managerOf(root);
+  const manager = managerOf(source);
   let whole = false;
   for (const dir of app && FOLDER.test(app) ? ['', app] : ['']) {
     if (dir && whole) break;
     const at = dir ? ` in ${dir}` : '';
     try {
       // One that is there but not read, as a link or past the size, is said: only one that is not there is none.
-      const file = join(root, dir, 'package.json');
-      const text = readSmall(file);
-      if (text === undefined && exists(file)) throw new Error('not read');
+      const file = posix.join(dir, 'package.json');
+      const text = source.read(file);
+      if (text === undefined && source.has(file)) throw new Error('not read');
       const pkg = JSON.parse(text ?? '{}') as { scripts?: Record<string, unknown> };
       const test = pkg.scripts?.test;
       if (!dir && typeof test === 'string') whole = RUNS_ALL.test(test) && !/filter|exclude|--scope|--projects?\b/.test(test);
@@ -210,31 +262,33 @@ export function projectChecks(root: string, app = ''): { checks: ProjectCheck[];
       left.push(`the test script${at} (package.json could not be read)`);
     }
   }
-  const flows = join(root, '.github', 'workflows');
   let all: string[] = [];
   try {
-    all = readdirSync(flows).filter((f) => /\.ya?ml$/i.test(f)).sort();
+    all = source.workflows().filter((f) => /\.ya?ml$/i.test(f)).sort();
   } catch {
-    if (exists(flows)) left.push("the CI's steps (.github/workflows could not be read)");
+    if (source.has(FLOWS)) left.push("the CI's steps (.github/workflows could not be read)");
   }
   if (all.length > 20) left.push(`${all.length - 20} more workflow files (past the 20 Trimates reads)`);
   // A file's name is shown only when it is plain; another is named by its place.
   for (const [m, file] of all.slice(0, 20).entries()) {
     const f = /^[A-Za-z0-9._-]{1,80}\.ya?ml$/i.test(file) ? file : `workflow file ${m + 1}`;
-    const text = readSmall(join(flows, file));
+    const text = source.read(`${FLOWS}/${file}`);
     if (text === undefined) {
       left.push(`${f} (it could not be read)`);
       continue;
     }
     if (!onChanges(text)) continue;
+    for (const j of defaultsOf(text.split(/\r?\n/)).jobs) if (j.uses) left.push(`a job of ${f} (it runs another workflow, which Trimates does not read)`);
     for (const [n, s] of stepsOf(text).entries()) {
-      if (s.uses || !s.run) continue;
       const name = `step ${n + 1} of ${f}`;
+      if (s.uses !== undefined && !SETUP_ACTION.test(s.uses)) left.push(`${name} (it runs an action, which Trimates does not)`);
+      if (s.uses !== undefined || !s.run) continue;
       const dir = (s.dir ?? '').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
+      const kind = stepKind(s.run);
       if (s.github) left.push(`${name} (it uses GitHub's own values)`);
-      else if (s.run.split('\n').some((l) => NEVER.some((p) => p.test(l)))) {
-        if (alsoChecks(s.run)) left.push(`${name} (it also installs, publishes or reaches outside the VM)`);
-      } else if (s.unsure || !FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name} (Trimates could not read where or what it runs)`);
+      else if (kind === 'said') left.push(`${name} (it also installs, publishes or reaches outside the VM)`);
+      else if (kind === 'setup') continue;
+      else if (s.unsure || !FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name} (Trimates could not read where or what it runs)`);
       else add({ name, dir, run: s.run });
     }
   }

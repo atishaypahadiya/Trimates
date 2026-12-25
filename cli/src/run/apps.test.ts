@@ -472,6 +472,12 @@ describe('what an app needs', () => {
     expect(app.spare).toEqual(['STRIPE_KEY', 'TURBO_TOKEN']);
   });
 
+  it('knows a secret by its name with a number, a version or Rails\' ending on it, and never a count', () => {
+    const names = ['SECRET_KEY_BASE', 'ENCRYPTION_KEYS', 'API_KEY_V2', 'JWT_SECRET_2', 'SESSION_SECRETS', 'MAX_TOKENS', 'SSL_KEY_PATH', 'KEY_COUNT', 'MAX_KEYS'];
+    const project = repo({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { fastify: '^5' } }), 'server.js': names.map((n) => `if (process.env.${n}) use(process.env.${n});\n`).join('') });
+    expect(only(findApps(project, '', {})).spare).toEqual(['API_KEY_V2', 'ENCRYPTION_KEYS', 'JWT_SECRET_2', 'SECRET_KEY_BASE', 'SESSION_SECRETS']);
+  });
+
   it('leaves unset what the code runs without: tested through a name for the environment, or optional in its schema', () => {
     const project = repo({
       'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }),

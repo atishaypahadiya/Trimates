@@ -53,7 +53,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
 type Probed = { check: string; route: string; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[] };
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
@@ -90,6 +90,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     entries,
     unread,
     ...(probed ? { probed } : {}),
+    lost: probed ? (live.probed as unknown[]).length - probed.length : 0,
     requests: typeof live.requests === 'number' ? live.requests : 0,
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
     ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed' } : {}),
@@ -100,6 +101,8 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
 function gapFor(rule: string, live: Live): string | undefined {
   if (live.partial) return `the live probe was partial: ${live.partial}`;
   if (live.unread) return `${live.unread} finding${live.unread === 1 ? '' : 's'} in the live report could not be read`;
+  // Which check a lost line was of is not known, so none can be told to have seen nothing.
+  if (live.lost) return `${live.lost} ${live.lost === 1 ? 'line' : 'lines'} of what the live probe ran could not be read`;
   if (!live.requests) return 'the live probe sent no request';
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
@@ -240,7 +243,9 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     if (judged) return judged;
     if (!now.probed) return { state: 'unsure', reason: 'the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing' };
     for (const r of plan.routes) {
-      const p = now.probed.find((x) => x.check === t.rule && x.route === r);
+      // One route can be tried more than once: what any try saw comes first.
+      const tries = now.probed.filter((x) => x.check === t.rule && x.route === r);
+      const p = tries.find((x) => x.outcome === 'seen') ?? tries.find((x) => x.outcome !== 'not-seen') ?? tries[0];
       if (!p) return { state: 'unsure', reason: `the live probe did not run ${t.rule} on ${r}` };
       if (p.outcome === 'seen') return { state: 'still', reason: `the live probe still sees it on ${r}` };
       if (p.outcome !== 'not-seen') return { state: 'unsure', reason: `the live probe did not judge ${t.rule} on ${r}${p.reason ? `: ${p.reason}` : ''}` };

@@ -132,6 +132,7 @@ function checkedOf(v: unknown): Checked | undefined {
     const x = obj(a);
     return typeof x.route === 'string' && KEY.test(x.route) && Number.isInteger(x.status) && typeof x.signIn === 'boolean' ? [{ route: x.route, status: x.status as number, signIn: x.signIn }] : [];
   });
+  const lost = answers.length < c.answers.length || list.length < (c.routes as unknown[]).length;
   const k = obj(c.check);
   const words = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).flatMap((x) => { const t = said(x, MAX_REASON); return t ? [t] : []; }) : []);
   const hosts = words(k.hosts, 40).filter((h) => HOST.test(h));
@@ -140,7 +141,8 @@ function checkedOf(v: unknown): Checked | undefined {
   const uses = words(k.uses, 20).filter((u) => USE_LINE.test(u));
   const unsafe = LOOSE.filter((x) => Array.isArray(k.unsafe) && k.unsafe.includes(x));
   // A check that does not read back is never dropped: the fix would read as fixed.
-  const check = c.check === undefined ? undefined : { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(unsafe.length ? { unsafe } : {}), unread: hosts.length || unread.length || text.length || uses.length || unsafe.length ? unread : ['what was left to check could not be read back'] };
+  const read = c.check === undefined ? undefined : { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(unsafe.length ? { unsafe } : {}), unread: hosts.length || unread.length || text.length || uses.length || unsafe.length ? unread : ['what was left to check could not be read back'] };
+  const check = lost ? { ...(read ?? { hosts: [] }), unread: [...(read?.unread ?? []), 'part of what was checked could not be read back'] } : read;
   // The same for the project's own checks: one that does not read back is said to have told nothing.
   const o = obj(c.own);
   const passed = Number.isInteger(o.passed) && (o.passed as number) >= 0 && (o.passed as number) <= MAX_CHECKS ? (o.passed as number) : 0;
@@ -148,7 +150,8 @@ function checkedOf(v: unknown): Checked | undefined {
   const none = o.none === true && passed === 0 && !unchecked.length;
   // Nothing passed, nothing left out and not said to be none is what no run writes.
   const reads = Number.isInteger(o.passed) && Array.isArray(o.unchecked) && (passed > 0 || none);
-  const own = c.own === undefined ? undefined : { passed, unchecked: unchecked.length || reads ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
+  const some = unchecked.length > 0 && unchecked.length < Math.min(MAX_CHECKS, (o.unchecked as unknown[]).length);
+  const own = c.own === undefined ? undefined : { passed, unchecked: some ? [...unchecked, "part of what the project's own checks said could not be read back"] : unchecked.length || reads ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
   return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {

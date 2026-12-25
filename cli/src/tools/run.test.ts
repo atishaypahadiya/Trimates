@@ -996,7 +996,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
 
   it("asks before a VM downloads a browser for the project's own checks, and only for a run that fixes", async () => {
     const files = { ...FILES, 'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'], scripts: { test: 'playwright test' }, devDependencies: { '@playwright/test': '1.64.1' } }) };
-    const said = "; each VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, before the app starts, for the project's own checks";
+    const said = "; each VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks";
     const fixing = twoApps({}, { files });
     const run = fixing.ctx.inspectors!.prover!.run;
     const given: (string | undefined)[] = [];
@@ -1090,6 +1090,28 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
         expect(part.findings.filter((f) => f.proof.state === 'proved')).toEqual([]);
         expect(part.unproved).toBe(`Trimates can’t tell that the VM started apps/api: ${why}`);
       }
+    });
+
+    // Fresh review of 246c7fb2: an app found but not started was in no list, and the branch read as proved beside it.
+    it('leaves a branch to check beside an app it found and could not start, and not beside a library', async () => {
+      const fix = { 'error-detail': [{ file: 'apps/api/server.js', text: `${SERVER}// catch\n` }] };
+      const branchOf = async (web: object, more: Record<string, string> = {}) => {
+        const { ctx, home } = twoApps({ fixes: fix }, { files: { ...FILES, 'apps/web/package.json': JSON.stringify({ name: '@two/web', ...web }), ...more }, kerckhoffs: { report: report1([API[1]!]), exit: 1 } });
+        const run = ctx.inspectors!.prover!.run;
+        ctx.inspectors!.prover!.run = async (request) => {
+          const fixed = request.control?.mode === 'compare';
+          return { ...(await run(request)), report: live(fixed ? [] : [API[1]!], ['error-detail'], fixed ? [] : ['error-detail']) };
+        };
+        const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+        const kept = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')) as { proof: string; compared: { untested?: string[] } };
+        return { proof: kept.proof, untested: kept.compared.untested, shown: outcome.run!.compared!.untested, forModel };
+      };
+      const express = { dependencies: { express: '^5' } };
+      expect(await branchOf(express)).toMatchObject({ proof: 'to-check', untested: ['apps/web'], shown: ['apps/web'], forModel: expect.stringContaining('Not checked after the fixes: apps/web.') });
+      expect(await branchOf({})).toMatchObject({ proof: 'proved', untested: undefined });
+      // With two apps that start, too.
+      const third = { 'apps/admin/package.json': JSON.stringify({ name: '@two/admin', ...express }) };
+      expect(await branchOf({ scripts: { start: 'node server.js' } }, third)).toMatchObject({ proof: 'to-check', untested: ['apps/web', 'apps/admin'] });
     });
 
     it('keeps no fix by a reproof VM that started the other package', async () => {
@@ -1228,8 +1250,17 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     return { ...made, fakes, vms };
   }
 
-  it('asks once, naming the agent, the branch, the git name and that nothing in the folder changes', async () => {
+  // Fresh review of 246c7fb2: a project with no checks of its own was said to have them run, and the longer limit given.
+  it('says there are no tests of the project\'s own to run, and the shorter limit, when there are none', async () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const said = Object.fromEntries(asked[0]!.facts!);
+    expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; Trimates found no tests or CI steps of the project's own to run in a VM$/);
+    expect(said.Costs).toContain('each VM stops after 25 minutes');
+  });
+
+  it('asks once, naming the agent, the branch, the git name and that nothing in the folder changes', async () => {
+    const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { ownTest: { before: true, after: true } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(asked).toHaveLength(1);
     const { title, command, facts } = asked[0]!;
@@ -1440,7 +1471,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
   // One login does both jobs: with no agent ever chosen, the model the person talks with fixes, through
   // Trimates' own file tools, and is named as what fixes in the one question.
   it('fixes with the model the person talks with when no agent was ever chosen', async () => {
-    const { ctx, project, head, asked, fakes } = fixSetup({});
+    const { ctx, project, head, asked, fakes } = fixSetup({}, { ownTest: { before: true, after: true } });
     const brain = new FakeBrain('anthropic', 'claude-opus-5-5', { replies: [[{ tool: 'replace_in_file', input: { path: 'server.js', old: 'const http = require("http")\n', new: HEADER_SET } }], ['Set the header.']] });
     ctx.agents!.chosen = () => undefined;
     ctx.agents!.same = () => ({ kind: 'brain', name: 'Claude Opus 5.5', brain });
@@ -1483,7 +1514,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
   // model the person talks with is offered in its place when it can fix.
   it('with Claude Code off, offers the model the person talks with in the question, and never runs Claude Code', async () => {
     const OFF = 'Claude Code is turned off in this version of Trimates.';
-    const a = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { agent: 'claude' });
+    const a = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { agent: 'claude', ownTest: { before: true, after: true } });
     const brain = new FakeBrain('openai', 'gpt-6.3-astra', { replies: [[{ tool: 'replace_in_file', input: { path: 'server.js', old: 'const http = require("http")\n', new: HEADER_SET } }], ['Set the header.']] });
     a.ctx.agents!.off = (id) => (id === 'claude' ? OFF : undefined);
     a.ctx.agents!.same = (always) => (always ? { kind: 'brain', name: 'GPT-6.3 Astra', brain } : undefined);

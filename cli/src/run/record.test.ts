@@ -138,6 +138,16 @@ describe('a run record', () => {
     const odd = temp();
     writeRecord(odd, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], own: { passed: 'all' } as never } } }] }), {});
     expect((readRecord(odd, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.own).toEqual({ passed: 0, unchecked: ["what the project's own checks said could not be read back"] });
+    // Fresh review of 246c7fb2: an answer or a check of the project's own that did not read back was left out unsaid.
+    const lossy = temp();
+    const some = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }, { route: 'nowhere' }] as never, own: { passed: 1, unchecked: ['the unit tests (they did not run)', 7] as never } };
+    writeRecord(lossy, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: some } }] }), {});
+    expect((readRecord(lossy, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked).toEqual({
+      routes: ['GET /'],
+      answers: [{ route: 'GET /', status: 200, signIn: false }],
+      check: { hosts: [], unread: ['part of what was checked could not be read back'] },
+      own: { passed: 1, unchecked: ['the unit tests (they did not run)', "part of what the project's own checks said could not be read back"] },
+    });
   });
 
   it('says why one cannot be read', () => {

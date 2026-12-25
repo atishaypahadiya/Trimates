@@ -69,6 +69,10 @@ const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.s
 // is why nothing started. The ask for a start command would not help, so this does not open as that one does.
 // A library or workspace root is no app, and an app with no start command is the ask's own case.
 const NOT_A_BLOCK = /^(?:a library:|it is the workspace root|it is inside a |it is not one of the workspaces|Trimates found no command that starts it)/;
+// The apps of the repository no VM can check after a fix, which may share what it changed: every one left out but a
+// package that is none, and a root that only hands its scripts on to the others.
+const NO_APP = /^(?:a library:|it is the workspace root|it is inside a |it is not one of the workspaces|its \w+ script hands off to )/;
+const notStarted = (skipped: { dir: string; why: string }[]) => [...new Set(skipped.filter((s) => !NO_APP.test(s.why)).map((s) => s.dir))];
 const blockers = (skipped: { dir: string; why: string }[]) => (skipped.some((s) => s.why.startsWith('Trimates found no command')) ? [] : skipped.filter((s) => !NOT_A_BLOCK.test(s.why)));
 function noneStarted(skipped: { dir: string; why: string }[]): string {
   const whys = [...new Set(skipped.map((s) => s.why))];
@@ -88,8 +92,8 @@ type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talk
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
-// which the person agreed to.
-type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string };
+// which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
+type Proving = { prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -197,8 +201,9 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const several = provings.length > 1;
   const hosts = [...new Set(provings.flatMap((p) => p.hosts))];
   const saving = provings.some((p) => p.save);
-  // The time a VM is stopped at, as runInVm works it out: a run that fixes gives each one more for the project's checks.
-  const limit = RUN_MINUTES + (fixing ? CHECKS_BUDGET_S / 60 : 0);
+  // The time a VM is stopped at, as runInVm works it out: a run that fixes gives one more for the project's checks, when it has any.
+  const checked = fixing !== undefined && provings.some((p) => p.checked);
+  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0);
   // Measured on this Mac, or said not to be known: a guessed time would read as a promise.
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
@@ -218,11 +223,11 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
   const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with the most findings` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
   // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
-  const browser = proving?.browser !== undefined ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, before the app starts, for the project's own checks` : '';
+  const browser = provings.some((p) => p.browser !== undefined) ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks` : '';
   const onBun = provings.filter((p) => p.recipe?.bun);
   const databases = (['postgres', 'mysql', 'redis'] as const).filter((s) => provings.some((p) => p.recipe?.services?.includes(s))).map((s) => ({ postgres: 'PostgreSQL', mysql: 'MySQL', redis: 'Redis' })[s]);
   const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub, before any of the project's code runs` : '';
-  const runs = `${before.join(', then ')}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them` : ''}`;
+  const runs = `${before.join(', then ')}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
@@ -816,6 +821,7 @@ export const startRun: Tool = {
     let provings: Proving[] = [];
     let noProof: string | undefined;
     let appQuestion: string | undefined;
+    let beside: string[] = [];
     const kerckhoffs = runnable.find((p) => p.inspector === 'kerckhoffs');
     if (kerckhoffs && repo) {
       const prover = ctx.inspectors.prover;
@@ -834,6 +840,7 @@ export const startRun: Tool = {
       const yours = ({ runs: _runs, ...a }: FoundApp, start: string): FoundApp => ({ ...a, start, confidence: 'saved', from: 'you' });
       const apps = given !== undefined && found.apps.length === 1 ? [yours(found.apps[0]!, given)] : found.apps.map((a) => (Object.hasOwn(givenStarts, a.dir) ? yours(a, givenStarts[a.dir]!) : a));
       appQuestion = found.question;
+      beside = notStarted(found.skipped);
       if (cannot) noProof = cannot;
       // Never a start command shown from what was half read: the person agrees to what the VM will run.
       else if (found.unread) noProof = `git could not give every file of ${short(repo.head)}, so Trimates does not know what starts the app`;
@@ -870,7 +877,11 @@ export const startRun: Tool = {
       // Only a run that fixes runs the project's own checks, before a fix and after it.
       const files = commitFiles(repo.root, repo.head);
       const browser = files && browserFolder(files);
-      if (browser !== undefined) for (const p of provings) p.browser = browser;
+      for (const p of provings) {
+        // Not read is not none: the question then says what a VM may run.
+        p.checked = !files || projectChecks(files, p.app?.dir ?? repo.rel).checks.length > 0;
+        if (browser !== undefined && p.checked) p.browser = browser;
+      }
     }
 
     // A continued run asks the same one question, saying first what it continues or why it cannot.
@@ -1061,12 +1072,12 @@ export const startRun: Tool = {
         }
       }
       results.set('kerckhoffs', current());
-      compared = mergeCompared(comparisons, provings.filter((p) => !checkedApps.has(p)).map((p) => p.app!.dir));
+      compared = mergeCompared(comparisons, [...provings.filter((p) => !checkedApps.has(p)).map((p) => p.app!.dir), ...beside]);
       if (head === base) return;
       fixHead = head;
       // Each app's fixes were reproved in its own VM before the next app's were made, so with fixes in more than
       // one app no single VM ran the branch as it ends.
-      const tipProof = branchProofOf(proofs, compared?.untested);
+      const tipProof = branchProofOf(proofs, [...provings.filter((p) => !checkedApps.has(p)).map((p) => p.app!.dir), ...beside]);
       if (kept.length > 1) fixNotes.push(`Each app's fixes were reproved in its own VM, one app after another, so no one VM ran ${names(kept.map((r) => appName(r.p.app!.dir)))} with all the fixes together.`);
       const made = await branchFromRunWorktree(wt, fixing.branch, head, { home: ctx.home, signal: ctx.signal });
       if ('error' in made) {
@@ -1194,20 +1205,20 @@ export const startRun: Tool = {
               results.set('kerckhoffs', { ...fixed.part, findings: proved.part.findings.map((f) => (carried.includes(f) ? f : fixed.part.findings[open.findings.indexOf(f)]!)) });
               for (const [key, t] of fixed.trail) trails.set(key, { ...trails.get(key), ...t });
               chain = [...chain, ...fixed.chain];
-              compared = fixed.compared;
+              compared = mergeCompared(fixed.compared ? [fixed.compared] : [], beside);
               fixNotes.push(...fixed.result.notes);
               patched = fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
             }
             fixHead = fixed?.result.head ?? (carried.length ? fixWt?.head : undefined);
             // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
             // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
-            const tipProof: BranchProof = !carried.length && fixed?.result.head ? fixed.result.proof : 'not-reproved';
+            const tipProof: BranchProof = !carried.length && fixed?.result.head ? branchProofOf([fixed.result.proof], beside) : 'not-reproved';
             if (fixed && fixHead) {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixHead, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
                 const earlier = carried.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
-                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes], ...(fixed.compared ? { compared: fixed.compared } : {}) });
+                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes], ...(compared ? { compared } : {}) });
                 if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
                 proven = tipProof;

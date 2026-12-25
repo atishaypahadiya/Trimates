@@ -112,6 +112,9 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(of([row('not-seen'), { ...row('unclear'), route: '/a' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /a']);
     expect(of([row('not-seen', 'csp-missing')])).toEqual(['nosniff couldnt-test: the live probe did not run nosniff']);
     expect(of(undefined)).toEqual(['nosniff couldnt-test: the Kerckhoffs in the VM does not say which checks it ran']);
+    // Fresh review of 246c7fb2: a row that could not be read, or was past the most Trimates reads, was as if it was not there.
+    expect(of([row('not-seen'), { check: 'nosniff', method: 'GET' }])).toEqual(['nosniff couldnt-test: 1 line of what the live probe ran could not be read']);
+    expect(of([...Array.from({ length: 5000 }, () => row('not-seen')), row('seen'), row('seen')])).toEqual(['nosniff couldnt-test: 2 lines of what the live probe ran could not be read']);
     const partial = JSON.stringify({ ...JSON.parse(report([{ check: 'nosniff', detection: ['config'] }], { status: 'partial', live: { target: 'x', requests: 1, notes: [], probed: [row('not-seen')] } })), reason: '' });
     expect(states(proveLive(partial, 0))[0]).toMatch(/^nosniff couldnt-test: the live probe was partial/);
   });
@@ -267,6 +270,11 @@ describe('trying a proved finding again after a fix', () => {
 
   it('is fixed when a probe that ran its check on each route it was on no longer sees it, and the routes answer as before', () => {
     expect(again(report([], { live: ran() }), 0)).toEqual(['fixed', 'fixed']);
+  });
+
+  it('keeps no fix beside a line of what the probe ran that could not be read, or a second try on the same route that saw it', () => {
+    expect(again(report([], { live: ran({ probed: [...probed(), { check: 'cors-origin' }] }) }), 0)).toEqual(Array(2).fill('unsure: 1 line of what the live probe ran could not be read'));
+    expect(again(report([], { live: ran({ probed: [...probed(), ...probed(['cors-origin'], ['csp-missing'])] }) }), 0)).toEqual(['still: the live probe still sees it on GET /orders', 'fixed']);
   });
 
   // GPT review of e36bf4f6, finding 8: the report's 51st route was dropped, and a fix reproved on the first 50.

@@ -97,7 +97,7 @@ describe("the project's own checks", () => {
     // Grosher: the repository's own test runs every workspace's, so the app's ran twice and took 101 s of the time.
     const both = (root: string) => projectChecks(repo({ 'package.json': test(root), 'apps/web/package.json': test('vitest') }), 'apps/web').checks.map((c) => c.dir);
     for (const all of ['npm run test --workspaces', 'turbo run test', 'pnpm -r test', 'nx run-many -t test']) expect(both(all)).toEqual(['']);
-    for (const some of ['turbo run test --filter=api', 'npm test -w apps/api', 'nx run-many -t test --exclude=web']) expect(both(some)).toEqual(['', 'apps/web']);
+    for (const some of ['turbo run test --filter=api', 'npm test -w apps/api', 'nx run-many -t test --exclude=web', 'turbo run lint && node test.js', 'nx run-many -t lint']) expect(both(some)).toEqual(['', 'apps/web']);
   });
 
   it('says a step that also checks something beside what it sets up or publishes, and a folder of workflows it cannot read', () => {
@@ -105,6 +105,23 @@ describe("the project's own checks", () => {
     for (const run of ['npm ci && npm run lint', 'npm run build && npx wrangler deploy']) expect(step(run)).toEqual({ checks: [], left: ['step 1 of ci.yml (it also installs, publishes or reaches outside the VM)'] });
     for (const run of ['npm ci', 'cd apps/web && npm ci', 'sudo apt-get update && sudo apt-get install -y jq', 'npx playwright install --with-deps chromium']) expect(step(run)).toEqual({ checks: [], left: [] });
     expect(projectChecks(repo({ '.github/workflows': 'not a folder' })).left).toEqual(["the CI's steps (.github/workflows could not be read)"]);
+  });
+
+  // Fresh review of 246c7fb2: each of these was dropped without a word, so a branch could read as proved beside it.
+  it('drops no check for a word it holds, the loop or the test it stands in, or how it is joined to a setup command', () => {
+    const step = (run: string) => projectChecks(repo({ '.github/workflows/ci.yml': `on: [push]\njobs:\n  t:\n    steps:\n      - run: |\n${run.split('\n').map((l) => `          ${l}`).join('\n')}\n` }));
+    for (const run of ['npm run test:aws', 'node scripts/check-vercel.mjs', 'yarn ci:check', 'pnpm ci:test', 'npm run i18n', 'npm run lint # after npm ci', 'npm test -- helm.test.js']) expect(step(run)).toEqual({ checks: [{ name: 'step 1 of ci.yml', dir: '', run }], left: [] });
+    const said = { checks: [], left: ['step 1 of ci.yml (it also installs, publishes or reaches outside the VM)'] };
+    for (const run of ['npm ci\nfor d in api web; do npm test --prefix $d; done', 'npm ci\nif ! npm run lint; then exit 1; fi', 'sudo npm test', 'npm ci & npm run lint', 'npm ci\nnpm run lint | tee out.txt', 'npm ci\nCI=1 npm test', 'npm ci\n(cd api && npm test)', 'npm ci\nexport V=$(npm run check)', 'npx vercel dev & npm run e2e', 'npx wrangler types --check', 'kubectl get pods', 'npm ci\n! grep -r TODO src', 'npm ci\nwhile read f; do node check.mjs $f; done < list']) expect([run, step(run)]).toEqual([run, said]);
+    for (const run of ['npm ci', 'if [ -f package-lock.json ]; then npm ci; else npm install; fi', 'CI=1 npm ci', 'for d in a b; do npm ci --prefix $d; done', 'curl -fsSL https://bun.sh/install | bash', 'npx wrangler deploy --env staging', 'aws s3 sync dist s3://b', 'corepack enable && corepack pnpm install', 'yarn --frozen-lockfile', 'git config user.name ci && git push', 'docker login && docker push x', 'npm ci 2>&1']) expect([run, step(run)]).toEqual([run, { checks: [], left: [] }]);
+  });
+
+  it('says an action or a shared workflow that may check something, and none that only sets up', () => {
+    const flow = (body: string) => projectChecks(repo({ '.github/workflows/ci.yml': `on: [push]\njobs:\n${body}` })).left;
+    const why = "it runs an action, which Trimates does not";
+    expect(flow('  t:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/test\n      - uses: cypress-io/github-action@v6\n        with:\n          build: npm run build\n')).toEqual([`step 2 of ci.yml (${why})`, `step 3 of ci.yml (${why})`]);
+    expect(flow('  t:\n    steps:\n      - uses: actions/setup-node@v4\n      - uses: pnpm/action-setup@v4\n      - uses: "docker/build-push-action@v6"\n      - uses: codecov/codecov-action@v5\n')).toEqual([]);
+    expect(flow('  shared:\n    uses: ./.github/workflows/test.yml\n  t:\n    steps:\n      - run: npm test\n')).toEqual(['a job of ci.yml (it runs another workflow, which Trimates does not read)']);
   });
 
   it('runs a step where its job or its workflow says, and says one whose folder or shell it cannot tell', () => {

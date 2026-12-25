@@ -69,7 +69,8 @@ const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NOT_SOURCE = /\.(?:test|spec)\.[^/]+$|\.d\.[cm]?ts$/;
 const REAL_ENV = /^\.(?:env|dev\.vars)(?:\..*)?$/;
 const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|AUTH|SESSION|SALT|DSN/i;
-const SECRET_ITSELF = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIALS?|SALT|DSN)$/;
+const SECRET_ITSELF = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIALS?|SALT|DSN|KEYS|SECRETS|PASSWORDS)(?:_BASE|_?V?\d{1,3})?$/;
+const A_COUNT = /^(?:MAX|MIN|NUM|NUMBER)_/;
 const NOT_ENV = /^(?:PORT|HOST|HOSTNAME|NODE_ENV|CI|PATH|HOME|PWD|npm_.*)$/;
 const VITE_BUILTIN = new Set(['MODE', 'DEV', 'PROD', 'SSR', 'BASE_URL']);
 // Line breaks and the characters that make text read differently from how it runs: control, C1, bidi overrides.
@@ -973,7 +974,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
 
     // Only what is a secret itself: a made-up word for a mode or a file's place (AUTH_MODE, SSL_KEY_PATH) stops the app.
-    const spare = [...new Set([...code.tested, ...optional])].filter((n) => /^[A-Z][A-Z0-9_]{0,63}$/.test(n) && SECRET_ITSELF.test(n) && !NOT_ENV.test(n) && !env.has(n) && !devVars.has(n)).sort().slice(0, 20);
+    const spare = [...new Set([...code.tested, ...optional])].filter((n) => /^[A-Z][A-Z0-9_]{0,63}$/.test(n) && SECRET_ITSELF.test(n) && !A_COUNT.test(n) && !NOT_ENV.test(n) && !env.has(n) && !devVars.has(n)).sort().slice(0, 20);
 
     const viteConfigs = files.filter((f) => /^vite\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
     const nextConfigs = files.filter((f) => /^next\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);

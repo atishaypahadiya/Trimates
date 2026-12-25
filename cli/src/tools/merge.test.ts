@@ -238,13 +238,39 @@ describe('merge_run', { timeout: 30_000 }, () => {
     }
   });
 
+  // Fresh review of 246c7fb2: one file name outside ASCII threw the whole record away, and the text then said no tests ran.
+  it('reads a record whose places have names outside ASCII, and never says tests did not run when it does not know', async () => {
+    const s = setup({ record: false });
+    const own = { passed: 2, unchecked: ['step 3 of ci.yml – prüft (it failed before the fix too)'] };
+    const stateOf = async (fixes: unknown[]) => {
+      const dir = join(s.ctx.agents!.trimatesHome, 'runs', /([^/]+)$/.exec(BRANCH)![1]!);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'branch.json'), JSON.stringify({ branch: BRANCH, commit: git(s.project, 'rev-parse', BRANCH), repo: realpathSync(s.project), compared: COMPARED, proof: 'to-check', fixes }));
+      const state = await branchState(s.project, BRANCH, s.ctx.agents!.trimatesHome, plainEnv());
+      if ('error' in state) throw new Error(state.error);
+      return state;
+    };
+    const named = await stateOf([{ ...CHECKED, where: 'src/café/Straße.ts:3', checked: { ...CHECKED.checked, own } }, CHECKED]);
+    expect(named.checked?.map((f) => f.where)).toEqual(['src/café/Straße.ts:3', CHECKED.where]);
+    expect(named.checked?.[0]!.checked.own).toEqual(own);
+    // Characters that could change how the line reads are never shown, and cost only the name.
+    for (const where of ['src/\u202egnp.ts:3', 'a\u001b[2Jb.ts', 'x'.repeat(301)]) {
+      const odd = await stateOf([{ ...CHECKED, where }, CHECKED]);
+      expect(odd.checked?.map((f) => f.where)).toEqual(['a place whose name Trimates could not show', CHECKED.where]);
+    }
+    const lost = checkedText(await stateOf([{}]));
+    expect(lost).toContain('Trimates has no record of what was checked of these fixes.');
+    expect(lost).toContain("Trimates has no record of whether the project's own tests were run.");
+    expect(lost).not.toContain('were not run');
+  });
+
   it('says when the branch was not checked as a whole, and when there is no record of what was checked', async () => {
     const partial = setup({ proof: 'not-reproved' });
     await merge(partial.ctx, { branch: BRANCH });
     expect(partial.asked[0]!.reason).toContain("Only these requests were checked.\nEach fix was checked on its own, but no VM checked the branch as a whole as it ends.\nThe project's own tests were not run.");
     const old = setup({ record: 'bare' });
     await merge(old.ctx, { branch: BRANCH });
-    expect(old.asked[0]!.reason).toContain("Its description says what was checked:\nTrimates has no record of what was checked of these fixes.\nThe project's own tests were not run.");
+    expect(old.asked[0]!.reason).toContain("Its description says what was checked:\nTrimates has no record of what was checked of these fixes.\nTrimates has no record of whether the project's own tests were run.");
   });
 
   it('calls the sign-in it tried a sign-in with a wrong password, and never says a correct one still works', () => {

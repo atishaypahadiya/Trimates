@@ -57,8 +57,8 @@ const LEFT_SAID: Record<Left, [string, string]> = {
 
 function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
-  // A fix beside project checks that told nothing is never Fixed.
-  if (f.fix) return f.fix.state === 'fixed' ? (f.fix.checked && leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
+  // A fix beside project checks that told nothing, or whose record of what was checked was lost, is never Fixed.
+  if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
   return 'To review';

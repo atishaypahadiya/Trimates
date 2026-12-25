@@ -176,6 +176,10 @@ describe("a run's report", () => {
     const lines6 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [told] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ');
     expect(lines6).toContain("GET / still answers as it did before the fix; the project's own 3 checks pass after it");
     expect(lines6).not.toContain('to check');
+    // Fresh review of 246c7fb2: a fix whose record of what was checked was lost read as Fixed.
+    const lost = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [{ ...f, fix: { state: 'fixed' as const } }] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lost).toContain('  To check');
+    expect(lost).not.toContain('  Fixed');
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });

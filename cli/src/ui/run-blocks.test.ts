@@ -269,7 +269,7 @@ describe('a fix run', () => {
       const part: PartResult = {
         inspector: 'kerckhoffs',
         findings: [
-          finding({ rule: 'csp-missing', proof: { state: 'proved' }, fix: { state: 'fixed' } }),
+          finding({ rule: 'csp-missing', proof: { state: 'proved' }, fix: { state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] } } }),
           finding({ rule: 'cors-origin', proof: { state: 'proved' }, fix: { state: 'open', attempts: 3, reason: 'the live probe still sees it on GET /' } }),
           finding({ rule: 'rls-disabled', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } }),
         ],

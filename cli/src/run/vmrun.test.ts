@@ -247,6 +247,8 @@ describe("the proving VM's settings", () => {
     expect(step).toContain('https://registry.npmjs.org/playwright-core/-/playwright-core-$1.tgz');
     expect(step).toMatch(/runuser -u "\$FETCH_USER" -- timeout --kill-after=10 600 env -i /);
     expect(guest.match(/^only_fetcher\(\) .*$/m)![0]).toContain('oifname "lo" tcp dport 3128 meta skuid != "$FETCH_USER" drop');
+    // Fresh review of 246c7fb2: added after the rules that let the proxy's port through, the drop would never be reached.
+    expect(guest.match(/^only_fetcher\(\) .*$/m)![0]).toContain('{ nft insert rule inet trimates trimates_output ');
     const stage = guest.match(/^install_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(stage.indexOf('phase install')).toBeLessThan(stage.indexOf('phase browser'));
     expect(stage.indexOf('phase browser')).toBeLessThan(stage.indexOf('phase build'));

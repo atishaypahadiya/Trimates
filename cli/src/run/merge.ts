@@ -123,16 +123,18 @@ function recorded(trimatesHome: string, branch: string): Made | undefined {
   }
 }
 
+// One line in any script, without the characters that move the cursor or turn the text's direction.
+const SHOWN = /^[^\p{C}\p{Zl}\p{Zp}]{1,300}$/u;
 const ROUTE = /^[A-Z]{3,7} \/[\x21-\x7e]{0,200}$/;
 function fixOf(v: unknown): RecordedFix | undefined {
   const f = (v ?? {}) as Partial<RecordedFix>;
   const c = (f.checked ?? {}) as Partial<Checked>;
-  if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string' || !/^[\x20-\x7e]{1,300}$/.test(f.where)) return undefined;
+  if (typeof f.rule !== 'string' || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(f.rule) || typeof f.where !== 'string') return undefined;
   if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers)) return undefined;
   const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
   if (answers.length !== c.answers.length) return undefined;
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
-  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[\x20-\x7e]{1,300}$/.test(x)).slice(0, 40) : []);
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && SHOWN.test(x)).slice(0, 40) : []);
   // A check that does not read back is still a check: the fix would otherwise read as fully proved.
   const text = list(k?.text).filter((h) => /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i.test(h));
   const uses = list(k?.uses).filter((u) => USE_LINE.test(u));
@@ -142,7 +144,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
   const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
-  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) } };
+  return { rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -202,7 +204,7 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
   if (state.proof === 'not-reproved') lines.push('Each fix was checked on its own, but no VM checked the branch as a whole as it ends.');
   else if (state.proof === 'to-check') lines.push('The branch is not proved until you have checked what is named above.');
   else if (!state.proof && state.checked) lines.push('Trimates has no record of whether the branch as a whole was checked.');
-  lines.push(ownChecksAll(state.checked?.map((f) => f.checked.own) ?? []));
+  lines.push(state.checked ? ownChecksAll(state.checked.map((f) => f.checked.own)) : "Trimates has no record of whether the project's own tests were run.");
   return lines.join('\n');
 }
 
