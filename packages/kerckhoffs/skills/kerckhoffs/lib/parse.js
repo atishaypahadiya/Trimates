@@ -24,7 +24,7 @@ export function parseText(file, text) {
   const tries = ts ? [[...plugins, 'typescript']] : [plugins, [...plugins, 'flow']];
   let first = null;
   for (const p of tries) {
-    try { return parser().parse(text, { ...OPTIONS, plugins: p }).program; } catch (e) { first ??= e; }
+    try { return parser().parse(text, { ...OPTIONS, sourceFilename: file, plugins: p }).program; } catch (e) { first ??= e; }
   }
   if (first?.loc) throw new Plain(`it does not parse at line ${first.loc.line}, column ${first.loc.column + 1}`);
   throw first;

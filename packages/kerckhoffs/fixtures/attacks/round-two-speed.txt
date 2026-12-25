@@ -1058,3 +1058,61 @@ app.delete('/files/:name{[a-z]+}', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app path-that-cannot-be-the-one-let-by | silent, read
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.2.0", "@fastify/session": "^11.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import session from '@fastify/session'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+app.register(session, { secret: process.env.SESSION_SECRET! })
+app.register(async (api) => {
+  api.addHook('onRequest', async (request, reply) => {
+    if (request.url.startsWith('/api/auth/login')) return
+    if (!request.session.user) return reply.code(401).send({ error: 'no' })
+  })
+  api.get('/', async () => ({ ok: true }))
+  api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
+}, { prefix: '/api' })
+app.listen({ port: 3000 })
+@@ app path-that-can-be-the-one-let-by | unauthenticated-write, said
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.2.0", "@fastify/session": "^11.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import session from '@fastify/session'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+app.register(session, { secret: process.env.SESSION_SECRET! })
+app.register(async (api) => {
+  api.addHook('onRequest', async (request, reply) => {
+    if (request.url.startsWith('/api?open')) return
+    if (!request.session.user) return reply.code(401).send({ error: 'no' })
+  })
+  api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
+}, { prefix: '/api' })
+app.listen({ port: 3000 })
+@@ app open-where-only-the-log-reads-the-path | silent, read
+@@ file package.json
+{ "name": "people-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { find } from './find'
+const app = new Hono()
+app.use(async (c, next) => {
+  if (!['^/people(?:/.*)?$'].some((p) => new RegExp(p).test(c.req.path.split('?')[0]))) return next()
+  console.log(c.req.method)
+  await next()
+})
+app.get('/people/:id', async (c) => {
+  const row = await find(c.req.param('id'))
+  return row ? c.json(row) : c.json({ error: 'none' }, 404)
+})
+export default app
+@@ file src/find.ts
+import { PrismaClient } from '../generated/prisma/client'
+const db = new PrismaClient()
+export const find = (id: string) => db.person.findUnique({ where: { id }, select: { id: true, name: true } })
