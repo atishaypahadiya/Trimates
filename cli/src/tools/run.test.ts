@@ -975,6 +975,24 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     for (const said of [JSON.stringify(outcome), forModel]) expect(said).not.toContain('first second');
   });
 
+  it('hides in what a later app\'s reproof says the secrets an earlier app\'s fix moved', async () => {
+    const token = 'plainvaluewithoutprefix0042';
+    const files = { ...FILES, 'apps/api/server.js': `${SERVER}const TOKEN = "${token}"\n` };
+    const secret = { check: 'secret-in-repo', severity: 'error' as const, file: 'apps/api/server.js', line: 2, message: 'A secret in the code.', kerckhoffs: { secret: { length: token.length } } };
+    const api = [0, 1, 2].map(() => ({ file: 'apps/api/server.js', text: `// Content-Security-Policy catch\n${SERVER}const TOKEN = "${token}"\n` }));
+    const { ctx, vms } = twoApps({ fixes: { 'csp-missing': api, 'error-detail': api, nosniff: [0, 1, 2].map(() => ({ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` })) } }, { files, kerckhoffs: { report: report1([...WEB, ...API, secret]), exit: 1 } });
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => {
+      const r = await run(request);
+      return request.control?.mode === 'compare' && request.recipe.appDir === 'apps/web' ? { ...r, start: { status: 'up', attempts: 1, added: [], needs: [`it printed ${token} and went on`] } } : r;
+    };
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(vms.some((v) => v.app === 'apps/web' && v.mode === 'compare' && v.api.startsWith('// Content-Security-Policy'))).toBe(true);
+    expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'nosniff')!.fix).toMatchObject({ state: 'open', reason: expect.stringContaining('it printed') });
+    expect(JSON.stringify(outcome)).not.toContain(token);
+    expect(forModel).not.toContain(token);
+  });
+
   it('keeps no fix that a reproof VM cannot show it started the app for, and says it reproves each app’s fixes', async () => {
     const { ctx, asked } = twoApps({ fixes: { nosniff: [0, 1, 2].map(() => ({ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` })) } });
     const run = ctx.inspectors!.prover!.run;

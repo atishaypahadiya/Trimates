@@ -462,7 +462,7 @@ const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
 // trail is what the run's record keeps of each fix: its commit and diff, its attempts' patches and reasons.
 // settled hears, after each round, the findings and trail as they stand, and the commits of the fixes that held.
 type FixSoFar = { part: PartResult; trail: Map<string, FindingTrail>; chain: string[] };
-async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
+async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
@@ -472,7 +472,9 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   // Each fix's commit by its message, followed through each rebuild, so the record can name the one that held.
   let owner = new Map<string, string>();
   const reasons = new Map<string, string[]>();
-  const hideText = projectHider(folder, located, report);
+  // Built before any fix of the run reached the checkout, by the caller, since a fix can move the lines the
+  // reports point at.
+  const hideText = control.hide ?? projectHider(folder, located, report);
   const text = (s: string) => reportText(hideText(s), ctx.env);
   const steps: FixSteps = {
     async agent(prompt, about) {
@@ -944,6 +946,8 @@ export const startRun: Tool = {
       }
       const fixable = runs.filter((r) => r.report && r.part.findings.some((f) => f.proof.state === 'proved'));
       if (!fixing || !fixable.length || ctx.signal.aborted) return;
+      // Each app's secrets read while the checkout is still at the base commit: one app's fix can move another's.
+      const hides = new Map(fixable.map((r) => [r, projectHider(folder, located, r.report!)]));
       tell('fix');
       let head = base;
       const fixes: FixRecord[] = [];
@@ -961,7 +965,7 @@ export const startRun: Tool = {
             break;
           }
         }
-        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), left: r.left, salt, examples, ...(r.brief ? { brief: r.brief } : {}) }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, undefined, (so) => {
+        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), left: r.left, salt, examples, ...(r.brief ? { brief: r.brief } : {}), hide: hides.get(r)! }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, undefined, (so) => {
           for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
           r.part = so.part;
           save({ findings: recordedFindings([current()], trailOf), chain: [...chain, ...so.chain] });
@@ -1071,6 +1075,8 @@ export const startRun: Tool = {
           save({ proved: !!(reuse || proved.report), findings: recordedFindings([proved.part], trailOf), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
           if (fixing && (proved.report || reuse) && proved.part.findings.some((f) => f.proof.state === 'proved') && !ctx.signal.aborted) {
             tell('fix');
+            // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
+            const hide = projectHider(inCheckout!, located, proved.report ?? '');
             // The fixes that held in the run it continues go back on the checkout first, and are not tried again.
             let fixWt: RunWorktree | undefined = wt;
             let carried: ProvedFinding[] = [];
@@ -1097,7 +1103,7 @@ export const startRun: Tool = {
             }
             const open = { ...proved.part, findings: proved.part.findings.filter((f) => !carried.includes(f)) };
             const fixed = fixWt
-              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief! } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt, examples, brief: brief! }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
+              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief!, hide } : { ...(proved.control ? { baselines: proved.control } : {}), left: baseline!.left, salt, examples, brief: brief!, hide }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
                   // Kept as it goes, so a run that ends here without finishing still carries what held.
                   for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
                   const now = proved.part.findings.map((f) => (carried.includes(f) ? f : so.part.findings[open.findings.indexOf(f)]!));
