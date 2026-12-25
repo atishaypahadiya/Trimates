@@ -235,7 +235,10 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     if (gap) return { state: 'unsure', reason: gap };
     // Held, with what the person must still check: hosts the app ships that the new policy blocks, used in a way
     // Trimates could not tell, and, for a policy for the whole app, why not everything it ships was read.
-    const { hosts, text } = doubtedHosts(control!.changes, control!.loads);
+    // Only a policy blocks loads, so the hosts go to the round's policy findings; to every finding only when the
+    // round has none, since then something else changed the policy and that must still be said.
+    const policy = POLICY_RULES.has(t.rule) || !targets.some((x) => POLICY_RULES.has(x.rule));
+    const { hosts, text } = policy ? doubtedHosts(control!.changes, control!.loads) : { hosts: [], text: [] };
     const check = { hosts, ...(text.length ? { text } : {}), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
     return { state: 'fixed', checked: checkedOf(plan, control!.changes!, check) };
   });

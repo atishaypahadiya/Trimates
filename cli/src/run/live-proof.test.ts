@@ -254,6 +254,14 @@ describe('trying a proved finding again after a fix', () => {
     expect(again(report([], { live: ran() }), 0)).toEqual(['fixed', 'fixed']);
   });
 
+  // From an independent review: a fix that held beside a policy fix was shown as "Changed the Content-Security-Policy".
+  it('gives the hosts a new policy blocks to the round\'s policy finding alone', () => {
+    const loads = [{ kind: 'any' as const, url: 'https://cdn.example.com/x' }];
+    const r = reproveLive(before, report([], { live: ran() }), 0, targets, TEXT, { plans, changes: answered({ 'GET /': { status: [200, 200], changed: [], loads: [{ index: 0, directive: 'default-src' }] } }), loads });
+    if ('error' in r) throw new Error(r.error);
+    expect(targets.map((t, i) => [t.rule, r[i]!.state === 'fixed' ? r[i]!.checked.check?.hosts : r[i]!.state])).toEqual([['cors-origin', undefined], ['csp-missing', ['cdn.example.com']]]);
+  });
+
   it('is still there when the probe sees it where it was seen, and not taken for fixed when seen on another route', () => {
     expect(again(report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/other' }] }], { live: ran({ probed: probed(['csp-missing']) }) }))).toEqual(['still: the live probe now sees it on GET /other, where it did not before', 'still: the live probe still sees it on GET /']);
     expect(again(report([{ check: 'cors-origin', detection: ['static', 'live'], endpoints: ORDERS }], { live: ran({ probed: probed(['cors-origin']) }) }))).toEqual(['still: the live probe still sees it on GET /orders', 'fixed']);
