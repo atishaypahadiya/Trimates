@@ -281,8 +281,11 @@ function read(root) {
   for (const r of result.routes) if ([...r.trace.emptied ?? []].some((l) => l.given?.length) && !r.trace.spent) {
     const { model, core, r: entry, from } = r.trace.entry;
     const t = traced(ev, web, model, core, entry, from);
-    if (!t.spent) r.trace = t; else ev.short.add(`${r.file}:${r.line}\0what another route puts in a list that this one goes through was not followed (${t.spent})`);
+    if (!t.spent) r.trace = t;
+    else { const words = `what another route puts in a list that this one goes through was not followed (${t.spent})`; ev.short.add(`${r.file}:${r.line}\0${words}`); r.trace.cut ??= words; }
   }
+  // The route that goes through the list is the one that may do more than was seen.
+  for (const r of result.routes) for (const l of r.trace.emptied ?? []) if (l.partly) r.trace.cut ??= l.partly;
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
