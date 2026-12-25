@@ -187,6 +187,11 @@ describe('what Trimates will run', () => {
     const found = findApps(bun, '', {});
     expect(found.apps).toEqual([]);
     expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
+    // From an independent review: many example folders must not crowd out why the app itself was not started.
+    const examples = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`examples/e${String(i).padStart(3, '0')}/package.json`, pkg({ scripts: { start: 'node .' } })]));
+    const crowded = findApps(repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'bun@1.4.4' }), 'bun.lock': '', ...web, ...examples }), '', {});
+    expect(crowded.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
+    expect(crowded.skipped.length).toBeLessThanOrEqual(200);
   });
 
   it('leaves unset what the example lists only commented out, and asks the VM for a value of the form it shows', () => {

@@ -643,8 +643,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   if (!repo || s.startsWith('..') || s.startsWith('/')) return found;
   // What is skipped is said to the model: a folder name that is not a plain path is never said, as it could
   // carry words meant for it.
-  const skip = (dir: string, why: string) => {
-    if (inside(dir, s) && found.skipped.length < MAX_SKIPPED) found.skipped.push({ dir: dir && !PLAIN_FOLDER.test(dir) ? NOT_PLAIN : dir, why });
+  // A folder skipped for where it sits counts against its own share, so many examples never crowd out why an
+  // app of the repository's own was not started.
+  let placed = 0;
+  const skip = (dir: string, why: string, where = false) => {
+    if (!inside(dir, s) || found.skipped.length >= MAX_SKIPPED * 2 || (where ? placed >= MAX_SKIPPED : found.skipped.length - placed >= MAX_SKIPPED)) return;
+    if (where) placed++;
+    found.skipped.push({ dir: dir && !PLAIN_FOLDER.test(dir) ? NOT_PLAIN : dir, why });
   };
 
   const candidates = new Set<string>();
@@ -654,7 +659,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const dir = dirOf(f);
     const part = skipPart(f);
     if (part) {
-      if (name === 'package.json' && part !== 'node_modules') skip(dir, `it is inside a ${part} folder, which holds no app of the repository's own`);
+      if (name === 'package.json' && part !== 'node_modules') skip(dir, `it is inside a ${part} folder, which holds no app of the repository's own`, true);
       continue;
     }
     candidates.add(dir);
