@@ -22,7 +22,7 @@ import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
-import { powerOf, teamOf } from '../lib/app/authority.js';
+import { FLOW, powerOf, teamOf } from '../lib/app/authority.js';
 import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
@@ -36,18 +36,18 @@ import { weigh } from '../lib/app/weigh.js';
 export const CHECK = 'client-derived-value';
 export const REASONS = quiet(CHECK, {
   'writes-nothing': { says: 'it was followed to its end, and keeps nothing and pays nobody', nothing: true },
-  'sends-no-such-field': { says: 'nothing the request sends is kept as a price, a state, a role or an owner', nothing: true },
+  'sends-no-such-field': { says: 'nothing the request sends is kept as a price, a state, a role or an owner', nothing: true, other: 'mass-assignment' },
   'harmless-choices': { says: 'every value the field may hold was read, and none gives anything', breaks: ['worse-choice', 'raw-body', 'not-compared'] },
   'held-to-server-value': { says: 'the field was compared with what the server knows', breaks: ['drop', 'not-compared'] },
-  'no-more-than-is-there': { says: 'what is taken is held to what a row says is left', breaks: ['drop', 'left-out', 'not-compared'] },
+  'no-more-than-is-there': { says: 'what is taken is held to what a row says is left', breaks: ['drop', 'left-out', 'not-compared', 'only-a-minimum'] },
   'priced-by-look-up': { says: 'what it costs is looked up by it', breaks: ['sent-price'] },
   'quantity-only': { says: 'it says how many, and not at what price', breaks: ['under-another-name'], other: 'input-bounds' },
-  'name-of-a-role': { says: 'it names a row of the table of roles', breaks: ['under-another-name'] },
+  'name-of-a-role': { says: 'it names a row of the table of roles', breaks: ['under-another-name', 'for-a-user'] },
   'caller-written-beside': { says: 'who really wrote it is kept in the same row', breaks: ['sent'] },
-  'who-may-say-so': { says: 'only an administrator, or who runs the team that is written to, may send it', breaks: ['drop', 'not-compared'] },
+  'who-may-say-so': { says: 'only an administrator, or who runs the team that is written to, may send it', breaks: ['drop', 'not-compared', 'of-a-team'] },
   'proved-secret': { says: 'a secret of the user it names was proved first', breaks: ['drop', 'not-compared'] },
   'signed-over': { says: 'who sent it signed it', breaks: ['drop'] },
-  'bought-from-provider': { says: 'it is what is asked of the payment provider, and the provider is paid for it', breaks: ['raw-body'] },
+  'bought-from-provider': { says: 'it is what is asked of the payment provider, and the provider is paid for it', breaks: ['raw-body', 'fixed-price'] },
   // What the provider is sent is looked at below, with what is written.
 }, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || MODELS.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
 const DERIVED = /^(?:total|total_?cents|totalCents|amount|amount_?cents|amountCents|price|unit_?price|unitPrice|price_?cents|priceCents|subtotal|cost|discount|role|roles|is_?admin|isAdmin|owner_?id|ownerId|user_?id|userId|status|payment_?status|paymentStatus|paid|is_?paid|isPaid|balance|credits|score|plan|tier)$/i;
@@ -97,7 +97,6 @@ const THEIRS = /donat|(?:^|[^a-z])tips?(?:$|[^a-z])|pledge|gift|(?:^|[^a-z])bids
 const TO_PAY = /\/(?:pay|checkout|charge|purchase)(?:\/|$)/i;
 const PROVIDER = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|cashfree|flutterwave|polar|braintree|xendit|midtrans/i;
 // isPremium, subscriptionStatus: what an account has paid for, said another way.
-const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid|(?:is_?|has_?)?(?:premium|pro|vip|subscribed|lifetime)(?:_?(?:user|member|access|until|status|tier|since|expires_?at))?|(?:subscription|membership|premium)_?(?:status|state|plan|tier|level|type|until|ends_?at|expires_?at))$/i;
 const OWNERS = /^(?:owner_?id|user_?id)$/i;
 // Whoever wrote it, where it is something a person writes: a book has an
 // author too, and it is not the caller.
@@ -119,10 +118,15 @@ const GRAVE = /admin|owner|staff|moderator|root|super/i;
 const SETTLES = /^(?:success|successful|captured|settled)$/i;
 const FREE = /^(?:free|basic_free|hobby|trial|none|)$/i;
 const NO_CLAIM = /^(?:draft|new|open|opened|pending|requested|waiting|unpaid|due|overdue|cancell?ed|void(?:ed)?|closed|archived|inactive|paused|rejected|declined|failed|expired|deleted|hidden|)$/i;
-function weighWords(field, words) {
+// A number on a list says what may be paid, and not what for: 900 is on it, and
+// so is the 9900 somebody else is asked. What is given away may be any of them.
+const GIVEN = /donat|(?:^|[^a-z])tips?(?:$|[^a-z])|pledge|gift|top-?up|deposit/i;
+const HELD_IN = /balance|credits/i;
+function weighWords(field, words, about = '') {
+  const paid = MONEY.test(field) && !GIVEN.test(about);
   const rights = ROLES.test(field) || ROLE.test(field);
   // What a 9 stands for is nowhere said.
-  const of = (w) => (w === true || typeof w === 'number' && (rights || FLOW.test(field)) ? 'bad' : typeof w !== 'string' ? 'ok'
+  const of = (w) => (w === true || typeof w === 'number' && (rights || FLOW.test(field)) ? 'bad' : paid && /^\d+(?:\.\d+)?$/.test(String(w)) ? (HELD_IN.test(field) ? 'maybe' : 'bad') : typeof w !== 'string' ? 'ok'
     : rights ? (GRAVE.test(w) ? 'bad' : powerOf(w) === 'plain' ? 'ok' : 'maybe')
     : !FLOW.test(field) ? 'ok' : BOUGHT.test(w) || SETTLES.test(w) ? 'bad' : (/^(?:plan|tier)$/i.test(field) ? FREE : NO_CLAIM).test(w) ? 'ok' : 'maybe');
   const all = words.map(of);
@@ -151,13 +155,18 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
   const safe = (key, by) => { out.safe.push([key, by?.asked ?? by]); };
   const near = (q, v) => q === v || !!find(q, (w) => w === v, (w) => opaque(w) || w.k === 'x' && !w.pure && !w.conv && !HANDED.test(w.name ?? ''));
   const plainly = (q, v) => q === v || q.k === 'x' && !q.src && /^(?:String|Number|parseInt|parseFloat|trim|toLowerCase|toUpperCase|toString)$/.test(q.name ?? '') && !q.op && [...q.deps ?? [], ...q.args ?? [], ...(q.recv ? [q.recv] : [])].some((d) => plainly(d, v));
-  const allowed = (list, field) => { const all = membersOf(list); const said = all ? weighWords(field, all) : 'maybe'; return said === 'bad' && !dataOp(e.v) && FLOW.test(field) ? 'maybe' : said; };
+  const allowed = (list, field) => { const all = membersOf(list); const said = all ? weighWords(field, all, about) : 'maybe'; return said === 'bad' && !dataOp(e.v) && FLOW.test(field) ? 'maybe' : said; };
   const kept = (q) => !!find(q, (w) => !!w.call && !!dataOp(w), () => false);
   // What is taken out may be no more than what is there; what is paid, no
   // less than what is asked.
   const bounded = (f, v) => {
     const [small, big] = (f.v.op[0] === '<') === f.t ? f.v.deps : [...f.v.deps].reverse();
-    if (near(big, v) && !near(small, v) && kept(small)) return SPENT.test(about) ? 'bad' : 'ok';
+    if (near(big, v) && !near(small, v) && kept(small)) {
+      if (SPENT.test(about) && !GIVEN.test(about)) return 'bad';
+      const says = (re) => !!find(small, (w) => w.k === 'x' && !w.call && re.test(w.name ?? ''), (w) => !!w.call && !!dataOp(w));
+      // The least that may be ordered is not what the order costs.
+      return GIVEN.test(about) || says(ASKED_FOR) && !says(LEAST) ? 'ok' : says(LEAST) && !says(ASKED_FOR) ? 'bad' : 'maybe';
+    }
     if (!near(small, v) || near(big, v) || !kept(big)) return 'bad';
     const called = (re) => !!find(big, (w) => re.test(w.name ?? ''), () => false);
     return SPENT.test(about) && called(THERE) ? 'ok' : SPENT.test(about) || called(ORDERING.test(about) ? CEILING : ROOM) ? 'maybe' : 'bad';
@@ -172,11 +181,14 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     if (f.eq) {
       if (!f.eq.some((p) => near(p, v) && !/^(?:typeof|length)$/.test(p.name ?? ''))) return 'bad';
       const held = f.eq.filter((q) => f.eq.some((p) => p !== q && near(p, v) && !(q.k === 'c' && !plainly(p, v))) && (isCaller(q) || !find(q, (w) => w.src, opaque)));
-      return !held.length ? 'bad' : held.some((q) => q.k !== 'c') ? 'ok' : weighWords(field, held.map((q) => q.v));
+      return !held.length ? 'bad' : held.some((q) => q.k !== 'c') ? 'ok' : weighWords(field, held.map((q) => q.v), about);
     }
     if (f.v?.op === 'in') return settled(f.v.deps[1]).k === 'obj' && !find(f.v.deps[1], (w) => w.src) && near(f.v.deps[0], v) ? allowed(f.v.deps[1], field) : 'bad';
     return f.v?.k === 'x' && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && !find(f.v.recv, (w) => w.src) && (f.v.args ?? []).some((a) => near(a, v)) ? allowed(f.v.recv, field) : 'bad';
   };
+  // What the provider is told it costs: { price: PRICES[plan] }.
+  const costsIn = (call) => chain(call).flatMap((l) => l.args ?? []).flatMap((a) => told(a)).filter(([k, q]) => COSTS.test(k) && !['obj', 'arr'].includes(settled(q).k)).map(([, q]) => q);
+  const follows = (q, v, depth = 0) => !!find(q, (w) => w === v || sameSent(w, v) || depth < 4 && w.k === 'any' && (!!w.picked && follows(w.picked, v, depth + 1) || w.alts.some((a) => a.facts.some((f) => (f.eq ?? [f.v]).some((o) => o && follows(o, v, depth + 1))))), () => false);
   const compared = (v, field) => { const all = [...e.facts].map((f) => asked(f, v, field)); return all.includes('ok') ? 'ok' : all.includes('maybe') ? 'maybe' : 'bad'; };
   const counts = new Set();
   find(value, (w) => { if (w.k === 'obj') { const q = w.props.get('quantity'); if (q && !w.props.has('credits')) counts.add(settled(q)); } return false; }, opaque);
@@ -199,8 +211,10 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     if (/role/i.test(field) && row.k === 'obj') {
       const under = [...row.props].filter(([, w]) => near(w, v)).map(([k]) => k);
       if (under.length && under.every((k) => /(?:title|label|name|description|text)$/i.test(k))) {
-        if (/^(?:\w+_)?roles?$/i.test(table)) return safe('name-of-a-role', e);
-        if (!(under.some((k) => /name$/i.test(k)) && (ACCOUNT.test(table) || /member/i.test(table)))) onTrust(`whether ${under[0]} is only what a role is called`);
+        // user_roles(user_id, role_name): the row gives the role to somebody.
+        if ([...row.props].some(([k, w]) => HAS_ROLE.test(k) || !!find(w, isCaller))) field = 'role';
+        else if (/^(?:\w+_)?roles?$/i.test(table)) return safe('name-of-a-role', e);
+        else if (!(under.some((k) => /name$/i.test(k)) && (ACCOUNT.test(table) || /member/i.test(table)))) onTrust(`whether ${under[0]} is only what a role is called`);
       }
     }
     // Whoever asks for leave, or sits an exam, says how it went.
@@ -249,7 +263,11 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
     if (OWNERS.test(field) && provedFor(e.facts, (q) => filters(dataOp(q)).some((w) => find(w, (o) => sameSent(o, v))))) onTrust('whether what was sent for that user is a secret nobody can guess');
     // Another person named beside the caller, who is written too.
     if (OWNERS.test(field) && mine.some((k) => !/org|team|tenant|workspace|company/i.test(k) && (!OWNERS.test(k) || k !== field))) onTrust(`whether the ${field} is somebody else's, named beside the caller,`);
-    if (FLOW.test(field) && ordinary(schema) && !dataOp(e.v)) return safe('bought-from-provider', e);
+    if (FLOW.test(field) && ordinary(schema) && !dataOp(e.v)) {
+      const costs = costsIn(e.v);
+      if (costs.some((q) => follows(q, v))) return safe('bought-from-provider', e);
+      if (!costs.length) onTrust(`whether what is paid for goes by the ${field}`);
+    }
     const may = ROLES.test(field) || FLOW.test(field) ? ofChoice(field, schema) : null;
     if (may === 'ok') return safe('harmless-choices', restsOn(v) ? v : e);
     if (may === 'maybe') onTrust(`whether every ${field} its schema lets by is anyone's to choose`);
@@ -279,11 +297,35 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
   // { price: overrides[sku] ?? product.price }: whichever of them it is.
   if (whole.k === 'obj') for (const [k, v] of whole.props) if (MONEY.test(k)) for (const { v: w } of alts(settled(v))) if (['body', 'query'].includes(w.src?.in) && /^(?:\[\]|\*)$/.test(w.src.path.at(-1) ?? '')) take(w, k, w.schema);
   // { total: body.sum }, { role: body.accountType }: by the name it is kept under.
+  // { amount: body.value }: and what a provider is told to charge, however deep.
+  for (const [k, v] of dataOp(e.v) ? whole.props ?? [] : told(whole)) if (CHARGED.test(k)) for (const { v: q } of alts(settled(v))) { const w = sentAlone(q); if (w && !NO_SUM.test(w.src.path.at(-1) ?? '') && !named(w.src.path.at(-1) ?? '')) take(w, k, w.schema); }
   if (whole.k === 'obj') for (const [k, v] of whole.props) if (/^(?:total|sub_?total|grand_?total|role|is_?admin)$/i.test(k)) for (const { v: w } of alts(mayChoose(settled(v)))) if (w.src?.in === 'body' && w.src.path.length && !named(w.src.path.at(-1) ?? '')) take(w, k, w.schema);
   seen(whole.k === 'obj' ? { ...whole, id: undefined, props: new Map([...whole.props].map(([k, v]) => [k, ROLES.test(k) ? mayChoose(settled(v)) : v])) } : whole, 0);
   return out;
 }
+const CHARGED = /^(?:amount|unit_?amount(?:_decimal)?|price|unit_?price|(?:amount|price)_?(?:in_?)?cents)$/i;
+// A price by its id, and how many of something.
+const NO_SUM = /(?:id|sku|slug|key|code|quantity|qty|count|number|seats|units|hours|days|nights|points)$/i;
+// Each field a provider is given, by its name, less what is only noted beside:
+// metadata charges nobody.
+const NOTED = /^(?:metadata|custom_?(?:data|fields?)?|notes?|passthrough)$/i;
+function told(v, depth = 0) {
+  if (depth > 6) return [];
+  return alts(settled(v)).flatMap(({ v: o }) => (o.k === 'arr' ? o.items.flatMap((q) => told(q, depth + 1)) : o.k === 'obj' ? [...[...o.props].flatMap(([k, q]) => (NOTED.test(k) ? [] : [[k, q], ...told(q, depth + 1)])), ...o.spread.flatMap((q) => told(q, depth + 1))] : o.json ? told(o.json, depth + 1) : []));
+}
+// Math.round(body.value * 100): the request's own number, in cents, and nothing
+// of the server's beside it.
+function sentAlone(v, depth = 0) {
+  const o = settled(v);
+  if (o.src) return ['body', 'query'].includes(o.src.in) && o.src.path.length && !o.verified ? o : null;
+  if (depth > 6 || o.k !== 'x' || !o.op && !HANDED.test(o.name ?? '')) return null;
+  const parts = [...o.deps ?? [], ...o.args ?? [], ...(o.recv && !o.op ? [o.recv] : [])].map(settled);
+  const rest = parts.filter((q) => q.k === 'c');
+  const own = [...new Set(parts.filter((q) => q.k !== 'c' && !(q.k === 'x' && q.name === 'Math')))];
+  return own.length === 1 && (!o.op || /^[*/]$/.test(o.op) && rest.every((q) => [1, 10, 100, 1000].includes(q.v))) ? sentAlone(own[0], depth + 1) : null;
+}
 const JUDGED = /quiz|exam|attempt|leaderboard|high_?score|assessment/i;
+const COSTS = /^(?:price|price_?id|unit_?amount(?:_decimal)?|amount|plan|plan_?id|product|product_?id|variant_?id|lookup_?keys?|total|value|subscription_?plan_?id)$/i;
 const GRANTED = /^(?:approved|accepted|verified|granted)$/i;
 function decides(field, e, schema, about, v) {
   if (/review|rating|feedback/i.test(about)) return false;
@@ -293,7 +335,10 @@ function decides(field, e, schema, about, v) {
 const SPENT = /withdraw|refund|transfer|payout|redeem|debit|spend|cash_?out|send|donat|tip/i;
 // There is enough to pay it, which says nothing of what it should cost.
 // A credit limit least of all: a total of 1 is well under it.
+const ASKED_FOR = /price|amount|total|due|cost|(?:^|_)fee|fare|bid|sum/i;
+const LEAST = /min(?:imum)?(?![a-z])|minimum|least|floor|threshold/i;
 const CEILING = /refundable|captured|paid|due/i;
+const HAS_ROLE = /^(?:user|account|member|person|people|employee|customer|profile|assignee|staff|principal)(?:_?(?:id|uuid|email))?$/i;
 const THERE = /balance|available|remaining|refundable|captured|funds/i;
 const ROOM = /balance|credit|available|remaining|limit|max|refundable|captured|paid|budget|funds|allowance/i;
 const HANDED = /^(?:String|Number|parseInt|parseFloat|round|floor|trunc|toFixed)$/;

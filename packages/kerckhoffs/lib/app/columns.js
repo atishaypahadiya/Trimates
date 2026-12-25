@@ -21,6 +21,7 @@ export const tableName = (s) => plain(s).replace(/^tbl/, '').replace(/(?:table|m
 
 const RANDOM = /defaultRandom|gen_random_(?:uuid|bytes)|uuid_generate|random_?uuid|random_?bytes|getRandomValues|nanoid|createId|\bcuid2?\b|\bulid\b|\buuid(?:v?[47])?\b/i;
 const COUNTED = /\b(?:big|small)?serial\b|auto_?increment|generated\s+(?:always|by\s+default)\s+as\s+identity|generatedAlwaysAsIdentity|generatedByDefaultAsIdentity/i;
+const CLOCK = /^(?:Date|now|getTime|valueOf|String|Number|toString|Math|floor|round)$/;
 const NONE = { random: false, counted: false, unique: false, to: null };
 const said = (text, to = null) => ({ random: RANDOM.test(text), counted: COUNTED.test(text), unique: /\bunique\b|primary\s*key|primaryKey|@id\b/i.test(text), to });
 
@@ -38,6 +39,10 @@ function ofCall(table) {
     const links = chain(v).filter((l) => l.args);
     const refs = links.find((l) => l.name === 'references');
     const def = { at: v, ...said(links.map((l) => [l.name, ...(l.name === 'references' ? [] : l.args.flatMap(namesIn))].join(' ')).join(' '), refs ? namesIn(refs.args[0])[0] ?? null : null) };
+    // uuid('id').$defaultFn(() => String(Date.now())): what fills it can be
+    // counted, whatever its type is called.
+    const fills = links.filter((l) => /^\$default(?:Fn)?$/.test(l.name)).flatMap((l) => l.args.flatMap(namesIn));
+    if (fills.some((n) => /^(?:Date|now)$/.test(n)) && fills.every((n) => CLOCK.test(n))) Object.assign(def, { random: false, counted: true });
     out.set(plain(k), def);
     const name = links.flatMap((l) => l.args.slice(0, 1)).find(isStr);
     if (name) out.set(plain(name.v), def);

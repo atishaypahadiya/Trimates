@@ -38,6 +38,10 @@ export const BODIES = {
   'raw-body'(way, text, file) {
     const out = [];
     const scope = around(way);
+    // What stands before the handler would still turn away what it does not name.
+    const route = way.findLast((n) => n.type === 'CallExpression' && n.arguments.includes(scope));
+    const guards = route?.arguments.filter((q) => q.type === 'CallExpression' && /validator$/i.test(nameOf(q.callee)) && q.arguments.length > 1) ?? [];
+    const unguarded = guards.map((q) => without(route.arguments, q, text));
     for (const { n, up } of all(scope, (q) => q.type === 'CallExpression')) {
       const name = nameOf(n.callee);
       const from = n.callee.object && text.slice(n.callee.object.start, n.callee.object.end);
@@ -53,9 +57,9 @@ export const BODIES = {
         out.push([n.start, n.end, /^safe/.test(name) ? `({ success: true, data: ${said}, output: ${said} }${any(file)})` : said]);
       }
     }
-    const route = way.findLast((n) => n.type === 'CallExpression' && n.arguments.some((q) => q.type === 'ObjectExpression' && q.properties.some((p) => p.key?.name === 'schema')));
-    if (route && !out.length) for (const q of route.arguments) if (q.type === 'ObjectExpression') for (const p of q.properties) if (p.key?.name === 'schema') out.push(without(q.properties, p, text));
-    for (const { n, up } of all(scope, (q) => q.type === 'CallExpression' && (/^plainTo(?:Instance|Class)$/.test(nameOf(q.callee)) || nameOf(q.callee) === 'validate' && q.arguments[1]?.type === 'ObjectExpression'))) {
+    const routed = way.findLast((n) => n.type === 'CallExpression' && n.arguments.some((q) => q.type === 'ObjectExpression' && q.properties.some((p) => p.key?.name === 'schema')));
+    if (routed && !out.length) for (const q of routed.arguments) if (q.type === 'ObjectExpression') for (const p of q.properties) if (p.key?.name === 'schema') out.push(without(q.properties, p, text));
+    for (const { n, up } of all(scope, (q) => q.type === 'CallExpression' && (/^plainTo(?:Instance|Class)$/.test(nameOf(q.callee)) || nameOf(q.callee) === 'validate' && (q.arguments[1]?.type === 'ObjectExpression' || q.arguments.length === 1 && /from ['"](?:joi|@hapi\/joi)['"]/.test(text))))) {
       const joi = nameOf(n.callee) === 'validate' && up.at(-1)?.type !== 'AwaitExpression';
       const first = nameOf(n.callee) === 'validate';
       const a = text.slice(...(first ? [n.arguments[0].start, n.arguments[0].end] : [n.arguments[1].start, n.arguments[1].end]));
@@ -66,12 +70,14 @@ export const BODIES = {
       for (const { n } of all(scope, (q) => q.type === 'ExpressionStatement' && /^assert\w*$/.test(nameOf(q.expression.callee)))) out.push([n.start, n.end, ';']);
       for (const { n, up } of all(scope, (q) => q.type === 'CallExpression' && /^(?:create|mask|validate\w*|Clean|Decode|Parse)$/.test(nameOf(q.callee)) && q.arguments.length === 2)) if (up.at(-1)?.type !== 'ExpressionStatement') { const a = n.arguments.find((q) => /body|input|data|raw|sent|\.json\(/i.test(text.slice(q.start, q.end))); if (a) out.push([n.start, n.end, `(${text.slice(a.start, a.end)}${any(file)})`]); }
     }
-    return out.length ? [...new Map(out.map((e) => [e.join(), e])).values()] : null;
+    return out.length ? [...new Map([...out, ...unguarded].map((e) => [e.join(), e])).values()] : null;
   },
   loosened(way, text) {
     const out = all(way[0], (q) => q.type === 'CallExpression' && /^(?:object|strictObject)$/.test(nameOf(q.callee)) && /^(?:z|v|zod|valibot)$/.test(q.callee.object?.name ?? ''))
       .map(({ n }) => [n.callee.property.start, n.callee.property.end, 'looseObject']);
-    return out.length ? out : null;
+    // .strict() or .strip() after it closes the schema again.
+    const shut = all(way[0], (q) => q.type === 'CallExpression' && (/^(?:strict|strip)$/.test(nameOf(q.callee)) || nameOf(q.callee) === 'catchall' && nameOf(q.arguments[0]?.callee) === 'never') && q.callee.type === 'MemberExpression').map(({ n }) => [n.callee.property.start, n.end, 'passthrough()']);
+    return out.length ? [...out, ...shut] : null;
   },
   'whole-body'(way, text, file) {
     const at = way.at(-1);
@@ -81,6 +87,8 @@ export const BODIES = {
     const asks = (up) => up.some((u) => u.type === 'ObjectProperty' && /^(?:where|select|include|orderBy|target|returning|with)$/.test(u.key.name ?? '')) || up.some((u) => u.type === 'CallExpression' && /^(?:where|findOne|find|eq|and)$/.test(nameOf(u.callee)) && !holds(u.callee, up.at(-1)));
     const literal = (n) => all(n, (q, up) => q.type === 'ObjectExpression' && !asks(up)).map((q) => ({ ...q, key: q.up.at(-1)?.type === 'ObjectProperty' ? q.up.at(-1).key.name : null }));
     let rows = literal(at);
+    let said = got.said;
+    let first = wait;
     const kept = rows.filter((q) => /^(?:data|values|\$set|set|create|update|defaults)$/.test(q.key ?? ''));
     const given = at.type === 'CallExpression' && /update/i.test(nameOf(at.callee)) && at.arguments.filter((q) => q.type === 'ObjectExpression');
     if (kept.length) rows = kept; else if (given?.length > 1) rows = [{ n: given[1] }]; else rows = rows.slice(0, 1);
@@ -89,7 +97,10 @@ export const BODIES = {
       rows = all(around(way), (q) => q.type === 'VariableDeclarator' && names.has(q.id.name) && q.init?.type === 'ObjectExpression').map(({ n }) => ({ n: n.init }));
     }
     if (!rows.length) return null;
-    return [...rows.map(({ n }) => { const last = n.properties.at(-1); return last ? [last.end, last.end, `, ...${got.said}`] : [n.start, n.end, `{ ...${got.said} }`]; }), ...wait, ...(BODIES['raw-body'](way, text, file) ?? []).filter(([a, b]) => !rows.some(({ n }) => a < n.end && b > n.start))];
+    // rows.map((r) => ({ .. })): no await can stand in there, so the body is read before.
+    const outer = got.waits && rows.some((q) => q.up?.some((u) => isFn(u) && !u.async)) && way.findLast((n) => isFn(n) && n.async && n.body.type === 'BlockStatement');
+    if (outer) { first = [[outer.body.start + 1, outer.body.start + 1, ` const zqBody = ${said};`]]; said = 'zqBody'; }
+    return [...rows.map(({ n }) => { const last = n.properties.at(-1); return last ? [last.end, last.end, `, ...${said}`] : [n.start, n.end, `{ ...${said} }`]; }), ...first, ...(BODIES['raw-body'](way, text, file) ?? []).filter(([a, b]) => !rows.some(({ n }) => a < n.end && b > n.start))];
   },
   'left-out'(way, text) {
     const at = way.at(-1);
@@ -138,7 +149,7 @@ export const BODIES = {
     const open = (cuts) => [...cuts, ...(BODIES['raw-body'](way, text, file) ?? []).filter(([a, b]) => !cuts.some(([c, d]) => a <= d && b >= c) && !way.some((u) => u.type === 'IfStatement' && u.test.start === a)), ...wait];
     for (const { n, up } of all(way.at(-1), (q) => /^(?:StringLiteral|TemplateLiteral)$/.test(q.type))) {
       const sql = text.slice(n.start, n.end);
-      const m = /\bset\s+[\s\S]*?(?=\s+where\b|\s+returning\b|[`'"]$)/i.exec(sql) ?? /\(\s*\w+(?:\s*,\s*\w+)*\s*\)\s*(?:values\s*\([\s\S]*\)|select[\s\S]*)/i.exec(sql);
+      const m = /\bset\s+[\s\S]*?(?=\s+where\b|\s+returning\b|[`'"]$)/i.exec(sql) ?? /\(\s*\w+(?:\s*,\s*\w+)*\s*\)\s*(?:values\s*\([\s\S]*\)|select[\s\S]*(?=[`'"]$))/i.exec(sql);
       if (!m) continue;
       const tag = up.at(-1)?.type === 'TaggedTemplateExpression' ? text.slice(up.at(-1).tag.start, up.at(-1).tag.end) : null;
       const list = up.findLast((u) => u.type === 'CallExpression')?.arguments.find((q) => q.type === 'ArrayExpression');

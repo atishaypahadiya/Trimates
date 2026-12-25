@@ -1194,3 +1194,20 @@ export async function load() {
     throw new Fault({ message: error.message, status: 500 })
   }
 }
+@@ app untied-admin-of-a-team-with-no-schema | object-ownership, said
+@@ file package.json
+{ "name": "untied-admin-of-a-team-with-no-schema", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/invoices/:id', async (c) => {
+  if (c.get('jwtPayload').role !== 'admin') return c.json({}, 403)
+  await prisma.invoice.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+app.get('/invoices', async (c) => c.json(await prisma.invoice.findMany({ where: { orgId: c.get('jwtPayload').orgId } })))
+export default app

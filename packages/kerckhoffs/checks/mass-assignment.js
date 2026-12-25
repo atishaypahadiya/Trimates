@@ -27,7 +27,7 @@ import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
 import { bodyIn, wholeBodyAt } from '../lib/body.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, writes, dataOp, endpointOf, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, writes, dataOp, endpointOf, opaque, place, find, isCaller } from '../lib/app/judge.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, isStr, settled, UNDEF } from '../lib/app/values.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -44,8 +44,8 @@ export const REASONS = quiet(CHECK, {
   'holds-no-body': { says: 'what it writes was followed, and the body the request sends is not it', breaks: ['whole-body'] },
   'fields-listed': { says: 'the write takes only the fields in a list', breaks: ['left-out'] },
   'schema-names-the-fields': { says: 'the body went through a schema that lets nothing by but what it names', breaks: ['raw-body', 'loosened'] },
-  'keys-held-to-a-list': { says: 'each key was looked for in a list of the app\'s own', breaks: ['any-key'] },
-  'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: ['whole-body'] },
+  'keys-held-to-a-list': { says: 'each key was looked for in a list of the app\'s own', breaks: ['any-key', 'keys-of-a-row'] },
+  'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: ['whole-body', 'body-as-text'] },
 }, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || MODELS.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
 const CLIENT = /\.(?:vue|svelte)$/;
@@ -144,7 +144,7 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = [], 
     if (v.src.path.length && !fields && (op.keyed || v.src.key || op.sql)) { why.push(['one-value', v]); continue; }
     const dropped = trace.events.find((e) => e.type === 'drop' && e.on === v && listedKey(e.key, e.facts, false));
     if (dropped) { why.push(['keys-held-to-a-list', [...dropped.facts].find((f) => listedKey(dropped.key, [f], false))]); continue; }
-    const held = [...facts].find((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)));
+    const held = [...facts].find((f) => f.v?.k === 'x' && f.t && ['includes', 'has'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, notWritten)) && (f.v.args ?? []).some((a) => a.name === 'key' && (a.deps ?? []).includes(v)));
     if (held) { why.push(['keys-held-to-a-list', held]); continue; }
     const kept = [...facts].find((f) => f.is === 'kept' && (f.of === v || f.of.src.in === v.src.in && !f.of.src.path.length && !v.src.path.length) && !lets(f.schema));
     if (kept) { why.push(['schema-names-the-fields', kept, v]); continue; }
@@ -157,10 +157,12 @@ function wholeRow(row, op, trace, facts, depth = 0, seen = new Set(), why = [], 
   }
   return null;
 }
+// What was sent, and the columns of a row: hasOwn(user, key) lets role by.
+const notWritten = (w) => !!w.src || !!w.call && !!dataOp(w);
 // Whether a key was looked for in a list the app wrote, and found (or not).
 function listedKey(key, facts, there = true) {
   const near = (q) => q === key || !!find(q, (w) => w === key);
-  return [...facts].some((f) => f.v?.k === 'x' && f.t === there && ['includes', 'has', 'some', 'hasOwn', 'hasOwnProperty'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, (w) => !!w.src)) && (f.v.args ?? []).some(near));
+  return [...facts].some((f) => f.v?.k === 'x' && f.t === there && (['includes', 'has', 'some', 'hasOwn', 'hasOwnProperty'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, notWritten)) && !(/^hasOwn/.test(f.v.name) && (f.v.args ?? []).some((a) => !near(a) && find(a, notWritten)))) && (f.v.args ?? []).some(near));
 }
 
 function judge(r, on, push) {
@@ -183,6 +185,8 @@ function judge(r, on, push) {
       const w = wholeRow(row, op, r.trace, e.facts, 0, new Set(), why);
       if (!w) continue;
       if (w.why) { on.unsure(w.why); continue; }
+      // A text under the caller's own key is their record. Of any other, what reads it is not known.
+      if (op.keyed && !op.columns && (e.v.args ?? []).some((a) => settled(a).json) && !find(e.v.args[0], isCaller, () => false)) { on.unsure('it keeps the whole body as one text, and what is read out of that could not be told'); continue; }
       const locations = [place(e), ...(e.file === r.file && e.line === r.line ? [] : [{ file: r.file, line: r.line }])];
       const what = `${w.rest ? 'the body minus a block-list' : w.path.length ? `the whole of body.${w.path.join('.')}` : 'the whole body'}${w.loose ? ', through a schema that keeps fields it does not name,' : ''}`;
       push(r.file, fingerprint(CHECK, r.file, `${r.method} ${r.path}`), locations, { endpoints: [endpointOf(r)] }, routeMessage(r, what, `.${op.call}()`, `${e.file}:${e.line}`), r.framework);

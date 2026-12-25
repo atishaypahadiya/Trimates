@@ -1,18 +1,23 @@
 # Copies made by scripts/break-guards.js that stay silent, read by hand, with
-# nothing wrong in them: CHECK APP | METHOD PATH | why.
+# nothing wrong in them: CHECK APP | METHOD PATH | why. With the names of breaks
+# before the why it is said of those alone.
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
-object-ownership m-checks-gone-through-once | DELETE /products/:id | the products belong to nobody, so whose one is was never asked: that every signed-in caller may now delete them is a missing role, which no table or query shows
-object-ownership s-signed-document-id | POST /partner/documents | what was sent is still held against the seal made over the id, read from another place
-object-ownership s-letter-by-share-token | GET /shared/:id | the row is no longer read: the answer holds only what the same request sent
-object-ownership s-uw-unlock-attempts | POST /posts/:slug/unlock | the row is no longer read: the answer holds only what the same request sent
+object-ownership m-checks-gone-through-once | DELETE /products/:id | not-compared | the products belong to nobody, so whose one is was never asked: that every signed-in caller may now delete them is a missing role, which no table or query shows
+object-ownership s-signed-document-id | POST /partner/documents | drop | what was sent is still held against the seal made over the id, read from another place
+object-ownership s-letter-by-share-token | GET /shared/:id | drop | the row is no longer read: the answer holds only what the same request sent
+object-ownership s-uw-unlock-attempts | POST /posts/:slug/unlock | drop, not-compared | the row is no longer read: the answer holds only what the same request sent
+object-ownership s-flow-already-paid-order | POST /orders/:id/received | unscoped, asked-of-request | the order was found by its owner first, and that one is changed
+object-ownership m-amount-by-an-owner-of-another-crew-beside-a-user | PUT /bookings/:id/amount | not-compared, asked-of-request | what is left is the role kept with the user, who is an administrator of the whole app
+object-ownership tied-admin-where-there-are-no-orgs | DELETE /invoices/:id | drop, not-compared | the invoices belong to nobody, so whose one is was never asked: that every signed-in caller may now delete them is a missing role, which no table or query shows
+object-ownership tied-order-paid-by-an-admin-of-everything | POST /orgs/:orgId/orders/:id/complete | drop, not-compared | the orders belong to nobody, so whose one is was never asked: that anyone may now call one paid is said by flow-order
 unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() given an object back runs neither what follows nor the route, so nothing is deleted
-mass-assignment h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
-mass-assignment h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
-flow-order h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
-flow-order h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
-client-derived-value h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
-client-derived-value h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+mass-assignment h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+mass-assignment h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+flow-order h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+flow-order h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+client-derived-value h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+client-derived-value h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on, charged | the route is there twice, the first answers, and the copy was broken in the one that never runs
 deny-by-default fs-csrf-form | POST /session | it sets a cookie written in the code
 deny-by-default fs-csrf-field-only-logged | POST /session | it sets a cookie written in the code
 deny-by-default fs-csrf-multer | POST /session | it sets a cookie written in the code

@@ -18,7 +18,7 @@ const TESTS = /^(?:eq|equals|is|in|inArray|where|andWhere|filter|match)$/;
 const kids = (n) => Object.entries(n).filter(([k, v]) => k !== 'loc' && v && typeof v === 'object').flatMap(([, v]) => (Array.isArray(v) ? v : [v])).filter((v) => v?.type);
 export const each = (n, f, up = []) => { f(n, up); for (const k of kids(n)) each(k, f, [...up, n]); };
 export const nameOf = (n) => n?.property?.name ?? n?.name ?? (n?.type === 'StringLiteral' ? n.value.split('.').at(-1) : '') ?? '';
-export const without = (list, n, text) => { const k = list.indexOf(n); return list.length === 1 ? [n.start, n.end, ''] : k ? [list[k - 1].end, n.end, ''] : [n.start, list[1].start, '']; };
+export const without = (list, n, text) => { const k = list.indexOf(n); return list.length === 1 ? [n.start, n.end + (text.slice(n.end).match(/^\s*,/)?.[0].length ?? 0), ''] : k ? [list[k - 1].end, n.end, ''] : [n.start, list[1].start, '']; };
 
 // Each condition of the query at a place: { column, value, drop, name }, value
 // being the node it is held to and drop the edit that leaves the condition out.
@@ -87,7 +87,15 @@ function conditions(way, text) {
   });
   return out;
 }
-const whose = (way, text) => { const all = conditions(way, text).filter((c) => !ID.test(c.column)); const said = (c) => (c.value ? text.slice(c.value.start, c.value.end) : ''); const own = all.filter((c) => !SENT.test(said(c))); return own.find((c) => CALLER.test(said(c))) ?? own.find((c) => PERSON.test(c.column)) ?? own.find((c) => WHOSE.test(c.column)) ?? null; };
+// where(mine): the condition was put together before, under a name of its own.
+function named(way, text) {
+  const names = new Set();
+  each(way.at(-1), (n, up) => { if (n.type === 'Identifier' && up.some((u) => u.type === 'CallExpression' && nameOf(u.callee) === 'where' || u.type === 'ObjectProperty' && u.key.name === 'where')) names.add(n.name); });
+  const out = [];
+  each(way.find((n) => /Function|Method/.test(n.type)) ?? way.at(-1), (n, up) => { if (n.type === 'VariableDeclarator' && names.has(n.id.name) && n.init?.type === 'CallExpression') out.push(...conditions([...way.slice(0, 1), ...up, n, n.init], text)); });
+  return out;
+}
+const whose = (way, text) => { const here = conditions(way, text); const all = (here.length ? here : named(way, text)).filter((c) => !ID.test(c.column)); const said = (c) => (c.value ? text.slice(c.value.start, c.value.end) : ''); const own = all.filter((c) => !SENT.test(said(c))); return own.find((c) => CALLER.test(said(c))) ?? own.find((c) => PERSON.test(c.column)) ?? own.find((c) => WHOSE.test(c.column)) ?? null; };
 export function fromRequest(way, text) {
   const names = way.filter((n) => /Function|Method/.test(n.type)).reverse().flatMap((f) => (f.params ?? []).slice(0, 1).map((p) => p.name).filter(Boolean));
   for (const n of names) {
@@ -184,3 +192,19 @@ export const QUERIES = {
     return columns?.properties.length ? [[columns.properties[0].start, columns.properties[0].start, /Schema/.test(text.slice(...[way.at(-1).start, way.at(-1).end])) ? 'userId: String, ' : `userId: ${text.slice(way.at(-1).start, way.at(-1).end).match(/\b(?:\w+\.)?(?:text|varchar|uuid|integer)(?=\()/)?.[0] ?? 'text'}('user_id'), `]] : null;
   },
 };
+
+export const wrappers = new Set(['AwaitExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'ChainExpression']);
+export const isFn = (n) => /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ObjectMethod|ClassMethod)$/.test(n?.type ?? '');
+// const handler = async (c) => ..., function handler(c) { ... }
+function declared(program, name) {
+  for (const s of program.program?.body ?? program.body ?? []) { const d = s.declaration ?? s; if (d.type === 'FunctionDeclaration' && d.id?.name === name) return d; for (const q of d.declarations ?? []) if (q.id.name === name && isFn(q.init)) return q.init; }
+  return null;
+}
+// The handler: written in the call that adds the route, or by its name in the same file.
+export function handlerIn(way) {
+  const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
+  const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length && !/^(?:json|text|html|body|send|redirect)$/.test(n.callee.property?.name ?? ''));
+  const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
+  const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.findLast(fits);
+  return fits(fn) ? fn : null;
+}

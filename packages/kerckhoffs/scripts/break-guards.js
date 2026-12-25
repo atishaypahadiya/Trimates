@@ -27,8 +27,9 @@ import { fileURLToPath } from 'node:url';
 import { scan } from '../bin/kerckhoffs.js';
 import { parseText } from '../lib/parse.js';
 import { listed } from '../lib/app/quiet.js';
-import { QUERIES } from './break-queries.js';
+import { handlerIn, isFn, QUERIES, wrappers } from './break-queries.js';
 import { BODIES } from './break-bodies.js';
+import { TIES } from './break-ties.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
@@ -58,8 +59,6 @@ function* fixtures() {
 }
 const put = (dir, files) => { for (const [p, t] of files) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), t); } };
 
-const wrappers = new Set(['AwaitExpression', 'ParenthesizedExpression', 'TSAsExpression', 'TSNonNullExpression', 'TSSatisfiesExpression', 'ChainExpression']);
-const isFn = (n) => /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ObjectMethod|ClassMethod)$/.test(n?.type ?? '');
 // The nodes from the program down to the one at a place, outermost first.
 function pathTo(program, at) {
   let best = null;
@@ -93,19 +92,6 @@ function trusting(way, text, file) {
   const given = fns.flatMap((f) => f.params).find((q) => q.type === 'Identifier');
   return given ? `(JSON.parse(String(${given.name}))${any})` : null;
 }
-// const handler = async (c) => ..., function handler(c) { ... }
-function declared(program, name) {
-  for (const s of program.program?.body ?? program.body ?? []) { const d = s.declaration ?? s; if (d.type === 'FunctionDeclaration' && d.id?.name === name) return d; for (const q of d.declarations ?? []) if (q.id.name === name && isFn(q.init)) return q.init; }
-  return null;
-}
-// The handler: written in the call that adds the route, or by its name in the same file.
-function handlerIn(way) {
-  const fits = (n) => isFn(n) && n.params[0]?.type === 'Identifier';
-  const call = way.findLast((n) => n.type === 'CallExpression' && n.arguments.length && !/^(?:json|text|html|body|send|redirect)$/.test(n.callee.property?.name ?? ''));
-  const inside = (n, depth = 0) => (!n || depth > 6 ? null : fits(n) ? n : n.type === 'Identifier' ? declared(way[0], n.name) : n.type === 'ObjectExpression' ? inside(n.properties.find((p) => p.key?.name === 'handler')?.value ?? n.properties.find((p) => p.type === 'ObjectMethod' && p.key.name === 'handler'), depth + 1) : n.type === 'CallExpression' ? [...n.arguments].reverse().map((a) => inside(a, depth + 1)).find(Boolean) : wrappers.has(n.type) ? inside(n.expression ?? n.argument, depth + 1) : null);
-  const fn = [...call?.arguments ?? []].reverse().map((a) => inside(a)).find(Boolean) ?? way.findLast(fits);
-  return fits(fn) ? fn : null;
-}
 // Each a list of [start, end, text] in the file, or null where it can't be done.
 // Puts one more call at the head of the handler, made of what it is sent.
 function putIn(way, text, head, call) {
@@ -119,10 +105,12 @@ function putIn(way, text, head, call) {
   return [...(head ? [[0, 0, head]] : []), fn.body.type === 'BlockStatement' ? [fn.body.start + 1, fn.body.start + 1, ` ${call(sent)};`] : [fn.body.start, fn.body.end, `(${call(sent)}, ${text.slice(fn.body.start, fn.body.end)})`]];
 }
 // What a reason that rests on nothing being there is asked about, by the check.
-const ADDED = ['ssrf', 'input-bounds'].includes(check) ? ['unknown', 'host-chosen'] : ['unknown', 'host-chosen', 'taken-away', 'sent-on'];
+const OWN = { 'client-derived-value': ['charged', 'list-of-prices'], 'flow-order': ['given-until'] };
+const ADDED = ['ssrf', 'input-bounds'].includes(check) ? ['unknown', 'host-chosen'] : ['unknown', 'host-chosen', 'taken-away', 'sent-on', ...OWN[check] ?? []];
 const BREAKS = {
   ...QUERIES,
   ...BODIES,
+  ...TIES,
   // One column more is read than the ones that are for everyone.
   'one-more'(way, text) {
     const at = way.at(-1);
@@ -366,7 +354,19 @@ const lost = [];
 const holes = [];
 const stopped = [];
 const ways = (q) => (q.breaks?.length ? q.breaks : q.nothing ? ADDED : []);
-const listOf = (f) => new Set(readFileSync(join(FROM, f), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ').slice(0, 2).join(' | ')));
+// CHECK APP | METHOD PATH | why, or with the breaks it is true of before the why:
+// what is said of a proof that is taken out is not said of one that is asked wrong.
+function listOf(f) {
+  const out = new Map();
+  for (const l of readFileSync(join(FROM, f), 'utf8').split('\n').filter((q) => q && !q.startsWith('#'))) {
+    const [app, route, ...rest] = l.split(' | ');
+    const hows = rest.length > 1 && rest[0].split(', ').every((h) => Object.hasOwn(BREAKS, h)) ? rest[0].split(', ') : null;
+    const key = `${app} | ${route}`;
+    out.set(key, [...out.get(key) ?? [], hows]);
+  }
+  return out;
+}
+const excused = (list, app, route, how) => (list.get(`${check} ${app} | ${route}`) ?? []).some((hows) => !hows || hows.includes(how));
 const FINE = listOf('broken-and-fine.list');
 const UNBROKEN = listOf('unbroken.list');
 const named = [];
@@ -435,20 +435,20 @@ for (const app of subjects()) {
     if (keepAt && (result === 'gone' || result === 'invalid')) put(join(keepAt, `lost-${check}-${app.name}-${how}`), app.files ? new Map([...app.files, ...changed]) : changed);
     if (result === 'untouched') continue;
     touched = true;
-    if (result === 'invalid' || result === 'gone') { n.invalid++; gone.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`); continue; }
+    if (result === 'invalid' || result === 'gone') { n.invalid++; gone.push([how, `${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`]); continue; }
     spoke++;
     n.copies++;
     if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; const said = other.length && saysOther(dir, app, changed, q, other); if (said) result = `${other} says ${said}`; }
-    if (!result && FINE.has(`${check} ${app.name} | ${key}`)) result = 'nothing wrong with it, read by hand';
+    if (!result && excused(FINE, app.name, key, how)) result = 'nothing wrong with it, read by hand';
     if (result) { counts[`${how}: ${result}`] = (counts[`${how}: ${result}`] ?? 0) + 1; continue; }
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);
     if (keepAt) { const to = join(keepAt, `${check}-${app.name}-${how}-${holes.length}`); put(to, app.files ? new Map([...app.files, ...changed]) : changed); }
   }
   // One break that ran is enough: the guard was seen to matter.
-  if (!spoke && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) lost.push(...gone);
+  if (!spoke) lost.push(...gone.filter(([how]) => !excused(UNBROKEN, app.name, key, how)).map(([, said]) => said));
   if (!touched && ways(reasons[q.reason])[0] === ADDED[0]) { counts['unknown: no handler to put it in was found'] = (counts['unknown: no handler to put it in was found'] ?? 0) + 1; continue; }
   if (!touched && ways(reasons[q.reason])[0] === 'narrow' && ![...routes.values()].some(([o]) => o.reason === q.reason && o.path !== q.path)) { counts['narrow: no other route stands under the guard'] = (counts['narrow: no other route stands under the guard'] ?? 0) + 1; continue; }
-  if (!touched && !UNBROKEN.has(`${check} ${app.name} | ${key}`)) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
+  if (!touched && !ways(reasons[q.reason]).every((how) => excused(UNBROKEN, app.name, key, how))) { n.untouched++; (counts.untouched ??= []).push(`${app.name}: ${key} (${q.reason}) ${q.at.file}:${q.at.line ?? '?'}`); }
   }
 }
 rmSync(OUT, { recursive: true, force: true });

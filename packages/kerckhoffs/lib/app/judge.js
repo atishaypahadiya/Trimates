@@ -793,14 +793,16 @@ function picked(p) {
   if (!names.length || !names.every(isStr) || !o.src && o.k !== 'obj') return null;
   return { k: 'obj', spread: [], props: new Map(names.map(({ v: k }) => [k, o.k === 'obj' ? o.props.get(k) ?? con0 : x({ name: k, src: { ...o.src, path: [...o.src.path, k] } })])) };
 }
-// What a store of keys and texts is given: hset(key, row), and the object
-// inside put(key, JSON.stringify(row)).
+// What a store of keys and texts is given: hset(key, row), and what is inside
+// put(key, JSON.stringify(row)), an object or all that was sent. A line put on
+// a queue or a log stays the text it is.
 const TEXTS = /^(?:set|put|setex|hset|hmset|lpush|rpush|incrby|incrbyfloat|decrby|hincrby|hincrbyfloat|zadd)$/;
 function unpacked(rows, writer, sql) {
   if (sql || !writer || !TEXTS.test(writer.name) || writer.args.length < 2) return rows;
   const [key] = writer.args.map(settled);
   if (key.k === 'obj' || key.src && !key.src.path.length) return rows;
-  return writer.args.slice(1).map(settled).map((v) => { const o = v.json ? settled(v.json) : v; return o.k === 'obj' ? o : v; });
+  const kept = (o) => o.k === 'obj' || !/push|zadd/.test(writer.name) && alts(o).some((a) => settled(a.v).src?.in === 'body' && !settled(a.v).src.path.length);
+  return writer.args.slice(1).map(settled).map((v) => { const o = v.json ? settled(v.json) : v; return kept(o) ? o : v; });
 }
 const con0 = { k: 'c', v: undefined };
 
@@ -829,20 +831,30 @@ export function parameters(op) {
   return given.flatMap((v) => (v.k === 'arr' ? v.items : v.k === 'obj' && (v.props.has('args') || v.props.has('values')) ? settled(v.props.get('args') ?? v.props.get('values')).items ?? [] : isStr(v) || v.k === 'tpl' ? [] : [v]));
 }
 const holesOf = (op) => op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.tagged ? v.args ?? [] : [])).filter((q) => typeof q !== 'string' && !isStr(q));
+// A place in a comment is none: WHERE id = $1 -- AND user_id = $2
+const spoken = (sql) => sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "'" ? m : ' '.repeat(m.length)));
 // Where in a statement each value it is run with stands: [{ at, v }], or
-// null when the two do not match up.
+// null when the two do not match up. A value the text has no place for is
+// handed to the driver and asks for nothing.
 export function placed(op) {
+  const sql = spoken(op.sql);
   const values = parameters(op);
   const holes = holesOf(op);
-  if (holes.length) { const gaps = [...op.sql.matchAll(/\$?\{\}/g)]; return gaps.length === holes.length && !values.length ? gaps.map((m, n) => ({ at: m.index, v: holes[n] })) : null; }
+  const gaps = holes.length ? [...sql.matchAll(/\$?\{\}/g)] : [];
+  if (gaps.length !== holes.length) return null;
+  const filled = gaps.map((m, n) => ({ at: m.index, v: holes[n] }));
+  if (holes.length && !values.length) return filled;
   // WHERE id = @id, run with { id, me }
   const by = values.length === 1 ? settled(values[0]) : null;
-  if (by?.k === 'obj' && !/\?|\$\d/.test(op.sql)) {
-    const named = [...op.sql.matchAll(/(?<![:\w])(?:[@:$]([a-z_]\w*)|\$[<{(/[]([a-z_]\w*)[>})/\]])/gi)].map((m) => ({ at: m.index, v: ['', '$', ':', '@'].map((p) => by.props.get(p + (m[1] ?? m[2]))).find(Boolean) }));
+  if (!holes.length && by?.k === 'obj' && !/\?|\$\d/.test(sql)) {
+    const named = [...sql.matchAll(/(?<![:\w])(?:[@:$]([a-z_]\w*)|\$[<{(/[]([a-z_]\w*)[>})/\]])/gi)].map((m) => ({ at: m.index, v: ['', '$', ':', '@'].map((p) => by.props.get(p + (m[1] ?? m[2]))).find(Boolean) }));
     return named.length && named.every((m) => m.v) ? named.map((m) => ({ ...m, v: settled(m.v) })) : null;
   }
-  const marks = [...op.sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
-  return marks.length >= values.length && marks.every((m) => m.v) ? marks : null;
+  const marks = [...sql.matchAll(/\$(\d+)|\?(\d+)?/g)].map((m, n) => ({ at: m.index, v: values[m[1] || m[2] ? Number(m[1] ?? m[2]) - 1 : n] }));
+  if (!marks.every((m) => m.v)) return null;
+  // What is put into the text may hold the place of a value that has none here.
+  if (holes.length && !values.every((v) => marks.some((m) => m.v === v))) return null;
+  return [...filled, ...marks].sort((a, b) => a.at - b.at);
 }
 // INSERT ... ON CONFLICT (id) DO UPDATE: the row that is already there is the
 // one with that id. A plain INSERT picks none.

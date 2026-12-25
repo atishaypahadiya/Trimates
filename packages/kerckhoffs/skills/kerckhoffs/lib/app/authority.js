@@ -5,6 +5,11 @@
 import { schemaOf } from './schema.js';
 import { alts, con, isStr, settled, x } from './values.js';
 
+// What a payment changes, by the name of its column: one list, for who may say
+// so and for whether anybody was paid.
+export const FLOW = /^(?:status|payment_?status|score|plan|tier|paid|is_?paid|(?:is_?|has_?)?(?:premium|pro|vip|subscribed|lifetime)(?:_?(?:user|member|access|until|status|tier|since|expires_?at))?|(?:subscription|membership|premium)_?(?:status|state|plan|tier|level|type|until|ends_?at|expires_?at))$/i;
+export const BOUGHT_FOR = { test: (k) => FLOW.test(k) && !/^(?:status|payment_?status|score|paid|is_?paid)$/i.test(k) };
+
 const words = (s) => String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
 const CARRIES = /^(?:roles?|admins?|administrators?|superusers?|superadmins?|super|staff|root|moderators?|permissions?|perms?|privileges?|scopes?|capabilit(?:y|ies)|grants?|authorit(?:y|ies)|sudo)$/;
 // ownerId names a person, accessToken a secret and jlptLevel a skill.

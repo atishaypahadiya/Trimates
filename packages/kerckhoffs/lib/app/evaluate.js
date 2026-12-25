@@ -1659,7 +1659,9 @@ export class Evaluator {
       if (!out.length) throw new Thrown(x({ name: 'TypeError', err: true }));
       // request.user.id, null until a token was found good: past it, one was.
       if (this.trace && !optional && out.length < o.alts.length) this.facts = union(this.facts, meetAll(out.map((a) => a.facts)));
-      return any(out);
+      const each = any(out);
+      // PLANS[plan].price goes by the plan as well.
+      return o.picked && each.k === 'any' ? { ...each, picked: o.picked } : each;
     }
     if (o.k === 'c' && (o.v === null || o.v === undefined)) { if (optional || !this.trace) return UNDEF; throw new Thrown(x({ name: 'TypeError', err: true, ...this.at(node) })); }
     if (o.through) { const to = o.through(); if (to) return this.member(to, key, node, optional); }
