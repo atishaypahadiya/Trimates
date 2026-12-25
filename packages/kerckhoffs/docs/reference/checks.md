@@ -584,7 +584,7 @@ variable and what the key is (issuer, kind, prefix, length).
 
 - **Check ids:** `secret-in-history`.
 - **Rule ids in the source:** `SEC-04`.
-- **Severity values in the source:** `error`, `info`.
+- **Severity values in the source:** `error`.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
@@ -637,8 +637,8 @@ it.
 
 secret-in-repo does not read a current file over 1 MB, so a key still in
 one is reported here, saying where it still is. A shallow clone's history
-ends where the clone does, and an info finding says so, with how to fetch
-the rest: the history that is there was read, so the run is not partial.
+ends where the clone does, and the run's last lines say so, with how to
+fetch the rest: the history that is there was read, so it is not partial.
 ```
 
 ## checks/secret-fallback.js

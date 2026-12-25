@@ -9,6 +9,7 @@ The route checks now read apps built on Hono and Fastify.
 ### Baseline-affecting
 
 - A project on Hono or Fastify gains the findings of the route checks, and loses the info finding that said its routes were not read. Express and Next.js findings are the same, with the same fingerprints.
+- `secret-in-history` no longer has an info finding on `.git/shallow`. A shallow clone is named among what was read in part, with how to fetch the rest.
 
 ### Added
 
