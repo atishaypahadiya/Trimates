@@ -131,6 +131,22 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n {2}if \[\[ \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
   });
 
+  // GPT review of e36bf4f6, finding 2.
+  it("hides the project's secrets inside the VM in all it sends back as text, and sends no log of the app's", () => {
+    const guest = read('guest/guest.sh');
+    // Collected while the env files and the history are still there, before any project code runs.
+    const clone = guest.match(/^clone\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(clone.indexOf('hide.mjs collect "$WORK" "$R" "$SECRETS"')).toBeGreaterThan(clone.indexOf('checkout -q --detach'));
+    expect(clone.indexOf('hide.mjs collect')).toBeLessThan(clone.indexOf('.env-removed'));
+    expect(guest).toMatch(/^ {2}install\) install_stage 2>&1 \| hidden_lines ;;\n {2}run\) run_stage 2>&1 \| hidden_lines ;;$/m);
+    expect(guest).toContain('hidden_json /srv/probe/report.json "$OUT/probe.json"');
+    expect(guest).not.toMatch(/cp \/srv\/probe\/report\.json|appLog|app_log/);
+    expect(guest).toContain('hide.mjs listener "$SECRETS"');
+    expect(guest).toContain('start.mjs "$R" "$OUT/.start" "$SECRETS"');
+    expect(read('guest/start.mjs')).not.toMatch(/\blog:/);
+    expect(read('host/launch.sh')).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/hide\.mjs \/opt\/vmrun\/hide\.mjs$/m);
+  });
+
   it('makes the VM the size the run question says it costs', () => {
     expect(read('host/launch.sh')).toMatch(/^bundle='' recipe='' tool='' out='' cpus=2 memory=4 keep=false$/m);
     expect(VM_SIZE).toBe('2 CPUs and 4 GiB');

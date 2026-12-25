@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { hider, plainWords, valuesIn } from './hide.mjs';
 
 const APP_USER = 'app';
 const UNIT = 'trimates-app';
@@ -27,8 +28,7 @@ export const REDIS_URL = 'redis://127.0.0.1:6379';
 const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_NEED = 2400;
-// What the VM sends of each need. Never cut: a value cut in two is no longer the one the Mac hides. One too long
-// to send is left out whole.
+// What the VM sends of each need. Never cut: a value cut in two is no longer one the Mac would know, were one left.
 // One too long to send is still said, in Trimates' words, so the Mac never takes the copy for complete.
 export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.length <= MAX_NEED ? n : 'something it needs could not be set up, and what the VM read of it is too long to send'));
 
@@ -67,14 +67,14 @@ const logLines = (log) => log.split('\n').map((l) => printable(l.replace(ANSI, '
 const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
 const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !WRAPPER.test(l);
 
-// The app's own last line, for when its log says nothing plain, so the person reads its words. Whole: a value
-// in it is hidden on the Mac, which knows the values, and a line cut or rewritten here could hide a part of one
-// from that. The Mac cuts it after.
-export function lastFrom(log) {
-  return logLines(log).filter(ownLine).at(-1);
+// Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
+// The app's own last line, for when its log says nothing plain, so the person reads its words.
+export function lastFrom(log, hide = plainWords) {
+  const last = logLines(log).filter(ownLine).at(-1);
+  return last && hide(last);
 }
 
-export function needFrom(log, services) {
+export function needFrom(log, services, hide = plainWords) {
   const lines = logLines(log);
   const has = (re) => lines.find((l) => re.test(l));
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
@@ -84,13 +84,13 @@ export function needFrom(log, services) {
   const missing = has(/^(?:.*: )?[A-Za-z0-9._-]{1,40}: (?:command )?not found$/)?.match(/([A-Za-z0-9._-]{1,40}): (?:command )?not found$/)?.[1];
   if (missing) return `its start command runs ${missing}, which is not installed in the VM: give a start command that runs on Node`;
   const taken = has(/EADDRINUSE/);
-  if (taken) return `a port it wanted was taken: ${taken.replace(/^.*?(EADDRINUSE)/, '$1')}`;
+  if (taken) return `a port it wanted was taken: ${hide(taken).replace(/^.*?(EADDRINUSE)/, '$1')}`;
   const mod = has(/Cannot find (?:module|package) ['"][^'"]{1,120}['"]/);
-  if (mod) return `a module could not be found (${mod.match(/['"]([^'"]{1,120})['"]/)[1]}): the install or build may not have made it`;
+  if (mod) return `a module could not be found (${hide(mod.match(/['"]([^'"]{1,120})['"]/)[1])}): the install or build may not have made it`;
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
-  return err;
+  return err && hide(err);
 }
 
 // The address a listening socket can be asked at, from ss's local address column.
@@ -183,12 +183,12 @@ export function devVars(dir, env, run = runAs) {
   return run('runuser', ['-u', APP_USER, '--', 'sh', '-c', 'umask 077 && cd -- "$1" && rm -f .dev.vars && cat > .dev.vars', 'sh', dir], text).status === 0;
 }
 
-function steps(recipe, dir, env, needs, kind) {
+function steps(recipe, dir, env, needs, kind, hide) {
   for (const command of recipe[kind] ?? []) {
     const r = asApp(dir, env, command);
     if (r.status !== 0) {
       const said = (r.stderr || r.stdout || '').split('\n').map(printable).filter(Boolean).at(-1) ?? `exit ${r.status}`;
-      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${said}`);
+      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${hide(said)}`);
     }
   }
 }
@@ -264,17 +264,25 @@ async function answer(recipe) {
   return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
 }
 
-export async function main(recipePath, resultPath) {
+export async function main(recipePath, resultPath, secretsPath) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
   made = readMade(join(dirname(resultPath), '.made'));
   const dir = join('/srv/app', recipe.appDir ?? recipe.dir ?? '');
+  // With no list of what to hide, none of the app's own words are sent.
+  let hide;
+  try {
+    const known = hider(valuesIn(secretsPath));
+    hide = (s) => plainWords(known(s));
+  } catch {
+    hide = () => 'its own words are not shown, since what to hide in them could not be read';
+  }
   const needs = [];
   services(recipe, needs);
   const added = {};
   let env = appEnv(recipe, added);
   if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
-  steps(recipe, dir, env, needs, 'migrate');
-  steps(recipe, dir, env, needs, 'seed');
+  steps(recipe, dir, env, needs, 'migrate', hide);
+  steps(recipe, dir, env, needs, 'seed', hide);
   const startedAt = Date.now();
   let attempt = 0;
   let result;
@@ -300,13 +308,13 @@ export async function main(recipePath, resultPath) {
   }
   if (result.state !== 'up') {
     log ||= journal();
-    const said = needFrom(log, recipe.services ?? []);
+    const said = needFrom(log, recipe.services ?? [], hide);
     const with_ = (s) => (said ? `${s}: ${said}` : s);
     const need =
       result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)
       : result.state === 'silent' ? with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`)
       : result.state === 'not-listening' ? with_(`it ran for ${WAIT_MS / 1000} s without listening on any port`)
-      : (said ?? (lastFrom(log) ? `it stopped before it listened on any port; its last line was "${lastFrom(log)}", and Trimates does not know more` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why'));
+      : (said ?? (lastFrom(log, hide) ? `it stopped before it listened on any port; its last line was "${lastFrom(log, hide)}", and Trimates does not know more` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why'));
     needs.unshift(need);
   }
   const up = result.state === 'up';
@@ -317,15 +325,14 @@ export async function main(recipePath, resultPath) {
     added: Object.keys(added),
     needs: sendable(needs),
     ms: Date.now() - startedAt,
-    log: up ? null : log.slice(-8000),
   }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--made') {
   writeFileSync(process.argv[4], JSON.stringify(madeFor(JSON.parse(readFileSync(process.argv[3], 'utf8')))), { mode: 0o600 });
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv[2], process.argv[3]).catch((e) => {
-    writeFileSync(process.argv[3], JSON.stringify({ ready: false, attempts: 0, added: [], needs: [cut(printable(`starting failed in Trimates' own step: ${e?.message ?? e}`))], ms: 0, log: null }));
+  main(process.argv[2], process.argv[3], process.argv[4]).catch((e) => {
+    writeFileSync(process.argv[3], JSON.stringify({ ready: false, attempts: 0, added: [], needs: [cut(printable(`starting failed in Trimates' own step: ${plainWords(String(e?.message ?? e))}`))], ms: 0 }));
     process.exit(0);
   });
 }

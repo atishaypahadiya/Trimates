@@ -22,6 +22,8 @@ WORK=/srv/app
 APP_USER=app
 PROBE_USER=probe
 PROXY=http://127.0.0.1:3128
+# The project's own secret values, root's alone: hidden here in all that leaves the VM.
+SECRETS=/opt/vmrun/secrets.json
 
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
@@ -40,8 +42,12 @@ valid_recipe() {
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
+    and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
+# What leaves the VM as text goes through one of these. A report that cannot be hidden in is not sent.
+hidden_lines() { /usr/local/bin/node /opt/vmrun/hide.mjs lines "$SECRETS"; }
+hidden_json() { /usr/local/bin/node /opt/vmrun/hide.mjs json "$SECRETS" "$1" "$2" 2>/dev/null || { rm -f "$2" "$2.hiding"; echo "guest: a report could not be hidden in, so it is not sent" >&2; }; }
 now_ms() { date +%s%3N; }
 wan() { ip -o route show default | awk '{ print $5; exit }'; }
 
@@ -270,6 +276,7 @@ clone() {
   "${g[@]}" clone -q --no-checkout /opt/vmrun/repo.bundle "$WORK"
   "${g[@]}" -C "$WORK" checkout -q --detach "$sha"
   [[ $("${g[@]}" -C "$WORK" rev-parse HEAD) == "$sha" ]] || { echo "guest: the clone is not at $sha" >&2; exit 2; }
+  /usr/local/bin/node /opt/vmrun/hide.mjs collect "$WORK" "$R" "$SECRETS"
   # A tracked .env is someone's real configuration; the copy runs on the
   # recipe's dummy values only.
   "${g[@]}" -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
@@ -414,7 +421,7 @@ run_stage() {
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
   local started; started=$(now_ms)
-  /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" || true
+  /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
   jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local ready; ready=$(jq -r '.ready == true' "$OUT/.start")
@@ -433,12 +440,11 @@ run_stage() {
     jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url } + (if .tag == true then { tag: true } else {} end))) | .control.uses = (($a[0].uses // []) | map({ what }))' "$live" > "$live.x" && mv "$live.x" "$live"
   fi
   chmod 0644 "$live"
-  local app_log; app_log=$(jq -r '.log // ""' "$OUT/.start" | tail -c 8000)
   # Before the probe, which might make the app start or stop servers of its own.
   local listener=null
   # A record that does not parse is none: run.json must still be written.
   if [[ $ready == true ]]; then
-    listener=$(listeners "$port" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$listener" || listener=null
+    listener=$(listeners "$port" 2>/dev/null | /usr/local/bin/node /opt/vmrun/hide.mjs listener "$SECRETS" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$listener" || listener=null
   fi
 
   local probe_exit=null
@@ -466,7 +472,7 @@ run_stage() {
     probe_exit=0
     runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
-    if [[ -s /srv/probe/report.json ]]; then cp /srv/probe/report.json "$OUT/probe.json"; fi
+    if [[ -s /srv/probe/report.json ]]; then hidden_json /srv/probe/report.json "$OUT/probe.json"; fi
     # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.
     if [[ $control_mode == baseline && -s /srv/probe/control.json ]]; then
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
@@ -482,7 +488,7 @@ run_stage() {
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
-    --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
+    --rawfile envRemoved "$OUT/.env-removed" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
@@ -494,9 +500,9 @@ run_stage() {
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs } | with_entries(select(.value != null))),
       listener: $listener,
-      appLog: (if $ready then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
+  hidden_json "$OUT/egress.json" "$OUT/egress.json"
   rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks
   chmod -R a+rX "$OUT"
 }
@@ -537,7 +543,8 @@ case $stage in
   provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
   seal) seal ;;
   tool) tool ;;
-  install) install_stage ;;
-  run) run_stage ;;
+  # What the project's own programs print goes to the launcher's log on the Mac.
+  install) install_stage 2>&1 | hidden_lines ;;
+  run) run_stage 2>&1 | hidden_lines ;;
   *) echo "guest: unknown stage $stage" >&2; exit 2 ;;
 esac

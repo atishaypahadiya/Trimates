@@ -25,7 +25,7 @@ try {
     .sort();
   const fromTarball = (f) => execFileSync('tar', ['-xzOf', tarball, `package/${f}`], { encoding: 'utf8' });
 
-  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js', 'vmrun/host/launch.sh', 'vmrun/host/lima.yaml', 'vmrun/host/shared-machine.sh', 'vmrun/guest/guest.sh', 'vmrun/guest/control.mjs'];
+  const required = ['LICENSE', 'README.md', 'package.json', 'dist/cli.js', 'vmrun/host/launch.sh', 'vmrun/host/lima.yaml', 'vmrun/host/shared-machine.sh', 'vmrun/guest/guest.sh', 'vmrun/guest/control.mjs', 'vmrun/guest/hide.mjs'];
   for (const [name, spec] of Object.entries(INSPECTORS)) {
     required.push(`inspectors/${name}/bundled.json`, `inspectors/${name}/${ENTRIES[name]}`);
     for (const dep of Object.keys(spec.pinned)) required.push(`inspectors/${name}/node_modules/${dep}/package.json`);

@@ -26,14 +26,14 @@ export type VmStart = { port?: number; attempts?: number; added?: string[]; need
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[] };
 
-// What the VM says of starting comes in part from the app's own log: plain short text only.
+// What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
   if (!x || typeof x !== 'object') return undefined;
   const s = x as Record<string, unknown>;
   const port = Number.isInteger(s.port) && (s.port as number) > 0 && (s.port as number) < 65536 ? (s.port as number) : undefined;
   const attempts = Number.isInteger(s.attempts) && (s.attempts as number) >= 0 && (s.attempts as number) <= 10 ? (s.attempts as number) : undefined;
   const added = Array.isArray(s.added) ? s.added.filter((n): n is string => typeof n === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(n)).slice(0, 20) : undefined;
-  // Whole, up to the guest's own line limit: the run hides the values in it and only then cuts it.
+  // Whole, up to the guest's own line limit: the run hides the values in it again and only then cuts it.
   const needs = Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === 'string').map((n) => n.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim()).filter((n) => n && n.length <= 2400).slice(0, 5) : undefined;
   const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}) };
   return Object.keys(out).length ? out : undefined;
@@ -212,6 +212,9 @@ export type VmRequest = {
   // Read what the app ships from other origins: after this build, when one does not run already, from the
   // first of these folders it leaves.
   addresses?: { build?: string; out: string[] };
+  // Where the scan on this Mac located a secret, and in which commit, so the VM can hide each in all it sends back.
+  // Never the values themselves.
+  secrets?: { at: string; located: { file: string; line: number; column?: number; length?: number; prefix?: string }[] };
   // The project's own checks, run after the probe against this checkout's build, within budget seconds.
   checks?: { list: { dir: string; run: string }[]; budget: number };
   out: string;
@@ -255,6 +258,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
+      ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),
       ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget } : {}),
     }),
     { mode: 0o600 },

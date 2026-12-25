@@ -85,8 +85,9 @@ function noneStarted(skipped: { dir: string; why: string }[]): string {
 // label: the app's name in what the run says, set only when the run starts several.
 type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string; runs?: string };
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
-// could have said something, and what they did there before any fix.
-type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] } };
+// could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
+// its report's places are.
+type Proving = { prover: Prover; start: string; save: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -386,7 +387,7 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
   if (control) proving.checks ??= (({ checks: list, left }) => ({ list, left }))(projectChecks(wt.path));
   const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S } : undefined;
-  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+  const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe, tool: proving.tool, ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located } } : {}), out, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
   proving.step?.(undefined);
   if (r.vm) (proving.made ??= []).push(r.vm);
   if ('error' in r) return { error: `the copy in the VM could not be tried: ${r.error}` };
@@ -805,6 +806,7 @@ export const startRun: Tool = {
       const made: VmMade[] = [];
       for (const p of provings) {
         p.made = made;
+        p.base = repo.head;
         if (provings.length > 1 && p.app) p.app.label = appName(p.app.dir);
       }
     }

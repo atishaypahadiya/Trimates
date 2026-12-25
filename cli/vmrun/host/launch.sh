@@ -99,11 +99,13 @@ limactl copy "$here/../guest/guest.sh" "$name:/opt/vmrun/in/guest.sh" >>"$log" 2
 limactl copy "$here/../guest/control.mjs" "$name:/opt/vmrun/in/control.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/start.mjs" "$name:/opt/vmrun/in/start.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/hide.mjs" "$name:/opt/vmrun/in/hide.mjs" >>"$log" 2>&1
 limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
 guest install -m 0644 /opt/vmrun/in/control.mjs /opt/vmrun/control.mjs
 guest install -m 0644 /opt/vmrun/in/start.mjs /opt/vmrun/start.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
+guest install -m 0644 /opt/vmrun/in/hide.mjs /opt/vmrun/hide.mjs
 guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json
 
 say "provision"
