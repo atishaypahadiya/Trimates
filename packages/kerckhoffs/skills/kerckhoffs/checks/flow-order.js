@@ -123,6 +123,16 @@ function hasProvider(root, file) {
   }
   return providers.get(key);
 }
+// SET total = (SELECT ... WHERE ...), status = 'paid': the where of a query
+// inside is not where the write ends.
+function beforeWhere(sql) {
+  let depth = 0;
+  for (const m of sql.matchAll(/'(?:[^']|'')*'|[()]|\bwhere\b/gi)) {
+    if (m[0] === '(') depth++; else if (m[0] === ')') depth--;
+    else if (depth === 0 && m[0][0] !== "'") return sql.slice(0, m.index);
+  }
+  return sql;
+}
 function marksPaid(op, path) {
   // A workflow's run, or a job, that is done under /orders/:id/refresh.
   const near = (!RUNS.test(op.table ?? '') || RETURNS.test(path)) && PAYING.test(unpushed(`${path} ${op.table ?? ''}`, op).replace(UNPAID, ''));
@@ -135,10 +145,10 @@ function marksPaid(op, path) {
   // Fulfilled only where it is paid already.
   if (op.sql ? /\bwhere\b[\s\S]*(?:payment_?status|paid)\w*\s*=\s*'?(?:paid|true)/i.test(op.sql) : filters(op).some((v) => { const not = turned(v); return !v.json && find(v, (w) => !not(w) && w.k === 'obj' && [...w.props].some(([k, q]) => /payment_?status|^status$/i.test(k) && word(settled(q)) === 'paid'), not) || find(v, (w) => w.k === 'x' && isPaid(w), not); })) return false;
   if (op.sql) {
-    if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
-    if (PAID_FOR.test(path) && /\bset\b[^;]*?\bstatus\s*=\s*'(?:confirmed|approved)'/i.test(op.sql.replace(/\bwhere\b[\s\S]*/i, ''))) return true;
+    if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(beforeWhere(op.sql))) return true;
+    if (PAID_FOR.test(path) && /\bset\b[^;]*?\bstatus\s*=\s*'(?:confirmed|approved)'/i.test(beforeWhere(op.sql))) return true;
     // WHERE status = 'active' picks the ones that are, and makes none so.
-    const m = op.sql.replace(/\bwhere\b[\s\S]*/i, '').match(DONE_SQL);
+    const m = beforeWhere(op.sql).match(DONE_SQL);
     if (m && /'completed?'/i.test(m[0]) && stay) return false;
     if (m && (near || /paid/i.test(m[0]))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));

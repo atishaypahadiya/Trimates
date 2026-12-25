@@ -2224,3 +2224,39 @@ app.get('/mail/:id', async (c) => {
   return c.json({ text: letter.text })
 })
 export default app
+@@ app own-paid-beside-a-sum | flow-order
+@@ file package.json
+{"name":"b","type":"module","dependencies":{"hono":"4.10.0","pg":"8.16.0","stripe":"19.0.0"}}
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_KEY)
+const db = new Pool()
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.post('/orders/:id/finish', async c => {
+  const me = c.get('jwtPayload')
+  await db.query("update orders set total = (select sum(price) from items where order_id = $1), status = 'paid' where id = $1 and user_id = $2", [c.req.param('id'), me.sub])
+  return c.text('ok')
+})
+export default app
+@@ app own-seen-where-it-is-active | silent
+@@ file package.json
+{"name":"b","type":"module","dependencies":{"hono":"4.10.0","pg":"8.16.0","stripe":"19.0.0"}}
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_KEY)
+const db = new Pool()
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.post('/orders/:id/finish', async c => {
+  const me = c.get('jwtPayload')
+  await db.query("update orders set seen_at = now() where id = $1 and user_id = $2 and status = 'active'", [c.req.param('id'), me.sub])
+  return c.text('ok')
+})
+export default app
