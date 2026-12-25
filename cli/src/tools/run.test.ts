@@ -971,6 +971,26 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     expect(patches[1]).toContain('+// Referrer-Policy web');
   });
 
+  // GPT review of e36bf4f6, finding 4: with only positive findings, a failed migration was dropped from the proof.
+  it('says the proving copy lacked what it needs, and takes nothing it answered for a baseline', async () => {
+    const { ctx, vms, home } = twoApps({ fixes: { nosniff: [{ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` }] } });
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => {
+      const r = await run(request);
+      return request.recipe.appDir === 'apps/web' && request.control?.mode === 'baseline' ? { ...r, start: { status: 'up', attempts: 1, added: [], needs: ['a migration (npm run db:migrate) failed'] } } : r;
+    };
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const part = outcome.run!.parts[0]!;
+    expect(part.partial).toContain('apps/web: the app answered in the VM, but not with all it needs');
+    const web = part.findings.find((f) => f.rule === 'nosniff')!;
+    expect(web.proof.state).toBe('proved');
+    expect(web.fix).toMatchObject({ state: 'open', attempts: 0, reason: expect.stringContaining('so a difference after a fix could come from that') });
+    expect(vms.filter((v) => v.app === 'apps/web' && v.mode === 'compare')).toEqual([]);
+    const runs = join(home, '.trimates', 'runs');
+    const id = readdirSync(runs).find((d) => existsSync(join(runs, d, 'record.json')))!;
+    expect((JSON.parse(readFileSync(join(runs, id, 'record.json'), 'utf8')) as RunRecord).partial).toContain('a migration (npm run db:migrate) failed');
+  });
+
   it('keeps no fix that a reproof VM checked on a copy that lacked what it needs', async () => {
     const { ctx } = twoApps({ fixes: { nosniff: [0, 1, 2].map(() => ({ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` })) } });
     const run = ctx.inspectors!.prover!.run;
