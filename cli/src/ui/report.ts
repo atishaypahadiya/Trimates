@@ -1,7 +1,7 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
 import { bySeverity } from '../inspectors/types.js';
-import { type ComparedSummary, type Left, unsafeSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, refusedSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { VmMade } from '../run/vm.js';
 import { hardWrap, type Line, type Seg, wrap } from './lines.js';
@@ -58,7 +58,7 @@ const LEFT_SAID: Record<Left, [string, string]> = {
 function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
   // A fix beside project checks that told nothing is never Fixed.
-  if (f.fix) return f.fix.state === 'fixed' ? (f.fix.checked?.check || f.fix.checked?.own?.unchecked.length ? 'To check' : 'Fixed') : 'Still open';
+  if (f.fix) return f.fix.state === 'fixed' ? (f.fix.checked && leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
   return 'To review';
@@ -80,7 +80,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}${own}`;
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
-  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check && f.fix.checked?.own?.unchecked.length) return ownSaid(f.fix.checked.own, expanded).trim();
+  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
     const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
@@ -98,7 +98,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
     // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
     // protects no one.
-    return `${what}${why}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+    return `${what}${why}${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.

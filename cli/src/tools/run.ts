@@ -16,7 +16,7 @@ import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, type Po
 import { pagesOf } from '../run/page-loads.js';
 import { readShipped, shippedRequest } from '../run/shipped.js';
 import { productionOf } from '../run/production-headers.js';
-import { type BranchProof, type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
+import { type BranchProof, type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, refusedSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -485,6 +485,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   // reports point at.
   const hideText = control.hide ?? projectHider(folder, located, report);
   const text = (s: string) => reportText(hideText(s), ctx.env);
+  // With several apps, each app's patches are named for it: two that keep the same fix would write one file.
+  const named = (rule: string) => `${proving.app?.label ? `${safeName(proving.app.key)}-` : ''}${safeName(rule)}`;
   const steps: FixSteps = {
     async agent(prompt, about) {
       if (fixing.agent === 'own') {
@@ -536,7 +538,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     async savePatch(commit, name) {
       const made = await patchOfCommit(wt, commit, opts);
       if ('error' in made) return made;
-      const file = join(fixing.patches, `${++patches}-${safeName(name)}.patch`);
+      const file = join(fixing.patches, `${++patches}-${named(name)}.patch`);
       try {
         mkdirSync(fixing.patches, { recursive: true, mode: 0o700 });
         writeFileSync(file, made.patch, { mode: 0o600, flag: 'wx' });
@@ -587,7 +589,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const o = result.outcomes[testable.findIndex((x) => x.finding === own[i])]!;
       const commit = owner.get(commitMessage(f));
       trail.set(findingKey(f), { ...(reasons.get(findingKey(f)) ? { reasons: reasons.get(findingKey(f))! } : {}), ...(o.state === 'fixed' && commit && chain.includes(commit) ? { commit } : {}), ...(o.state === 'open' && o.patches.length ? { patches: o.patches.map((p) => relative(runs, p)) } : {}) });
-      if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: o.checked });
+      if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`, checked: o.checked });
       return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const, checked: o.checked } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
     });
     return { part: { ...part, findings }, trail, chain, fixes };
@@ -601,13 +603,19 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   for (const [key, t] of trail) {
     if (!t.commit) continue;
     const made = await patchOfCommit(wt, t.commit, { home: ctx.home });
-    if ('error' in made) continue;
-    const file = join(kept, `${++n}-${safeName(key.split('\u0000')[0]!)}.patch`);
+    const rule = key.split('\u0000')[0]!;
+    if ('error' in made) {
+      result.notes.push(`The fix for ${rule} could not be kept as a patch: ${made.error}`);
+      continue;
+    }
+    const file = join(kept, `${++n}-${named(rule)}.patch`);
     try {
       mkdirSync(kept, { recursive: true, mode: 0o700 });
       writeFileSync(file, made.patch, { mode: 0o600, flag: 'wx' });
       t.patch = relative(runs, file);
-    } catch {}
+    } catch (e) {
+      result.notes.push(`The fix for ${rule} could not be kept as a patch: ${(e as Error).message}`);
+    }
   }
   // Only a VM that ran with a fix that held compared anything after the fixes.
   return { part: done, result, fixes, ...(fixes.length ? { compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) } } : {}), trail, chain };
@@ -662,7 +670,7 @@ function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | unde
       branch
         ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
-      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
+      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
       ...(tried.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(tried.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
@@ -959,12 +967,14 @@ export const startRun: Tool = {
         const part = { ...read, findings: groups.get(p.app!.dir)! };
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input);
+        // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
+        proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...f, app: p.app!.dir })) };
         const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
         runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), left: baseline?.left ?? [], ...(brief ? { brief } : {}) });
         const seen = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
-        const found = new Set(part.findings.map(findingKey));
+        const found = new Set(part.findings.map((f) => findingKey({ ...f, app: p.app!.dir })));
         proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
         // Only one app runs in each VM, so what an app does with another's answers is not probed.
         if (proved.report) for (const t of p.app!.talksTo) if (dirs.includes(t)) shown.push(`${appName(p.app!.dir)} calls ${appName(t)}, which was not running in ${appName(p.app!.dir)}'s VM, so what it does with ${appName(t)}'s answers was not probed.`);

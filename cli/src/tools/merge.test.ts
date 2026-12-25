@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BranchProof } from '../run/control.js';
+import { leftToCheck } from '../run/control.js';
 import { branchState, checkedText, githubRepo, recordBranch, shownUrl } from '../run/merge.js';
 import { runTool } from './index.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
@@ -275,6 +276,16 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(said).toContain('After the fixes, 2 routes were sent an ordinary request and answered as before. 1 route was not compared: 1 answered the same request two ways before any fix.');
     expect(said).toContain("Trimates doesn't know which other sites should be able to read GET /orders, so that was not checked.");
     expect(said).not.toContain('Content-Security-Policy');
+  });
+
+  // GPT review of e36bf4f6, finding 11: a 400 to a refused example before and after a fix read as a route that works.
+  it('says a route that only ever refused its request was not shown to work, and leaves the fix to check', () => {
+    const answers = [{ route: 'POST /orders', status: 400, signIn: false }];
+    const said = checkedText({ proof: 'to-check', checked: [{ rule: 'cors-origin', where: 'server.js:5', checked: { routes: ['POST /orders'], answers } }], compared: { compared: 2, refused: 1, left: [], signIn: false, pages: false } });
+    expect(said).toContain('POST /orders answered 400 to the only request Trimates had for it, before the fix and after it, so whether a request it accepts still works was not checked: check that before you merge.');
+    expect(said).toContain('1 of them refused it, before and after, so whether a request it accepts still works was not checked.');
+    expect(leftToCheck({ routes: ['POST /orders'], answers })).toBe(true);
+    expect(leftToCheck({ routes: ['POST /login'], answers: [{ route: 'POST /login', status: 401, signIn: true }] })).toBe(false);
   });
 
   it('merges nothing when the folder moved to another commit after the person was asked', async () => {

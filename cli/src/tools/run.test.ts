@@ -1,3 +1,4 @@
+import type { RunRecord } from '../run/record.js';
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -942,6 +943,32 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     };
     expect(await notSeen([])).toEqual({ state: 'not-reproducible' });
     expect(await notSeen(['a migration (npm run db:migrate) failed: relation "users" does not exist'])).toEqual({ state: 'couldnt-test', reason: `the app answered in the VM, but not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "a migration (npm run db:migrate) failed: relation 'users' does not exist"), so not seeing it there proves nothing` });
+  });
+
+  // GPT review of e36bf4f6, finding 14: both apps' GET / shared one record, so each showed the other's patch.
+  it('keeps the same live finding of two apps apart, each with its own fix and patch', async () => {
+    const fixed = (app: string) => ({ file: `apps/${app}/server.js`, text: `${SERVER}// Referrer-Policy ${app}\n` });
+    const { ctx, home } = twoApps({ fixes: { 'referrer-policy': [fixed('api'), fixed('web')] } });
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => {
+      const r = await run(request);
+      const look = temp('look');
+      execFileSync('git', ['init', '-q'], { cwd: look, env: plainEnv });
+      execFileSync('git', ['fetch', '-q', request.bundle, 'HEAD'], { cwd: look, env: plainEnv });
+      const open = !execFileSync('git', ['show', `FETCH_HEAD:${request.recipe.appDir}/server.js`], { cwd: look, env: plainEnv }).toString().includes('Referrer-Policy');
+      const report = live(request.recipe.appDir === 'apps/api' ? API : WEB, ['referrer-policy'], open ? ['referrer-policy'] : []);
+      return { ...r, report };
+    };
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const both = outcome.run!.parts[0]!.findings.filter((f) => f.rule === 'referrer-policy');
+    expect(both.map((f) => [f.app, f.file, f.fix?.state])).toEqual([['apps/api', 'GET /', 'fixed'], ['apps/web', 'GET /', 'fixed']]);
+    const runs = join(home, '.trimates', 'runs');
+    const id = readdirSync(runs).find((d) => existsSync(join(runs, d, 'record.json')))!;
+    const kept = (JSON.parse(readFileSync(join(runs, id, 'record.json'), 'utf8')) as RunRecord).findings.filter((f) => f.rule === 'referrer-policy');
+    const patches = kept.map((f) => readFileSync(join(runs, f.fix!.patch!), 'utf8'));
+    expect(kept.map((f) => f.app)).toEqual(['apps/api', 'apps/web']);
+    expect(patches[0]).toContain('+// Referrer-Policy api');
+    expect(patches[1]).toContain('+// Referrer-Policy web');
   });
 
   it('keeps no fix that a reproof VM checked on a copy that lacked what it needs', async () => {

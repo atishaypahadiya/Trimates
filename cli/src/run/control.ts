@@ -232,7 +232,7 @@ export function readFileCounts(json: string | undefined): FileCounts | undefined
 // baseline from the proving VM, and how many were left out, by why.
 // loads: what the app's code loads from other origins, which every page's policy is checked against.
 // unread: why not everything the app ships was read, which leaves a fix that writes a policy to be checked.
-export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[]; uses?: Use[]; unread?: string[] };
+export type Compared = { targets: string[]; requests: ControlRequest[]; signIns: string[]; pages: boolean; left: { left: Left; count: number }[]; loads?: Load[]; uses?: Use[]; unread?: string[]; refused?: number };
 
 export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[], examples: Map<string, Record<string, unknown>>, skip: Set<string>, loads: Load[] = [], unread: string[] = [], uses: Use[] = []): Compared {
   const targets: string[] = [];
@@ -254,7 +254,11 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
   const counts = new Map<Left, number>();
   for (const l of left) counts.set(l, (counts.get(l) ?? 0) + 1);
   const pages = targets.some((t) => Array.isArray((baselines![t] as Shape).blocked));
-  return { targets, requests, signIns, pages, left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}), ...(uses.length ? { uses: uses.slice(0, MAX_USES) } : {}), ...(unread.length ? { unread } : {}) };
+  const refused = targets.filter((t) => {
+    const b = baselines?.[t];
+    return !signIns.includes(t) && !!b && !('none' in b) && isRefusal(b.status);
+  }).length;
+  return { targets, requests, signIns, pages, ...(refused ? { refused } : {}), left: [...counts].map(([l, count]) => ({ left: l, count })), ...(loads.length ? { loads: loads.slice(0, MAX_LOADS) } : {}), ...(uses.length ? { uses: uses.slice(0, MAX_USES) } : {}), ...(unread.length ? { unread } : {}) };
 }
 
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
@@ -463,7 +467,18 @@ export type Checked = { routes: string[]; answers: { route: string; status: numb
 // boolean, which reads as a yes when what is left to check is dropped on the way.
 export type BranchProof = 'proved' | 'to-check' | 'not-reproved';
 export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'to-check', 'not-reproved'];
-export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length;
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0;
+// Routes of the finding that refused the only request Trimates had for them, before the fix and after it: that they
+// still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
+const isRefusal = (status: number) => status >= 400 && status < 500;
+export const refusals = (c: Checked | undefined) => (c?.answers ?? []).filter((a) => !a.signIn && isRefusal(a.status));
+export function refusedSaid(c: Checked | undefined): string {
+  const r = refusals(c);
+  if (!r.length) return '';
+  return ` ${r.slice(0, 10).map((a) => `${a.route} answered ${a.status}`).join(', ')}${r.length > 10 ? `, and ${r.length - 10} more were refused` : ''} to the only request Trimates had for it, before the fix and after it, so whether a request it accepts still works was not checked: check that before you merge.`;
+}
+// All that is left for the person to check of one fix that held.
+export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
   answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
@@ -525,9 +540,10 @@ export function ownChecksAll(owns: (OwnChecks | undefined)[]): string {
 export const POLICY_RULES = new Set(['csp-missing', 'csp-unsafe']);
 
 // What the run compared, as the pull request says it.
+// refused: how many of the compared routes refused the request before any fix, so only that refusal was compared.
 // untested: the apps of the run that no VM checked after the fixes, by folder.
-export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts; untested?: string[] };
-export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, left: c.left, signIn: c.signIns.length > 0, pages: c.pages });
+export type ComparedSummary = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: FileCounts; untested?: string[]; refused?: number };
+export const summaryOf = (c: Compared): ComparedSummary => ({ compared: c.targets.length, ...(c.refused ? { refused: c.refused } : {}), left: c.left, signIn: c.signIns.length > 0, pages: c.pages });
 
 // Several apps' comparisons as one, for a run that fixed more than one app.
 export function mergeCompared(all: ComparedSummary[], untested: string[] = []): ComparedSummary | undefined {
@@ -542,5 +558,6 @@ export function mergeCompared(all: ComparedSummary[], untested: string[] = []): 
     pages: all.some((c) => c.pages),
     ...(files.length ? { files: { checked: files.reduce((n, f) => n + f.checked, 0), before: files.reduce((n, f) => n + f.before, 0), unchecked: files.reduce((n, f) => n + f.unchecked, 0) } } : {}),
     ...(untested.length ? { untested } : {}),
+    ...(all.some((c) => c.refused) ? { refused: all.reduce((n, c) => n + (c.refused ?? 0), 0) } : {}),
   };
 }

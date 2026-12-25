@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { BRANCH_PROOFS, type BranchProof, checkSaid, leftToCheck, LOOSE, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
+import { BRANCH_PROOFS, type BranchProof, checkSaid, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
@@ -87,7 +87,7 @@ type Left = (typeof LEFT)[number];
 // What the run compared after the fixes, the same for each: how many routes, those left out by why, whether a
 // sign-in or a page was among them, and how many of the pages' own files were checked.
 type Files = { checked: number; before: number; unchecked: number };
-export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: Files; untested?: string[] };
+export type RecordedCompare = { compared: number; left: { left: Left; count: number }[]; signIn: boolean; pages: boolean; files?: Files; untested?: string[]; refused?: number };
 type Made = { branch: string; commit: string; repo: string; proof?: BranchProof; fixes?: RecordedFix[]; compared?: RecordedCompare };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
@@ -148,7 +148,7 @@ function compareOf(v: unknown): RecordedCompare | undefined {
   const f = (c.files ?? {}) as Partial<Files>;
   const files = count(f.checked) && count(f.before) && count(f.unchecked) ? { checked: f.checked, before: f.before, unchecked: f.unchecked } : undefined;
   const untested = Array.isArray(c.untested) ? c.untested.slice(0, 40).map((a) => (typeof a === 'string' && /^[\w@.+-]*(?:\/[\w@.+-]+)*$/.test(a) && a.length <= 200 ? a : 'an app Trimates could not name')) : [];
-  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages, ...(files ? { files } : {}), ...(untested.length ? { untested } : {}) };
+  return { compared: c.compared, left, signIn: c.signIn, pages: c.pages, ...(files ? { files } : {}), ...(untested.length ? { untested } : {}), ...(count(c.refused) && c.refused ? { refused: c.refused } : {}) };
 }
 
 const LEFT_SAID: Record<Left, [string, string]> = {
@@ -173,7 +173,7 @@ export function comparedText(c: RecordedCompare): string {
   const files = f && f.checked + f.before + f.unchecked > 0 && !all
     ? ` Of the pages' own scripts and stylesheets, ${[`${f.checked} ${f.checked === 1 ? 'was' : 'were'} checked and still loaded`, ...(f.before ? [`${f.before} already failed before any fix`] : []), ...(f.unchecked ? [`${f.unchecked} ${f.unchecked === 1 ? 'was' : 'were'} not checked`] : [])].join(', ').replace(/, ([^,]*)$/, ', and $1')}.`
     : '';
-  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${all ? ", and each page's own scripts and stylesheets still loaded" : ''}.${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}${files}${c.untested?.length ? ` Not checked after the fixes: ${c.untested.map((a) => a || 'the app at the top of the repository').join(', ')}.` : ''}`;
+  return `After the fixes, ${routes(c.compared)} ${c.compared === 1 ? 'was' : 'were'} sent an ordinary request and answered as before${all ? ", and each page's own scripts and stylesheets still loaded" : ''}.${c.refused ? ` ${c.refused === c.compared ? (c.refused === 1 ? 'It' : 'All of them') : `${c.refused} of them`} refused it, before and after, so whether a request ${c.refused === 1 ? 'it accepts' : 'they accept'} still works was not checked.` : ''}${left ? ` ${routes(left)} ${left === 1 ? 'was' : 'were'} not compared: ${c.left.map((l) => `${l.count} ${LEFT_SAID[l.left][l.count === 1 ? 0 : 1]}`).join(', ')}.` : ''}${files}${c.untested?.length ? ` Not checked after the fixes: ${c.untested.map((a) => a || 'the app at the top of the repository').join(', ')}.` : ''}`;
 }
 
 // What was checked before the branch was offered, as the question, the pull request and the merge commit say
@@ -186,7 +186,7 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of state.checked) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${checkSaid(f.checked.check)}${ownChecksSaid(f.checked.own)}`);
+      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
     }
     lines.push(c ? comparedText(c) : 'Trimates has no record of which other routes still answered as before after the fixes.');
     if (c?.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');

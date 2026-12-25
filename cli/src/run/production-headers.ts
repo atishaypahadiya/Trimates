@@ -43,8 +43,11 @@ const exact = (re: string) => {
   const r = new RegExp(`^${re}$`);
   return (p: string) => r.test(p);
 };
-// Netlify and Cloudflare Pages: * is a splat, :name one segment; a pattern with a host is read by its path.
-const splat = (pattern: string) => exact(pattern.replace(/^https?:\/\/[^/]+/, '').split('*').map((part) => escape(part).replace(/:[A-Za-z_]\w*/g, '[^/]+')).join('.*'));
+// Netlify and Cloudflare Pages: * is a splat, :name one segment. A pattern with a host is read by its path, and
+// vouches for nothing: which hosts the live site answers on is not in the repository, and a rule for a preview's
+// host says nothing of the live one's.
+const HOSTED = /^https?:\/\//i;
+const splat = (pattern: string) => exact(pattern.replace(/^https?:\/\/[^/]+/i, '').split('*').map((part) => escape(part).replace(/:[A-Za-z_]\w*/g, '[^/]+')).join('.*'));
 // Vercel's path-to-regexp: (.*), :name, :name*, :name+ and :name?; any other group is not read.
 function vercelSource(source: string): ((p: string) => boolean) | undefined {
   let re = '';
@@ -74,7 +77,7 @@ function headersFile(text: string, shown: string): Rule[] {
   text.split('\n').forEach((line, i) => {
     if (!line.trim() || line.trim().startsWith('#')) return;
     if (!/^\s/.test(line)) {
-      cur = { matches: splat(line.trim()), headers: [], detached: [], vouches: true };
+      cur = { matches: splat(line.trim()), headers: [], detached: [], vouches: !HOSTED.test(line.trim()) };
       rules.push(cur);
       return;
     }
@@ -101,7 +104,7 @@ function netlifyToml(text: string, shown: string): Rule[] {
       const v = /^for\s*=\s*["']([^"']*)["']/.exec(t);
       if (v) {
         cur.matches = splat(v[1]!);
-        cur.vouches = true;
+        cur.vouches = !HOSTED.test(v[1]!);
       }
     } else if (cur && values) {
       const m = /^["']?([A-Za-z0-9-]+)["']?\s*=\s*["']([^"']*)["']/.exec(t);

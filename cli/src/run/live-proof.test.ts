@@ -391,6 +391,15 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction({ 'src/fixtures/_headers': HEADERS }, 'vite')[1]).toBe('nosniff proved (dev server)');
   });
 
+  // GPT review of e36bf4f6, finding 10: a header sent on a preview's host ruled out a finding on the live one.
+  it('is not vouched for by a rule for one host, which still casts doubt', () => {
+    const hosted = (value: string) => `https://preview.shop.pages.dev/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: ${value}\n`;
+    expect(withProduction({ 'public/_headers': hosted('no-referrer') }, 'vite').slice(1)).toEqual(['nosniff proved (dev server)', 'referrer-policy proved (dev server)']);
+    const toml = '[[headers]]\n  for = "https://preview.shop.app/*"\n  [headers.values]\n    X-Content-Type-Options = "nosniff"\n';
+    expect(withProduction({ 'netlify.toml': toml }, 'vite')[1]).toBe('nosniff proved (dev server)');
+    expect(withProduction({ 'public/_headers': `${HEADERS}\n${hosted('unsafe-url')}` }, 'vite')[2]).toBe('referrer-policy proved (dev server)');
+  });
+
   it('lets a rule it cannot vouch by, conditional or unread, still cast doubt on one it can', () => {
     const good = { source: '/(.*)', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] };
     const vercel = (other: object) => ({ 'vercel.json': JSON.stringify({ headers: [good, other] }) });

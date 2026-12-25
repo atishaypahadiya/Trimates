@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { readRecord, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from './record.js';
+import { findingKey, readRecord, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from './record.js';
 import type { PartResult } from './types.js';
 
 const dirs: string[] = [];
@@ -39,6 +39,18 @@ const base = (over: Partial<RunRecord> = {}): RunRecord => ({
   ],
   control: { salt: 'f'.repeat(32), left: [], baselines: { 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } } },
   ...over,
+});
+
+describe('a finding of one of several apps', () => {
+  // GPT review of e36bf4f6, finding 14: two apps with the same live finding on GET / shared one record of the fix.
+  it('is told apart from the same finding in another app, and stays so when read back', () => {
+    const at = (app: string) => ({ ...base().findings[1]!, app });
+    expect(findingKey(at('apps/api'))).not.toBe(findingKey(at('apps/web')));
+    const home = temp();
+    expect(writeRecord(home, base({ findings: [at('apps/api'), at('apps/web'), at('../out')] }), {})).toBeUndefined();
+    const back = readRecord(home, 'abcdefgh') as RunRecord;
+    expect(back.findings.map((f) => f.app)).toEqual(['apps/api', 'apps/web', undefined]);
+  });
 });
 
 describe('a run record', () => {
