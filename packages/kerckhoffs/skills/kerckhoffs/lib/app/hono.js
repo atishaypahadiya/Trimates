@@ -8,7 +8,7 @@
 // defineHandler's schemas are only in 5. What either's routers disagree on
 // (lib/app/paths.js) is never taken as a protection.
 
-import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
+import { quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
 import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
@@ -29,6 +29,20 @@ const conDefault = (v) => !v || (v.k === 'c' && v.v === undefined);
 
 // replaceRequest: false, or (req) => req: the inner app is given the path whole.
 const wholly = (cut) => cut?.k === 'c' && cut.v === false || cut?.k === 'fn' && cut.node.body?.type === 'Identifier' && cut.node.params[0]?.name === cut.node.body.name;
+
+// One path a route's pattern takes, or null where none is sure to be taken.
+export function samplePath(path, one = '1') {
+  const fits = (re, s) => { try { return quick(re, s.length) && new RegExp(`^(?:${re})$`).test(s); } catch { return false; } };
+  const out = path?.replace(/:[^/{}?*().-]+(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g, (_, re) => (re ? [one, '1', 'a'].find((s) => fits(re, s)) ?? '*' : one));
+  return out && /^\/[\w./~-]*$/.test(out) ? out : null;
+}
+
+// What the path of a request for this route is, for the code that reads it.
+export function pathFor(web, path, param) {
+  if (!web.sample) return pathOf(path, param);
+  const at = samplePath(path, web.sample.one);
+  return at === null ? pathOf(path, param) : con(at);
+}
 
 // The path a route's requests have, as far as its pattern says it.
 export function pathOf(path, param) {
@@ -382,7 +396,7 @@ export class HonoModel {
       });
       case 'raw': { const raw = web.raw(req); if (isStr(c.method)) raw.props.set('method', c.method); return raw; }
       case 'url': return web.input(req, 'url');
-      case 'path': return web.pathname ? { ...web.pathname, id: undefined, path: true, coded: undefined } : web.input(req, 'url', ['pathname']);
+      case 'path': web.looked = true; return web.pathname ? { ...web.pathname, id: undefined, path: true, coded: undefined } : web.input(req, 'url', ['pathname']);
       case 'method': if (ev.trace && !isStr(c.method)) ev.trace.byMethod = true; return isStr(c.method) ? c.method : x({ name: 'method', method: true, always: true });
       // Of what is running now: in middleware, the middleware's own.
       case 'routePath': { const p = ev.trace?.step?.e.path ?? c.route; return p ? con(p) : x({ name: k }); }
@@ -617,7 +631,7 @@ export class HonoModel {
     this.now = c;
     c.core = core;
     this.web.coversRoute = (p) => covers(p, route.path);
-    this.web.pathname = pathOf(route.path, (n) => this.param(ev, c, n));
+    this.web.pathname = pathFor(this.web, route.path, (n) => this.param(ev, c, n));
     // Each :name of such a path is one whole segment, and never empty.
     if (this.web.pathname?.k === 'tpl' && /^(?:\/(?::\w+|[\w.~-]*))+$/.test(route.path)) this.web.pathname = { ...this.web.pathname, id: undefined, segments: true };
     this.web.ownPath = !!core.getPath;
@@ -668,7 +682,7 @@ export class HonoModel {
   invoke(ev, c, e, own, next, core) {
     const whole = this.web.pathname;
     if (!e.strip || !whole) return this.asked(ev, c, e, own, next, core);
-    const inner = c.route?.startsWith(e.strip) ? pathOf(c.route.slice(e.strip.length) || '/', (n) => this.param(ev, c, n)) : null;
+    const inner = c.route?.startsWith(e.strip) ? pathFor(this.web, c.route.slice(e.strip.length) || '/', (n) => this.param(ev, c, n)) : null;
     this.web.pathname = inner;
     try { return this.asked(ev, c, e, own, () => { this.web.pathname = whole; try { return next(); } finally { this.web.pathname = inner; } }, core); } finally { this.web.pathname = whole; }
   }

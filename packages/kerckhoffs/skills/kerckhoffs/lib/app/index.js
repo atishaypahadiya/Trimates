@@ -21,7 +21,7 @@ import { adder } from './adds.js';
 import { loosen, remembered } from './stores.js';
 import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
-import { HonoModel, pathOf } from './hono.js';
+import { HonoModel, pathOf, samplePath } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
 import { afresh, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
@@ -287,6 +287,40 @@ function read(root) {
   // The route that goes through the list is the one that may do more than was seen.
   for (const r of result.routes) for (const l of r.trace.emptied ?? []) if (l.partly) r.trace.cut ??= l.partly;
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
+  // A guard that tidies the address itself is worked out for some requests of
+  // the route: sent as it is written, with its letters coded, whole or in one
+  // part, and with what the guard compares it with in place of a parameter or in
+  // the query. { coded, trace } of the first that open(trace) says gets through,
+  // null when none does, or undefined when there was nothing to work out:
+  // open() says undefined of a request that something else left unjudged.
+  result.spelled = (r, open) => {
+    const { model, core, r: entry, from } = r.trace.entry;
+    const usual = samplePath(entry.path);
+    if (!r.trace.looked || core.getPath || usual === null) return undefined;
+    web.compared.clear();
+    const parts = usual.split('/');
+    const tried = [{}, { coded: true }, ...parts.flatMap((p, coded) => (/[a-z]/i.test(p) && parts.length > 2 ? [{ coded }] : []))];
+    const last = tried.length - 1;
+    let unsure = false;
+    for (let n = 0; n < tried.length; n++) {
+      const sent = web.asSent.call({ sample: tried[n] }, samplePath(entry.path, tried[n].one));
+      web.sample = { ...tried[n], parts: new Set(sent.split('/')) };
+      try {
+        const t = traced(ev, web, model, core, entry, from);
+        if (t.spent || t.opaque) return undefined;
+        const gets = open(t);
+        if (gets) return { coded: tried[n].coded !== undefined, trace: t };
+        unsure ||= gets === undefined;
+      } finally { web.sample = null; }
+      if (n !== last) continue;
+      // Too many to try is not known to be refused.
+      if (web.compared.size > 40) return undefined;
+      const ones = new Set([...web.compared].flatMap((w) => [w, ...w.split('/')]).filter((w) => /^[\w.~-]*\w[\w.~-]*$/.test(w)).flatMap((w) => [w, `1${w}`, `1.${w}`]));
+      tried.push(...[...ones].filter((one) => samplePath(entry.path, one) !== usual).map((one) => ({ one })));
+      if (r.framework === 'Fastify') tried.push(...[...web.compared].map((query) => ({ query })));
+    }
+    return unsure ? undefined : null;
+  };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
   // A file that uses the framework and gave no route is not an empty app.
@@ -829,11 +863,13 @@ function trace(ev, web, model, core, r, from) {
   const t = start(ev);
   const before = cut.times;
   t.entry = { model, core, r, from };
+  web.looked = false;
   ev.stack.push({ mod: { file: r.file, exports: new Map(), stars: [], text: '' }, node: r.node });
   try { const f = model.follow(ev, core, r, from); t.chain = f.chain; } catch (e) {
     if (e instanceof Spent) t.spent = e.why;
     else if (!(e instanceof Thrown)) { t.spent = `an error stopped its reading (${describe(e)})`; if (process.env.KERCKHOFFS_DEBUG) throw e; }
   }
+  t.looked = web.looked;
   for (const p of t.named ?? []) ev.drop(p);
   stop(ev);
   if (cut.times > before) { ev.short.add(tooLarge(r)); t.cut ??= tooLarge(r).split('\0')[1]; }

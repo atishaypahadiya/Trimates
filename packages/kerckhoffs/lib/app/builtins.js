@@ -25,6 +25,7 @@ function stringMethod(ev, o, k) {
   if (!PURE.has(k)) return null;
   return nat(k, (e, args, at) => {
     const r = stringCall(e, o, k, args);
+    if (e.fw?.sample) e.fw.compares(o, args);
     if (!o.coded) return r;
     // What holds of a path as it was sent holds of it only as it was sent.
     if (r.k === 'c' && r.v === true || ['indexOf', 'lastIndexOf', 'search'].includes(k) && r.k === 'c' && r.v >= 0 || k === 'match' && r.always) { e.encoded(at); return x({ name: k, recv: o, args, call: true, pure: true }); }
@@ -63,6 +64,8 @@ function stringCall(e, o, k, args) {
       const [head, want] = [o.parts[0], args[0].v];
       if (head.startsWith(want)) return con(true);
       if (!want.startsWith(head)) return con(false);
+      // After the whole path only a query can follow, or the slash a router may ignore.
+      if (o.parts.length === 2 && o.parts[1]?.search && /^\/?[^/?#;%]/.test(want.slice(head.length))) return con(false);
     }
     if (CONVERT.has(k)) return same(o, k);
     return x({ name: k, recv: o, args, call: true, pure: true });
@@ -193,12 +196,13 @@ function listMethod(ev, o, k) {
       const all = down(items, Math.min(num(deep) ?? (deep ? 20 : 1), 20));
       return arr(all, any);
     });
-    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? con(items.map((i) => i.v).join(s ? s.v : ',')) : x({ name: 'join', deps: [o] })));
+    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? { ...con(items.map((i) => i.v).join(s ? s.v : ',')), ...(items.some((i) => i.coded) ? { coded: true } : {}) } : x({ name: 'join', deps: [o] })));
     case 'at': return nat(k, (e, [i]) => (!open && num(i) !== null ? items.at(i.v) ?? UNDEF : e.element(o)));
     case 'keys': return nat(k, () => arr(items.map((_, i) => con(i)), open));
     case 'values': return nat(k, () => o);
     case 'entries': return nat(k, () => arr(items.map((v, i) => arr([con(i), v])), open));
     case 'indexOf': case 'includes': return nat(k, (e, [v]) => {
+      if (e.fw?.sample) e.fw.compares(v, items);
       if (!open && !items.length) return con(k === 'includes' ? false : -1);
       if (v?.k === 'tpl' && !open && k === 'includes' && items.every((i) => isStr(i) && !could(v, i.v))) return con(false);
       const one = (i) => i === v || i.k === 'fn' && i.node === v.node && i.env === v.env;
@@ -290,7 +294,7 @@ function mapMethod(ev, o, k) {
       if (e.trace && o.fresh) return any([...held(e, o).map(([, v]) => ({ v, facts: NONE })), { v: UNDEF, facts: NONE }]);
       return o.open || e.trace ? x({ name: 'get', recv: x({ name: 'Map', store: o }), args, call: true, store: true }) : e.element(arr([...map.values()]));
     });
-    case 'has': return nat(k, (e, args) => (args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open })));
+    case 'has': return nat(k, (e, args) => (e.fw?.sample && e.fw.compares(args[0], [...map.keys()].map(con)), args[0]?.coded && map.has(args[0].v) && e.encoded(null) ? x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open }) : args[0] && !o.open && (isStr(args[0]) || SELF.has(args[0].k)) ? con(map.has(keyOf(args[0]))) : !o.open && args[0]?.k === 'tpl' && map.size && ![...map.keys()].some((w) => typeof w !== 'string' || could(args[0], w)) ? con(false) : x({ name: 'has', recv: x({ name: 'Map', store: o, keys: held(e, o).map(([q]) => q).filter((q) => q?.k === 'x') }), args, call: true, store: true, among: !o.open })));
     // One the whole server shares is filled for those that follow as well.
     case 'set': case 'add': return nat(k, (e, args) => { o.filled = true; if (e.trace && !o.fresh && args[0]) (o.given ??= []).push(k === 'add' ? args[0] : arr([args[0], args[1] ?? UNDEF])); if (!e.trace && args[0] && (args[0].k !== 'x' && args[0].k !== 'any' && args[0].k !== 'tpl')) e.put(map, keyOf(args[0]), k === 'add' ? args[0] : args[1] ?? UNDEF); else { if (o.fresh && args[0]) e.field(o, 'pairs', [...(o.pairs ?? []), arr([args[0], k === 'add' ? args[0] : args[1] ?? UNDEF])]); if (e.trace && !o.fresh && o.born < e.trace.at) o.open = true; else e.field(o, 'open', true); } return o; });
     case 'delete': case 'clear': return nat(k, (e, [key], node) => {
@@ -354,7 +358,7 @@ export function methodOf(ev, o, k) {
     case 'p': return promiseMethod(ev, o, k);
     case 'map': return mapMethod(ev, o, k);
     case 'c': case 'tpl': return stringMethod(ev, o, k);
-    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v], node) => { if (e.trace && /[gy]/.test(o.flags ?? '') && k === 'test' && !(o.born > e.trace.at)) return x({ name: 'resumed', deps: v ? [v] : [], call: true }); const m = k === 'test' && v ? matches(o, v) ?? matching(v, o) : null; return m === null || m === undefined || m && v.coded && e.encoded(node) ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
+    case 're': return k === 'test' || k === 'exec' ? nat(k, (e, [v], node) => { if (e.trace && /[gy]/.test(o.flags ?? '') && k === 'test' && !(o.born > e.trace.at)) return x({ name: 'resumed', deps: v ? [v] : [], call: true }); if (e.fw?.sample) e.fw.compares(v, [o]); const m = k === 'test' && v ? matches(o, v) ?? matching(v, o) : null; return m === null || m === undefined || m && v.coded && e.encoded(node) ? x({ name: k, re: o, recv: o, args: v ? [v] : [], call: true, pure: true }) : con(m); }) : null;
     case 'obj': return k === 'hasOwnProperty' ? nat(k, (e, [a]) => (a?.k === 'c' && !o.spread.length ? con(o.props.has(String(a.v))) : x({ name: k, deps: [o] }))) : k === 'toString' ? nat(k, () => same(o, k)) : null;
     case 'x': {
       const p = promiseMethod(ev, o, k);

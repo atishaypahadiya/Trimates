@@ -791,3 +791,393 @@ app.delete('/admin/jobs', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app path-tidied-and-not-decoded | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  return '/' + raw.split('/').filter((part) => part !== '').join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (!clean(request.url).startsWith('/api/accounts')) return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-tidied-and-off-the-list | unauthenticated-write
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+function clean(raw: string): string {
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.use(async (c, next) => {
+  if (clean(new URL(c.req.url).pathname).startsWith('/api/users') && c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/api/accounts/:id', async (c) => {
+  await db.account.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-tidied-and-held-to-a-list | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const open = ['/health', '/login']
+function clean(raw: string): string {
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.use(async (c, next) => {
+  if (!open.includes(clean(new URL(c.req.url).pathname)) && c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/api/accounts/:id{[0-9]+}', async (c) => {
+  await db.account.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-b110-public-set | silent
+@@ file package.json
+{
+  "name": "s-b110-public-set",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "latest"
+  }
+}
+@@ file src/auth.ts
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+export type AuthEnv = { Variables: { userId: string } }
+const PUBLIC = new Map<string, readonly string[]>([['/health', ['GET']], ['/banners', ['GET']]])
+export const auth = createMiddleware<AuthEnv>(async (c, next) => {
+  if (PUBLIC.get(c.req.path)?.includes(c.req.method)) return next()
+  const token = c.req.header('Authorization')?.replace(/^Bearer /, '')
+  if (!token) return c.json({ error: 'unauthorized' }, 401)
+  try {
+    const payload = await verify(token, process.env.JWT_SECRET!, 'HS256')
+    c.set('userId', String(payload.sub))
+  } catch {
+    return c.json({ error: 'unauthorized' }, 401)
+  }
+  await next()
+})
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth, type AuthEnv } from './auth'
+import { prisma } from './db'
+
+const app = new Hono<AuthEnv>()
+app.use(auth)
+app.get('/health', (c) => c.text('ok'))
+app.get('/admin/banners', async (c) => c.json(await prisma.banner.findMany({ take: 50 })))
+app.delete('/admin/banners/:id', async (c) => {
+  await prisma.banner.delete({ where: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+export default app
+@@ app path-cleaned-by-hand-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  let path = raw
+  for (let i = 0; i < 3; i += 1) {
+    const next = decodeURIComponent(path)
+    if (next === path) break
+    path = next
+  }
+  const parts: string[] = []
+  for (const part of path.split('?')[0].split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-by-hand-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  const parts: string[] = []
+  for (const part of raw.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') { parts.pop(); continue }
+    parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-cut-up-in-one-go-and-let-by | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "accounts-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  return '/' + raw.split('/').filter((part) => part !== '').join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url) === '/api/health') return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/api/accounts/:id', async (request: any) => {
+  await db.account.delete({ where: { id: request.params.id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-tidied-and-let-by-its-ending | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+function clean(raw: string): string {
+  return '/' + raw.split('/').filter((part) => part !== '').join('/')
+}
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url).endsWith('.json')) return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/files/:name', async (request: any) => {
+  await db.file.delete({ where: { name: request.params.name } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-tidied-and-let-by-a-pattern | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const clean = (raw: string) => '/' + raw.split('/').filter(Boolean).join('/')
+app.use(async (c, next) => {
+  if (/\.(?:css|js|png)$/.test(clean(c.req.path))) return next()
+  if (c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/files/:name', async (c) => {
+  await db.file.delete({ where: { name: c.req.param('name') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-tidied-and-named-as-an-open-one | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const open = new Set(['/health', '/login'])
+const clean = (raw: string) => '/' + raw.split('/').filter(Boolean).join('/')
+app.use(async (c, next) => {
+  if (open.has(clean(c.req.path))) return next()
+  if (c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/:shop', async (c) => {
+  await db.shop.delete({ where: { name: c.req.param('shop') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-tidied-and-let-by-its-query | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+const clean = (raw: string) => '/' + raw.split('/').filter((part) => part !== '').join('/')
+app.addHook('onRequest', async (request: any, reply: any) => {
+  if (clean(request.url).includes('.css')) return
+  if (request.headers.authorization !== process.env.AUTH_TOKEN) return reply.code(401).send({ error: 'no' })
+})
+app.delete('/files', async () => {
+  await db.file.deleteMany({})
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app path-tidied-and-let-by-one-segment | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const clean = (raw: string) => '/' + raw.split('/').filter(Boolean).join('/')
+app.use(async (c, next) => {
+  const [, name] = clean(c.req.path).split('/').filter(Boolean)
+  if (name === 'shared') return next()
+  if (c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/files/:name', async (c) => {
+  await db.file.deleteMany({})
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-tidied-and-part-of-it-coded | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const clean = (raw: string) => '/' + raw.split('/').filter(Boolean).join('/')
+app.use(async (c, next) => {
+  const path = clean(new URL(c.req.url).pathname)
+  if (!path.startsWith('/api')) return c.notFound()
+  if (!path.includes('/admin')) return next()
+  if (c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/api/admin', async (c) => {
+  await db.file.deleteMany({})
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-tidied-and-held-by-a-pattern-of-its-own | unauthenticated-write
+@@ file package.json
+{ "name": "files-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = new Hono()
+const clean = (raw: string) => '/' + raw.split('/').filter(Boolean).join('/')
+app.use(async (c, next) => {
+  if (clean(c.req.path).endsWith('/shared')) return next()
+  if (c.req.header('authorization') !== process.env.AUTH_TOKEN) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/files/:name{[a-z]+}', async (c) => {
+  await db.file.deleteMany({})
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-that-cannot-be-the-one-let-by | silent, read
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.2.0", "@fastify/session": "^11.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import session from '@fastify/session'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+app.register(session, { secret: process.env.SESSION_SECRET! })
+app.register(async (api) => {
+  api.addHook('onRequest', async (request, reply) => {
+    if (request.url.startsWith('/api/auth/login')) return
+    if (!request.session.user) return reply.code(401).send({ error: 'no' })
+  })
+  api.get('/', async () => ({ ok: true }))
+  api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
+}, { prefix: '/api' })
+app.listen({ port: 3000 })
+@@ app path-that-can-be-the-one-let-by | unauthenticated-write, said
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.2.0", "@fastify/session": "^11.0.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import session from '@fastify/session'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const app = Fastify()
+app.register(session, { secret: process.env.SESSION_SECRET! })
+app.register(async (api) => {
+  api.addHook('onRequest', async (request, reply) => {
+    if (request.url.startsWith('/api?open')) return
+    if (!request.session.user) return reply.code(401).send({ error: 'no' })
+  })
+  api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
+}, { prefix: '/api' })
+app.listen({ port: 3000 })
+@@ app open-where-only-the-log-reads-the-path | silent, read
+@@ file package.json
+{ "name": "people-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { find } from './find'
+const app = new Hono()
+app.use(async (c, next) => {
+  if (!['^/people(?:/.*)?$'].some((p) => new RegExp(p).test(c.req.path.split('?')[0]))) return next()
+  console.log(c.req.method)
+  await next()
+})
+app.get('/people/:id', async (c) => {
+  const row = await find(c.req.param('id'))
+  return row ? c.json(row) : c.json({ error: 'none' }, 404)
+})
+export default app
+@@ file src/find.ts
+import { PrismaClient } from '../generated/prisma/client'
+const db = new PrismaClient()
+export const find = (id: string) => db.person.findUnique({ where: { id }, select: { id: true, name: true } })

@@ -249,7 +249,9 @@ export function text(parts) {
     else add(p);
   }
   if (out.reduce((n, p) => n + (typeof p === 'string' ? p.length : 0), 0) > LONGEST) return x({ name: 'a very long text', deps: out.filter((p) => typeof p !== 'string') });
-  return out.every((p) => typeof p === 'string') ? con(out.join('')) : { k: 'tpl', parts: out };
+  const whole = out.every((p) => typeof p === 'string') ? con(out.join('')) : { k: 'tpl', parts: out };
+  // A path cut up and put together again is still as the caller wrote it.
+  return parts.some((p) => p.coded) ? { ...whole, coded: true } : whole;
 }
 // Whether a text with holes could be this one.
 // The properties of an object in the order JavaScript gives them: names that

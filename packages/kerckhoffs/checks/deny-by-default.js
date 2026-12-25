@@ -176,7 +176,9 @@ export function run(root) {
   const cores = new Map();
   findings.push(...judgeApps(root, CHECK, meta, 'whether they need a signed-in caller by default', (r, unknown) => {
     if (!cores.has(r.core)) cores.set(r.core, []);
-    const at = authAt(r.trace, meetAll(telling(r.trace).map((e) => e.facts)));
+    const known = (trace) => authAt(trace, meetAll(telling(trace).map((e) => e.facts)));
+    let at = known(r.trace);
+    if (at.none && apps(root).spelled(r, (trace) => { const q = known(trace); return q.none ? true : q.maybe && !/ for this path /.test(q.maybe) ? undefined : false; }) === null) at = { maybe: 'what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets by could not be told' };
     cores.get(r.core).push({ r, at });
     if (at.maybe) unknown(at.maybe);
   }));
