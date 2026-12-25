@@ -105,7 +105,12 @@ function sameRow(w, op) {
   return mine.size > 0 && [...sent(read)].some((k) => mine.has(k));
 }
 // Taken as a paid one a step before, and put back when the refund failed.
-const wasPaid = (e, i, op, trace) => rowsWritten(trace).some((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && [...w.props].some(([k, s]) => KEY.test(k) && DONE.test(word(settled(s)) ?? '')), not); })
+// Only what it was is put back: one that was delivered was not paid.
+const putBack = (op, was, path) => {
+  const rest = op.rows.map((row) => { const o = settled(row); return o.k === 'obj' ? { ...o, id: undefined, props: new Map([...o.props].filter(([k, s]) => !(KEY.test(k) && was.has(k) && was.get(k) === word(settled(s))))) } : o; });
+  return rest.some((o, n) => o.k === 'obj' && o.props.size < settled(op.rows[n]).props.size) && !marksPaid({ ...op, rows: rest }, path);
+};
+const wasPaid = (e, i, op, trace, path) => rowsWritten(trace).some((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && putBack(op, new Map([...w.props].map(([k, s]) => [k, word(settled(s))]).filter(([k, s]) => KEY.test(k) && DONE.test(s ?? ''))), path), not); })
   && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
   && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v, () => false))));
 // With no payment provider named anywhere in a project, there is none that
@@ -148,9 +153,8 @@ function marksPaid(op, path) {
     if (near && /\b(?:is_)?paid\s*=\s*1\b|\bpaid_?at\s*=\s*(?!null)/i.test(beforeWhere(op.sql))) return true;
     if (PAID_FOR.test(path) && /\bset\b[^;]*?\bstatus\s*=\s*'(?:confirmed|approved)'/i.test(beforeWhere(op.sql))) return true;
     // WHERE status = 'active' picks the ones that are, and makes none so.
-    const m = beforeWhere(op.sql).match(DONE_SQL);
-    if (m && /'completed?'/i.test(m[0]) && stay) return false;
-    if (m && (near || /paid/i.test(m[0]))) return true;
+    const done = [...beforeWhere(op.sql).matchAll(new RegExp(DONE_SQL.source, 'gi'))].map((m) => m[0]);
+    if (done.some((m) => !(stay && /'completed?'/i.test(m)) && (near || /paid/i.test(m)))) return true;
     return /\b(?:status|payment_status|state|paid|is_paid)\b/i.test(op.sql) && op.rows.some((v) => isStr(v) && DONE.test(v.v) && (near || v.v.toLowerCase() === 'paid'));
   }
   // A stay that is over, and a plan that costs nothing: no payment is said to be done.
@@ -303,7 +307,7 @@ export function run(root) {
     for (const { e, i, op } of rowsWritten(r.trace)) {
       // Their own order, and paid already when it was read.
       if ([...e.facts].some((f) => f.t && f.eq?.some((q) => isStr(q) && /^paid$/i.test(q.v)) && f.eq.some((q) => /payment_?status|^status$/i.test(q.name ?? '') && !q.src && !!op.table && !!find(q, (w) => sameRow(w, op), () => false)))) continue;
-      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed) || wasPaid(e, i, op, r.trace)) continue;
+      if (!marksPaid(op, r.path) || adminAt(e.facts) || filters(op).some(owed) || wasPaid(e, i, op, r.trace, r.path)) continue;
       judged++;
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { unknown(c.maybe); continue; }

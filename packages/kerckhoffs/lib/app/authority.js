@@ -46,7 +46,7 @@ function weighed(v, flag, ask, depth = 0) {
 // says a role in the row that is tied to one this same request made.
 const TEAM = /^(?:orgs?|organi[sz]ations?|teams?|workspaces?|tenants?|compan(?:y|ies)|business(?:es)?|households?|projects?|stores?|shops?|restaurants?|schools?|clinics?|agenc(?:y|ies)|firms?|studios?|clubs?|communit(?:y|ies)|groups?)$/;
 export const isTeam = (table) => TEAM.test(words(table ?? '').at(-1) ?? '');
-const teamOf = (k) => { const w = words(k); return TEAM.test((w.at(-1) === 'id' ? w.at(-2) : w.at(-1)) ?? ''); };
+export const teamOf = (k) => { const w = words(k); return TEAM.test((w.at(-1) === 'id' ? w.at(-2) : w.at(-1)) ?? ''); };
 const LOCAL = /^(?:(?:org(?:ani[sz]ation)?|team|workspace|tenant|company|business)[_:. -]?)?(?:owner|admin|administrator|manager|founder)$/i;
 const isLocal = (v) => { const q = settled(v); return q.k === 'arr' ? !q.open && q.items.every(isLocal) : LOCAL.test(isStr(q) ? q.v : q.k === 'x' && !q.call && !q.src ? q.name ?? '' : ''); };
 const sameWay = (a, b) => { const keys = (f) => [...f ?? []].map((q) => q.key).sort().join(); return keys(a) === keys(b); };

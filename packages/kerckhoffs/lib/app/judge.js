@@ -398,26 +398,100 @@ keepEither('limit', (f) => {
 export const authsIn = (facts) => [...facts].map(authFrom).filter(Boolean).sort((a, b) => (a.kind === 'secret') - (b.kind === 'secret'));
 export const authIn = (facts) => authsIn(facts)[0] ?? null;
 
+// The parts of a token that a value is made of: 'header.authorization 1' is
+// what stands after its first full stop, '... *' the whole of it, '... <' all
+// but its last part, and '... ?' some of it, which could not be told.
+const partsOf = once((v) => {
+  const out = new Set();
+  const seen = new Set();
+  const from = (w) => { const q = find(w, (o) => ['header', 'cookie'].includes(o.src?.in) && credential(o), () => false); return q ? `${q.src.in}.${q.src.path.join('.')}` : null; };
+  const splits = (w) => alts(w).map((a) => a.v).find((q) => q.k === 'x' && q.name === 'split' && isStr(q.args?.[0]) && q.args[0].v === '.');
+  const number = (w) => (w?.k === 'c' && typeof w.v === 'number' ? w.v : null);
+  const go = (w) => {
+    if (!w || typeof w !== 'object' || seen.has(w)) return;
+    seen.add(w);
+    if (['header', 'cookie'].includes(w.src?.in) && credential(w)) { out.add(`${from(w)} *`); return; }
+    const list = w.k === 'x' && w.recv && splits(w.recv);
+    const of = list && from(list);
+    if (of) {
+      const [a, b] = (w.args ?? []).map(number);
+      if (!w.call && /^\d+$/.test(w.name ?? '')) { out.add(`${of} ${w.name}`); return; }
+      if (w.name === 'at' && a >= 0 && a !== null) { out.add(`${of} ${a}`); return; }
+      if (w.name === 'slice' && a >= 0 && b > a && a !== null) { for (let n = a; n < Math.min(b, 9); n++) out.add(`${of} ${n}`); return; }
+      if (w.call && w.name !== 'join') { out.add(w.name === 'slice' && a === 0 && b === -1 ? `${of} <` : `${of} ?`); return; }
+    }
+    // token.slice(0, token.lastIndexOf('.'))
+    if (w.k === 'x' && w.recv && /^(?:slice|substring|substr)$/.test(w.name ?? '') && w.args?.length > 1 && from(w.recv)) { out.add(`${from(w.recv)} ${number(w.args[0]) === 0 && w.args[1].name === 'lastIndexOf' && isStr(w.args[1].args?.[0]) && w.args[1].args[0].v === '.' ? '<' : '?'}`); return; }
+    if (w.k === 'x' && w.call && /^(?:match|exec)$/.test(w.name ?? '') && from(w)) { out.add(`${from(w)} ?`); return; }
+    if (w.k === 'x') { for (const q of [w.recv, ...w.args ?? [], ...w.deps ?? []]) go(q); return; }
+    for (const q of w.k === 'any' ? w.alts.map((a) => a.v) : w.k === 'arr' ? w.items : w.k === 'tpl' ? w.parts : w.k === 'obj' ? [...w.props.values(), ...w.spread] : w.k === 'p' ? [w.v] : []) go(q);
+  };
+  go(v);
+  return out;
+});
 // JSON.parse(token.split('.')[1]), where the signature over it was made again
-// by hand and compared: what it claims is as good as a library's word.
+// by hand and compared: what it claims is as good as a library's word, where
+// it is the part that was signed.
 const madeAgain = seeks((w) => !!w.call && /^(?:update|sign|verify)$/.test(w.name ?? ''), opens);
-const sealed = once((f) => (!f.t || f.is || !authFrom(f) ? [] : (f.eq ?? [f.v]).flatMap((v) => { const by = madeAgain(v); const w = by && find({ k: 'arr', items: by.args ?? [] }, (q) => ['header', 'cookie'].includes(q.src?.in) && credential(q), () => false); return w ? [w] : []; })));
+const sealed = once((f) => (!f.t || f.is || !authFrom(f) ? [] : (f.eq ?? [f.v]).flatMap((v) => { const by = madeAgain(v); return by ? chain(by).filter((l) => /^(?:update|sign|verify)$/.test(l.name ?? '')).flatMap((l) => (l.args ?? []).flatMap((a) => [...partsOf(a)])) : []; })));
 export function callerOf(facts) {
-  const over = [...facts].flatMap(sealed);
-  return over.length ? (w) => isCaller(w) || w.k === 'x' && !w.src && !!find(w, (q) => over.some((c) => q.src?.in === c.src.in && q.src.path.join('.') === c.src.path.join('.')), () => false) : isCaller;
+  const over = new Set([...facts].flatMap(sealed));
+  if (!over.size) return isCaller;
+  const covered = (part) => { const at = part.lastIndexOf(' '); const [of, n] = [part.slice(0, at), part.slice(at + 1)]; return n !== '?' && (over.has(`${of} *`) || over.has(part) || over.has(`${of} <`) && /^\d+$/.test(n)); };
+  return (w) => isCaller(w) || w.k === 'x' && !w.src && ((parts) => parts.size > 0 && [...parts].every(covered))(partsOf(w));
 }
+// The row a value was read from.
+export const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (at === record) return true; return false; };
+export const rowOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
+// The columns a query holds a value against: eq(notes.token, v), token = ?,
+// { where: { token: v } }. '' is one that is not named.
+export function heldOn(op, is) {
+  const out = new Set();
+  if (op.sql) {
+    for (const m of placed(op) ?? []) if (find(m.v, is)) out.add(op.sql.slice(0, m.at).match(/([A-Za-z_]\w*)["`\]]?\s*(?:=|\blike|\bin\s*\()\s*(?:\w+\()?$/i)?.[1] ?? '');
+    return [...out];
+  }
+  const under = (v, name, depth = 0) => {
+    if (depth > 10) return;
+    const o = settled(v);
+    if (o.k === 'obj') { for (const [k, w] of o.props) under(w, /^(?:where|and|or|not|equals|in|is|some|every|\$\w+)$/i.test(k) ? name : k, depth + 1); for (const w of o.spread) under(w, name, depth + 1); return; }
+    if (o.k === 'arr') { for (const w of o.items) under(w, name, depth + 1); return; }
+    if (o.k === 'any') { for (const a of o.alts) under(a.v, name, depth + 1); return; }
+    if (o.k === 'x' && o.call && o.args?.length > 1 && /^(?:eq|where|andWhere|inArray|like|ilike|in)$/.test(o.name ?? '')) { const c = isStr(o.args[0]) ? o.args[0].v.split('.').at(-1) : o.args[0].name; for (const w of o.args.slice(1)) under(w, c ?? name, depth + 1); return; }
+    if (o.k === 'x' && o.call && /^(?:and|or|not)$/.test(o.name ?? '')) { for (const w of o.args) under(w, name, depth + 1); return; }
+    if (find(o, is)) out.add(name);
+  };
+  const paired = new Set();
+  for (const l of op.links) {
+    if (!l.args) continue;
+    if (/^find(?:ById|ByPk)\w*$/.test(l.name ?? '')) { under(l.args[0], 'id'); paired.add(l.args[0]); }
+    if (l.args.length > 1 && isStr(l.args[0]) && /^(?:eq|where|andWhere|in|like|ilike|match)$/.test(l.name ?? '')) for (const w of l.args.slice(1)) { under(w, l.args[0].v.split('.').at(-1)); paired.add(w); }
+  }
+  for (const v of filters(op)) if (!paired.has(v)) under(v, '');
+  return [...out];
+}
+// Whether what a column keeps is a secret, to be sent back by whoever was given
+// it. A code or a key may as well be a currency's or a product's: which it is,
+// the column says, or the table where the column is called no more than that.
+const HOLDS_SECRET = /token|secret|otp|verif|reset|login|access|auth|invit|share|magic|challenge|back_?up|spare|recover|hash|passw|passc|passk|confirm|one_?time|[2m]fa|digest|signature|nonce|api_?key|^\w*pin$/i;
+const FOR_WHOM = /token|code|invit|verif|reset|share|ticket|otp|challenge|magic/i;
+export const keepsSecret = (table, column) => HOLDS_SECRET.test(column) || PLAIN_WORD.test(column) && (FOR_WHOM.test(table ?? '') || PEOPLE.test(table ?? ''));
 // note.shareToken === query.token, compare(password, user.hash): a secret that
 // was sent, held against the one kept in a row. isRow(call) says which row.
 const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
 // Who somebody is, held against the row's owner, says whose the row is and not
-// that a secret of its own was shown.
-const givesSecret = (v) => !isCaller(v) && !!find(v, (w) => !!w.src && !w.verified && credential(w), (w) => !w.src && isCaller(w));
+// that a secret of its own was shown; nor does what a token nobody checked says.
+// invoice.currencyCode === query.code: a word that is a secret only where the
+// column it is held against keeps one.
+const givesSecret = (v, on) => !isCaller(v) && !!find(v, (w) => !!w.src && !w.verified && credential(w) && (!PLAIN_WORD.test(w.src.path.at(-1) ?? '') || !['param', 'body', 'query'].includes(w.src.in) || ((l) => keepsSecret(dataOp(rowOf(on))?.table, l.findLast((n) => !/^\d+$/.test(n)) ?? '') || l.some((n) => HOLDS_SECRET.test(n)))(columnPath(on))), (w) => !w.src && (isCaller(w) || unchecked(w) || /^(?:JSON\.)?parse$/.test(w.name ?? '')));
+const columnPath = (on) => { const row = rowOf(on); const out = []; for (let at = on; at && at !== row; at = at.recv) out.unshift(at.name ?? ''); return out; };
 export const provedFor = (facts, isRow) => [...facts].some((f) => (f.is === 'auth' && f.ways ? f.ways.every((w) => w.fact && provedFor([w.fact], isRow)) : (f.t || !!found(f)) && !f.is && !!authFrom(f) && (found(f) ? [found(f)] : f.eq ?? [f.v]).some((v) => {
   const row = (q) => find(q, (w) => !w.call && !!w.recv && chain(w.recv).some((l) => l.v.call && !!dataOp(l.v) && !dataOp(l.v).write && isRow(l.v)), () => false);
-  if (f.eq && !found(f)) return !!row(v) && f.eq.some((q) => q !== v && givesSecret(q));
+  if (f.eq && !found(f)) { const on = row(v); return !!on && f.eq.some((q) => q !== v && givesSecret(q, on)); }
   const by = find(v, (w) => !!w.call && HOLDS.test(w.name ?? '') && !dataOp(w), () => false);
   // verifyAuthenticationResponse() answers { verified: false } as well.
-  return !!by && !(by === v && /^verify\w*Response$/.test(by.name)) && (authFrom(f).kind === 'secret' || (by.args ?? []).some(givesSecret)) && !!row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
+  const on = by && row({ k: 'arr', items: [...by.args ?? [], ...(by.recv ? [by.recv] : [])] });
+  return !!on && !(by === v && /^verify\w*Response$/.test(by.name)) && (authFrom(f).kind === 'secret' || (by.args ?? []).some((a) => givesSecret(a, on)));
 })));
 
 const AUTHISH = /auth|session|user|login|signed|guard|protect|require|verify|token|jwt|permission|role|access|admin|identity|principal|credential/i;
