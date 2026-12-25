@@ -61,6 +61,14 @@ describe('what an app ships from other origins, read in the VM', () => {
 
   // Relay 012, from Grosher at 43e13d9: JSON-LD, meta content, a placeholder and a library's error text are words;
   // a whole value in code, or an attribute the code reads to fetch, is not.
+  // From an independent review: five images at one origin hid its script, which a policy can block alone.
+  it('keeps each use of an origin, however many addresses another use has there', () => {
+    const imgs = Array.from({ length: 6 }, (_, i) => `<img src="https://cdn.example.com/a${i}.png">`).join('');
+    const r = read(app({ 'index.html': `${imgs}<script src="https://cdn.example.com/zz.js"></script>` }));
+    expect(said(r).filter((x) => x.startsWith('img '))).toHaveLength(5);
+    expect(said(r)).toContain('script https://cdn.example.com/zz.js');
+  });
+
   it('marks an address seen only as words, and keeps one the code holds as a whole value', () => {
     type A = { url: string; kind: string; text?: boolean };
     const r = read(app({

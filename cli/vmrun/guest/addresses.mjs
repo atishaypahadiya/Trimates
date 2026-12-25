@@ -169,19 +169,20 @@ for (const f of read) {
 for (const f of packaged) {
   try { addressesIn(readFileSync(f, 'utf8'), false, true); } catch { unchecked.add('a file could not be read'); }
 }
-// Each origin a few times at most, its paths in order: a policy can name a path, so one path is not all.
+// Each origin a few times at most for each use, its paths in order: a policy can name a path, so one path is not
+// all, and it allows an origin for one use and not another, so five images never hide its script.
 const byOrigin = new Map();
 const addresses = [];
 for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
-  const origin = new URL(a.url).origin;
-  const n = byOrigin.get(origin) ?? 0;
-  if (n >= MAX_PER_ORIGIN) continue;
-  byOrigin.set(origin, n + 1);
-  if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
   // Seen as words in one place and used in another, it is the use that counts.
   const used = [...a.uses].filter((u) => u !== 'text');
-  if (!used.length) addresses.push({ url: a.url, kind: 'any', text: true });
-  else addresses.push({ url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0] });
+  const one = used.length ? { url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0] } : { url: a.url, kind: 'any', text: true };
+  const key = `${new URL(a.url).origin} ${one.kind}${one.text ? ' text' : ''}`;
+  const n = byOrigin.get(key) ?? 0;
+  if (n >= MAX_PER_ORIGIN) continue;
+  byOrigin.set(key, n + 1);
+  if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
+  addresses.push(one);
 }
 const result = { format: 'trimates-addresses/1', from, files: read.length, addresses, unchecked: [...unchecked].sort() };
 if (out === '-') process.stdout.write(JSON.stringify(result));
