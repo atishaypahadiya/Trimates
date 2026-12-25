@@ -1554,3 +1554,798 @@ export async function relabel(given: unknown) {
   }
   return { ok: true }
 }
+@@ app quiet-axios-error-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "06-axios-error-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import axios, { AxiosError } from 'axios'
+import { Fault } from './fault'
+export async function load() {
+  try {
+    return (await axios.get(process.env.RATES_URL!)).data
+  } catch (error) {
+    if (error instanceof AxiosError) throw new Fault(error.message, 502)
+    throw error
+  }
+}
+@@ app quiet-first-of-errors-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "07-first-of-errors-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault(error.errors[0].message, 500)
+  }
+}
+@@ app quiet-fault-made-from-an-object | error-detail, problem
+@@ file package.json
+{ "name": "12-fault-made-from-an-object", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  readonly status: 400 | 500
+  constructor({ message, status }: { message: string; status: 400 | 500 }) { super(message); this.status = status }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault({ message: error.message, status: 500 })
+  }
+}
+@@ app h-failure-kept-and-thrown-later | error-detail, problem
+@@ file package.json
+{ "name": "h-failure-kept-and-thrown-later", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/kites', async (c) => {
+  const { rows, failure } = await kites()
+  try {
+    if (failure) throw failure
+    return c.json(rows)
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+async function kites() {
+  let failure: unknown = null
+  const rows = await sql`SELECT id FROM kites LIMIT 20`.catch((e) => { failure = e; return [] })
+  return { rows, failure }
+}
+export default app
+@@ app s-error-only-logged-by-a-helper | silent
+@@ file package.json
+{ "name": "s-error-only-logged-by-a-helper", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+class Tangled extends Error {}
+function note(error: unknown) {
+  console.error(error)
+}
+async function kites() {
+  try {
+    return await sql`SELECT id FROM kites LIMIT 20`
+  } catch (error) {
+    note(error)
+    return []
+  }
+}
+const flown = async () => {
+  const rows = await kites()
+  if (!rows.length) throw new Tangled('No kite is up today')
+  return rows.length
+}
+app.get('/kites', async (c) => {
+  try {
+    return c.json({ up: await flown() })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 404)
+  }
+})
+export default app
+@@ app h-thrown-by-a-class-that-was-handed-it | error-detail, problem
+@@ file package.json
+{ "name": "h-thrown-by-a-class-that-was-handed-it", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+class Guard {
+  pass(error: unknown): never { throw error }
+}
+const guard = new Guard()
+async function kites() {
+  try {
+    return await sql`SELECT id FROM kites LIMIT 20`
+  } catch (error) {
+    return guard.pass(error)
+  }
+}
+app.get('/kites', async (c) => {
+  try {
+    return c.json(await kites())
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-made-an-error-by-a-function | error-detail, problem
+@@ file package.json
+{ "name": "h-made-an-error-by-a-function", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+const tangled = (error: Error) => Object.assign(new Error(error.message), { status: 500 })
+const failure = { last: null as Error | null }
+async function look() {
+  await sql`SELECT id FROM kites LIMIT 20`.catch((error) => { failure.last = error })
+}
+app.get('/kites', async (c) => {
+  await look()
+  try {
+    if (failure.last) throw tangled(failure.last)
+    return c.json({ ok: true })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-import-in-a-helper | error-detail, problem
+@@ file package.json
+{ "name": "h-import-in-a-helper", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const drawing = (name: string) => import(`./drawings/${name}.js`)
+app.get('/kites/:name', async (c) => {
+  try {
+    const kite = await drawing(c.req.param('name'))
+    return c.json(kite.default)
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-callback-handed-on-by-name | error-detail, problem
+@@ file package.json
+{ "name": "h-callback-handed-on-by-name", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const all = (ids: string[], load: (id: string) => string) => ids.map(load)
+export function drawn(ids: string[], load: (id: string) => string) {
+  return new Response(all(ids, load).join())
+}
+app.get('/kites', async (c) => {
+  try {
+    return c.json(all(['red', 'blue'], (c.get('kites') as { read(id: string): string }).read))
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-error-object-of-an-address | error-detail, problem
+@@ file package.json
+{ "name": "h-error-object-of-an-address", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const at = (where: string) => new URL(where).host
+app.get('/health', (c) => {
+  try {
+    return c.json({ host: at(process.env.QUEUE_URL!) })
+  } catch (error) {
+    return c.json(error, 500)
+  }
+})
+export default app
+@@ app s-error-object-of-the-callers-address | silent, error-detail
+@@ file package.json
+{ "name": "s-error-object-of-the-callers-address", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const at = (where: string) => new URL(where).host
+app.get('/host', (c) => {
+  try {
+    return c.json({ host: at(c.req.query('of') ?? '') })
+  } catch (error) {
+    return c.json({ error }, 400)
+  }
+})
+export default app
+@@ app h-error-object-with-its-text-in-a-field | error-detail, problem
+@@ file package.json
+{ "name": "h-error-object-with-its-text-in-a-field", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+class Tangled extends Error {
+  constructor(message: string, readonly why: string) { super(message) }
+}
+async function kites() {
+  try {
+    return await sql`SELECT id FROM kites LIMIT 20`
+  } catch (error) {
+    throw new Tangled('That did not work', (error as Error).message)
+  }
+}
+app.get('/kites', async (c) => {
+  try {
+    return c.json(await kites())
+  } catch (error) {
+    return c.json({ error }, 500)
+  }
+})
+export default app
+@@ app h-parse-of-a-file-of-the-server | error-detail, problem
+@@ file package.json
+{ "name": "h-parse-of-a-file-of-the-server", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const kept = readFileSync('/run/secrets/kites', 'utf8')
+const app = new Hono()
+const read = (text: string) => JSON.parse(text)
+app.get('/kites', (c) => {
+  try {
+    return c.json({ of: read(kept).of })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app b-parse-of-each-line-the-caller-sent | error-detail, by hand
+@@ file package.json
+{ "name": "b-parse-of-each-line-the-caller-sent", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/kites', async (c) => {
+  const text = await c.req.text()
+  try {
+    const rows = text.split('\n').map((line) => JSON.parse(line))
+    return c.json({ count: rows.length })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 400)
+  }
+})
+export default app
+@@ app b-parse-of-a-text-from-nobody-knows | error-detail, by hand
+@@ file package.json
+{ "name": "b-parse-of-a-text-from-nobody-knows", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/kites', (c) => {
+  const text = c.get('kites' as never) as string
+  try {
+    return c.json({ count: JSON.parse(text).length })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 400)
+  }
+})
+export default app
+@@ app h-storage-verified | error-detail, problem
+@@ file package.json
+{ "name": "h-storage-verified", "type": "module", "dependencies": { "hono": "4.13.28", "storage-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { S3 } from 'storage-kit'
+const store = new S3({ endpoint: process.env.STORE_URL })
+const app = new Hono()
+app.get('/health', async (c) => {
+  try {
+    await store.verify()
+    return c.json({ ok: true })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 503)
+  }
+})
+export default app
+@@ app b-token-verified | error-detail, by hand
+@@ file package.json
+{ "name": "b-token-verified", "type": "module", "dependencies": { "hono": "4.13.28", "jose": "5.9.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwtVerify } from 'jose'
+const key = new TextEncoder().encode(process.env.KEY!)
+const app = new Hono()
+app.get('/who', async (c) => {
+  try {
+    const { payload } = await jwtVerify(c.req.header('x-pass') ?? '', key)
+    return c.json({ of: payload.sub })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 401)
+  }
+})
+export default app
+@@ app h-client-error-by-way-of-the-project | error-detail, problem
+@@ file package.json
+{ "name": "h-client-error-by-way-of-the-project", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/upstream.ts
+export { AxiosError as Upstream } from 'axios'
+@@ file src/load.ts
+import axios from 'axios'
+import { Upstream } from './upstream'
+import { Fault as Told } from './fault'
+export async function load(_: unknown) {
+  try {
+    return (await axios.get(process.env.TIDES_URL!)).data
+  } catch (error) {
+    if (error instanceof Upstream) throw new Told(error.message, 502)
+    throw error
+  }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load(await c.req.json()))
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app h-first-error-of-an-answer-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "h-first-error-of-an-answer-wrapped", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/load.ts
+import { Fault } from './fault'
+export async function load(_: unknown) {
+  const answer = await fetch(process.env.TIDES_URL!)
+  const body = await answer.json()
+  if (body.errors) throw new Fault(body.errors[0].message, 502)
+  return body.data
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load(await c.req.json()))
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app s-first-error-of-a-schema-wrapped | silent, error-detail
+@@ file package.json
+{ "name": "s-first-error-of-a-schema-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "zod": "3.23.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/load.ts
+import { z } from 'zod'
+import { Fault } from './fault'
+const Tide = z.object({ port: z.string().max(40) })
+export async function load(given: unknown) {
+  const parsed = Tide.safeParse(given)
+  if (!parsed.success) throw new Fault(parsed.error.errors[0].message)
+  return parsed.data
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load(await c.req.json()))
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app h-fault-made-from-the-rest-of-an-object | error-detail, problem
+@@ file package.json
+{ "name": "h-fault-made-from-the-rest-of-an-object", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/broken.ts
+import { Fault } from './fault'
+export class Broken extends Fault {
+  constructor(given: { said: string; status: 400 | 500 }) {
+    const { said, status } = given
+    super(said, status)
+  }
+}
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Broken } from './broken'
+const db = new Pool()
+export async function load(_: unknown) {
+  try {
+    return (await db.query('SELECT id FROM tides LIMIT 20')).rows
+  } catch (error: any) {
+    const said = error.message
+    throw new Broken({ status: 500, said })
+  }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load(await c.req.json()))
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app s-fault-made-from-an-object-of-its-own | silent, error-detail
+@@ file package.json
+{ "name": "s-fault-made-from-an-object-of-its-own", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/broken.ts
+import { Fault } from './fault'
+export class Broken extends Fault {
+  constructor({ said, status, cause }: { said: string; status: 400 | 500; cause: unknown }) {
+    super(said, status)
+    this.cause = cause
+  }
+}
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Broken } from './broken'
+const db = new Pool()
+export async function load(_: unknown) {
+  try {
+    return (await db.query('SELECT id FROM tides LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Broken({ said: 'No tide could be read', status: 500, cause: error })
+  }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load(await c.req.json()))
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app h-socket-handler-by-name | error-detail, problem
+@@ file package.json
+{ "name": "h-socket-handler-by-name", "type": "module", "dependencies": { "hono": "4.13.28", "ws": "8.19.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/shell.ts
+import { WebSocketServer, type RawData } from 'ws'
+import { spawn } from 'node:child_process'
+function open(peer) {
+  peer.on('message', (_: RawData) => {
+    try {
+      spawn('sh', [], { cwd: process.env.HOME })
+    } catch (error) {
+      peer.send(String(error))
+    }
+  })
+}
+new WebSocketServer({ port: 4000 }).on('connection', open)
+@@ app h-server-of-node-by-another-name | error-detail, problem
+@@ file package.json
+{ "name": "h-server-of-node-by-another-name", "type": "module", "dependencies": { "hono": "4.13.28", "ws": "8.19.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/shell.ts
+import { createServer } from 'node:http'
+import { execSync } from 'node:child_process'
+createServer((asked, answer) => {
+  try {
+    answer.end(execSync('uptime'))
+  } catch (error) {
+    answer.end((error as Error).message)
+  }
+}).listen(4000)
+@@ app b-sent-on-what-is-handed-in | error-detail, by hand
+@@ file package.json
+{ "name": "b-sent-on-what-is-handed-in", "type": "module", "dependencies": { "hono": "4.13.28", "ws": "8.19.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/shell.ts
+import { spawn } from 'node:child_process'
+export function shell(line: { send(text: string): void }) {
+  try {
+    spawn('sh', [], { cwd: process.env.HOME })
+  } catch (error) {
+    line.send(String(error))
+  }
+}
+@@ app b-packed-server-beside-an-app | error-detail, by hand
+@@ file package.json
+{ "name": "b-packed-server-beside-an-app", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file tools/admin.js
+import{createServer as s}from"node:http";import{Pool as P}from"pg";const L="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",d=new P;s(async(q,r)=>{try{r.end(JSON.stringify((await d.query("SELECT 1")).rows))}catch(e){r.json({m:e.message})}}).listen(4e3);
+@@ app h-query-of-a-request-handed-in | error-detail, problem
+@@ file package.json
+{ "name": "h-query-of-a-request-handed-in", "type": "module", "dependencies": { "hono": "4.13.28", "mssql": "11.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import sql from 'mssql'
+const pool = new sql.ConnectionPool(process.env.DATABASE_URL!)
+const app = new Hono()
+async function kites(request: sql.Request) {
+  return (await request.query('SELECT TOP 20 id FROM kites')).recordset
+}
+app.get('/kites', async (c) => {
+  const asked = pool.request()
+  try {
+    return c.json(await kites(asked))
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app h-answer-read-by-a-helper | error-detail, problem
+@@ file package.json
+{ "name": "h-answer-read-by-a-helper", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const read = async (response: Response) => response.json()
+app.get('/tides', async (c) => {
+  const got = await fetch(process.env.TIDES_URL!)
+  try {
+    return c.json(await read(got))
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 502)
+  }
+})
+export default app
+@@ app s-request-of-the-framework-handed-on | silent, error-detail
+@@ file package.json
+{ "name": "s-request-of-the-framework-handed-on", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono, type HonoRequest } from 'hono'
+const app = new Hono()
+class Unclear extends Error {}
+function port(req: HonoRequest) {
+  const said = req.query('port')
+  if (!said) throw new Unclear('Say which port you mean')
+  return said
+}
+app.get('/tides', (c) => {
+  try {
+    return c.json({ port: port(c.req) })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 400)
+  }
+})
+export default app
+@@ app h-error-object-under-a-schema-of-a-class-of-answers | error-detail, problem
+@@ file package.json
+{ "name": "h-error-object-under-a-schema-of-a-class-of-answers", "type": "module", "dependencies": { "fastify": "5.12.10" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+const app = Fastify()
+const response = { '5xx': { type: 'object', properties: { error: { type: 'string' } } } }
+app.get('/tides', { schema: { response } }, async (request, reply) => {
+  try {
+    const answer = await fetch(`${process.env.TIDES_URL}/today`)
+    return await answer.json()
+  } catch (error) {
+    return reply.code(502).send({ error })
+  }
+})
+app.listen({ port: 3000 })
+@@ app s-error-object-with-a-schema-for-other-answers | silent, error-detail
+@@ file package.json
+{ "name": "s-error-object-with-a-schema-for-other-answers", "type": "module", "dependencies": { "fastify": "5.12.10" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+const app = Fastify()
+const response = { 200: { type: 'object', properties: { height: { type: 'number' } } } }
+app.get('/tides', { schema: { response } }, async (request, reply) => {
+  try {
+    const answer = await fetch(`${process.env.TIDES_URL}/today`)
+    return await answer.json()
+  } catch (error) {
+    return reply.code(502).send({ error })
+  }
+})
+app.listen({ port: 3000 })
+@@ app h-part-of-a-page-asks-the-database | error-detail, problem
+@@ file package.json
+{ "name": "h-part-of-a-page-asks-the-database", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.tsx
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+const Kites = async () => {
+  const rows = await sql`SELECT id FROM kites LIMIT 20`
+  return <ul>{rows.map((row) => <li>{row.id}</li>)}</ul>
+}
+app.get('/kites', async (c) => {
+  try {
+    return await c.html(<Kites />)
+  } catch (error) {
+    return c.text((error as Error).message, 500)
+  }
+})
+export default app
+@@ app h-a-field-that-reads-a-file | error-detail, problem
+@@ file package.json
+{ "name": "h-a-field-that-reads-a-file", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { readFileSync } from 'node:fs'
+const app = new Hono()
+class Sheet {
+  text = readFileSync(`${process.env.SHEETS}/kites`, 'utf8')
+}
+app.get('/kites', (c) => {
+  try {
+    return c.text(new Sheet().text)
+  } catch (error) {
+    return c.text((error as Error).message, 500)
+  }
+})
+export default app
+@@ app s-callback-of-a-socket-told-its-error | silent, error-detail
+@@ file package.json
+{ "name": "s-callback-of-a-socket-told-its-error", "type": "module", "dependencies": { "hono": "4.13.28", "ws": "8.19.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/line.ts
+import type { WebSocket } from 'ws'
+export async function tell(peer: WebSocket, what: () => Promise<unknown>) {
+  try {
+    const said = await what()
+    await new Promise<void>((done, failed) => peer.send(JSON.stringify(said), (error) => (error ? failed(error) : done())))
+  } catch (error) {
+    console.error(error)
+  }
+}
+@@ app s-fault-with-the-words-of-a-function-of-its-own | silent, error-detail
+@@ file package.json
+{ "name": "s-fault-with-the-words-of-a-function-of-its-own", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/tides.ts
+import { Pool } from 'pg'
+const db = new Pool()
+export class Refused extends Error {}
+const spanOf = (from: number, till: number) => (from > till ? { ok: false as const, message: 'Those days are the wrong way round' } : { ok: true as const, days: till - from })
+export async function tides(endDay: number) {
+  const built = spanOf(1, endDay)
+  if (!built.ok) throw new Refused(built.message)
+  return (await db.query('SELECT id FROM tides LIMIT $1', [built.days])).rows
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Refused, tides } from './tides'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await tides(Number(c.req.query('till'))))
+  } catch (error) {
+    if (error instanceof Refused) return c.json({ error: error.message }, 400)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app

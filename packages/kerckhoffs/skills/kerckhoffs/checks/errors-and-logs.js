@@ -43,7 +43,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
-import { alone, given, itsOwn, ownError, raisedTexts, throwsOf, tryAround, tryAt, wrappers } from '../lib/app/caught.js';
+import { alone, CLIENTS, given, itsOwn, namedIn, ownError, raisedTexts, throwsOf, toldTo, tryAround, tryAt, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
@@ -100,8 +100,12 @@ export function run(root) {
     const these = !loaded && /catch/.test(text) && ofThese(root, found, file);
     let program = apart ? null : loaded;
     if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
-    if (these && isMinified(file, text)) small.push(file);
-    else errorDetail(file, tokens, push, followed.get(file), program, these && !apart);
+    const packed = these && isMinified(file, text) ? packedIn(text) : null;
+    const left = errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed);
+    if (left) {
+      small.push(file);
+      if (canServe(text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
+    }
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
@@ -136,6 +140,12 @@ function ofThese(root, found, file) {
 }
 // What a minifier leaves has next to no lines, and a place in it says nothing.
 const isMinified = (file, text) => /\.[cm]?js$/.test(file) && text.length > 2000 && text.length / text.split('\n').length > 400;
+// Whether a token stands on one of its packed lines: a file written by hand may
+// hold one long line, and is read everywhere else.
+const packedIn = (text) => { const lines = text.split('\n'); return (t) => (lines[t.line - 1]?.length ?? 0) > 400; };
+// A browser loads no package by its bare name, and serves nobody.
+const canServe = (text) => /(?:\bfrom\s*|\bimport\s*|\brequire\()["'](?:node:)?(?:https?|http2|net|tls)["']|\b(?:Bun|Deno)\.serve\b/.test(text)
+  || !/\bdefine\.amd\b/.test(text) && (/(?:\bfrom\s*|\bimport\s*|\brequire\()["'](?!https?:)[\w@]/.test(text) || /\bexport\s*default\b|\bas default\b/.test(text) && /\bnew Response\(/.test(text));
 // The findings in compiled files that were made of the same line of their
 // source too. A map is the scanned project's own word: it counts only where the
 // file names it, it leads to a source that was read, and the same is said there,
@@ -193,8 +203,6 @@ const TOLD = /^(?:is(?:App|Api|Http|Domain|Business|Custom|Public)\w*(?:Error|Ex
 // An error the project raises for the caller to read.
 // The project's own error classes that are given a caught error's text.
 let carriers = new Set();
-// A client's own errors say what it asked, of whom and with what.
-const CLIENTS = /^(?:axios|openai|@anthropic-ai\/|groq-sdk|ai$|@ai-sdk\/|got$|ky$|ofetch$|@elastic\/|@opensearch-project\/|mongoose$|undici|googleapis|@google|@octokit\/|octokit|twilio|ioredis|redis|@upstash\/|nodemailer|kafkajs|amqplib)/;
 const STATUS = /^status(?:Code)?$/;
 const statusOf = (q, v) => (q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q)?.recv === v && STATUS.test((q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q).name ?? '');
 function ofStatus(f, v) {
@@ -264,7 +272,7 @@ function thrownIn(v) {
   const mod = v.file && reading?.ev.files.get(v.file);
   if (!mod?.program) return null;
   const key = `${v.file}:${v.line}:${v.column}`;
-  if (!reading.tries.has(key)) { const t = tryAt(mod.program, v.line, v.column); reading.tries.set(key, t && throwsOf(reading.ev, mod, t.block, reading.wraps())); }
+  if (!reading.tries.has(key)) { const t = tryAt(mod.program, v.line, v.column); reading.tries.set(key, t && throwsOf(reading.ev, mod, t.block, reading.wraps(), reading.named)); }
   return reading.tries.get(key);
 }
 // An Error's message and stack are not enumerable: JSON has only what a
@@ -273,14 +281,22 @@ const BARE = /^(?:fetch|a binding|drizzle-orm(?:\/d1)?|hono(?:\/.*)?)$/;
 // Drizzle's own error, which has the query on it, came with 0.44.
 const isBare = (spec, file) => BARE.test(spec) && (!/^drizzle/.test(spec) || ((v) => !!v && Number(v[1]) === 0 && Number(v[2]) < 44)(String(reading.modules.version(file, 'drizzle-orm').version ?? '').match(/(\d+)\.(\d+)/)));
 const SIGNED = /^(?:constructEvent(?:Async)?|verify|verifyAsync|jwtVerify|verifyIdToken)$/;
+// Whose verify() is that of a signature: a mail client's opens a connection.
+const SIGNS = /^(?:jose|jsonwebtoken|fast-jwt|njwt|paseto|aws-jwt-verify|stripe|svix|standardwebhooks|google-auth-library|firebase-admin|@clerk|@octokit\/webhooks[\w-]*|@tsndr\/cloudflare-worker-jwt|@fastify\/jwt|hono\/jwt)(?:\/|$)/;
+const FROM_CALLER = 'all that can fail before it is the reading of what the caller sent, and that error says little more than where it stopped';
+const FROM_ANYONE = 'all that can fail before it is the reading of a text that the error quotes, and whether that is what the caller sent or something the server keeps was not seen';
 // Why a caught error is no certain leak: '' where it says nothing at all, or
 // what is unsure of it; null where it may be any library's.
 function weighed(thrown, file, whole) {
-  if (!thrown || thrown.lost.size || thrown.made.size) return null;
+  if (!thrown || thrown.lost.size || thrown.made.size || whole && thrown.kept) return null;
+  // As JSON a SyntaxError is empty, and what new URL() throws has its input.
+  const quoted = thrown.parsed.filter((p) => !whole || p.name === 'URL');
+  if (quoted.some((p) => p.from.has('server'))) return null;
   const asked = [...thrown.outside];
-  if (asked.length ? whole && asked.every(([spec]) => isBare(spec, file)) : whole || !thrown.reads) return '';
-  if (!asked.length) return 'all that can fail before it is the reading of what the caller sent, and that error says little more than where it stopped';
-  return asked.every(([, methods]) => methods.every((m) => SIGNED.test(m))) ? 'all that can fail before it is the check of a signature or a token, and what a library says of one is seldom more than what is wrong with it' : null;
+  const bare = whole && asked.every(([spec]) => isBare(spec, file));
+  if (asked.length && !bare) return asked.every(([spec, methods]) => SIGNS.test(spec) && methods.every((m) => SIGNED.test(m))) ? 'all that can fail before it is the check of a signature or a token, and what a library says of one is seldom more than what is wrong with it' : null;
+  if (quoted.some((p) => p.from.has('unknown'))) return FROM_ANYONE;
+  return !whole && (thrown.reads || quoted.some((p) => p.from.size)) ? FROM_CALLER : '';
 }
 const harmless = (v, whole) => weighed(thrownIn(v), v.file, whole);
 // if (err instanceof ApiError), of a class some of which repeat a library's
@@ -342,6 +358,21 @@ function leakOf(body, facts, json = false) {
   return walk(body, [...facts], 0, json) ?? maybe;
 }
 
+// Whether a route has a response schema for an answer of a status: Fastify then
+// reads error.message itself, where JSON.stringify() finds an Error empty.
+function reshaped(status, routes) {
+  const part = (v, k) => { const o = v && settled(v); return !o || o.k === 'c' ? null : o.k === 'obj' && !o.spread.length ? o.props.get(k) ?? null : { k: 'x' }; };
+  const code = status && settled(status).k === 'c' ? String(settled(status).v) : null;
+  return routes.some((r) => {
+    if (!r?.opts) return false;
+    const table = part(part(r.opts, 'schema'), 'response');
+    const t = table && settled(table);
+    if (!t || t.k === 'c') return false;
+    if (t.k !== 'obj' || t.spread.length || code === null) return true;
+    return [code, `${code[0]}xx`, `${code[0]}XX`, 'default'].some((k) => t.props.has(k));
+  });
+}
+
 // What the followed routes and error handlers send back of an error, and
 // the lines they answer at.
 function leaksOf(root) {
@@ -350,8 +381,10 @@ function leaksOf(root) {
   const found = apps(root);
   carriers = new Set();
   let wrapping = null;
-  const wraps = () => (wrapping ??= wrappers([...found.ev.files.values()].map((m) => m.program).filter(Boolean)));
-  reading = found.ev ? { ev: found.ev, modules: found.modules, tries: new Map(), wraps } : null;
+  const named = found.ev ? namedIn(found.ev) : null;
+  // Reading what a try block calls may load more files.
+  const wraps = () => { const { size } = found.ev.files; if (wrapping?.size !== size) wrapping = { size, of: wrappers([...found.ev.files.values()].map((m) => m.program).filter(Boolean), named) }; return wrapping.of; };
+  reading = found.ev ? { ev: found.ev, modules: found.modules, tries: new Map(), wraps, named } : null;
   texts = found.ev ? raisedTexts([...found.ev.files.values()].map((m) => m.program).filter(Boolean)) : [];
   const traces = found.routes.flatMap((r) => [r.trace, ...(r.also ?? []).map((a) => a.trace)]);
   caused = found.routes.flatMap((r) => r.trace.raised ?? []).some((e) => e.v.error === 'HTTPException' && ((c) => !!c && alts(settled(c)).some((a) => !!a.v.err))(e.v.props?.get('cause')));
@@ -386,7 +419,7 @@ function leaksOf(root) {
     const at = e.file && e.line ? e : t.entry?.r;
     if (!at?.file) continue;
     if (!t.spent && at === e) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
-    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json');
+    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)));
     const key = `${at.file}:${at.line}`;
     if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt });
   } }
@@ -432,28 +465,43 @@ function leakIn(args, names, app = false) {
   return null;
 }
 
+// Where the error that leakIn() named stands.
+const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start;
+
 // Whether the file holds Next.js server actions: what they return is sent
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false) {
+function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null) {
+  let left = null;
   const names = errorNames(tokens);
-  if (!names.size) return;
+  if (!names.size) return null;
   const found = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    let told = 'caller';
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
     const dotted = isPunct(tokens[i - 1], '.');
     const response = (dotted && ['json', 'send', 'end'].includes(t.value) && !isName(tokens[i - 2], 'JSON')) || (isName(t, 'Response') && isName(tokens[i - 1], 'new'));
     // queue.send(), emails.send(): in a file of an app that is followed whole,
-    // only what is named as an answer is one. No route leads to a file beside
-    // the app, so there what a socket is told has nothing else to say it.
-    if (!response || quiet && dotted && t.value !== 'json' && !isName(tokens[i - 2], ['res', 'reply', 'response', 'resp']) && !isPunct(tokens[i - 2], ')') && !(beside && t.value === 'send' && isName(tokens[i - 2], ['ws', 'socket', 'webSocket', 'websocket']))) continue;
+    // only what is named as an answer is one, or is a connection where it is
+    // handed in. No route leads to a file beside the app, so there what is sent
+    // on something nobody can name is said to be unsure.
+    if (!response) continue;
+    if (quiet && dotted && t.value !== 'json' && !isName(tokens[i - 2], ['res', 'reply', 'response', 'resp']) && !isPunct(tokens[i - 2], ')') && !(beside && t.value === 'send' && isName(tokens[i - 2], ['ws', 'socket', 'webSocket', 'websocket']))) {
+      let on = i - 2;
+      while (isPunct(tokens[on - 1], '.') || isPunct(tokens[on - 1], '?.')) on -= 2;
+      const args = flat(tokens, i + 2, closing(tokens, i + 1) - 1);
+      const said = leakIn(args, names, true);
+      told = said ? toldTo(quiet, tokens[on]?.start, placeOf(args, said)) : 'other';
+      if (told === 'other' || told === null && !beside) continue;
+    }
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
     const args = flat(tokens, i + 2, close - 1);
     const leak = leakIn(args, names, !!quiet);
-    if (leak) found.push({ t, leak, verb: 'sends', at: args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start });
+    if (leak && packed?.(t)) { left ??= t; continue; }
+    if (leak) found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak) });
   }
   // A server action's return value goes back to the browser: a return in
   // a catch block, in a file with actions, is a response.
@@ -478,11 +526,12 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
           if (d === 0 && e > k + 1 && u.line !== tokens[e - 1].line && !isPunct(tokens[e - 1], ',') && !isPunct(u, '.') && !isPunct(u, '?.')) break;
         }
         const leak = leakIn(flat(tokens, k + 1, e - 1), names);
+        if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
         if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,' });
       }
     }
   }
-  for (const { t, leak, verb, at = t.start } of found) {
+  for (const { t, leak, verb, told = 'caller', at = t.start } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
     let doubt = null;
@@ -490,14 +539,16 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       const name = leak.match(/^(?:String\()?([\w$]+)/)[1];
       const mod = reading.ev.files.get(file);
       const from = mod?.program === quiet ? tryAround(quiet, at, name) : null;
-      const thrown = from && throwsOf(reading.ev, mod, from.block, reading.wraps());
-      const own = ownError(quiet, at, name, reading.wraps(), texts, thrown);
+      const thrown = from && throwsOf(reading.ev, mod, from.block, reading.wraps(), reading.named);
+      const own = ownError(quiet, at, name, reading.wraps(), texts, thrown, reading.named);
       if (own === true) continue;
       doubt = own || weighed(thrown, file, leak === name && t.value === 'json' && alone(quiet, at, t.start));
       if (doubt === '') continue;
+      if (told === null) doubt ??= 'what it is sent on is handed in, and whether that leads to the caller was not seen';
     }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
   }
+  return left;
 }
 
 function secretInLog(file, tokens, push) {
