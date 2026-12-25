@@ -738,6 +738,8 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     // Asked is not enough: it has to turn callers away on the way there.
     const goal = bill < 0 ? { facts: meetAll(answers(r.trace).map((e) => e.facts)) } : { facts: r.trace.events[bill].facts, i: bill };
     const looks = /[:*]/.test(r.path);
+    // What is left of a stock is nobody's allowance: one is spent on something.
+    const pays = r.trace.events.some((e) => e.type === 'call' && (costs(e.v) || unlisted(e.v)));
     const solidOnes = new Set(keys.filter((k) => !k.at && find(k.key, (w) => !!w.peer)));
     const what = isAuth(r) ? 'bad' : 'good';
     const solid = keys.filter((k) => !k.open).filter((k) => k.at || k.call || k.from?.is !== 'limit' || !k.from.some && !k.from.fresh && !k.from.skips?.includes(what) && !widened(k.from.max)).filter((k) => find(k.key, (w) => !!w.peer) && !spoofable(k.key, { sets: () => false, anyone, known: false, looks })).filter((k) => (k.at?.index ?? -1) < paid && (!k.call || turnedBy(r.trace, k.call, goal.facts, goal.i, 'good')?.ok));
@@ -748,7 +750,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       const known = authAt(r.trace, k.facts ?? k.at?.facts ?? []).ok === true;
       const beside = k.at || !solidOnes.has(k) ? solid.find((q) => q !== k) : null;
       if (beside) { on.safe('address-too', keyAt(beside)); continue; }
-      const h = spoofable(k.key, { secret: ownRow(r.trace, k.key), row: k.name === 'its own count' && anyone, cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, signedIn: k.after ?? (k.at ? known : false), facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', asks: anyone ? null : askedFor(r.trace), joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
+      const h = spoofable(k.key, { secret: ownRow(r.trace, k.key), row: anyone && k.name === 'its own count' && pays && spentFrom(r.trace, k.key), cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, signedIn: k.after ?? (k.at ? known : false), facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', asks: anyone ? null : askedFor(r.trace), joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
       if (!h) { on.safe('not-chosen', keyAt(k)); continue; }
       if (h.why) { on.unsure(h.why); continue; }
       const at = k.at ?? { file: r.file, line: r.line };
@@ -874,14 +876,18 @@ const DECODES = /^(?:decode|decodeJwt|jwtDecode|jwt_decode)$/;
 const PLATFORM = /^(?:x-vercel-forwarded-for|x-vercel-ip|fly-client-ip|x-nf-client-connection-ip|x-appengine-user-ip|x-azure-clientip)$/;
 // Whether a value the request sent was found among what the app keeps, or in
 // a list it wrote, on the way to the limiter.
-// A row somebody else has is found as well, and what is left on it is spent.
+// A row somebody else has is found as well, and what is left on it is spent:
+// unless it is found by what proves who is asking.
 const byCaller = (op) => filters(op).some((g) => !!find(g, (q) => isCaller(q) || !!q.verified || !!q.session, () => false));
-const settledBy = (w, facts, own = false) => { const same = (q) => q === w || !!q.src && q.src.in === w.src?.in && q.src.path.length > 0 && q.src.path.join('.') === w.src.path.join('.'); return [...facts].some((f) => (f.v && f.t || f.eq && !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined))) && (f.eq ?? [f.v]).some((q) => !!find(q, (o) => o.op === 'in' && !!find(o.deps[0], same) && !hasInput(o.deps[1]) || ['includes', 'has'].includes(o.name) && !!o.recv && !hasInput(o.recv) && (o.args ?? []).some((a) => find(a, same)) || !!o.call && !!dataOp(o) && !dataOp(o).write && filters(dataOp(o)).some((g) => find(g, same)) && (!own || byCaller(dataOp(o)) || SECRET_NAME.test(w.src?.path.at(-1) ?? '')), () => false))); };
+const settledBy = (w, facts, own = false) => { const same = (q) => q === w || !!q.src && q.src.in === w.src?.in && q.src.path.length > 0 && q.src.path.join('.') === w.src.path.join('.'); if (own && authsIn(facts).some((a) => a.kind === 'user' && a.by?.k && find(a.by, same, () => false))) return true; return [...facts].some((f) => (f.v && f.t || f.eq && !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined))) && (f.eq ?? [f.v]).some((q) => !!find(q, (o) => o.op === 'in' && !!find(o.deps[0], same) && !hasInput(o.deps[1]) || ['includes', 'has'].includes(o.name) && !!o.recv && !hasInput(o.recv) && (o.args ?? []).some((a) => find(a, same)) || !!o.call && !!dataOp(o) && !dataOp(o).write && filters(dataOp(o)).some((g) => find(g, same)) && (!own || byCaller(dataOp(o)) || SECRET_NAME.test(w.src?.path.at(-1) ?? '')), () => false))); };
 // Spent from a row that has to be there already, and that is found by a secret
 // of its own: a key nobody was given has nothing to spend. An id is no secret,
 // and whoever sends the next one spends what somebody else has left.
 const SECRET_NAME = /api_?key|secret|token|licen[cs]e|(?:^|[_-])key$/i;
-const ownRow = (trace, key) => key.k === 'arr' && !addsTo(trace, key) && accesses(trace).some(({ op }) => !!op.table && !op.keyed && !/^(?:insert|create|add|upsert)/i.test(op.verb ?? '') && [...op.given, ...filters(op)].some((v) => key.items.includes(v)));
+const rowOf = (trace, key) => key.k === 'arr' && accesses(trace).some(({ op }) => !!op.table && !op.keyed && !/^(?:insert|create|add|upsert)/i.test(op.verb ?? '') && [...op.given, ...filters(op)].some((v) => key.items.includes(v)));
+// A row that is only looked up holds no allowance: one that is written to may.
+const spentFrom = (trace, key) => rowOf(trace, key) && accesses(trace).some(({ op }) => op.write && accesses(trace).some(({ op: q }) => q.table === op.table && [...q.given, ...filters(q)].some((v) => key.items.includes(v))));
+const ownRow = (trace, key) => rowOf(trace, key) && !addsTo(trace, key);
 const addsTo = (trace, key) => { const ops = accesses(trace).map(({ op }) => op); return key.k === 'arr' && ops.some((op) => !op.write && !!op.table && filters(op).some((v) => key.items.includes(v)) && ops.some((q) => q.write && q.table === op.table && /^(?:insert|create|add|upsert)/i.test(q.verb))); };
 function spoofable(key, { secret = false, row = false, cloudflare, sets = () => false, anyone, known = false, facts = [], signedIn = false, own = false, joins = false, looks = false, asks = null }) {
   let why = null;

@@ -28,3 +28,7 @@ auth-rate-limit s-own-error-of-429 | POST /auth/register, skipped | the function
 auth-rate-limit s-totp-key-session-user | POST /totp/confirm, skipped | the function that refuses is given what was typed and no request, so it has no header to look at
 costly-unlimited s-anon-or-user | POST /ask, skipped | what its reason points at is the sign-in, which says by what it is counted: unlimited is broken at the limiter
 limiter-spoofable-key credits-of-a-key-in-sql | POST /ask | it is counted by a header already: a key that the row has to be found by
+limiter-spoofable-key tries-kept-in-a-table-by-a-token-checked | POST /ask, chosen-key | it is counted by a header already: a token that the project checks the signature of
+limiter-spoofable-key credits-of-a-token-checked-by-hand | POST /ask, chosen-key | it is counted by a header already: a token that the project checks the signature of
+limiter-spoofable-key counted-by-a-harbour-that-is-there | POST /ask, chosen-key | it is counted by something sent already: a name that a row has to be there for
+limiter-spoofable-key crates-of-a-harbour | POST /ship, chosen-key | it is held to something sent already: the name of a stock, which is nobody's allowance

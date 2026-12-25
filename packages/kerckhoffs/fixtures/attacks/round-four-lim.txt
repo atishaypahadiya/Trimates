@@ -2197,3 +2197,326 @@ app.post('/me/link', async (c) => {
   return c.json({ sent: true })
 })
 export default app
+@@ app credits-of-a-token-checked-by-hand | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+import { openToken } from './token'
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const claims = openToken(c.req.header('x-pass') ?? '', process.env.PASS_SECRET!)
+  if (!claims) return c.json({ error: 'who are you' }, 401)
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, claims.sub))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.update(keepers).set({ credits: sql`${keepers.credits} - 1` }).where(eq(keepers.id, me.id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ file src/token.ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
+export function openToken(token: string, secret: string): { sub: string } | null {
+  const [head, body, sign] = token.split('.')
+  if (!sign) return null
+  const want = createHmac('sha256', secret).update(`${head}.${body}`).digest()
+  const got = Buffer.from(sign, 'base64url')
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null
+  const c = JSON.parse(Buffer.from(body, 'base64url').toString())
+  return typeof c.sub === 'string' ? c : null
+}
+@@ app credits-of-a-token-only-opened | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { noteUse } from './topup'
+import { openToken } from './token'
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const claims = openToken(c.req.header('x-pass') ?? '', process.env.PASS_SECRET!)
+  if (!claims) return c.json({ error: 'who are you' }, 401)
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, claims.sub))
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  await db.update(keepers).set({ credits: sql`${keepers.credits} - 1` }).where(eq(keepers.id, me.id))
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ file src/token.ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
+export function openToken(token: string, secret: string): { sub: string } | null {
+  const [head, body, sign] = token.split('.')
+  if (!sign) return null
+  const c = JSON.parse(Buffer.from(body, 'base64url').toString())
+  return typeof c.sub === 'string' ? c : null
+}
+@@ app counted-by-a-harbour-that-is-there | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { eq } from 'drizzle-orm'
+import { db, keepers } from './db'
+const seen = new Map<string, { n: number; until: number }>()
+function mayGo(id: string, now: number) {
+  const had = seen.get(id)
+  if (!had || had.until < now) { seen.set(id, { n: 1, until: now + 60_000 }); return true }
+  had.n += 1
+  return had.n <= 60
+}
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { harbour: id, q } = await c.req.json()
+  const [there] = await db.select().from(keepers).where(eq(keepers.id, id))
+  if (!there) return c.json({ error: 'no such harbour' }, 403)
+  if (!mayGo(id, Date.now())) return c.json({ error: 'slow down' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app counted-by-any-harbour | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { eq } from 'drizzle-orm'
+import { db, keepers } from './db'
+const seen = new Map<string, { n: number; until: number }>()
+function mayGo(id: string, now: number) {
+  const had = seen.get(id)
+  if (!had || had.until < now) { seen.set(id, { n: 1, until: now + 60_000 }); return true }
+  had.n += 1
+  return had.n <= 60
+}
+const app = new Hono<any>()
+app.post('/ask', async (c) => {
+  const { harbour: id, q } = await c.req.json()
+  if (!mayGo(id, Date.now())) return c.json({ error: 'slow down' }, 429)
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/topup.ts
+import { eq, sql } from 'drizzle-orm'
+import { db, keepers } from './db'
+export async function topUp(id: string) {
+  await db.update(keepers).set({ credits: sql`${keepers.credits} + 100` }).where(eq(keepers.id, id))
+}
+export async function noteUse(id: string) {
+  await db.update(keepers).set({ used: sql`${keepers.used} + 1` }).where(eq(keepers.id, id))
+}
+@@ app tries-kept-in-a-table-by-a-token-checked | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { openToken } from './token'
+import { hit } from './tries'
+const app = new Hono<any>()
+const keeper = async (c: any, next: any) => {
+  const token = c.req.header('x-auth')
+  if (!token) throw new HTTPException(401)
+  const claims = openToken(token, process.env.PASS_SECRET!)
+  if (!claims) throw new HTTPException(401)
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, claims.sub))
+  if (!me) throw new HTTPException(401)
+  c.set('me', me)
+  await next()
+}
+app.post('/ask', keeper, async (c) => {
+  const me = c.var.me
+  if (await hit(`ask:${me.id}`) > 20) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/token.ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
+export function openToken(token: string, secret: string): { sub: string; tv: number } | null {
+  const [head, body, sign] = token.split('.')
+  if (!sign) return null
+  try {
+    if (JSON.parse(Buffer.from(head, 'base64url').toString()).alg !== 'HS256') return null
+  const want = createHmac('sha256', secret).update(`${head}.${body}`).digest()
+  const got = Buffer.from(sign, 'base64url')
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null
+    const c = JSON.parse(Buffer.from(body, 'base64url').toString())
+    if (typeof c.sub !== 'string' || typeof c.tv !== 'number') return null
+    return c
+  } catch {
+    return null
+  }
+}
+@@ file src/tries.ts
+import { eq, sql } from 'drizzle-orm'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import { db } from './db'
+export const tries = pgTable('tries', { key: text('key').primaryKey(), count: integer('count').notNull() })
+export async function hit(key: string) {
+  await db.insert(tries).values({ key, count: 1 }).onConflictDoUpdate({ target: tries.key, set: { count: sql`${tries.count} + 1` } })
+  const [row] = await db.select({ count: tries.count }).from(tries).where(eq(tries.key, key))
+  return row?.count ?? 1
+}
+@@ app tries-kept-in-a-table-by-a-token-only-opened | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { eq, sql } from 'drizzle-orm'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { db, keepers, notes } from './db'
+import { openToken } from './token'
+import { hit } from './tries'
+const app = new Hono<any>()
+const keeper = async (c: any, next: any) => {
+  const token = c.req.header('x-auth')
+  if (!token) throw new HTTPException(401)
+  const claims = openToken(token, process.env.PASS_SECRET!)
+  if (!claims) throw new HTTPException(401)
+  const [me] = await db.select().from(keepers).where(eq(keepers.id, claims.sub))
+  if (!me) throw new HTTPException(401)
+  c.set('me', me)
+  await next()
+}
+app.post('/ask', keeper, async (c) => {
+  const me = c.var.me
+  if (await hit(`ask:${me.id}`) > 20) return c.json({ error: 'slow down' }, 429)
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const keepers = pgTable('keepers', { id: text('id').primaryKey(), credits: integer('credits').notNull(), used: integer('used').notNull() })
+export const notes = pgTable('notes', { keeperId: text('keeper_id').notNull(), body: text('body').notNull() })
+@@ file src/token.ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
+export function openToken(token: string, secret: string): { sub: string; tv: number } | null {
+  const [head, body, sign] = token.split('.')
+  if (!sign) return null
+  try {
+    if (JSON.parse(Buffer.from(head, 'base64url').toString()).alg !== 'HS256') return null
+    const c = JSON.parse(Buffer.from(body, 'base64url').toString())
+    if (typeof c.sub !== 'string' || typeof c.tv !== 'number') return null
+    return c
+  } catch {
+    return null
+  }
+}
+@@ file src/tries.ts
+import { eq, sql } from 'drizzle-orm'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import { db } from './db'
+export const tries = pgTable('tries', { key: text('key').primaryKey(), count: integer('count').notNull() })
+export async function hit(key: string) {
+  await db.insert(tries).values({ key, count: 1 }).onConflictDoUpdate({ target: tries.key, set: { count: sql`${tries.count} + 1` } })
+  const [row] = await db.select({ count: tries.count }).from(tries).where(eq(tries.key, key))
+  return row?.count ?? 1
+}
+@@ app crates-of-a-harbour | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "*", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { eq, sql } from 'drizzle-orm'
+import { harbours, db } from './db'
+const app = new Hono<any>()
+app.post('/ship', async (c) => {
+  const { harbour } = await c.req.json()
+  const [from] = await db.select().from(harbours).where(eq(harbours.id, harbour))
+  if (!from || from.balance < 1) return c.json({ error: 'nothing left there' }, 409)
+  await db.update(harbours).set({ balance: sql`${harbours.balance} - 1` }).where(eq(harbours.id, harbour))
+  return c.json({ shipped: true })
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const harbours = pgTable('harbours', { id: text('id').primaryKey(), balance: integer('balance').notNull() })
