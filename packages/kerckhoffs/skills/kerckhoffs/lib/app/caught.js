@@ -613,6 +613,13 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     if (f?.k === 'x' && specOf(f)) {
       const spec = specOf(f);
       const as = method ?? callee.name ?? '';
+      // new APIError('FORBIDDEN', { message }): a package's class, and the project's words.
+      if (n.type === 'NewExpression' && /(?:Error|Exception)$/.test(as) && !LIBRARY(spec)) {
+        const words = new Set(n.arguments.flatMap((a) => (bare(a).type === 'ObjectExpression' ? bare(a).properties.map((q) => q.value ?? q.argument) : [a])).flatMap((a) => (a && !isFn(a) ? [...whose(a, m, path, ctx)] : ['unknown'])));
+        if (n.arguments.some((a) => carries(a, ctx.held))) out.lost.add('another text');
+        out.news.push({ cls: null, of: `${homeOf(spec)} ${as}`, node: n, message: words, fields: words, caused: causes(n.arguments) });
+        return;
+      }
       if (SCHEMA.test(spec)) {
         if (/^(?:parse|parseAsync|assert)$/.test(as)) out.parsed.push({ name: 'a schema', node: n, from: new Set((spec === 'valibot' ? n.arguments.slice(1) : n.arguments).flatMap((a) => [...whose(a, m, path, ctx)])) });
         // What a refinement of the project's own does runs in there too.
@@ -812,9 +819,9 @@ const asEver = (f) => { if (!isFn(f) || f.params.length !== 1) return false; con
 export function wordsOf(thrown, cls, part) {
   let doubt = null;
   let at = null;
-  const kin = (c) => { for (let at = c; at; at = at.sup) if (cls === undefined || (typeof cls === 'string' ? at.name === cls : at.node === cls.node)) return true; return cls === undefined; };
+  const kin = (c, of) => { if (typeof cls === 'string' && of) return of === cls; for (let at = c; at; at = at.sup) if (cls === undefined || (typeof cls === 'string' ? at.name === cls : at.node === cls.node)) return true; return cls === undefined; };
   for (const n of thrown.news) {
-    if (!kin(n.cls)) continue;
+    if (!kin(n.cls, n.of)) continue;
     at ??= n.node;
     const own = part === 'json' ? within2(n.cls, 'toJSON') : null;
     const tells = (k) => !!own?.node && some(own.node.body, (w) => isMember(w) && nameIn(w) === k);

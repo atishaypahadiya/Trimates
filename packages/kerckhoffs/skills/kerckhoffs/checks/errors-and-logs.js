@@ -292,7 +292,10 @@ function byClass(of, v, f) {
   if (!spec) return DATABASE.test(of.name ?? '') ? false : `where ${of.name ?? 'its class'} comes from was not read`;
   if (FOR_ALL.test(spec)) return safe('class-of-the-framework', f);
   if (SCHEMAS.test(spec)) return ofSchema(thrownIn(v));
-  return LIBRARY(spec) || DATABASE.test(spec) || DATABASE.test(of.name ?? '') || askedOf(thrownIn(v), spec) ? false : ofPackage(of.name ?? 'its class', spec);
+  const thrown = thrownIn(v);
+  if (LIBRARY(spec) || DATABASE.test(spec) || DATABASE.test(of.name ?? '') || askedOf(thrown, spec)) return false;
+  const made = `${homeOf(spec)} ${of.name}`;
+  return thrown && !thrown.lost.size && thrown.news.some((n) => n.of === made) ? wordsOf(thrown, made, 'message') ?? false : ofPackage(of.name ?? 'its class', spec);
 }
 // error.statusCode < 500: whoever threw it gave it one, and so does a client
 // whose own request was refused.
@@ -483,7 +486,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w), () => false)) return { text: `${v.recv.name}.${v.name}`, doubt: null };
       // const { error } = await mailer.send(...): the package's own.
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
-      if (from && !from.call && from.recv?.call && !v.call && !dataOp(from.recv)) { const spec = specOf(from.recv); if (spec && !FOR_ALL.test(spec) && !SCHEMAS.test(spec)) { maybe ??= { text: `the error that ${from.recv.name ?? 'a call'}() gave back`, doubt: `what ${homeOf(spec)} says in it is not known here` }; continue; } }
+      if (from && !from.call && from.recv?.call && !v.call && !dataOp(from.recv) && !(from.recv.args ?? []).some((a) => settled(a)?.k === 'fn')) { const spec = specOf(from.recv); if (spec && !FOR_ALL.test(spec) && !SCHEMAS.test(spec)) { maybe ??= { text: `the error that ${from.recv.name ?? 'a call'}() gave back`, doubt: `what ${homeOf(spec)} says in it is not known here` }; continue; } }
       // What @fastify/jwt says is its own fixed text.
       if ((v.told || v.recv?.told) && !['stack', 'cause'].includes(v.name)) { quiet.push(safe('fixed-text-of-the-plugin', v)); continue; }
       // err[key], for each of its names.
@@ -500,6 +503,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       // What another package than JSON makes of an object has its errors' texts.
       if (v.call && /^(?:stringify|serialize|uneval|pack|encode)$/.test(v.name ?? '') && specOf(v)) { for (const a of v.args ?? []) { const l = walk(a, known, depth + 1); if (l) return l; } continue; }
       if (v.call && !v.pure && /serialize|inspect|stringify|format|toJSON|toString|^encode$/i.test(v.name ?? '')) { const e = (v.args ?? []).find((a) => a.err && !a.recv?.err) ?? (/^(?:encode|format|inspect)$/.test(v.name) ? (v.args ?? []).map((a) => walk(a, known, depth + 1)).find(Boolean) : null); if (e?.text) return e; const l = e && told(e.name && e.name !== 'err' ? e.name : 'the caught error', e, known); if (l) return l; }
+      if (v.call && /^(?:slice|substring|substr|trim|trimEnd|toUpperCase|toLowerCase)$/.test(v.name ?? '') && find(v.recv, (w) => w.recv?.err && SENT.has(w.name), (w) => !!w.call)) { const l = walk(v.recv, known, depth + 1); if (l) return l; continue; }
       // toProblem(err), of a package or of code that was not read, and err.getResponse().
       const into = v.call && !v.pure && !v.conv && !saysLittle(v) ? (v.recv?.err && !PLAINLY.test(v.name ?? '') ? v.recv : (v.args ?? []).flatMap((a) => alts(settled(a)).map((q) => q.v)).find((a) => a.err && !a.told && (!a.recv?.err || SENT.has(a.name)))) : null;
       if (into) { const from = into.recv?.err ? into.recv : into; const l = told(`what ${v.name ?? 'a call'}() makes of the error`, from, known); if (l) maybe ??= { ...l, doubt: l.doubt ?? `what ${v.name ?? 'a call'}() gives back was not seen` }; continue; }
@@ -655,6 +659,8 @@ const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.valu
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
+// code === 'STALE' ? code : 'DENIED': the text written there and no other.
+const oneOf = (args, k) => isPunct(args[k + 1], '===') || isPunct(args[k + 1], '!==') || isPunct(args[k - 1], '?') && args[k - 2]?.type === 'str' && isPunct(args[k - 3], '===') && isName(args[k - 4], args[k].value);
 function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null) {
   let left = null;
   const names = errorNames(tokens);
@@ -687,7 +693,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const leak = leakIn(args, names, !!quiet);
     if (leak && packed?.(t)) { left ??= t; continue; }
     if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak) }); continue; }
-    const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
+    const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !oneOf(args, k) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
   }
   // A server action's return value goes back to the browser: a return in

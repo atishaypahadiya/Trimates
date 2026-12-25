@@ -4053,3 +4053,148 @@ app.onError((error, c) => {
   return c.json({ error: 'That did not work' }, 500)
 })
 export default app
+@@ app s-class-of-a-package-raised-with-its-own-text | silent
+@@ file package.json
+{ "name": "s-class-of-a-package-raised-with-its-own-text", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { LedgerShutError } from 'ledger-kit'
+const db = new Pool()
+const app = new Hono()
+const open = async () => {
+  const { rows } = await db.query('SELECT open FROM ledgers LIMIT 1')
+  if (!rows[0].open) throw new LedgerShutError('SHUT', { message: 'The ledger is shut for the year' })
+}
+app.post('/entries', async (c) => {
+  try {
+    await open()
+  } catch (error) {
+    if (error instanceof LedgerShutError) return c.json({ error: error.message }, 409)
+    throw error
+  }
+  return c.json({ ok: true })
+})
+app.onError((error, c) => c.json({ error: 'That did not work' }, 500))
+export default app
+@@ app h-class-of-a-package-given-a-setting | error-detail, problem
+@@ file package.json
+{ "name": "h-class-of-a-package-given-a-setting", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { LedgerShutError } from 'ledger-kit'
+const db = new Pool()
+const app = new Hono()
+const open = async () => {
+  const { rows } = await db.query('SELECT open FROM ledgers LIMIT 1')
+  if (!rows[0].open) throw new LedgerShutError('SHUT', { message: `No ledger at ${process.env.LEDGER_URL}` })
+}
+app.post('/entries', async (c) => {
+  try {
+    await open()
+  } catch (error) {
+    if (error instanceof LedgerShutError) return c.json({ error: error.message }, 409)
+    throw error
+  }
+  return c.json({ ok: true })
+})
+app.onError((error, c) => c.json({ error: 'That did not work' }, 500))
+export default app
+@@ app h-class-of-a-package-also-asked | error-detail, problem
+@@ file package.json
+{ "name": "h-class-of-a-package-also-asked", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { LedgerShutError, post } from 'ledger-kit'
+const db = new Pool()
+const app = new Hono()
+const open = async () => {
+  const { rows } = await db.query('SELECT open FROM ledgers LIMIT 1')
+  if (!rows[0].open) throw new LedgerShutError('SHUT', { message: 'The ledger is shut for the year' })
+  await post(rows[0])
+}
+app.post('/entries', async (c) => {
+  try {
+    await open()
+  } catch (error) {
+    if (error instanceof LedgerShutError) return c.json({ error: error.message }, 409)
+    throw error
+  }
+  return c.json({ ok: true })
+})
+app.onError((error, c) => c.json({ error: 'That did not work' }, 500))
+export default app
+@@ app s-error-given-back-by-a-transaction | silent
+@@ file package.json
+{ "name": "s-error-given-back-by-a-transaction", "type": "module", "dependencies": { "hono": "4.13.28", "@prisma/client": "6.2.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+const make = (name: string) => prisma.$transaction(async (tx) => {
+  const count = await tx.kite.count()
+  if (count > 20) return { ok: false as const, error: 'No more kites on this plan' }
+  return { ok: true as const, kite: await tx.kite.create({ data: { name } }) }
+})
+app.post('/kites', async (c) => {
+  const made = await make(String((await c.req.json()).name).slice(0, 40))
+  if (!made.ok) return c.json({ error: made.error }, 403)
+  return c.json({ id: made.kite.id })
+})
+export default app
+@@ app h-message-cut-short | error-detail, problem
+@@ file package.json
+{ "name": "h-message-cut-short", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const message = (error instanceof Error ? error.message : 'It failed').slice(0, 500)
+    return c.json({ error: message }, 502)
+  }
+})
+export default app
+@@ app s-unmounted-one-of-its-codes | silent
+@@ file package.json
+{ "name": "s-unmounted-one-of-its-codes", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const code = error instanceof Error ? error.message : ''
+    return c.json({ code: code === 'KITE_STALE' ? code : 'KITE_DENIED' }, 409)
+  }
+}
+export default app
+@@ app h-unmounted-all-but-one-of-its-codes | error-detail, problem
+@@ file package.json
+{ "name": "h-unmounted-all-but-one-of-its-codes", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const code = error instanceof Error ? error.message : ''
+    return c.json({ code: code === 'KITE_STALE' ? 'KITE_DENIED' : code }, 409)
+  }
+}
+export default app
