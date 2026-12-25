@@ -120,6 +120,8 @@ describe('what the app needed, from its log', () => {
     expect(ownPorts([at(35125), at(8788), at(8787)], 8787)).toEqual([at(8787), at(8788)]);
     expect(ownPorts([at(40000)], 40000)).toEqual([at(40000)]);
     expect(ownPorts([at(61000)], 3000)).toEqual([at(61000)]);
+    // A debugger answers too: Node's and wrangler's.
+    expect(ownPorts([at(9229), at(9230), at(8788)], 8787)).toEqual([at(8788)]);
   });
 
   it('reads the message in a log line that is JSON, as pino writes one', () => {

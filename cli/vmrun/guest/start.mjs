@@ -287,7 +287,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Linux hands out ports in this range when a program asks for any free one. Wrangler opens some for itself before the
 // app's own, and they answer, so one is the app's only when it is the port the app was given.
 const PICKED = [32768, 60999];
-export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || a.port < PICKED[0] || a.port > PICKED[1]).sort((a, b) => (b.port === port) - (a.port === port));
+const DEBUGGERS = new Set([9229, 9230]);
+export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || (!DEBUGGERS.has(a.port) && (a.port < PICKED[0] || a.port > PICKED[1]))).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
 async function answer(recipe) {
