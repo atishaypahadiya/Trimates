@@ -1574,8 +1574,9 @@ export class Evaluator {
       if (a.k === 'any' && kept.length === a.alts.length && kept.every((q) => q.v.k !== 'x')) return a;
       if (a.always) return a;
       const there = (q) => (q.v.k === 'x' && !q.v.always ? union(q.facts, this.implied(q.v, true)) : q.facts);
-      const missing = a.k === 'any' ? a.alts.filter((q) => nullish(q.v)).map((q) => q.facts) : [];
-      const F = missing.length && kept.every((q) => q.v.k !== 'x') ? meetAll(missing) : a.k === 'x' ? this.implied(a, false) : NONE;
+      // a ?? b ?? c: c is read only where neither of the others was there.
+      const missing = alts(a).filter((q) => nullish(q.v) || q.v.k === 'x' && !q.v.always).map((q) => (nullish(q.v) ? q.facts : union(q.facts, this.implied(q.v, false))));
+      const F = missing.length ? meetAll(missing) : NONE;
       return this.choice({ T: a.k === 'x' ? this.implied(a, true) : meetAll(kept.map(there)), F }, () => any(kept.map((q) => ({ v: q.v, facts: a.k === 'any' ? there(q) : q.facts }))), () => this.expr(n.right, env), n.left);
     }
     const and = n.operator === '&&';

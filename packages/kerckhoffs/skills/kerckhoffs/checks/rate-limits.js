@@ -916,9 +916,9 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
       if (signedIn && [...a.facts].some((f) => (f.v && !f.t ? [f.v] : f.eq && f.t && f.eq.some((q) => q.k === 'c' && !q.v) ? f.eq : []).some(isCaller))) continue;
       // Taken from a server of its own that showed the secret they share.
       if (authsIn(a.facts).some((q) => q.kind === 'secret' && q.how !== 'a list of keys') || [...a.facts].some(signedBy)) continue;
-      // What the server saw itself is always there, so what stands after it
-      // is never reached, unless the request says which of them it is to be.
-      if (settled(a.v).peer && ![...a.facts].some((f) => (f.eq ?? [f.v]).some((q) => q && q.k !== 'c' && find(q, (w) => !!w.src && !w.peer)))) return null;
+      // What the server saw itself is always there, so what is taken only
+      // without it never is.
+      if ([...a.facts].some((f) => (f.v && !f.t ? settled(f.v).peer : f.eq && f.t && f.eq.some((q) => settled(q).peer) && f.eq.some((q) => q.k === 'c' && !q.v)))) continue;
       // Read only from a proxy whose address the app wrote down, or where it
       // was told that one stands in front. The first entry of x-forwarded-for
       // is the sender's all the same.

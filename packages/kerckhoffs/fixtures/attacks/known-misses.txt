@@ -9,6 +9,14 @@ would report nearly every app that chose the strongest one. An app that gives
 each customer a subdomain, or sets the cookie on a parent domain, is listed under
 check by hand (docs/reference/checks.md, csrf).
 
+patch-that-renames-its-own-key: the schema of a change lets the primary key
+through, so the caller can rename a row they may change. Schemas made from a
+table hold the key as a matter of course, and many apps let the browser make it.
+
+admin-of-an-org-taken-for-its-owner: who asks is looked up as a member of the
+organisation, which holds. That the next check is then told they own it is a
+mistake in what a role may do, and roles are the project's own to define.
+
 @@ app h-b02-lru-before-owner | object-ownership
 @@ file package.json
 {
@@ -1188,6 +1196,59 @@ app.post('/quays/close', async (c) => {
   const session = secret && (await prisma.session.findUnique({ where: { secret } }))
   if (!session || !session.admin) return c.json({ error: 'Sign in' }, 401)
   await prisma.quay.updateMany({ data: { open: false } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app patch-that-renames-its-own-key | mass-assignment
+@@ file package.json
+{"name": "patch-that-renames-its-own-key", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.38.0", "drizzle-zod": "0.6.0", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "pg": "8.13.0"}}
+@@ file src/schema.ts
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const vases = pgTable('vases', { id: text('id').primaryKey(), name: text('name'), ownerId: text('owner_id').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { createInsertSchema } from 'drizzle-zod'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import * as schema from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const change = createInsertSchema(schema.vases).pick({ id: true, name: true }).partial()
+app.patch('/vases/:id', zValidator('json', change), async (c) => {
+  await db.update(schema.vases).set(c.req.valid('json')).where(and(eq(schema.vases.id, c.req.param('id')), eq(schema.vases.ownerId, c.get('jwtPayload').sub)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app admin-of-an-org-taken-for-its-owner | object-ownership
+@@ file package.json
+{"name": "admin-of-an-org-taken-for-its-owner", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.38.0", "drizzle-zod": "0.6.0", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "pg": "8.13.0"}}
+@@ file src/schema.ts
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const orgs = pgTable('orgs', { id: text('id').primaryKey(), slug: text('slug').notNull(), name: text('name'), ownerId: text('owner_id').notNull() })
+export const members = pgTable('members', { orgId: text('org_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { createInsertSchema } from 'drizzle-zod'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import * as schema from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const may = (role: string, me: string, org: { ownerId: string }) => role === 'owner' || (role === 'admin' && org.ownerId === me)
+app.put('/orgs/:slug', zValidator('json', z.object({ name: z.string().max(80) })), async (c) => {
+  const me = c.get('jwtPayload').sub
+  const [found] = await db.select().from(schema.members).innerJoin(schema.orgs, eq(schema.members.orgId, schema.orgs.id)).where(and(eq(schema.orgs.slug, c.req.param('slug')), eq(schema.members.userId, me))).limit(1)
+  if (!found) return c.json({ error: 'Not yours' }, 403)
+  if (!may(found.members.role, me, { ownerId: me })) return c.json({ error: 'No' }, 403)
+  await db.update(schema.orgs).set({ name: c.req.valid('json').name }).where(eq(schema.orgs.id, found.orgs.id))
   return c.json({ ok: true })
 })
 export default app

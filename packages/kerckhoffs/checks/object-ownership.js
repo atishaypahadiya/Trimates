@@ -393,7 +393,9 @@ function tiesOne(f, about, record, many, own) {
   // that was asked for by says whose it is.
   const there = f.t && (f.eq ? f.eq.some((v) => (v.k === 'c' ? !!v.v : !find(v, (w) => !!w.src || !!w.call))) : f.v?.k === 'x' && !f.v.op);
   const itself = there ? new Set(sides.flatMap((v) => (v.k === 'any' ? v.alts.map((a) => a.v) : [v])).flatMap((v) => { const out = []; for (let at = v; at && !(at.call && dataOp(at)); at = at.recv) out.push(at); return rowOf(v) ? out : []; })) : null;
-  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() asks if the record is the caller's could not be told`));
+  // note.ownerId === (query.owner ?? me): held against whoever they say, unless only an administrator may say it.
+  const named = (w) => w.k === 'any' && w.alts.some((a) => ['body', 'query', 'param', 'header'].includes(a.v.src?.in) && !own(a.v) && ![...a.facts].some(overAll));
+  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() asks if the record is the caller's could not be told`));
 }
 // canOpen(me, note), whose code was not read: it was given both, and what it
 // asked of them is only its name's to say. A query that found a row, and a list

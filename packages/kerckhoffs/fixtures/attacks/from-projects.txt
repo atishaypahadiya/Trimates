@@ -2019,3 +2019,257 @@ app.post('/kilns/:id/rest', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app counts-by-any-of-three-headers | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-any-of-three-headers", "type": "module", "dependencies": {"hono": "4.13.28", "hono-rate-limiter": "0.4.2"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/bun'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<{ Variables: { caller: string } }>()
+app.use('*', async (c, next) => {
+  let caller = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip')
+  if (!caller) caller = getConnInfo(c).remote.address
+  c.set('caller', caller || '')
+  await next()
+})
+app.use(rateLimiter({ windowMs: 60000, limit: 100, keyGenerator: async (c) => c.get('caller') }))
+app.post('/glazes', async (c) => {
+  const { name } = await c.req.json()
+  return c.json({ name: String(name).slice(0, 80) })
+})
+export default app
+@@ app counts-by-the-connection-and-then-a-header | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-connection-and-then-a-header", "type": "module", "dependencies": {"hono": "4.13.28", "hono-rate-limiter": "0.4.2"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/bun'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<{ Variables: { caller: string } }>()
+app.use('*', async (c, next) => {
+  const caller = getConnInfo(c).remote.address ?? c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip')
+  c.set('caller', caller || '')
+  await next()
+})
+app.use(rateLimiter({ windowMs: 60000, limit: 100, keyGenerator: async (c) => c.get('caller') }))
+app.post('/glazes', async (c) => {
+  const { name } = await c.req.json()
+  return c.json({ name: String(name).slice(0, 80) })
+})
+export default app
+@@ app better-auth-with-its-admin-plugin-and-any-loom | object-ownership
+@@ file package.json
+{"name": "better-auth-with-its-admin-plugin-and-any-loom", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [admin()] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app better-auth-with-its-admin-plugin-and-a-role-asked | silent, object-ownership, read
+@@ file package.json
+{"name": "better-auth-with-its-admin-plugin-and-a-role-asked", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [admin()] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  if (c.get('user').role !== 'admin') return c.json({ error: 'No' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-an-owner-the-request-may-name | object-ownership, not judged
+@@ file package.json
+{"name": "loom-held-against-an-owner-the-request-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.req.query('ownerId') ?? c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-its-owner | silent, object-ownership, read
+@@ file package.json
+{"name": "loom-held-against-its-owner", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-an-owner-an-administrator-may-name | silent, object-ownership, read
+@@ file package.json
+{"name": "loom-held-against-an-owner-an-administrator-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.get('user').role === 'admin' && c.req.query('ownerId') ? c.req.query('ownerId') : c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-made-for-an-owner-the-body-may-name | client-derived-value
+@@ file package.json
+{"name": "loom-made-for-an-owner-the-body-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.post('/looms/new', async (c) => {
+  const body = await c.req.json()
+  const loom = await prisma.loom.create({ data: { name: String(body.name).slice(0, 80), ownerId: body.ownerId ?? c.get('user').id } })
+  return c.json({ id: loom.id }, 201)
+})
+export default app
+@@ app loom-made-for-the-caller | silent, mass-assignment, read
+@@ file package.json
+{"name": "loom-made-for-the-caller", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.post('/looms/new', async (c) => {
+  const body = await c.req.json()
+  const loom = await prisma.loom.create({ data: { name: String(body.name).slice(0, 80), ownerId: c.get('user').id } })
+  return c.json({ id: loom.id }, 201)
+})
+export default app

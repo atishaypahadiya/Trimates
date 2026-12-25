@@ -669,7 +669,8 @@ export const ADMINISH = { test: (s) => RUNS_ALL.test(String(s).replace(/([a-z\d]
 // The path says who a route is meant for, never who gets in.
 // A table that has an isAdmin column, or a query that reads it, says nothing
 // of this caller: only what the query asks for does.
-const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || adminKey(w) || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$/.test(v.name ?? '') || !!dataOp(v)));
+// Nor does betterAuth({ plugins: [admin()] }): every session is asked of it.
+const namesAdmin = reaches((w) => ADMINISH.test(w.name ?? '') || adminKey(w) || !!w.args?.some((a) => isStr(a) && ADMINISH.test(a.v)), (v) => opens(v) || !!v.call && (/[tT]able$|^(?:betterAuth|NextAuth)$/.test(v.name ?? '') || !!dataOp(v)));
 // eq(users.isAdmin, false), ne(users.role, 'admin'), .eq('is_admin', false)
 const deniesAdmin = reaches((w) => !!w.call && (/^(?:neq?|not|notEquals|notInArray|notLike|isNot|nin)$/.test(w.name ?? '') ? namesAdmin(w) : /^(?:eq|equals|is|where|match)$/.test(w.name ?? '') && (w.args ?? []).some((a) => a.k === 'c' && !a.v) && namesAdmin(w)), (v) => opens(v));
 const asksAdmin = seeks((w) => { const op = !!w.call && dataOp(w); return !!op && !op.links.some((l) => l.args?.length > 1 && isStr(l.args[0]) && ADMINISH.test(l.args[0].v) && (/^(?:neq?|not)$/.test(l.name ?? '') || l.args.slice(1).some((a) => a.k === 'c' && !a.v))) && filters(op).some((q) => (namesAdmin(q) || isStr(q) && ADMINISH.test(q.v)) && !deniesAdmin(q)); }, opens, true);
