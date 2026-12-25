@@ -1,3 +1,14 @@
+Agreed to stay silent, with the reason. A reader who breaks a guard only this far
+has found nothing new.
+
+strict-cookie-and-a-page-on-another-port: the cookie is SameSite=Strict, so a
+browser sends it from no other site. A page on another port or subdomain of the
+same host is the same site, and can still send it. Whoever can put a page there
+already runs part of the service, and asking for more on every Strict cookie
+would report nearly every app that chose the strongest one. An app that gives
+each customer a subdomain, or sets the cookie on a parent domain, is listed under
+check by hand (docs/reference/checks.md, csrf).
+
 @@ app h-b02-lru-before-owner | object-ownership
 @@ file package.json
 {
@@ -1155,4 +1166,28 @@ const app = new Hono()
 app.get('/api/protected', (c) => c.json({ message: 'You are signed in' }))
 app.use('/api/*', jwt({ secret: process.env.LOOM_KEY!, alg: 'HS256' }))
 app.get('/api/me', (c) => c.json(c.get('jwtPayload')))
+export default app
+@@ app strict-cookie-and-a-page-on-another-port | csrf
+@@ file package.json
+{"name": "strict-cookie-and-a-page-on-another-port", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/session', async (c) => {
+  const { secret } = await c.req.json()
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return c.json({ error: 'Sign in' }, 401)
+  setCookie(c, 'quay', found.secret, { httpOnly: true, secure: true, sameSite: 'Strict' })
+  return c.json({ ok: true })
+})
+app.post('/quays/close', async (c) => {
+  const secret = getCookie(c, 'quay')
+  const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+  if (!session || !session.admin) return c.json({ error: 'Sign in' }, 401)
+  await prisma.quay.updateMany({ data: { open: false } })
+  return c.json({ ok: true })
+})
 export default app

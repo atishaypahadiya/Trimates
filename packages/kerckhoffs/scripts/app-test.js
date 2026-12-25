@@ -306,6 +306,8 @@ for (const [name, line] of [
     writeFileSync(join(DIR, String(n), 'src/index.js'), `import Fastify from 'fastify'\nimport { Pool } from 'pg'\nconst db = new Pool()\nconst app = Fastify()\n${['reeds', 'ponds', 'boats'].map((t) => `app.get('/${t}', async () => (await db.query('SELECT id FROM ${t} LIMIT 20')).rows)`).join('\n')}\napp.listen({ port: 3000 })\n`);
     return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify');
   })();
+  const crowd = (() => { said(`import Redis from 'odd-queue'\nconst q = new Redis()\n${['a', 'b', 'c', 'd', 'e'].map((k) => `app.post('/${k}/:id', async (c) => { await q.push(c.req.param('id')); return c.json({ ok: true }) })`).join('\n')}`, UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
+  ok('notes: routes held up by one thing are one line, whatever line each is on', crowd.length === 1 && /5 routes: what odd-queue does with what it is sent is not known here, such as POST \/a\/:id /.test(crowd[0].message) && !crowd[0].message.includes('POST /b/:id') && crowd[0].kerckhoffs.notJudged.routes.length >= 5, JSON.stringify(crowd.map((f) => f.message)));
   ok('notes: an app with no error handler is said once, with its routes, and each route is kept as not judged', bare.length === 1 && bare[0].message.split('has no error handler').length === 2 && ['/reeds', '/ponds', '/boats'].every((q) => bare[0].message.includes(`GET ${q} `) && bare[0].kerckhoffs.notJudged.routes.some((r) => r.path === q && r.checks.includes('error-detail'))), JSON.stringify(bare.map((f) => f.message)));
   const pair = (() => {
     n++;
