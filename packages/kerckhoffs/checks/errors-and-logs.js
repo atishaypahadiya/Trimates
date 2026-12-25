@@ -345,6 +345,8 @@ const words = () => wordsIn(reading.ev);
 // Of the traces that are judged: the project's classes that were seen raised,
 // those whose text has a setting or a secret in it, and the clients asked.
 let seen = new Set();
+// One of those was read in part: what is raised past that place is not among them.
+let partly = false;
 let secretive = new Set();
 let clients = new Set();
 // The texts of errors the app makes that have a setting of the server in them,
@@ -430,7 +432,7 @@ function repeated(facts, v, part) {
   return worst(said);
 }
 // A class that is given a library's text somewhere no followed route comes by.
-const elsewhere = (c) => (reading?.wraps().has(c.name) && !seen.has(c) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
+const elsewhere = (c) => (reading?.wraps().has(c.name) && (partly || !seen.has(c)) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
 // { text, doubt }: what is sent, and what is unsure of it. json: whether what
 // is sent goes through JSON.stringify(), to which an Error is an empty object.
 function leakOf(body, facts, json = false, quiet = []) {
@@ -567,6 +569,7 @@ function leaksOf(root) {
   // Which of the project's classes repeat a library's text in these traces.
   const during = (some, left) => {
     [carriers, outspoken, telling, seen, secretive, clients] = [new Set(), new Set(), new Map(), new Set(), new Set(), new Set()];
+    partly = some.some((t) => !!t.spent);
     if (left) for (const t of some) for (const e of t.events) if (e.type === 'call' && !e.caught) { const spec = specOf(e.v); if (spec && LIBRARY(spec) && STATUSED.test(spec)) clients.add(spec); }
     for (const t of some) for (const e of t.raised ?? []) {
       const said = raising.get(e);

@@ -3969,3 +3969,87 @@ app.onError((error, c) => {
   return c.json({ error: 'That did not work' }, 500)
 })
 export default app
+@@ app b-text-given-where-the-reading-stopped | error-detail, by hand
+@@ file package.json
+{ "name": "b-text-given-where-the-reading-stopped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message) }
+  static refused(message: string) { return new Fault(400, message) }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+const app = new Hono()
+const step0 = (n: number): number => step1(n) + step1(n + 0) + step1(n * 2)
+const step1 = (n: number): number => step2(n) + step2(n + 1) + step2(n * 2)
+const step2 = (n: number): number => step3(n) + step3(n + 2) + step3(n * 2)
+const step3 = (n: number): number => step4(n) + step4(n + 3) + step4(n * 2)
+const step4 = (n: number): number => step5(n) + step5(n + 4) + step5(n * 2)
+const step5 = (n: number): number => step6(n) + step6(n + 5) + step6(n * 2)
+const step6 = (n: number): number => step7(n) + step7(n + 6) + step7(n * 2)
+const step7 = (n: number): number => step8(n) + step8(n + 7) + step8(n * 2)
+const step8 = (n: number): number => step9(n) + step9(n + 8) + step9(n * 2)
+const step9 = (n: number): number => step10(n) + step10(n + 9) + step10(n * 2)
+const step10 = (n: number): number => step11(n) + step11(n + 10) + step11(n * 2)
+const step11 = (n: number): number => step12(n) + step12(n + 11) + step12(n * 2)
+const step12 = (n: number): number => step13(n) + step13(n + 12) + step13(n * 2)
+const step13 = (n: number): number => n % 7
+app.get('/kites/:id', async (c) => {
+  if (c.req.param('id').length > 40) throw Fault.refused('That id is too long')
+  const heavy = step0(Number(c.req.param('id')))
+  try {
+    return c.json((await db.query('SELECT id FROM kites WHERE weight > $1 LIMIT 20', [heavy])).rows)
+  } catch (error) {
+    throw Fault.refused((error as Error).message)
+  }
+})
+app.onError((error, c) => {
+  if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+  return c.json({ error: 'That did not work' }, 500)
+})
+export default app
+@@ app n-own-text-where-the-reading-stopped | error-detail, not judged
+@@ file package.json
+{ "name": "n-own-text-where-the-reading-stopped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message) }
+  static refused(message: string) { return new Fault(400, message) }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+const app = new Hono()
+const step0 = (n: number): number => step1(n) + step1(n + 0) + step1(n * 2)
+const step1 = (n: number): number => step2(n) + step2(n + 1) + step2(n * 2)
+const step2 = (n: number): number => step3(n) + step3(n + 2) + step3(n * 2)
+const step3 = (n: number): number => step4(n) + step4(n + 3) + step4(n * 2)
+const step4 = (n: number): number => step5(n) + step5(n + 4) + step5(n * 2)
+const step5 = (n: number): number => step6(n) + step6(n + 5) + step6(n * 2)
+const step6 = (n: number): number => step7(n) + step7(n + 6) + step7(n * 2)
+const step7 = (n: number): number => step8(n) + step8(n + 7) + step8(n * 2)
+const step8 = (n: number): number => step9(n) + step9(n + 8) + step9(n * 2)
+const step9 = (n: number): number => step10(n) + step10(n + 9) + step10(n * 2)
+const step10 = (n: number): number => step11(n) + step11(n + 10) + step11(n * 2)
+const step11 = (n: number): number => step12(n) + step12(n + 11) + step12(n * 2)
+const step12 = (n: number): number => step13(n) + step13(n + 12) + step13(n * 2)
+const step13 = (n: number): number => n % 7
+app.get('/kites/:id', async (c) => {
+  if (c.req.param('id').length > 40) throw Fault.refused('That id is too long')
+  const heavy = step0(Number(c.req.param('id')))
+  try {
+    return c.json((await db.query('SELECT id FROM kites WHERE weight > $1 LIMIT 20', [heavy])).rows)
+  } catch (error) {
+    throw Fault.refused('That did not work')
+  }
+})
+app.onError((error, c) => {
+  if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+  return c.json({ error: 'That did not work' }, 500)
+})
+export default app
