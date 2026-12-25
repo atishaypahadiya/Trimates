@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { guessRecipe, guessStart, readStartCommand, saveStartCommand, startCommandIn, withStartCommand, startCommandsIn, withStartCommands } from './recipe.js';
+import { guessRecipe, guessStart, lockHosts, readStartCommand, saveStartCommand, startCommandIn, withStartCommand, startCommandsIn, withStartCommands } from './recipe.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-recipe-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -47,6 +47,12 @@ describe('guessing the rest of the recipe', () => {
     const lock = JSON.stringify({ packages: { 'node_modules/a': { resolved: 'https://npm.example.com/a/-/a-1.0.0.tgz' }, 'node_modules/b': { resolved: 'http://plain.example.com/b.tgz' }, 'node_modules/c': { resolved: 'https://10.0.0.5/c.tgz' }, 'node_modules/d': { resolved: 'git+ssh://git@github.com/x/d.git' } } });
     expect(guessRecipe(app({ 'package.json': pkg({ start: 'node .' }), 'package-lock.json': lock }), 'npm start').egress).toEqual(['registry.npmjs.org', 'npm.example.com']);
     expect(guessRecipe(app({ 'package.json': pkg({ start: 'node .' }), 'yarn.lock': '' }), 'npm start').egress).toEqual(['registry.npmjs.org', 'repo.yarnpkg.com', 'registry.yarnpkg.com']);
+  });
+
+  it("never lets the project out to GitHub, Google's storage or Playwright's sites, whatever name the lockfile gives them", () => {
+    const names = ['ssh.github.com', 'lfs.github.com', 'github.com', 'a.b.githubusercontent.com', 'storage.googleapis.com', 'x.storage.googleapis.com', 'cdn.playwright.dev', 'playwright.download.prss.microsoft.com'];
+    const lock = (hosts: string[]) => JSON.stringify({ packages: Object.fromEntries(hosts.map((h, i) => [`node_modules/p${i}`, { resolved: `https://${h}/p.tgz` }])) });
+    expect(lockHosts('package-lock.json', lock([...names, 'npm.pkg.github.com', 'notgithub.com']))).toEqual(['npm.pkg.github.com', 'notgithub.com']);
   });
 
   it('takes no host from what a lockfile only mentions, its funding or homepage links', () => {

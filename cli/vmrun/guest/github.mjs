@@ -69,6 +69,12 @@ const run = (command, args, ms) => spawnSync(command, args, { encoding: 'utf8', 
 // A repository can hold anything, so git takes it over https alone, checks each object and runs nothing of it.
 const GIT = ['-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'transfer.fsckObjects=true', '-c', 'core.hooksPath=/dev/null', '-c', 'credential.helper='];
 
+// The commit GitHub writes into each tarball it makes. A commit given by its first characters can name a branch too.
+export function commitOf(file) {
+  const r = spawnSync('bash', ['-c', 'gzip -dc -- "$1" 2>/dev/null | head -c 4096 | git get-tar-commit-id', '_', file], { encoding: 'utf8', timeout: 30_000 });
+  return /^[0-9a-f]{40}$/.exec((r.stdout ?? '').trim())?.[0];
+}
+
 // Each commit as GitHub's two tarballs of it and, when the lockfile gives it whole, as a git repository, since npm,
 // Yarn and Bun can ask for any of them. Says of each whether it is here: got, private or failed.
 export function download(dir, wanted) {
@@ -79,9 +85,10 @@ export function download(dir, wanted) {
       const to = join(dir, placeOf('codeload.github.com', `/${repo}/${kind}/${commit}`));
       mkdirSync(dirname(to), { recursive: true });
       const r = run('curl', ['-sS', '--proto', '=https', '--max-filesize', '209715200', '-o', `${to}.part`, '-w', '%{http_code}', `https://codeload.github.com/${repo}/${kind}/${commit}`], left());
-      if (r.status === 0 && r.stdout === '200') renameSync(`${to}.part`, to);
+      const right = r.status === 0 && r.stdout === '200' && commitOf(`${to}.part`)?.startsWith(commit);
+      if (right) renameSync(`${to}.part`, to);
       else rmSync(`${to}.part`, { force: true });
-      return r.status === 0 ? r.stdout : 'failed';
+      return right || (r.status === 0 && r.stdout !== '200') ? r.stdout : 'failed';
     };
     const codes = [code('tar.gz'), code('legacy.tar.gz')];
     if (codes.includes('404')) return 'private';

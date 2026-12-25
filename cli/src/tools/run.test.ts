@@ -747,7 +747,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const bun = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'bun src/server.ts' } }), 'bun.lock': '{}' } }, seen.p);
     await start(bun.ctx, { inspectors: ['kerckhoffs'] });
-    expect(Object.fromEntries(bun.asked[0]!.facts!).Runs).toContain("; that VM also downloads Bun 1.5.0 from Bun's own releases on GitHub, before any of the project's code runs");
+    expect(Object.fromEntries(bun.asked[0]!.facts!).Runs).toContain("; that VM also downloads Bun 1.5.0 from Bun's own releases on GitHub (github.com, which hands them on to release-assets.githubusercontent.com), before any of the project's code runs");
     expect(seen.seen[0]!.request.recipe).toMatchObject({ bun: true, install: 'bun install --frozen-lockfile', start: 'bun run start' });
     const node = withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
     await start(node.ctx, { inspectors: ['kerckhoffs'] });

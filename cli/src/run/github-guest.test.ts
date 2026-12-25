@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -5,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error a guest file, plain JavaScript with no types of its own.
-import { identity, mirror, placeOf } from '../../vmrun/guest/github.mjs';
+import { commitOf, identity, mirror, placeOf } from '../../vmrun/guest/github.mjs';
 
 const guest = readFileSync(new URL('../../vmrun/guest/guest.sh', import.meta.url), 'utf8');
 const fn = (name: string) => guest.match(new RegExp(`^${name}\\(\\) \\{\\n(?:.*\\n)*?\\}$`, 'm'))![0];
@@ -46,6 +47,21 @@ describe('the copy of GitHub in the VM', () => {
   });
 });
 
+it('takes a tarball only for the commit GitHub wrote into it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'trimates-tarball-'));
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  writeFileSync(join(dir, 'a.txt'), 'a');
+  git('add', '.');
+  git('commit', '-qm', 'one');
+  git('archive', '--format=tar.gz', '-o', 'at.tgz', 'HEAD');
+  git('archive', '--format=tar.gz', '-o', 'tree.tgz', 'HEAD^{tree}');
+  expect(commitOf(join(dir, 'at.tgz'))).toBe(git('rev-parse', 'HEAD'));
+  expect(commitOf(join(dir, 'tree.tgz'))).toBeUndefined();
+  expect(commitOf(join(dir, 'a.txt'))).toBeUndefined();
+  rmSync(dir, { recursive: true, force: true });
+});
+
 describe("the guest's install of what is kept on GitHub", () => {
   const open = fn('github_open');
 
@@ -64,9 +80,19 @@ describe("the guest's install of what is kept on GitHub", () => {
     expect([...rules].sort((a, b) => a - b)).toEqual(rules);
   });
 
+  it('reads the name asked for inside a connection, and lets it out only when that name is allowed too', () => {
+    const provision = fn('provision');
+    const rules = ["'ssl_bump peek hello'", "'ssl_bump splice asks_mirrored mirrored here'", "'ssl_bump terminate asks_mirrored'", "'ssl_bump splice asks_allowed'", "'ssl_bump terminate all'"].map((s) => provision.indexOf(s));
+    expect(rules.every((n) => n > 0)).toBe(true);
+    expect([...rules].sort((a, b) => a - b)).toEqual(rules);
+    const close = fn('github_close');
+    expect(close.indexOf('systemctl stop squid')).toBeLessThan(close.indexOf('/etc/hosts'));
+    expect(close.indexOf('systemctl start squid')).toBeGreaterThan(close.lastIndexOf('trimates-allow.txt'));
+  });
+
   it('takes no recipe that would let the project itself out to GitHub, or that names more than a commit of a repository', () => {
     const check = fn('valid_recipe');
-    expect(check).toContain('(((www|api|codeload|gist|raw|uploads)[.])?github[.]com|.*[.]githubusercontent[.]com)$"; "i") | not');
+    expect(check).toContain('((.*[.])?github[.]com|(.*[.])?githubusercontent[.]com|(.*[.])?storage[.]googleapis[.]com|cdn[.]playwright[.]dev|playwright[.]download[.]prss[.]microsoft[.]com)$"; "i") | not) or ascii_downcase == "npm.pkg.github.com"');
     expect(check).toContain('(.commit | type == "string" and test("^[0-9a-f]{7,40}$"))');
     expect(check).toContain('(test("/[.]{1,2}$") | not)');
   });

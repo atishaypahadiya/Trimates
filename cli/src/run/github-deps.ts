@@ -23,17 +23,19 @@ const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'ya
 
 // GitHub's own hosts, which no code of a project's reaches from the VM. Its package registry is not one: a lockfile
 // names it as it names any other registry, and the person is shown it.
-const HOSTS = String.raw`(?:(?:www|api|codeload|gist|raw|uploads)\.)?github\.com|[a-z0-9-]{1,60}\.githubusercontent\.com`;
+const HOSTS = String.raw`(?!npm\.pkg\.github\.com)(?:[a-z0-9.-]{1,200}\.)?github\.com|(?:[a-z0-9.-]{1,200}\.)?githubusercontent\.com`;
 const GITHUB_HOST = new RegExp(`^(?:${HOSTS})$`, 'i');
 const GITHUB_URL = new RegExp(`^https?:\\/\\/(?:${HOSTS})\\/`, 'i');
-export const onGitHub = (host: string): boolean => GITHUB_HOST.test(host);
+// Google's storage and Playwright's sites, open in the VM only to the user that downloads a browser.
+const BROWSER_HOST = /^(?:(?:[a-z0-9.-]{1,200}\.)?storage\.googleapis\.com|cdn\.playwright\.dev|playwright\.download\.prss\.microsoft\.com)$/i;
+export const keptFrom = (host: string): boolean => GITHUB_HOST.test(host) || BROWSER_HOST.test(host);
 
 export function gitHubDeps(read: (name: string) => string | undefined): GitHubDeps {
   const locks = LOCKS.flatMap((f) => read(f) ?? []);
   const fetch = new Map<string, { repo: string; commit: string }>();
   const add = (repo: string, commit: string) => {
     const r = repo.replace(/\.git$/, '');
-    if (REPO.test(r)) fetch.set(`${r.toLowerCase()}#${commit}`, { repo: r, commit });
+    if (REPO.test(r)) fetch.set(`${r}#${commit}`, { repo: r, commit });
   };
   for (const text of locks) {
     for (const re of PINNED) for (const m of text.matchAll(re)) add(m[1]!, m[2]!);

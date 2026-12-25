@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Shape } from './env-shape.js';
-import { gitHubDeps, type GitHubDeps, onGitHub } from './github-deps.js';
+import { gitHubDeps, type GitHubDeps, keptFrom } from './github-deps.js';
 import type { NodeMajor } from './node-major.js';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
@@ -126,7 +126,7 @@ export function lockHosts(name: string, text: string | undefined): string[] {
   } else {
     for (const m of text.matchAll(/\btarball:\s+['"]?([^'"\s}]+)/g)) found.push(hostOf(m[1]));
   }
-  return [...new Set(found.filter((h): h is string => h !== undefined && !onGitHub(h)))].slice(0, 20);
+  return [...new Set(found.filter((h): h is string => h !== undefined && !keptFrom(h)))].slice(0, 20);
 }
 
 function envExample(read: ReadFile): Record<string, string> {

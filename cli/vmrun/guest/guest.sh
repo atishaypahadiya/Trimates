@@ -49,7 +49,7 @@ valid_recipe() {
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
-    and ((.egress // []) | type == "array" and all(type == "string" and (test("^(((www|api|codeload|gist|raw|uploads)[.])?github[.]com|.*[.]githubusercontent[.]com)$"; "i") | not)))
+    and ((.egress // []) | type == "array" and all(type == "string" and (test("^((.*[.])?github[.]com|(.*[.])?githubusercontent[.]com|(.*[.])?storage[.]googleapis[.]com|cdn[.]playwright[.]dev|playwright[.]download[.]prss[.]microsoft[.]com)$"; "i") | not) or ascii_downcase == "npm.pkg.github.com")))
     and ((.github // []) | type == "array" and length <= 40 and all((.repo | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$") and (test("/[.]{1,2}$") | not)) and (.commit | type == "string" and test("^[0-9a-f]{7,40}$"))))
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))
@@ -98,11 +98,19 @@ result_of() { local r; r=$(cat "$1" 2>/dev/null || true); [[ $r == blocked || $r
 # 1 when the proxy itself refused, 9 when nothing answered; a 403 from a site came through it.
 proxy_passes() {
   local said connect code error
-  said=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_connect} %{http_code} %header{x-squid-error}' --max-time 5 --proxy "$PROXY" "$1" || true)
+  # -k: the proxy says no to a secure connection inside one of its own making.
+  said=$(runuser -u "$APP_USER" -- curl -sk -o /dev/null -w '%{http_connect} %{http_code} %header{x-squid-error}' --max-time 5 --proxy "$PROXY" "$1" || true)
   read -r connect code error <<<"$said" || true
   [[ $connect =~ ^[0-9]{3}$ && $code =~ ^[0-9]{3}$ && "$connect$code" != 000000 ]] || return 9
   [[ $connect != 403 ]] || return 1
-  [[ $connect != 000 || $code != 403 || $error != ERR_ACCESS_DENIED* ]] || return 1
+  [[ $code != 403 || $error != ERR_ACCESS_DENIED* ]] || return 1
+}
+# A connection to a host the proxy allows that asks, inside, for another name.
+name_passes() {
+  local said code=0
+  said=$(runuser -u "$APP_USER" -- curl -sk -o /dev/null -w '%{http_connect} %{http_code}' --max-time 8 --proxy "$PROXY" --connect-to "$2:443:$1:443" "https://$2/") || code=$?
+  [[ $said != '200 000' || ( $code != 35 && $code != 52 && $code != 56 ) ]] || return 1
+  [[ $said != *' 000' ]] || return 9
 }
 
 # A fresh name each time, so a cached answer cannot pass for a query that
@@ -118,6 +126,8 @@ dns_closed() {
   for target in "https://trimates-$(date +%s%N).example.com/" https://1.1.1.1/ "http://trimates-$(date +%s%N).example.com/" http://192.168.5.2/; do
     attempt "$d" $((n++)) 1 proxy_passes "$target"
   done
+  who=$(jq -r '(.egress // [])[0] // ""' "$R")
+  [[ -z $who ]] || attempt "$d" $((n++)) 1 name_passes "$who" github.com
   wait
   for (( i = 0; i < n; i++ )); do
     [[ $(result_of "$d/$i") == blocked ]] || { echo "guest: probe $i was not refused by the install wall ($(result_of "$d/$i")); not installing" >&2; rm -rf "$d"; return 3; }
@@ -131,7 +141,7 @@ provision() {
   apt-get update -q >/dev/null
   # libatomic1: Node 26's own build for Linux loads it, and the cloud image has none. make and g++: node-gyp
   # builds a native module such as better-sqlite3 with them, when no prebuilt one is reached.
-  apt-get install -y -q --no-install-recommends jq nftables squid curl ca-certificates xz-utils git libatomic1 make g++ >/dev/null
+  apt-get install -y -q --no-install-recommends jq nftables squid-openssl openssl curl ca-certificates xz-utils git libatomic1 make g++ >/dev/null
   # A database the app plainly needs, from Debian's own packages, before any project code runs. Started only
   # once the run wall is up (start.mjs), so the app reaches it on loopback and nothing else.
   local svc pkgs=()
@@ -197,8 +207,13 @@ provision() {
   useradd --create-home --shell /bin/bash "$PROBE_USER"
   if [[ $(jq -r '.browser != null or ((.github // []) | length > 0)' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
 
+  # Squid wants a certificate to read the name a connection asks for. It signs nothing: no connection is ever opened up.
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=trimates -keyout /etc/squid/peek.pem -out /etc/squid/peek.crt 2>/dev/null
+  cat /etc/squid/peek.crt >> /etc/squid/peek.pem
+  chown proxy /etc/squid/peek.pem
+  chmod 0400 /etc/squid/peek.pem
   {
-    echo 'http_port 127.0.0.1:3128'
+    echo 'http_port 127.0.0.1:3128 ssl-bump tls-cert=/etc/squid/peek.pem generate-host-certificates=off'
     # -n: the host a request names is matched as text. Without it squid
     # looks an address up before refusing it, and that lookup is a way out.
     echo 'acl allowed dstdomain -n "/etc/squid/trimates-allow.txt"'
@@ -222,6 +237,17 @@ provision() {
     echo 'http_access deny !CONNECT !plain'
     echo 'http_access allow localhost'
     echo 'http_access deny all'
+    # An allowed name can lead to a server that answers for others too, GitHub or Google's storage among them. So the
+    # name asked for inside the connection is read before any of it goes out, and it must be an allowed one as well.
+    # One of GitHub's counts only on a connection that stays in this VM.
+    echo 'acl hello at_step SslBump1'
+    echo 'acl asks_mirrored ssl::server_name --client-requested "/etc/squid/trimates-mirror.txt"'
+    echo 'acl asks_allowed ssl::server_name --client-requested "/etc/squid/trimates-allow.txt"'
+    echo 'ssl_bump peek hello'
+    echo 'ssl_bump splice asks_mirrored mirrored here'
+    echo 'ssl_bump terminate asks_mirrored'
+    echo 'ssl_bump splice asks_allowed'
+    echo 'ssl_bump terminate all'
     echo 'cache deny all'
     echo 'access_log /var/log/squid/access.log squid'
     echo 'shutdown_lifetime 1 seconds'
@@ -432,11 +458,13 @@ github_open() {
 
 github_close() {
   pkill -KILL -u "$FETCH_USER" || true
+  # Stopped first: with the names no longer leading here, a list that still holds them would let GitHub itself through.
+  systemctl stop squid
   sed -i '/ # trimates$/d' /etc/hosts
   rm -f /etc/gitconfig
   : > /etc/squid/trimates-mirror.txt
   jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
-  systemctl restart squid
+  systemctl start squid
 }
 
 github_install() {

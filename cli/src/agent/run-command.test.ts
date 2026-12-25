@@ -19,6 +19,9 @@ describe('/run', () => {
     };
     expect(await parts([{ role: 'user', content: '/run fix' }])).toEqual([{ type: 'tool_call', call: { id: expect.stringMatching(/^run_[a-z0-9]+$/), name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } } }]);
     expect(await parts([{ role: 'tool', results: [] }])).toEqual([{ type: 'text', text: 'No model was asked to start this run, only to write the fixes.' }]);
+    const after = (output: string) => parts([{ role: 'tool', results: [{ id: 'a', name: 'start_run', output }] }]).then((p) => (p[0] as { text: string }).text);
+    expect(await after("To prove Kerckhoffs' findings, Trimates needs the command that starts the app. Ask the user for it, then start the run again with it as start.")).toMatch(/^What command starts your app\? Put it in TRIMATES\.md, under ## Start command, then type \/run again\./);
+    expect(await after("Trimates could not tell how one app starts. Ask the user: What starts apps/web? Then start the run again with the answer in starts, under that app's folder.")).toMatch(/^What starts apps\/web\? Put it in TRIMATES\.md, under ## Start commands, then/);
     expect(model.sent).toEqual([]);
   });
 });
