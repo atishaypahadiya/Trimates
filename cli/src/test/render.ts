@@ -107,14 +107,16 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 // runs only after its frame is out. It hands back the last frame either way, so only the waits below, which
 // check what it hands back, use it. It keeps time by the monotonic clock, which a test that fakes Date
 // leaves running.
-async function settled(r: { lastFrame: () => string; drawn: () => number }, shown: (frame: string) => boolean, { quietMs, ms }: { quietMs: number; ms: number }) {
+async function settled(r: { lastFrame: () => string }, shown: (frame: string) => boolean, { quietMs, ms }: { quietMs: number; ms: number }) {
   const start = performance.now();
-  let count = r.drawn();
+  // Two spinners that turn half a step apart leave no quiet between them, so a turn alone is not a new frame.
+  const still = () => r.lastFrame().replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '⠋');
+  let last = still();
   let since = performance.now();
   while (performance.now() - start < ms) {
     await tick();
-    if (r.drawn() !== count) {
-      count = r.drawn();
+    if (still() !== last) {
+      last = still();
       since = performance.now();
     } else if (performance.now() - since >= quietMs && shown(r.lastFrame())) return r.lastFrame();
   }

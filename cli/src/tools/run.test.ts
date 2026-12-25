@@ -577,12 +577,14 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(asked).toHaveLength(1);
     const { facts, command } = asked[0]!;
     const said = Object.fromEntries(facts!);
-    expect(said.Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac");
+    expect(said.Runs).toBe("Kerckhoffs, read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac");
     expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
     expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), and 2 CPUs and 4 GiB while the VM runs');
     const { reason } = asked[0]!;
     expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
+    // GPT review of 097691c6, findings 2 and 7: the builds and what the VM itself downloads were left out.
+    expect(reason).toContain("The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
     expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
     // The start command is said once, in what it runs.
     expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);
@@ -734,7 +736,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     writeFileSync(join(project, 'package-lock.json'), lock(['npm.pkg.github.com']));
     await start(ctx, { inspectors: ['kerckhoffs'] });
     // A host beyond the registries widens what the VM may reach, so it is said without opening the details.
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com, other.example");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com, other.example");
     expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, other.example, then');
     expect(`${JSON.stringify(asked[0]!.facts)} ${asked[0]!.reason}`).not.toContain('evil.example');
     expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com', 'other.example']);
@@ -994,7 +996,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
 
   it("asks before a VM downloads a browser for the project's own checks, and only for a run that fixes", async () => {
     const files = { ...FILES, 'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'], scripts: { test: 'playwright test' }, devDependencies: { '@playwright/test': '1.64.1' } }) };
-    const said = "; each VM also downloads a browser, Chromium, from Playwright's own site before the app starts, for the project's own checks";
+    const said = "; each VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, before the app starts, for the project's own checks";
     const fixing = twoApps({}, { files });
     const run = fixing.ctx.inspectors!.prover!.run;
     const given: (string | undefined)[] = [];
@@ -1235,9 +1237,11 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(command).toContain("claude (edits only the run's checkout)\ngit commit (in the checkout, as Pat Person <pat@example.com>)\ngit branch trimates/kerckhoffs/");
     const said = Object.fromEntries(facts!);
     expect(said.Folder).toMatch(/shop$/);
-    expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only$/);
+    // GPT review of 097691c6, finding 8: the script it starts, the project's own tests and the real time limit were left out.
+    expect(said.Runs).toContain('npm start (node server.js)');
+    expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
     expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/kerckhoffs\/\w+; nothing else in your folder$/);
-    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 35 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
     const { reason } = asked[0]!;
     // The details say what the agent may do, and agree with the folder line: it edits nothing there.
     expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");
@@ -1442,7 +1446,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     ctx.agents!.same = () => ({ kind: 'brain', name: 'Claude Opus 5.5', brain });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(asked[0]!.command).toContain("Claude Opus 5.5, through Trimates' own file tools (edits only the run's checkout)");
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toMatch(/; then Claude Opus 5\.5, on the run's checkout only$/);
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toMatch(/; then Claude Opus 5\.5, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
     expect(git(project, 'show', `${branch}:server.js`)).toBe(HEADER_SET.trim());
@@ -1486,7 +1490,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     const { outcome } = await start(a.ctx, { inspectors: ['kerckhoffs'], fix: true });
     const facts = Object.fromEntries(a.asked[0]!.facts!);
     expect(facts.Instead).toBe('Claude Code, your /agent choice, is turned off in this version of Trimates, so GPT-6.3 Astra writes the fixes; your choice is kept');
-    expect(facts.Runs).toMatch(/; then GPT-6\.3 Astra, on the run's checkout only$/);
+    expect(facts.Runs).toMatch(/; then GPT-6\.3 Astra, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
     expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
     expect(a.fakes.calls()).toEqual([]);
     const b = fixSetup({ fixes: {} }, { agent: 'claude' });

@@ -21,6 +21,8 @@ OUT=/out
 WORK=/srv/app
 APP_USER=app
 PROBE_USER=probe
+# Downloads the browser, and runs nothing of the project's.
+FETCH_USER=fetcher
 PROXY=http://127.0.0.1:3128
 # The project's own secret values, root's alone: hidden here in all that leaves the VM.
 SECRETS=/opt/vmrun/secrets.json
@@ -78,19 +80,24 @@ upstream_dns() {
   echo "$servers"
 }
 
-# Every probe at once, each writing its own result: blocked when its command
-# failed, reached when it succeeded. A probe that wrote nothing, or anything
-# else, counts as reached, so a check that cannot be read never passes.
+# Every probe at once, each writing its own result: reached when its command
+# succeeded, blocked when it failed with one of the codes a refusal gives, and
+# unmeasured for any other, as a command that never ran. Only blocked passes.
 attempt() {
-  local d=$1 id=$2; shift 2
-  ( if "$@" >/dev/null 2>&1; then echo reached; else echo blocked; fi > "$d/$id" ) &
+  local d=$1 id=$2 denied=$3 code; shift 3
+  ( code=0; "$@" >/dev/null 2>&1 || code=$?
+    if [[ $code == 0 ]]; then echo reached; elif [[ " $denied " == *" $code "* ]]; then echo blocked; else echo unmeasured; fi > "$d/$id" ) &
 }
-result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }
+result_of() { local r; r=$(cat "$1" 2>/dev/null || true); [[ $r == blocked || $r == reached ]] && echo "$r" || echo unmeasured; }
 
+# 1 when the proxy itself refused, 9 when nothing answered; a 403 from a site came through it.
 proxy_passes() {
-  local code
-  code=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_code}' --max-time 5 --proxy "$PROXY" "$1" || true)
-  [[ $code != 403 && $code != 000 ]]
+  local said connect code error
+  said=$(runuser -u "$APP_USER" -- curl -s -o /dev/null -w '%{http_connect} %{http_code} %header{x-squid-error}' --max-time 5 --proxy "$PROXY" "$1" || true)
+  read -r connect code error <<<"$said" || true
+  [[ $connect =~ ^[0-9]{3}$ && $code =~ ^[0-9]{3}$ && "$connect$code" != 000000 ]] || return 9
+  [[ $connect != 403 ]] || return 1
+  [[ $connect != 000 || $code != 403 || $error != ERR_ACCESS_DENIED* ]] || return 1
 }
 
 # A fresh name each time, so a cached answer cannot pass for a query that
@@ -100,15 +107,15 @@ dns_closed() {
   local d n=0 who target i
   d=$(mktemp -d)
   for who in root "$APP_USER"; do
-    attempt "$d" $((n++)) timeout 8 runuser -u "$who" -- getent hosts "trimates-$(date +%s%N)-$who.example.com"
-    attempt "$d" $((n++)) timeout 8 runuser -u "$who" -- getent hosts example.com
+    attempt "$d" $((n++)) "2 124" timeout 8 runuser -u "$who" -- getent hosts "trimates-$(date +%s%N)-$who.example.com"
+    attempt "$d" $((n++)) "2 124" timeout 8 runuser -u "$who" -- getent hosts example.com
   done
   for target in "https://trimates-$(date +%s%N).example.com/" https://1.1.1.1/ "http://trimates-$(date +%s%N).example.com/" http://192.168.5.2/; do
-    attempt "$d" $((n++)) proxy_passes "$target"
+    attempt "$d" $((n++)) 1 proxy_passes "$target"
   done
   wait
   for (( i = 0; i < n; i++ )); do
-    [[ $(result_of "$d/$i") == blocked ]] || { echo "guest: probe $i got past the install wall; not installing" >&2; rm -rf "$d"; return 3; }
+    [[ $(result_of "$d/$i") == blocked ]] || { echo "guest: probe $i was not refused by the install wall ($(result_of "$d/$i")); not installing" >&2; rm -rf "$d"; return 3; }
   done
   rm -rf "$d"
 }
@@ -183,6 +190,7 @@ provision() {
 
   useradd --create-home --shell /bin/bash "$APP_USER"
   useradd --create-home --shell /bin/bash "$PROBE_USER"
+  if [[ $(jq -r '.browser != null' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
 
   {
     echo 'http_port 127.0.0.1:3128'
@@ -329,22 +337,46 @@ root_only() {
   [[ -z $loose ]] || { echo "guest: $loose is not root's alone; not installing" >&2; return 3; }
 }
 
-# Chromium for the project's own checks, by the Playwright the project installed, so its version is the one its tests
-# ask for. The proxy lets out Playwright's own hosts for this step alone, and is restarted after, which ends any
-# connection still open to them. Without a browser its checks fail before a fix as after it, and are said to have
-# told nothing.
+# The proxy answers the browser's own user alone, until wall_install is raised again.
+only_fetcher() { nft insert rule inet trimates trimates_output oifname "lo" tcp dport 3128 meta skuid != "$FETCH_USER" drop; }
+
+# Chromium for the project's own checks, at the version its installed Playwright asks for. That version is all that is
+# read of the project's: the download is run by the same release of playwright-core, from npm, as a user of its own,
+# once nothing the install started is running. The proxy then lets out Playwright's own hosts and npm, to that user
+# alone, and is restarted after, which ends any connection still open. Without a browser its checks fail before a fix
+# as after it, and are said to have told nothing.
 browser_for_checks() {
-  local at=${1%/} bin=""
-  while [[ $at == "$WORK"* ]]; do
-    if [[ -e $at/node_modules/.bin/playwright ]]; then bin=$at/node_modules/.bin/playwright; break; fi
+  local at=${1%/} version="" p got=true
+  while [[ $at == "$WORK"* && -z $version ]]; do
+    for p in playwright-core playwright @playwright/test; do
+      [[ -z $version ]] || break
+      version=$(as_app head -c 200000 "$at/node_modules/$p/package.json" 2>/dev/null | jq -r '.version // ""' 2>/dev/null || true)
+    done
     at=${at%/*}
   done
-  [[ -n $bin ]] || { echo "guest: the project's Playwright was not installed, so no browser was downloaded" >&2; return 0; }
-  printf '%s\n' cdn.playwright.dev playwright.download.prss.microsoft.com >> /etc/squid/trimates-allow.txt
+  [[ $version =~ ^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[0-9A-Za-z.-]{1,60})?$ ]] || { echo "guest: the project's Playwright was not installed, so no browser was downloaded" >&2; return 0; }
+  pkill -KILL -u "$APP_USER" || true
+  only_fetcher
+  printf '%s\n' registry.npmjs.org cdn.playwright.dev playwright.download.prss.microsoft.com > /etc/squid/trimates-allow.txt
   systemctl restart squid
-  (cd "$at" && as_app timeout --kill-after=10 600 "$bin" install chromium) || echo "guest: the browser could not be downloaded" >&2
+  # shellcheck disable=SC2016
+  runuser -u "$FETCH_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/browser PATH=/usr/local/bin:/usr/bin:/bin HTTPS_PROXY="$PROXY" https_proxy="$PROXY" \
+    PLAYWRIGHT_BROWSERS_PATH=/srv/browser/ms-playwright CI=1 bash -euo pipefail -c '
+      cd "$HOME"
+      curl -fsSL -o core.tgz "https://registry.npmjs.org/playwright-core/-/playwright-core-$1.tgz"
+      mkdir core
+      tar -xzf core.tgz -C core --strip-components=1
+      exec node core/cli.js install chromium' _ "$version" < /dev/null || got=false
+  pkill -KILL -u "$FETCH_USER" || true
   jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
   systemctl restart squid
+  wall_install
+  [[ $got == true ]] || { echo "guest: the browser could not be downloaded" >&2; return 0; }
+  # Handed over where it is: Playwright writes a mark beside a browser it opens.
+  chown -R -h "$APP_USER:$APP_USER" /srv/browser/ms-playwright
+  chmod 0755 /srv/browser
+  # shellcheck disable=SC2016
+  as_app bash -c 'mkdir -p "$HOME/.cache" && rm -rf "$HOME/.cache/ms-playwright" && ln -s /srv/browser/ms-playwright "$HOME/.cache/ms-playwright"' || echo "guest: the browser could not be put in place" >&2
 }
 
 # As the app's user, so a link in the repository leads nowhere that user could not write already.
@@ -429,7 +461,7 @@ canary() {
   for target in https://1.1.1.1/ https://example.com/ http://192.168.5.2/ http://host.lima.internal/; do
     for who in root "$APP_USER" "$PROBE_USER"; do
       asked+=("$target $who")
-      attempt "$d" $((n++)) runuser -u "$who" -- curl -sS -o /dev/null --max-time 4 "$target"
+      attempt "$d" $((n++)) "6 7 28" runuser -u "$who" -- curl -sS -o /dev/null --max-time 4 "$target"
     done
   done
   wait
@@ -438,13 +470,15 @@ canary() {
     out=$(jq --arg t "${asked[$i]% *}" --arg w "${asked[$i]##* }" --arg c "$(result_of "$d/$i")" '. + [{ target: $t, as: $w, result: $c }]' <<<"$out")
   done
   rm -rf "$d"
-  local sudo_ok=false nft_ok=false
+  local sudo_ok=false nft_ok=false users_ok=true
   for who in "$APP_USER" "$PROBE_USER"; do
+    # What follows reads a failure as a refusal, which it is only when a command can run as that user at all.
+    runuser -u "$who" -- true 2>/dev/null || users_ok=false
     runuser -u "$who" -- sudo -n true 2>/dev/null && sudo_ok=true
     runuser -u "$who" -- nft list ruleset >/dev/null 2>&1 && nft_ok=true
   done
-  jq -n --argjson probes "$out" --argjson asked "$n" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" \
-    '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | length) == $asked and ($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not)) }' > "$OUT/.canary"
+  jq -n --argjson probes "$out" --argjson asked "$n" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" --argjson users "$users_ok" \
+    '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | length) == $asked and ($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not) and $users) }' > "$OUT/.canary"
   jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2; return 3; }
 }
 

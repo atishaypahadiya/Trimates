@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -198,9 +198,9 @@ describe("the proving VM's settings", () => {
   it('checks the VM for mounts and listeners before any project code goes in, and deletes it after', () => {
     const launch = read('host/launch.sh');
     const at = (s: string) => launch.indexOf(s);
-    expect(at('findmnt')).toBeGreaterThan(-1);
+    expect(at('/proc/mounts')).toBeGreaterThan(-1);
     expect(at('-sTCP:LISTEN')).toBeGreaterThan(-1);
-    expect(at('findmnt')).toBeLessThan(at('repo.bundle"'));
+    expect(at('/proc/mounts')).toBeLessThan(at('repo.bundle"'));
     expect(at('-sTCP:LISTEN')).toBeLessThan(at('repo.bundle"'));
     expect(launch).toMatch(/trap cleanup EXIT/);
     expect(launch).toMatch(/limactl delete -f "\$name"/);
@@ -232,23 +232,66 @@ describe("the proving VM's settings", () => {
     expect(launch).toMatch(/^stage install$/m);
   });
 
-  it("lets the proxy reach Playwright's own hosts only while the browser downloads, after the install and before the app", () => {
+  // GPT review of 097691c6, finding 1: the project's own playwright, and whatever its install left running, had these hosts.
+  it("downloads the browser with a Playwright of Trimates' own, as a user no project code runs as, the only one the proxy then answers", () => {
     const guest = read('guest/guest.sh');
     const step = guest.match(/^browser_for_checks\(\) \{\n(?:.*\n)*?\}$/m)![0];
-    const at = ['cdn.playwright.dev playwright.download.prss.microsoft.com >> /etc/squid/trimates-allow.txt', 'systemctl restart squid', 'install chromium', `jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt`].map((s) => step.indexOf(s));
+    const at = ['pkill -KILL -u "$APP_USER"', 'only_fetcher', 'cdn.playwright.dev playwright.download.prss.microsoft.com > /etc/squid/trimates-allow.txt', 'systemctl restart squid', 'install chromium', 'pkill -KILL -u "$FETCH_USER"', `jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt`, 'wall_install'].map((x) => step.indexOf(x));
     expect(at.every((n) => n > 0)).toBe(true);
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
-    expect(step.trimEnd().split('\n').at(-2)!.trim()).toBe('systemctl restart squid');
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expect(step.lastIndexOf('systemctl restart squid')).toBeGreaterThan(at[6]!);
     expect(guest.match(/cdn\.playwright\.dev/g)).toHaveLength(1);
-    expect(step).toMatch(/as_app timeout --kill-after=10 600 "\$bin" install chromium/);
+    // Nothing the project installed is run here: only its version is read, and only in the form of one.
+    expect(step).not.toMatch(/node_modules\/\.bin|as_app timeout/);
+    expect(step).toMatch(/\[\[ \$version =~ \^\[0-9\]/);
+    expect(step).toContain('https://registry.npmjs.org/playwright-core/-/playwright-core-$1.tgz');
+    expect(step).toMatch(/runuser -u "\$FETCH_USER" -- timeout --kill-after=10 600 env -i /);
+    expect(guest.match(/^only_fetcher\(\) .*$/m)![0]).toContain('oifname "lo" tcp dport 3128 meta skuid != "$FETCH_USER" drop');
     const stage = guest.match(/^install_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(stage.indexOf('phase install')).toBeLessThan(stage.indexOf('phase browser'));
     expect(stage.indexOf('phase browser')).toBeLessThan(stage.indexOf('phase build'));
   });
 
+  // GPT review of 097691c6, finding 3: a probe that never ran read as one the wall stopped.
+  it('counts a wall probe as blocked only when it ran and was refused in a way the wall refuses', () => {
+    const guest = read('guest/guest.sh');
+    const fn = (name: string) => guest.match(new RegExp(`^${name}\\(\\) \\{(?:.*\\}|\\n(?:.*\\n)*?\\})$`, 'm'))![0];
+    const run = (body: string) => spawnSync('bash', ['-c', `set -euo pipefail; APP_USER=app; PROXY=x\n${['attempt', 'result_of', 'proxy_passes'].map(fn).join('\n')}\n${body}`], { encoding: 'utf8' }).stdout.trim();
+    const probe = (code: number, denied: string) => run(`d=$(mktemp -d); does() { return ${code}; }; attempt "$d" 0 "${denied}" does; wait; result_of "$d/0"`);
+    expect([0, 6, 7, 28, 1, 60, 126, 127].map((c) => probe(c, '6 7 28'))).toEqual(['reached', 'blocked', 'blocked', 'blocked', 'unmeasured', 'unmeasured', 'unmeasured', 'unmeasured']);
+    expect(run('result_of /nowhere')).toBe('unmeasured');
+    // The proxy's own refusal alone is one: a site's 403 came through it, and no answer at all measured nothing.
+    const proxy = (said: string) => run(`runuser() { printf '%s' '${said}'; }; code=0; proxy_passes https://x || code=$?; echo $code`);
+    expect(['403 000 ', '000 403 ERR_ACCESS_DENIED 0', '200 403 ', '000 403 ', '000 200 ', '000 000 ', ''].map(proxy)).toEqual(['1', '1', '0', '0', '0', '9', '9']);
+    const canary = fn('canary');
+    expect(canary).toContain('attempt "$d" $((n++)) "6 7 28" runuser');
+    expect(canary).toMatch(/runuser -u "\$who" -- true .*\|\| users_ok=false/);
+    expect(canary).toContain('and $users)');
+  });
+
+  it("goes on only once it has read the VM's mounts and its host agent's ports, never when it could not", () => {
+    const launch = read('host/launch.sh');
+    const part = launch.slice(launch.indexOf('mounts=$('), launch.indexOf('limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun'));
+    const home = mkdtempSync(join(tmpdir(), 'trimates-lima-'));
+    mkdirSync(join(home, 'vm'));
+    const go = (o: { mounts?: string; shell?: number; pid?: boolean; listen?: string }) => {
+      rmSync(join(home, 'vm', 'ha.pid'), { force: true });
+      if (o.pid !== false) writeFileSync(join(home, 'vm', 'ha.pid'), '42');
+      const script = `set -euo pipefail; name=vm; LIMA_HOME=${home}\nsay() { echo "$*"; }\nlimactl() { if [[ $1 == list ]]; then echo 5022; else printf '%b' '${o.mounts ?? 'read 25\\n'}'; return ${o.shell ?? 0}; fi; }\nlsof() { printf '%b' '${o.listen ?? 'p42\\nn127.0.0.1:5022\\n'}'; }\n${part}\necho ok`;
+      const r = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+      return `${r.status} ${r.stdout.trim()}`;
+    };
+    expect(go({})).toBe('0 ok');
+    expect(go({ mounts: '/Users/x\\nread 26\\n' })).toBe('3 the VM has host mounts: /Users/x');
+    expect(go({ mounts: '' })).toMatch(/^3 .*mounts could not be read/);
+    expect(go({ mounts: '', shell: 1 })).toMatch(/^3 .*mounts could not be read/);
+    expect(go({ pid: false })).toMatch(/^3 .*ports could not be read/);
+    expect(go({ listen: '' })).toMatch(/^3 .*ports could not be read/);
+    expect(go({ listen: 'n127.0.0.1:5022\\nn*:8080\\n' })).toBe("3 the VM's host agent listens on: *:8080");
+  });
+
   it('counts a wall probe that said nothing, or anything but blocked, as one that got through', () => {
     const guest = read('guest/guest.sh');
-    expect(guest).toContain(`result_of() { [[ $(cat "$1" 2>/dev/null) == blocked ]] && echo blocked || echo reached; }`);
     const closed = guest.slice(guest.indexOf('dns_closed() {'), guest.indexOf('provision() {'));
     expect(closed).toMatch(/\bwait\n/);
     expect(closed).toMatch(/\[\[ \$\(result_of "\$d\/\$i"\) == blocked \]\] \|\| \{ .*return 3; \}/);

@@ -111,7 +111,7 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/ERR_PNPM_BROKEN_LOCKFILE/, 'pnpm-lock.yaml is broken; run pnpm install and commit pnpm-lock.yaml'],
   [/`npm ci` can only install packages when your package\.json and package-lock\.json/, stale('npm', 'package-lock.json')],
   [/Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`|YN0028: The lockfile would have been modified/, stale('yarn', 'yarn.lock')],
-  [/^npm error command git (?:--no-replace-objects )?ls-remote /, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
+  [/^npm error command git (?:--no-replace-objects )?ls-remote |^error: failed to download \S{1,200}@(?:github|gitlab|bitbucket|git\+)/, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
   [/^Failed to fetch .{1,80} from Google Fonts\.$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
   [/\bRollup failed to resolve import /, "the project's own build imports a module it could not find; run its build to see which"],
   [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],

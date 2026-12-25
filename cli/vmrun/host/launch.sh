@@ -79,17 +79,22 @@ say "creating $name ($cpus CPUs, $memory GiB)"
 limactl start --tty=false --name "$name" "$out/lima.yaml" >>"$log" 2>&1 || { said_lima=$(lima_said); say "Lima did not make the VM${said_lima:+: $said_lima}"; exit 1; }
 boot_s=$(( $(date +%s) - started ))
 
-mounts=$(limactl shell --workdir / "$name" findmnt -rn -t virtiofs,9p,fuse.sshfs -o TARGET || true)
+# With how many mounts were read, so a check that failed is never read as none.
+mounts=$(limactl shell --workdir / "$name" awk '$3 ~ /^(virtiofs|9p|fuse\.sshfs)$/ { print $2 } END { print "read " NR }' /proc/mounts || true)
+[[ $mounts =~ (^|$'\n')read\ [1-9][0-9]*$ ]] || { say "the VM's mounts could not be read, so nothing of the project goes in"; exit 3; }
+mounts=$(sed '$d' <<<"$mounts")
 [[ -z $mounts ]] || { say "the VM has host mounts: $mounts"; exit 3; }
 
 # Lima's host agent forwards a guest port by listening on the host; with every
 # port ignored, the only listener it may hold is ssh's.
 agent=$(cat "${LIMA_HOME:-$HOME/.lima}/$name/ha.pid" 2>/dev/null || true)
 ssh_port=$(limactl list --format '{{.SSHLocalPort}}' "$name")
-if [[ -n $agent ]]; then
-  listening=$(lsof -nP -a -p "$agent" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' | grep -v ":$ssh_port\$" || true)
-  [[ -z $listening ]] || { say "the VM's host agent listens on: $listening"; exit 3; }
-fi
+# Its ssh listener is always there, so a list without it was not read.
+listening=''
+[[ ! $agent =~ ^[0-9]+$ ]] || listening=$(lsof -nP -a -p "$agent" -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p' || true)
+[[ $ssh_port =~ ^[0-9]+$ ]] && grep -q ":$ssh_port\$" <<<"$listening" || { say "the host agent's ports could not be read, so nothing of the project goes in"; exit 3; }
+listening=$(grep -v ":$ssh_port\$" <<<"$listening" || true)
+[[ -z $listening ]] || { say "the VM's host agent listens on: $listening"; exit 3; }
 
 limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun
 # Staged where only Lima's own user can write; root installs from there.

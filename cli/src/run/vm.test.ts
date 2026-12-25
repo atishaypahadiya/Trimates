@@ -147,6 +147,8 @@ describe('running a copy in the VM', () => {
     const notice = '➤ YN0004: esbuild@npm:0.27.2 lists build scripts, but all build scripts have been disabled.';
     expect(await said(`${notice}\n[vite]: Rollup failed to resolve import "ui/style.css" from "/srv/app/main.tsx".`)).toBe("the VM run failed during install (exit 1): the project's own build imports a module it could not find; run its build to see which");
     expect(await said(notice)).toBe('the VM run failed during install (exit 1): it printed no error code Trimates could read');
+    // doriterm: Bun reaches GitHub for one, and says it in its own words.
+    expect(await said('error: failed to download typevault@github:owner/typevault#c8e05fe: ProxyConnectFailed')).toBe('the VM run failed during install (exit 1): a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version');
     // shogo: a package that downloads its program from GitHub as it installs.
     expect(await said('Downloading ripgrep failed after multiple retries: Error: Request failed: 403')).toBe('the VM run failed during install (exit 1): a dependency downloads a file as it installs, from a site the install in the VM does not reach');
     expect(await said('npm error code EIGNORETHEABOVE')).toBe('the VM run failed during install (exit 1): it stopped with an error code Trimates does not know');
