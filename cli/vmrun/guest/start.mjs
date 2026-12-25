@@ -184,9 +184,11 @@ function appEnv(recipe, added) {
   return { ...(recipe.env ?? {}), ...made, ...added };
 }
 
+// Last, so nothing the project installed by name stands in for a program of the VM's.
+const APP_PATH = `PATH=/usr/local/bin:/usr/bin:/bin:/home/${APP_USER}/.global/bin`;
 function asApp(dir, env, command) {
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, 'PATH=/usr/local/bin:/usr/bin:/bin', 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(STEP_MS / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
+  return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, APP_PATH, 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(STEP_MS / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
 }
 
 function services(recipe, needs) {
@@ -229,7 +231,7 @@ function start(recipe, dir, env) {
   sh('systemctl', ['stop', UNIT]);
   sh('systemctl', ['reset-failed', UNIT]);
   const e = Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]);
-  return sh('systemd-run', ['--quiet', '--unit', UNIT, '-p', `User=${APP_USER}`, '-p', `WorkingDirectory=${dir}`, '-E', 'PATH=/usr/local/bin:/usr/bin:/bin', '-E', `PORT=${recipe.port}`, '-E', 'HOSTNAME=127.0.0.1', '-E', 'NEXT_TELEMETRY_DISABLED=1', '-E', 'WRANGLER_SEND_METRICS=false', '-E', 'BROWSER=none', ...e, 'bash', '-c', recipe.start]);
+  return sh('systemd-run', ['--quiet', '--unit', UNIT, '-p', `User=${APP_USER}`, '-p', `WorkingDirectory=${dir}`, '-E', APP_PATH, '-E', `PORT=${recipe.port}`, '-E', 'HOSTNAME=127.0.0.1', '-E', 'NEXT_TELEMETRY_DISABLED=1', '-E', 'WRANGLER_SEND_METRICS=false', '-E', 'BROWSER=none', ...e, 'bash', '-c', recipe.start]);
 }
 
 // Every TCP socket in ss's listing that a process of the app's unit holds, as addresses to ask. The databases

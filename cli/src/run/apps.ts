@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { commitFiles } from './commit-files.js';
+import { dockerPlaces, follow, type Followed, fits } from './dockerfile.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
-import { gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
+import { type AppRecipe, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -58,6 +59,8 @@ export type FoundApp = {
   mayBe?: 'a library' | 'a command-line tool';
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
   installsAs?: string;
+  // The project's own Dockerfile that starts it, for when what Trimates found does not.
+  docker?: Followed;
 };
 // unread: git could not give the commit's files, so no app found is not the same as none there.
 // What a repository is when it holds nothing to start, and is no app whose command was not found.
@@ -1234,6 +1237,21 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const mine = ports.get(app.dir)!;
     app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
   }
+  // Each Dockerfile goes to the one app it starts, and each app takes the likeliest of its own.
+  const offers = found.apps.filter((a) => a.runtime !== 'worker').flatMap((app) =>
+    dockerPlaces(repo, app.dir).flatMap((p, i) => {
+      const f = follow(repo, p, repo.tracked);
+      const fit = 'why' in f ? 0 : fits(f, app.dir, app.name);
+      return 'why' in f || !fit ? [] : [{ app, f, fit, i }];
+    }),
+  );
+  const taken = new Set<string>();
+  for (const { app, f } of offers.sort((a, b) => b.fit - a.fit || a.i - b.i)) {
+    if (app.docker || taken.has(f.file)) continue;
+    taken.add(f.file);
+    const env = Object.entries(f.env).filter(([n, v]) => v !== '' && !/^(?:PORT|HOST|HOSTNAME)$/.test(n));
+    app.docker = { ...f, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' ? v : envVar(n, v, f.file, app.services).value])) };
+  }
   // Findings are proved on a server, so a page alone comes after the apps that have one.
   found.apps.sort((a, b) => Number(a.page ?? false) - Number(b.page ?? false));
   if (repo.missed()) found.unread = true;
@@ -1253,4 +1271,30 @@ function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
   if (/^(?:a library: no script|it is the workspace root)/.test(why)) return pkg?.published ? 'a library' : '';
   if (why.startsWith('a library')) return 'a library';
   return /^it is not one of the workspaces|hands off to /.test(why) ? '' : undefined;
+}
+
+// The same app, installed, built and started as its own Dockerfile does, in the one copy of the repository.
+export function followingDocker(recipe: AppRecipe, app: FoundApp): AppRecipe | undefined {
+  const d = app.docker;
+  if (!d) return undefined;
+  const { build: _build, siblings: _siblings, beside: _beside, ...rest } = recipe;
+  const own = d.install?.run ? d.install : undefined;
+  const back = posix.relative(`/${d.startDir}`, `/${app.dir}`);
+  return {
+    ...rest,
+    ...(own ? { install: own.run } : {}),
+    installDir: own ? own.dir : app.installDir,
+    globals: d.globals,
+    steps: d.steps.map(({ dir, run, env }) => ({ dir, run, ...(env ? { env } : {}) })),
+    links: d.links,
+    folders: d.folders,
+    env: { ...recipe.env, ...d.env },
+    appDir: d.startDir,
+    start: d.start,
+    migrate: d.migrates ? [] : (recipe.migrate ?? []).map((m) => (back ? `cd ${back} && ${m}` : m)),
+    seed: (recipe.seed ?? []).map((m) => (back ? `cd ${back} && ${m}` : m)),
+    ...(d.port ? { port: d.port } : {}),
+    ...(d.node ? { node: d.node } : {}),
+    ...(d.bun ? { bun: true as const } : {}),
+  };
 }

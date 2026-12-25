@@ -79,8 +79,8 @@ describe("the proving VM's settings", () => {
   it("hands the build the app's env whole, a value with spaces or a * included, and refuses a value with a NUL", () => {
     const guest = read('guest/guest.sh');
     expect(guest).not.toMatch(/env \$\(app_env\)/);
-    // The build, the workspace's packages built before it, the reader of what the app ships, and the project's own checks.
-    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(4);
+    // The build, a Dockerfile's steps, the workspace's packages built before it, the reader of what the app ships, and the project's own checks.
+    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(5);
     const appEnv = `${guest.match(/^made_env\(\) \{.*\}$/m)![0]}\n${guest.match(/^app_env\(\) \{.*\}$/m)![0]}`;
     const dir = mkdtempSync(join(tmpdir(), 'trimates-appenv-'));
     const recipe = join(dir, 'recipe.json');

@@ -34,6 +34,8 @@ recipe() { jq -r "$1" "$R"; }
 valid_recipe() {
   jq -e 'def folder: (. // "") | type == "string" and test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not);
     def commands: (. // []) | type == "array" and length <= 10 and all(type == "string" and test("^[ -~]{1,300}$"));
+    # Never a folder the system or Trimates uses.
+    def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
     and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
     and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql"))
@@ -56,6 +58,10 @@ valid_recipe() {
     and ((.spare // []) | type == "array" and length <= 20 and all(type == "string" and test("^[A-Z][A-Z0-9_]{0,127}$")))
     and ((.envFiles // []) | type == "array" and length <= 10 and all(type == "string" and folder))
     and ((.siblings // []) | type == "array" and length <= 20 and all((.dir | type == "string" and folder) and (.makes | type == "string" and folder) and (.run | type == "string" and test("^[ -~]{1,300}$"))))
+    and ((.globals // []) | type == "array" and length <= 10 and all(type == "string" and test("^(@[A-Za-z0-9_.-]{1,60}/)?[A-Za-z0-9_.-]{1,100}(@[A-Za-z0-9_.^~-]{1,40})?$")))
+    and ((.steps // []) | type == "array" and length <= 20 and all((.dir | type == "string" and folder) and (.run | type == "string" and test("^[ -~]{1,300}$")) and ((.env // {}) | type == "object" and length <= 100 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("[\u0000\n]") | not)))))))
+    and ((.links // []) | type == "array" and length <= 10 and all((.at | type == "string" and place) and (.to | type == "string" and folder)))
+    and ((.folders // []) | type == "array" and length <= 10 and all(type == "string" and place))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 # What leaves the VM as text goes through one of these. A report that cannot be hidden in is not sent.
@@ -326,7 +332,7 @@ EOF
 }
 
 as_app() {
-  runuser -u "$APP_USER" -- env -i HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin \
+  runuser -u "$APP_USER" -- env -i HOME="/home/$APP_USER" PATH="/usr/local/bin:/usr/bin:/bin:/home/$APP_USER/.global/bin" \
     HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY" http_proxy="$PROXY" https_proxy="$PROXY" NO_PROXY=localhost,127.0.0.1 NODE_USE_ENV_PROXY=1 \
     YARN_HTTP_PROXY="$PROXY" YARN_HTTPS_PROXY="$PROXY" \
     npm_config_nodedir=/usr/local \
@@ -503,11 +509,42 @@ build_siblings() {
   done < <(jq -r '.siblings[] | [(if .dir == "" then "." else .dir end), .makes, .run] | join("\t")' "$R")
 }
 
+# Folders of the image, for scripts that name them: links to the copy's own, and empty ones the app's user writes in.
+# Nothing already in the VM is replaced.
+image_places() {
+  local at to
+  while IFS=$'\t' read -r at to; do
+    [[ ! -e $at && ! -L $at ]] || { echo "guest: $at is already in the VM" >&2; continue; }
+    mkdir -p "$(dirname "$at")" && ln -s "$WORK${to:+/$to}" "$at"
+  done < <(jq -r '(.links // [])[] | [.at, .to] | join("\t")' "$R")
+  while IFS= read -r at; do
+    [[ ! -e $at && ! -L $at ]] || continue
+    mkdir -p "$at" && chown "$APP_USER" "$at"
+  done < <(recipe '(.folders // [])[]')
+}
+
+# Each as the image would run it, and the first that fails ends it, as it would a build.
+image_steps() {
+  local i n dir from left=1500; local -a envs=() own=()
+  while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+  n=$(recipe '(.steps // []) | length')
+  for (( i = 0; i < n; i++ )); do
+    own=()
+    while IFS= read -r -d '' e; do own+=("$e"); done < <(jq -j --argjson i "$i" '(.steps[$i].env // {}) | to_entries[] | "\(.key)=\(.value)\u0000"' "$R")
+    dir=$(jq -r --argjson i "$i" '.steps[$i].dir' "$R"); from=$SECONDS
+    echo "guest: step $i" >&2
+    # The image's settings for its running app come last in it, so a step has only those set before it.
+    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
+    left=$(( left - (SECONDS - from) )); [[ $left -gt 0 ]] || return 124
+  done
+}
+
 install_stage() {
   local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
   phase clone clone
   if [[ $(recipe '((.examples // []) + (.envFiles // [])) | length') -gt 0 ]]; then phase examples example_settings; fi
+  if [[ $(recipe '((.links // []) + (.folders // [])) | length') -gt 0 ]]; then phase places image_places; fi
   phase wall-install wall_install
   resolvectl flush-caches
   phase dns-closed dns_closed
@@ -515,6 +552,12 @@ install_stage() {
     if [[ $(recipe '(.github // []) | length') -gt 0 ]]; then phase install github_install "$dir"
     else phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"; fi
   fi
+  if [[ $(recipe '(.globals // []) | length') -gt 0 ]]; then
+    local -a names=()
+    while IFS= read -r e; do names+=("$e"); done < <(recipe '.globals[]')
+    phase globals as_app timeout --kill-after=10 600 npm install --global --prefix "/home/$APP_USER/.global" --no-audit --no-fund -- "${names[@]}"
+  fi
+  if [[ $(recipe '(.steps // []) | length') -gt 0 ]]; then phase steps image_steps; fi
   if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
   if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then phase siblings build_siblings; fi
   if [[ $(recipe '.build // ""') != "" ]]; then

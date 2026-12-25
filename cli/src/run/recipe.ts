@@ -35,6 +35,12 @@ export type AppRecipe = {
   bun?: true;
   // Settings the VM gives a throwaway value of a form, in place of the made-up one in env.
   shapes?: Record<string, Shape>;
+  // From the project's Dockerfile: packages its commands call by name, its steps after the install, and where its image
+  // has the repository's folders and empty ones of its own, for scripts that name them so.
+  globals?: string[];
+  steps?: { dir: string; run: string; env?: Record<string, string> }[];
+  links?: { at: string; to: string }[];
+  folders?: string[];
   // The start command runs a web page's dev server and a server beside it, so the page answering is not enough.
   beside?: true;
 };

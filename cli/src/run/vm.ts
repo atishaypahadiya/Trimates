@@ -184,10 +184,10 @@ function installLast(lines: string[], code: number | null, recipe: AppRecipe): s
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const install = lines.slice(from + 1).filter((l) => l.trim() && !/^(?:guest|launch): |^time="/.test(l));
   // The guest names each step as it starts it; the command is the recipe's, which the person was shown.
-  const step = lines.slice(from + 1).map((l) => /^guest: (install|build)$/.exec(l)?.[1]).findLast(Boolean);
-  const command = oneLine((step === 'build' ? recipe.build : recipe.install) ?? '').slice(0, 120);
+  const step = lines.slice(from + 1).map((l) => /^guest: (install|build|step \d{1,2})$/.exec(l)?.[1]).findLast(Boolean);
+  const command = oneLine((step?.startsWith('step ') ? recipe.steps?.[Number(step.slice(5))]?.run : step === 'build' ? recipe.build : recipe.install) ?? '').slice(0, 120);
   const itself = command ? `run ${command} in a fresh clone to see why` : 'install the project in a fresh clone to see why';
-  if (code === 124 && step === 'build') return `its build, ${command}, did not finish in 15 minutes`;
+  if (code === 124 && step !== undefined && step !== 'install') return `its build, ${command}, did not finish in 15 minutes`;
   if (code === 124) {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
     return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
@@ -196,7 +196,7 @@ function installLast(lines: string[], code: number | null, recipe: AppRecipe): s
   const last = codes.findLast((c) => !YARN_NOTICES.has(c));
   if (!last) {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
-    return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read; ${itself}` : `${command && lines.some((l) => /^guest: (install|build)$/.test(l)) ? `${command} failed` : 'it failed'} for a reason Trimates could not read; ${itself}`;
+    return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read; ${itself}` : `${command && lines.some((l) => /^guest: (install|build|step \d{1,2})$/.test(l)) ? `${command} failed` : 'it failed'} for a reason Trimates could not read; ${itself}`;
   }
   // An uppercase word can still carry a message: only codes the tools really use are named.
   if (Object.hasOwn(CODES_SAID, last)) return `${CODES_SAID[last]} (${last})`;
@@ -286,6 +286,10 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.siblings?.length ? { siblings: r.recipe.siblings } : {}),
       ...(r.recipe.envFiles?.length ? { envFiles: r.recipe.envFiles } : {}),
       ...(r.recipe.spare?.length ? { spare: r.recipe.spare } : {}),
+      ...(r.recipe.globals?.length ? { globals: r.recipe.globals } : {}),
+      ...(r.recipe.steps?.length ? { steps: r.recipe.steps.map(({ dir, run, env }) => ({ dir, run, ...(env ? { env } : {}) })) } : {}),
+      ...(r.recipe.links?.length ? { links: r.recipe.links } : {}),
+      ...(r.recipe.folders?.length ? { folders: r.recipe.folders } : {}),
       ...(r.recipe.beside ? { beside: true } : {}),
       start: r.recipe.start,
       port: r.recipe.port ?? APP_PORT,
