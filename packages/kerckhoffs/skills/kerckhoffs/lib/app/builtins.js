@@ -2,7 +2,7 @@
 // one place to another: what lib/app/evaluate.js needs so that a request's
 // field stays that field through String(), trim(), a map() or a Promise.
 
-import { born, waited, slot, fact, within, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
+import { born, waited, slot, fact, first, idOf, inOrder, text, keyOf, ofKey, matching, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, meetAll, union, truth, isStr, could, quick, LONGEST } from './values.js';
 import { Thrown } from './evaluate.js';
 
 // Methods that turn a value into another form of itself, decide nothing and
@@ -164,7 +164,7 @@ function arrayMethod(ev, o, k) {
 function listMethod(ev, o, k) {
   const { items, open } = o;
   switch (k) {
-    case 'push': case 'unshift': return nat(k, (e, args) => { if (e.trace && o.born < e.trace.at) (o.given ??= []).push(...args.slice(0, 8)); if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
+    case 'push': case 'unshift': return nat(k, (e, args, at) => { if (e.trace && o.born < e.trace.at) { (o.given ??= []).push(...args.slice(0, 8)); if (args.length > 8) e.cutAt(at, o.partly = 'of what is put in a list at once only the first eight are followed'); } if (e.trace) for (const a of args) if (a.k === 'obj') (e.trace.pushed ??= new Map()).set(a, e.facts); if (o.items.length > 256) { if (!o.open) e.field(o, 'open', true); return x({ name: 'length' }); } e.field(o, 'items', k === 'push' ? [...o.items, ...args] : [...args, ...o.items]); if (args.open || (e.trace === null && e.conds.length)) e.field(o, 'open', true); return x({ name: 'length' }); });
     case 'pop': case 'shift': return nat(k, (e) => { if (o.open || !o.items.length) return o.items.length ? e.element(o) : UNDEF; const v = k === 'pop' ? o.items.at(-1) : o.items[0]; e.field(o, 'items', k === 'pop' ? o.items.slice(0, -1) : o.items.slice(1)); return v; });
     case 'splice': return nat(k, (e, [at, n, ...more], node) => {
       const from = num(at);
@@ -379,7 +379,7 @@ export function asJson(e, v, node) {
   const own = o.k === 'obj' && (o.props.get('toJSON') ?? (o.cls && e.method(o.cls, 'toJSON', o)));
   return own && own.k === 'fn' ? settled(e.call(own, [], node, o)) : v;
 }
-const find1 = (v, w) => !!v && [...within(v)].includes(w);
+const find1 = (v, w) => !!first(v, (q) => q === w);
 
 const ofBytes = (q) => q.k === 'x' && q.name === 'from' && q.recv?.name === 'Buffer' && q.args?.length > 0 && (!q.args[1] || isStr(q.args[1]) && /^utf-?8$/i.test(q.args[1].v));
 const errorOf = (name) => nat(name, (ev, args, node) => obj([['name', con(name)], ['message', args[0] ? same(args[0], 'String') : con('')], ['stack', x({ name: 'stack', stack: true, deps: args.slice(0, 1) })], ['cause', args[1] ? ev.member(args[1], 'cause', node, true) : UNDEF]], { error: name }));
@@ -463,7 +463,7 @@ export function globals(ev) {
   g.set('Math', obj([
     ...['min', 'max'].map((k) => [k, nat(k, (e, args) => (args.every((a) => num(a) !== null) ? con(Math[k](...args.map((a) => a.v))) : x({ name: k, clamp: k, args, call: true, pure: true })))]),
     ...['floor', 'ceil', 'round', 'trunc', 'abs'].map((k) => [k, nat(k, (e, [v]) => (num(v) !== null ? con(Math[k](v.v)) : v ? x({ name: k, conv: k !== 'abs', abs: k === 'abs', deps: [v] }) : UNDEF))]),
-    ['random', nat('random', () => x({ name: 'Math.random', random: true }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
+    ['random', nat('random', () => x({ name: 'Math.random' }))], ['pow', nat('pow', (e, a) => derived('pow', a))], ['sqrt', nat('sqrt', (e, a) => derived('sqrt', a))],
   ]));
   g.set('Promise', { ...nat('Promise', () => UNDEF), make: (e, [f], node) => {
     const out = [];

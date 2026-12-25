@@ -24,8 +24,9 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals } from '../lib/app/judge.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, refusals, signUp, signUpOf } from '../lib/app/judge.js';
 import { isStr, reaches } from '../lib/app/values.js';
+import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -59,10 +60,12 @@ const ENTRY = /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|
 // A token, a hook or a refresh of one thing that exists already.
 const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhooks?|unlock|register|registration)\/?$/i;
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
+// Kept by a visitor nobody knows yet, on the way to a sign-in.
+const NO_SESSION = /csrf|xsrf|state|nonce|challenge|verifier|approved/i;
 const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
 // deletePost(id) of @acme/data, a package whose code is not here.
 const OF_PACKAGE = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke)[A-Z]/;
-const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
+const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session') && !NO_SESSION.test(w.src.path[0] ?? '')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
 // What is changed outside of a database: a file, an object in a bucket, a graph.
 const OF_FILE = /^(?:unlink|rm|rmdir|writeFile|appendFile|rename|truncate|copyFile)(?:Sync)?$/;
 const elsewhere = (v) => {
@@ -77,9 +80,19 @@ const isKnown = reaches(ofCaller);
 // What lets somebody in is no guest's to add.
 const GRANTS = /tokens?$|api_?keys?$|secrets?$|credentials?$|members?(?:hips?)?$|roles?$|invit/i;
 const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
+// A challenge or a code is used up before it is checked, or it could be tried
+// again: part of signing in, where the route goes on to make a session.
+const ONE_TIME = /(?:^|_)(?:challenges?|verifications?|nonces?|otps?|one_?times?|magic|(?:reset|login|verification)_?(?:codes?|tokens?|links?)|(?:oauth|auth)_?(?:states?|codes?))(?:_|$)/i;
+const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2');
+const signsIn = (events) => events.some((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
-function judge(r, unknown) {
+function judge(r, unknown, root) {
+  // A way in is open to anyone, and so must give no more than any account has.
+  if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
+    const made = signUpOf(r, []);
+    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) unknown(auth.maybe); else if (!auth.ok) return { e: made.e, gives: made.kind, judged: true }; }
+  }
   if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || (r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path))) return null;
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
@@ -90,7 +103,7 @@ function judge(r, unknown) {
   const before = new Set([...(own[0]?.facts ?? [])].map((f) => f.key));
   const reads = own.some((e) => e.type === 'call' && !LOGS.test(e.v.name ?? '') && (dataOp(e.v) ? (e.v.args ?? []).some((a) => !!find(a, (w) => !!w.session)) : (e.v.args ?? []).some(known)))
     || own.some((e) => [...e.facts].some((f) => !before.has(f.key) && (f.eq ?? [f.v]).some((v) => v && known(v))));
-  if (r.method === 'POST' && !reads) return null;
+  if (r.method === 'POST' && (!reads || signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary')) return null;
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
@@ -98,6 +111,7 @@ function judge(r, unknown) {
   const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   for (const { e, i, op } of done) {
     if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) continue;
+    if (op && ONE_TIME.test(words(op.table ?? '')) && signsIn(trace.events.slice(i + 1))) continue;
     const auth = authAt(trace, e.facts, i);
     if (auth.maybe) { unknown(auth.maybe); continue; }
     // A guest's order, a like, a link shortened: something added, with the
@@ -107,6 +121,8 @@ function judge(r, unknown) {
   }
   for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) unknown(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
   if (trace.opaque) unknown(trace.opaque);
+  // DELETE /merge, whose loop was not followed to its end: what it changes there was not seen.
+  if (trace.cut && trace.events.some((e, i) => (e.own || e.mine) && e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && ((a) => !a.ok && !a.maybe)(authAt(trace, e.facts, i)))) unknown(trace.cut);
   return { judged: done.length > 0 };
 }
 
@@ -115,13 +131,14 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, write, how, named, locations) => {
+  const report = (r, write, how, named, locations, gives = null) => {
+    const doubt = gives === 'unclear' ? 'it is a sign-up, and what the new account may do could not be read from the code' : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null;
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
+      message: gives ? `${r.method} ${r.path} is open to anyone, and ${gives === 'raised' ? 'the account it makes is given more than an ordinary one, or as much as the request asks for' : 'what the account it makes may do could not be read'} (${write.file}:${write.line}). Give a new account the least there is, in the code and not from the request, and let someone who is already an admin raise it.` : `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-02'],
@@ -134,10 +151,10 @@ export function run(root) {
         fix: {
           kind: 'guided',
           locations,
-          note: 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
+          note: gives ? 'Set the role of a new account to the least there is, on the server. Make the first admin with a script or a setting, and have an admin raise anyone else.' : 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
-    })));
+    }), doubt));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -173,7 +190,7 @@ export function run(root) {
   });
   const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they change data with no sign-in', (r, unknown) => {
-    const hit = judge(r, unknown);
+    const hit = judge(r, unknown, root);
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
     const route = { file: r.file, line: r.line };
@@ -181,7 +198,7 @@ export function run(root) {
     const how = raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
-    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)]);
+    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives);
     return true;
   }));
   findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));

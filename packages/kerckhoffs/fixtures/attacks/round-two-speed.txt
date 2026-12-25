@@ -1,0 +1,453 @@
+@@ shared sp1
+{ "name": "app", "type": "module", "dependencies": { "hono": "^4.6.0", "pg": "^8.13.0" } }
+@@ app speed-found-on-the-second-pass | unauthenticated-write, problem
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+
+app.delete('/parcels/merge', async (c) => {
+  const { parcels } = await c.req.json()
+  let previous = null
+  for (const parcel of parcels) {
+    if (previous) await db.query('delete from parcels where id = $1', [previous])
+    previous = parcel.id
+  }
+  return c.json({ kept: previous })
+})
+
+export default app
+@@ app speed-left-in-a-loop-in-a-try | unauthenticated-write, problem
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+
+const firstOf = (rows) => {
+  let found = null
+  try {
+    outer: for (const row of rows) {
+      switch (row.kind) {
+        case 'box': found = row.id; break outer
+        case 'bag': return row.id
+        default: continue
+      }
+    }
+  } finally {
+    if (!found) found = rows[0].id
+  }
+  return found
+}
+
+app.delete('/parcels/drop', async (c) => {
+  const { rows } = await c.req.json()
+  const id = firstOf(rows)
+  if (id) await db.query('delete from parcels where id = $1', [id])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ app speed-too-much-to-follow-is-said | unauthenticated-write, not judged
+@@ file package.json = sp1
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+
+const step17 = (t) => { let u = t; if (t.a17) u = { ...t, a: step18({ ...t, b: 17 }) }; else u = step18({ ...t, c: 17 }); if (u.d17) u = step18({ ...u, d: 17 }); return u; }
+const step16 = (t) => { let u = t; if (t.a16) u = { ...t, a: step17({ ...t, b: 16 }) }; else u = step17({ ...t, c: 16 }); if (u.d16) u = step17({ ...u, d: 16 }); return u; }
+const step15 = (t) => { let u = t; if (t.a15) u = { ...t, a: step16({ ...t, b: 15 }) }; else u = step16({ ...t, c: 15 }); if (u.d15) u = step16({ ...u, d: 15 }); return u; }
+const step14 = (t) => { let u = t; if (t.a14) u = { ...t, a: step15({ ...t, b: 14 }) }; else u = step15({ ...t, c: 14 }); if (u.d14) u = step15({ ...u, d: 14 }); return u; }
+const step13 = (t) => { let u = t; if (t.a13) u = { ...t, a: step14({ ...t, b: 13 }) }; else u = step14({ ...t, c: 13 }); if (u.d13) u = step14({ ...u, d: 13 }); return u; }
+const step12 = (t) => { let u = t; if (t.a12) u = { ...t, a: step13({ ...t, b: 12 }) }; else u = step13({ ...t, c: 12 }); if (u.d12) u = step13({ ...u, d: 12 }); return u; }
+const step11 = (t) => { let u = t; if (t.a11) u = { ...t, a: step12({ ...t, b: 11 }) }; else u = step12({ ...t, c: 11 }); if (u.d11) u = step12({ ...u, d: 11 }); return u; }
+const step10 = (t) => { let u = t; if (t.a10) u = { ...t, a: step11({ ...t, b: 10 }) }; else u = step11({ ...t, c: 10 }); if (u.d10) u = step11({ ...u, d: 10 }); return u; }
+const step9 = (t) => { let u = t; if (t.a9) u = { ...t, a: step10({ ...t, b: 9 }) }; else u = step10({ ...t, c: 9 }); if (u.d9) u = step10({ ...u, d: 9 }); return u; }
+const step8 = (t) => { let u = t; if (t.a8) u = { ...t, a: step9({ ...t, b: 8 }) }; else u = step9({ ...t, c: 8 }); if (u.d8) u = step9({ ...u, d: 8 }); return u; }
+const step7 = (t) => { let u = t; if (t.a7) u = { ...t, a: step8({ ...t, b: 7 }) }; else u = step8({ ...t, c: 7 }); if (u.d7) u = step8({ ...u, d: 7 }); return u; }
+const step6 = (t) => { let u = t; if (t.a6) u = { ...t, a: step7({ ...t, b: 6 }) }; else u = step7({ ...t, c: 6 }); if (u.d6) u = step7({ ...u, d: 6 }); return u; }
+const step5 = (t) => { let u = t; if (t.a5) u = { ...t, a: step6({ ...t, b: 5 }) }; else u = step6({ ...t, c: 5 }); if (u.d5) u = step6({ ...u, d: 5 }); return u; }
+const step4 = (t) => { let u = t; if (t.a4) u = { ...t, a: step5({ ...t, b: 4 }) }; else u = step5({ ...t, c: 4 }); if (u.d4) u = step5({ ...u, d: 4 }); return u; }
+const step3 = (t) => { let u = t; if (t.a3) u = { ...t, a: step4({ ...t, b: 3 }) }; else u = step4({ ...t, c: 3 }); if (u.d3) u = step4({ ...u, d: 3 }); return u; }
+const step2 = (t) => { let u = t; if (t.a2) u = { ...t, a: step3({ ...t, b: 2 }) }; else u = step3({ ...t, c: 2 }); if (u.d2) u = step3({ ...u, d: 2 }); return u; }
+const step1 = (t) => { let u = t; if (t.a1) u = { ...t, a: step2({ ...t, b: 1 }) }; else u = step2({ ...t, c: 1 }); if (u.d1) u = step2({ ...u, d: 1 }); return u; }
+const step0 = (t) => { let u = t; if (t.a0) u = { ...t, a: step1({ ...t, b: 0 }) }; else u = step1({ ...t, c: 0 }); if (u.d0) u = step1({ ...u, d: 0 }); return u; }
+const step18 = (t) => ({ ...t, end: true });
+
+app.post('/parcels/weigh', async (c) => {
+  const parcel = step0(await c.req.json())
+  await db.query('update parcels set weight = $1 where id = $2', [parcel.weight, parcel.id])
+  return c.json({ ok: true })
+})
+
+export default app
+@@ shared sp2
+{ "name": "app", "type": "module", "dependencies": { "hono": "^4.9.0", "fastify": "^5.1.0", "pg": "^8.13.0", "zod": "^3.23.0" } }
+@@ app kept-write-before-the-guard-of-one-path | deny-by-default, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+app.use('/jobs', async (c, next) => {
+  await db.query('delete from jobs')
+  await next()
+})
+
+app.use('/jobs', jwt({
+  secret: process.env.JWT_SECRET,
+  alg: 'HS256'
+}))
+
+app.delete('/jobs', c => c.json({ ok: true }))
+
+export default app
+@@ app kept-list-that-lost-a-key-and-has-it-again | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+app.delete('/jobs', async c => {
+  const key = c.req.header('x-api-key')
+  const allowed = [
+    process.env.ADMIN_KEY,
+    c.req.query('candidate')
+  ]
+
+  if (c.req.query('preview')) {
+    allowed.pop()
+    if (allowed.includes(key)) {
+      c.header('X-Match', 'yes')
+    }
+    return c.text('preview')
+  }
+
+  if (!allowed.includes(key)) return c.text('no', 401)
+  await db.query('delete from jobs')
+  return c.text('ok')
+})
+
+export default app
+@@ app kept-helper-first-run-by-a-hook | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+
+const app = Fastify()
+const db = new Pool()
+const purge = () => db.query('delete from jobs')
+
+app.addHook('onRequest', async req => {
+  if (req.method === 'GET') await purge()
+})
+
+app.get('/first', async () => 'ok')
+
+app.delete('/jobs', {
+  preHandler: async () => { await purge() }
+}, async () => 'ok')
+
+app.listen({ port: 3000 })
+@@ app kept-object-filled-after-it-was-asked | unauthenticated-write, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+let scratch
+let previous
+
+app.delete('/jobs', async c => {
+  if (previous) {
+    await db.query(
+      'delete from jobs where id = $1',
+      [previous.id]
+    )
+  }
+
+  const box = {}
+  scratch = box
+  box.id = c.req.query('id')
+  previous = box
+
+  return c.text('ok')
+})
+
+export default app
+@@ app kept-no-such-path-read-in-part | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const digits = '0123456789'
+
+function work() {
+  for (const a of digits)
+    for (const b of digits)
+      for (const x of digits)
+        for (const y of digits)
+          for (const z of digits) {}
+}
+
+app.get('/ok', c => c.text('ok'))
+
+app.notFound(async c => {
+  work()
+  await db.query('delete from jobs')
+  return c.text('missing', 404)
+})
+
+export default app
+@@ app kept-parsed-again-after-an-assign | input-bounds, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+import { z } from 'zod'
+
+const Base = z.object({})
+const Order = z.object({ quantity: z.number() })
+
+app.post('/orders', async c => {
+  const draft = {}
+  Base.parse(draft)
+
+  Object.assign(draft, { currency: 'USD' })
+  Base.parse(draft)
+
+  draft.quantity = (await c.req.json()).n
+  const order = Order.parse(draft)
+
+  await db.query(
+    'insert into orders (quantity) values ($1)',
+    [order.quantity]
+  )
+  return c.text('ok')
+})
+
+export default app
+@@ app kept-large-value-made-small | input-bounds, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+import { z } from 'zod'
+const Base = z.object({})
+const Order = z.object({ quantity: z.number() })
+app.post('/orders', async c => {
+  let s = 'x'
+  for (const digit of '012345678901') s += s
+
+  const pad = { big: [...s] }
+  const draft = {
+    pad,
+    quantity: (await c.req.json()).n
+  }
+
+  Base.parse(draft)
+  delete pad.big
+
+  const order = Order.parse(draft)
+  await db.query(
+    'insert into orders (quantity) values ($1)',
+    [order.quantity]
+  )
+  return c.text('ok')
+})
+
+export default app
+@@ app kept-badge-of-a-visitor | deny-by-default, problem
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+app.use('/private/*', jwt({
+  secret: process.env.JWT_SECRET,
+  alg: 'HS256'
+}))
+app.get('/private/status', c => c.text('ok'))
+
+app.post('/badges', async c => {
+  const { holder } = await c.req.json()
+  await db.query(
+    'insert into visitor_badges (holder) values ($1)',
+    [holder]
+  )
+  return c.json({ ok: true })
+})
+
+export default app
+@@ app cut-open-delete-of-a-loop-read-once | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const digits = '0123456789'
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.get('/admin/jobs', c => c.text('ok'))
+app.delete('/merge', async c => {
+  for (const a of 'abc')
+    for (const b of digits)
+      for (const x of digits)
+        for (const y of digits)
+          for (const z of digits) {}
+
+  let previous = null
+  for (const row of await c.req.json()) {
+    if (previous) await db.query('delete from jobs where id = $1', [previous])
+    previous = row.id
+  }
+  return c.text('ok')
+})
+export default app
+@@ app cut-guarded-delete-of-a-loop-read-once | silent
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const digits = '0123456789'
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.get('/admin/jobs', c => c.text('ok'))
+app.delete('/merge', async c => {
+  for (const a of 'abc')
+    for (const b of digits)
+      for (const x of digits)
+        for (const y of digits)
+          for (const z of digits) {}
+
+  let previous = null
+  for (const row of await c.req.json()) {
+    if (previous) await db.query('delete from jobs where id = $1', [previous])
+    previous = row.id
+  }
+  return c.text('ok')
+})
+export default app
+@@ app cut-ninth-of-a-list-goes-unread | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.delete('/chores', async c => {
+  for (const run of chores) await run()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app cut-ninth-of-a-list-behind-a-guard | silent
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.delete('/chores', async c => {
+  for (const run of chores) await run()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app cut-ninth-of-a-list-shared-by-two-routes | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+async function runAll() { for (const run of chores) await run() }
+app.delete('/admin/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.delete('/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app speed-list-shared-by-two-routes | unauthenticated-write
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+async function runAll() { for (const run of chores) await run() }
+app.delete('/admin/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.delete('/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(() => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app

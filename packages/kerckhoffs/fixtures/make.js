@@ -3154,7 +3154,6 @@ function buildShallowHistoryCheck() {
     files,
     defects: [{ id: 'k54a', check: 'secret-in-history', title: 'A Stripe secret key committed after the shallow boundary and later removed', severity: 'error', where: { file: 'server/notify.js' } }],
     decoys: [],
-    expected: [{ id: 'k54-info', check: 'secret-in-history', title: 'History before .git/shallow was not read: fetch the whole history', severity: 'info', where: { file: '.git/shallow' } }],
   };
 }
 

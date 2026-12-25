@@ -286,6 +286,16 @@ for (const [name, line] of [
   build({ 'src/limit.ts': "import { rateLimiter } from 'hono-rate-limiter'\nexport const loginLimiter = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => 'all' })\n", 'src/index.ts': `${H}${D}const app = new Hono()\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\nexport default app\n` });
   const login = scan(join(DIR, String(n)), { only: ['auth-rate-limit', 'limiter-unmounted'] }).findings;
   ok('levels: a limiter nobody uses, said by hand, does not stand in for the open sign-in route', login.some((f) => f.check === 'auth-rate-limit' && f.severity !== 'info'), JSON.stringify(login.map((f) => [f.check, f.severity, f.message.slice(0, 160)])));
+  const stray = (deps) => {
+    n++;
+    mkdirSync(join(DIR, String(n), 'src'), { recursive: true });
+    writeFileSync(join(DIR, String(n), 'package.json'), JSON.stringify({ dependencies: { fastify: '5.0.0', '@prisma/client': '6.0.0', ...deps } }));
+    writeFileSync(join(DIR, String(n), 'src/index.js'), "import Fastify from 'fastify'\nconst app = Fastify()\napp.get('/', async () => ({ ok: true }))\napp.listen({ port: 3000 })\n");
+    writeFileSync(join(DIR, String(n), 'src/old.js'), "import { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nexport function old(app) { app.delete('/api/notes/:id', async (req, res) => { await prisma.note.delete({ where: { id: req.params.id } }); return { ok: true } }) }\n");
+    return again(['unauthenticated-write']).filter((f) => !f.kerckhoffs.notJudged);
+  };
+  const [lone, beside, alias] = [stray({}), stray({ express: '4.21.0' }), stray({ web: 'npm:express@4.21.0' })];
+  ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && [beside, alias].every((l) => l.length === 1 && l[0].severity === 'error'), JSON.stringify([lone, beside, alias].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));
   const many = (() => { said("import { odd } from 'odd-guard'\napp.use('*', odd())\napp.post('/a', async (c) => { await prisma.note.create({ data: { text: 'a' } }); return c.json({ ok: true }) })", UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
   ok('notes: one for the package, with its checks and routes', many.length === 1 && many[0].check === 'routes-not-judged' && many[0].kerckhoffs.notJudged.checks.length > 1 && many[0].kerckhoffs.notJudged.routes[0].path === '/a', JSON.stringify(many.map((f) => f.kerckhoffs.notJudged)));
 
@@ -342,6 +352,55 @@ for (const [name, line] of [
   space('a subpath that nothing exports is missing', { at: src, spec: '@acme/kit/htpp', kit: { exports: { './http': './src/http.ts' } }, found: null });
   const named = build({ 'package.json': JSON.stringify({ name: 'hono', dependencies: { hono: '4.13.0' } }), 'src/index.ts': `${H}const app = new Hono()\napp.get('/', (c) => c.text('ok'))\nexport default app\n` });
   ok('workspace: an app named hono runs on hono, and is not it', named.routes.length === 1 && named.modules.resolve('src/index.ts', 'hono').ext === 'hono', String(named.routes.length));
+}
+
+{
+  // What was read in part is said whichever check is asked for.
+  const long = (turns) => `for (const a of '${'x'.repeat(turns)}') for (const b of digits) for (const d of digits) for (const e of digits) for (const f of digits) {}`;
+  const notesOf = (n, body, more = '') => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', zod: '3.23.0' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\n${more}const digits = '0123456789'\nconst app = new Hono()\n${body}\nexport default app\n`);
+    const said = (only) => { const { scope, checks } = scan(join(DIR, n), { only }).kerckhoffs; return [...scope.notes, ...Object.values(checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only|read in part|too large to look|to its end|first eight/.test(q)).length; };
+    return [said(['error-detail']), said(['error-detail', 'deny-by-default'])];
+  };
+  const handler = notesOf('said-handler', `app.onError((e, c) => { ${long(10)}; return c.text(e.stack, 500) })\napp.get('/', () => { throw new Error('no') })`);
+  ok('limits: an error handler read in part is said once, whichever checks run', same(handler, [1, 1]), JSON.stringify(handler));
+  const large = notesOf('said-large', "app.post('/', async (c) => { let s = 'x'\n for (const d of '012345678901') s += s\n const all = { big: [...s], last: (await c.req.json()).n }\n return c.json(z.object({ last: z.number() }).parse(all)) })", "import { z } from 'zod'\n");
+  ok('limits: a value too large to look through is said', large.every((n) => n > 0), JSON.stringify(large));
+  const deep = notesOf('said-deep', `const m0 = async (c, next) => { if (!c.req.header('x')) throw new Error('no'); await next() }\n${[1, 2, 3, 4, 5].map((n) => `const m${n} = (c, next) => { return m${n - 1}(c, next) }`).join('\n')}\napp.use('*', some(m5, m0))\napp.get('/', (c) => c.text('ok'))`, "import { some } from 'hono/combine'\n");
+  ok('limits: a middleware not followed to its end is said', deep.every((n) => n > 0), JSON.stringify(deep));
+  notesOf('said-nowhere', `app.get('/', (c) => c.text('ok'))\napp.notFound((c) => { ${long(10)}; return c.text('missing', 404) })`);
+  const nowhere = apps(join(DIR, 'said-nowhere'));
+  ok('limits: an answer for no route that was read in part is not judged, and is no route', !nowhere.routes.some((r) => r.path === '/*') && nowhere.unread.some((u) => u.path === '/*'), JSON.stringify(nowhere.unread.map((u) => u.why)));
+  mkdirSync(join(DIR, 'said-shared'), { recursive: true });
+  writeFileSync(join(DIR, 'said-shared', 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }));
+  writeFileSync(join(DIR, 'said-shared', 'index.js'), `import { Hono } from 'hono'\nconst digits = '0123456789'\nconst nowhere = (c) => { ${long(10)}; return c.text('missing', 404) }\nconst one = new Hono()\nconst two = new Hono()\none.notFound(nowhere)\ntwo.notFound(nowhere)\none.get('/', (c) => c.text('1'))\ntwo.get('/', (c) => c.text('2'))\nBun.serve({ port: 1, fetch: one.fetch })\nBun.serve({ port: 2, fetch: two.fetch })\n`);
+  const shared = (() => { try { return scan(join(DIR, 'said-shared')).findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).filter((r) => r.path === '/*').length; } catch (e) { return e.message; } })();
+  ok('limits: an answer for no route that two apps share is named once', shared === 1, String(shared));
+  mkdirSync(join(DIR, 'said-once'), { recursive: true });
+  writeFileSync(join(DIR, 'said-once', 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }));
+  writeFileSync(join(DIR, 'said-once', 'index.js'), `import { Hono } from 'hono'\nconst digits = '0123456789'\nconst app = new Hono()\n${[1, 2, 3, 4, 5, 6, 7].map((n) => `app.post('/${n}', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`).join('\n')}\nexport default app\n`);
+  const many = scan(join(DIR, 'said-once'), { only: ['error-detail', 'deny-by-default'] }).kerckhoffs;
+  const loops = [...many.scope.notes, ...Object.values(many.checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only/.test(q));
+  ok('limits: what several places have in common is one note', loops.length === 1 && /and \d+ more/.test(loops[0]), JSON.stringify(loops));
+  ok('limits: how many places were read in part is counted', many.scope.partly === 7, String(many.scope.partly));
+  const pushed = notesOf('said-pushed', "const rows = []\napp.post('/', (c) => { rows.push(1, 2, 3, 4, 5, 6, 7, 8, 9); return c.text('ok') })\napp.get('/', (c) => c.json(rows))");
+  ok('limits: more things put in a list at once than are followed is said', pushed.every((n) => n === 1), JSON.stringify(pushed));
+  const loop = notesOf('said-loop', `app.post('/', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`);
+  ok('limits: a loop followed for one round only is said', same(loop, [1, 1]), JSON.stringify(loop));
+}
+
+{
+  // An ignored finding stays ignored: nothing of this reader's own numbering is in what tells it apart.
+  const printOf = (n, more) => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nimport { Pool } from 'pg'\n${more}\nconst db = new Pool()\nconst api = new Hono()\napi.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))\napi.get('/admin/all', (c) => c.text('ok'))\napi.post('/notes', async (c) => { await db.query('insert into notes (t) values ($1)', [(await c.req.json()).t]); return c.json({ ok: true }) })\nconst app = new Hono()\napp.route(\`/\${process.env.API_VERSION}\`, api)\nexport default app\n`);
+    return scan(join(DIR, n), { only: ['deny-by-default'] }).findings.filter((f) => f.severity === 'error').map((f) => [f.fingerprint, f.message].join()).map((s) => s.replace(/line \d+/g, ''));
+  };
+  const [one, two] = [printOf('print', ''), printOf('print', "const table = { a: [1, 2, 3], b: 'x'.repeat(3) }; console.log(table)")];
+  ok('fingerprints: the same finding has the same one, whatever else is in the file', one.length === 1 && same(one, two) && !one[0].includes('\x01'), JSON.stringify([one, two]).slice(0, 400));
 }
 
 rmSync(DIR, { recursive: true, force: true });

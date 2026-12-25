@@ -23,7 +23,7 @@ import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
 import { HonoModel, pathOf } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
-import { UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { afresh, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
@@ -99,6 +99,17 @@ function mentions(root, modules = new Modules(root)) {
   return out;
 }
 
+// The files stand still while they are read, and a variable that is imported is
+// looked up at every use.
+class Settled extends Modules {
+  found = new Map();
+  resolve(from, spec) {
+    const key = `${posix.dirname(from)}\0${spec}`;
+    if (!this.found.has(key)) this.found.set(key, super.resolve(from, spec));
+    return this.found.get(key);
+  }
+}
+
 const TYPES = /\bimport\s+type\s[^'"]*?\bfrom\s*(['"])([^'"\n]+)\1/g;
 // The files an app reaches without naming its framework: one that takes it
 // from a helper (createApp()) and adds the routes, and whoever imports that.
@@ -157,10 +168,11 @@ function spoken(found, file, line, field) {
 function reachedBy(found) {
   if (found.reached) return found.reached;
   const out = found.reached = new Set();
-  const all = (s, depth = 0) => { if (!s || depth > 8 || out.has(s)) return; out.add(s); if (s.type === 'object') for (const q of s.fields.values()) all(schemaOf(q), depth + 1); if (s.type === 'array' || s.type === 'record') all(schemaOf(s.of), depth + 1); if (s.type === 'union' || s.type === 'all') for (const q of s.read ?? s.of.map((w) => schemaOf(w))) all(q, depth + 1); };
+  const all = (s, depth = 0) => { if (!s || out.has(s)) return; if (depth > 8) { found.halfway = true; return; } out.add(s); if (s.type === 'object') for (const q of s.fields.values()) all(schemaOf(q), depth + 1); if (s.type === 'array' || s.type === 'record') all(schemaOf(s.of), depth + 1); if (s.type === 'union' || s.type === 'all') for (const q of s.read ?? s.of.map((w) => schemaOf(w))) all(q, depth + 1); };
   const met = new Set();
   const look = (v, depth = 0) => {
-    if (!v || typeof v !== 'object' || met.has(v) || depth > 40) return;
+    if (!v || typeof v !== 'object' || met.has(v)) return;
+    if (depth > 40) { found.halfway = true; return; }
     met.add(v);
     if (v.schema) { all(v.schema); if (v.src) return; }
     for (const w of [v.v, v.body, v.to, v.recv, v.of, ...v.args ?? [], ...v.deps ?? [], ...v.items ?? [], ...v.spread ?? [], ...(v.parts ?? []).filter((p) => typeof p !== 'string'), ...(v.alts ?? []).map((a) => a.v), ...(v.props instanceof Map ? v.props.values() : []), ...(v.map instanceof Map ? v.map.values() : [])]) look(w, depth + 1);
@@ -185,7 +197,7 @@ export function schemaUse(root, file, line, field) {
   if (!found.ev?.files.get(file)?.program) return null;
   const hit = found.web.fields.get(`${file}:${line}:${field}`);
   if (hit) return 'tested';
-  if (hit === false) return found.routes.some((r) => r.trace.opaque || r.trace.spent) || found.unread.length || found.web.read.get(`${file}:${line}:${field}`).some((s) => reachedBy(found).has(s)) || spoken(found, file, line, field) ? 'read' : 'unused';
+  if (hit === false) return found.routes.some((r) => r.trace.opaque || r.trace.spent) || found.unread.length || found.web.read.get(`${file}:${line}:${field}`).some((s) => reachedBy(found).has(s)) || found.halfway || spoken(found, file, line, field) ? 'read' : 'unused';
   if (found.web.sent.has(`${file}:${line}:${field}`)) return 'unused';
   const dir = projectOf(root, file);
   if (dir === null) return null;
@@ -204,7 +216,7 @@ function read(root) {
   const files = mentions(root);
   if (!files.length) return EMPTY;
   const tests = files.filter((f) => isTest(root, f.file));
-  const modules = new Modules(root);
+  const modules = new Settled(root);
   const { own, acts } = importers(root, files.filter((f) => !isTest(root, f.file)), modules);
   const web = new Web(modules);
   const used = FRAMEWORKS.filter((f) => own.some((o) => o.frameworks.includes(f)));
@@ -251,7 +263,17 @@ function read(root) {
     const node = core.routes[0]?.node;
     const entry = { method, path: `${under ?? prefixOf(core.routes.find((r) => prefixOf(r.path))?.path)}/kerckhoffs-no-such-path`, shown: null, handler: nat('unlisted', (e) => web.response('text', con('ok'), { node, ev: e })), node, reg: {}, kind: 'route', file: core.routes[0]?.file, line: 1, column: 1, conds: [], base: '/' };
     const at = model.unlisted ? model.unlisted(core, entry, entry.path) : entry;
-    return traced(ev, web, model, { ...core, routes: [...core.routes, at] }, at, NONE);
+    const t = traced(ev, web, model, { ...core, routes: [...core.routes, at] }, at, NONE);
+    if (t.spent) ev.short.add(`${entry.file}\0what a request for a path that no route names meets was read in part (${t.spent}), so whether the app starts open may not be known`);
+    return t;
+  };
+  // What was read in part, the checks' own reading included: said once for all
+  // the places it holds of, and only when the checks have asked.
+  result.short = () => {
+    const by = new Map();
+    for (const s of new Set([...web.short, ...ev.short])) { const [at, words] = s.split('\0'); by.set(words, [...by.get(words) ?? [], at]); }
+    const notes = [...by].map(([words, all]) => `${words}: ${all.slice(0, 5).join(', ')}${all.length > 5 ? `, and ${all.length - 5} more` : ''}`);
+    return { places: [...by.values()].flat().length, notes };
   };
   // What guards a route whose guard reads the path as it was sent, for a
   // request that sends it as it is written.
@@ -260,7 +282,10 @@ function read(root) {
     const { model, core, r: entry, from } = r.trace.entry;
     const t = traced(ev, web, model, core, entry, from);
     if (!t.spent) r.trace = t;
+    else { const words = `what another route puts in a list that this one goes through was not followed (${t.spent})`; ev.short.add(`${r.file}:${r.line}\0${words}`); r.trace.cut ??= words; }
   }
+  // The route that goes through the list is the one that may do more than was seen.
+  for (const r of result.routes) for (const l of r.trace.emptied ?? []) if (l.partly) r.trace.cut ??= l.partly;
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
@@ -391,8 +416,8 @@ const key = (r) => `${r.method} ${r.path} ${r.file}:${r.line}`;
 function judgeModel(ev, web, model, result, miss, name, taken) {
   apart(ev, web, model);
   for (const c of model.cores) if (c.routes.some((r) => r.late?.some((t) => !t.done))) c.routes = [...c.routes.filter((r) => !r.late?.some((t) => !t.done)), ...c.routes.filter((r) => r.late?.some((t) => !t.done))];
-  for (const c of model.cores) unfold(c);
-  if (model === web.models[0]) handedTo(ev, web, model);
+  for (const c of model.cores) unfold(c, web.short);
+  if (model === web.models[0]) handedTo(ev, web);
   // One whose routes are read off and added to another answers nothing itself.
   const added = (c) => c.routes.some((r) => model.cores.some((o) => o !== c && o.routes.some((q) => q.handler === r.handler || q.method === r.method && q.path !== null && q.path?.endsWith(r.path))));
   const roots = model.cores.filter((c) => (!c.mounted || c.direct) && !(c.copied && added(c) && !c.served && !c.exported && !c.direct && !c.calls.length) && !(c.off && !c.served && !c.direct && !c.calls.length && !c.hosts.length && c.routes.length > 0 && !workersOf(ev.root)?.has(c.exported)));
@@ -500,7 +525,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   for (const core of order) {
     // A handler for what no route names can do a route's work.
     const lost = notFoundOf(core);
-    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length || t.events.some((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|run|generate\w*)$/.test(e.v.name ?? ''))) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); }
+    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length || t.events.some((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|run|generate\w*)$/.test(e.v.name ?? ''))) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); else if (t.spent && !result.unread.some((u) => u.path === '/*' && u.file === lost.file && u.line === lost.line)) result.unread.push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, why: t.spent }); }
     for (const r of done.get(core)) {
       if (files(r.entry)) continue;
       // Middleware that never answers is not a route.
@@ -517,6 +542,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       const t = start(ev);
       if (f.k === 'nat') t.entry = { r: at };
       try { model.followError(ev, core, f); } catch (e) { if (e instanceof Spent) t.spent = e.why; else if (!(e instanceof Thrown)) throw e; }
+      if (t.spent) ev.short.add(`${at.file}:${at.line}\0an error handler was read in part (${t.spent}), so what it answers may not be known`);
       stop(ev);
       result.errors.push({ framework: name, node: at.node, file: at.file, line: at.line, trace: t, core });
     }
@@ -621,7 +647,7 @@ const nextPath = (file) => {
   return `/${(rest < 0 ? parts : [...parts.slice(0, rest), '*']).map((p) => p.replace(/^\[(\w+)\]$/, ':$1')).join('/')}`;
 };
 const VERBS = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/;
-function handedTo(ev, web, model) {
+function handedTo(ev, web) {
   for (const mod of [...ev.files.values()]) {
     if (!mod.program || isTest(ev.root, mod.file)) continue;
     const names = [];
@@ -637,7 +663,8 @@ function handedTo(ev, web, model) {
     const deep = (value, depth, at) => {
       const v = settled(value ?? UNDEF);
       const as = `${at.method ?? ''} ${at.path ?? ''}`;
-      if (seen.get(v)?.has(as) || depth > 5) return;
+      if (seen.get(v)?.has(as)) return;
+      if (depth > 5) { if (['fn', 'app', 'cls'].includes(v.k) || v.appFetch) web.short.push(`${mod.file}\0what a file hands out is nested deeper than is followed, so an app in there was not judged`); return; }
       seen.set(v, (seen.get(v) ?? new Set()).add(as));
       if (v.appFetch) { if (at.out && (at.method || at.path)) web.host(v, false, { method: at.method, path: at.path, file: mod.file }); else if (at.out) v.appFetch.direct = true; return; }
       if (v.k === 'fn') web.host(v, false, { method: at.method, why: at.why, path: at.path });
@@ -657,18 +684,18 @@ function handedTo(ev, web, model) {
     for (const [name, v] of ev.membersOf(mod) ?? []) deep(v, 0, { out: true, method: VERBS.test(name) ? name : null, path: nextPath(mod.file) });
     for (const g of web.given) if (g.file === mod.file) for (const a of g.args) deep(a, 0, { out: g.serves === true });
   }
-  void model;
 }
 
 // app.mount('/old', other.fetch), other being an app that is read too: its
 // routes, under that path.
 // An entry of the inner app sees the path without what it is mounted under,
 // unless it is given the request as it came.
-function unfold(core, depth = 0) {
-  if (depth > 8 || !core.routes.some((e) => e.inner)) return;
+function unfold(core, short, depth = 0) {
+  if (!core.routes.some((e) => e.inner)) return;
+  if (depth > 8) { short.push(`${core.file}:${core.line}\0apps are mounted deeper inside one another than is followed, so what they answer was not judged`); return; }
   core.routes = core.routes.flatMap((e) => {
     if (!e.inner || !e.path) return [e];
-    unfold(e.inner, depth + 1);
+    unfold(e.inner, short, depth + 1);
     // app.get('/old/*', mount(...)): what is in there gets no other method.
     const taken = e.method === 'ALL' ? e.inner.routes : e.inner.routes.filter((r) => r.method === 'ALL' || r.method === e.method).map((r) => ({ ...r, method: e.method }));
     if (e.whole) return taken.filter((r) => r.path === null || pathCovers(e.path, r.path) !== 'no').map((r) => ({ ...r, within: [e.path, ...(r.within ?? [])], slash: r.slash || !e.inner.strict, conds: [...e.conds, ...r.conds] }));
@@ -730,7 +757,7 @@ function hosted(ev, web, h, path = null) {
   const given = node ? obj([['headers', web.input(req, 'header')], ['url', web.input(req, 'url')], ['method', x({ name: 'method' })]], { cred: req, request: true }) : asGiven(web, req);
   const run = fn.k === 'cls' ? ev.member(ev.construct(fn, [], fn.node), 'fetch', fn.node, true) : fn;
   ev.awaited(ev.call(run, [given, node ? x({ name: 'res', always: true }) : web.env, x({ name: 'ctx', always: true })], fn.node));
-  }, () => {}, out);
+  }, (why) => { if (!h.spent) web.short.push(`${h.file ?? fn.mod?.file}\0what hands requests to an app was read in part (${h.spent = why}), so what it asks of a caller first may not be known`); }, out);
   const more = [...(h.why ? [maybeFact(h.why)] : []), ...(path === null ? [] : before(ev, web, fn.mod?.file ?? h.file, path))];
   const all = out.map((q) => ({ core: q.core, facts: more.length ? union(q.facts, more) : q.facts }));
   h.ran.set(path, all);
@@ -750,7 +777,7 @@ function asHost(ev, web, path, run, bad = () => {}, out = []) {
   const req = {};
   Object.assign(web, { current: req, hosting: true, ownPath: false, pathname: path === null ? null : pathOf(path, (n) => web.input(req, 'param', [n], { always: true })) });
   ev.stack.push({ mod: { file: null, exports: new Map(), stars: [], text: '' }, node: null });
-  try { run(req); } catch (e) { if (e instanceof Spent) bad(); else if (!(e instanceof Thrown)) throw e; }
+  try { run(req); } catch (e) { if (e instanceof Spent) bad(e.why); else if (!(e instanceof Thrown)) throw e; }
   for (const e of t.events) if (e.type === 'dispatch') out.push({ core: e.core, facts: e.facts });
   stop(ev);
   web.hosting = false;
@@ -783,8 +810,8 @@ function endpoint(e) {
 }
 
 function start(ev) {
-  if (!ev.builtAt) loosen(ev);
-  const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], ran: new Set(), own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
+  if (!ev.builtAt) { loosen(ev); afresh(); }
+  const t = { adds: ev.adds ??= adder(ev.root), then: [], kept: new Set(), weighed: [], events: [], lost: [], own: false, step: null, through: new Set(), gates: new Map(), passes: new Set(), handled: new Set(), threw: [], opaque: null, spent: null, at: now() };
   Object.assign(ev, { trace: t, dirty: false, builtAt: ev.builtAt || now(), facts: NONE, conds: [], steps: 0, stack: [], frames: [{ returns: [], pushed: 0, mark: 0 }] });
   ev.trail.length = 0;
   return t;
@@ -797,8 +824,10 @@ function traced(ev, web, model, core, r, from) {
   remembered(kept);
   return kept.length ? trace(ev, web, model, core, r, from) : t;
 }
+export const tooLarge = (r) => `${r.file}:${r.line}\0a route works with a value too large to look through, so what it holds may not be known`;
 function trace(ev, web, model, core, r, from) {
   const t = start(ev);
+  const before = cut.times;
   t.entry = { model, core, r, from };
   ev.stack.push({ mod: { file: r.file, exports: new Map(), stars: [], text: '' }, node: r.node });
   try { const f = model.follow(ev, core, r, from); t.chain = f.chain; } catch (e) {
@@ -807,6 +836,7 @@ function trace(ev, web, model, core, r, from) {
   }
   for (const p of t.named ?? []) ev.drop(p);
   stop(ev);
+  if (cut.times > before) { ev.short.add(tooLarge(r)); t.cut ??= tooLarge(r).split('\0')[1]; }
   if (!t.opaque && t.blind) t.opaque = t.blind.why ? `${t.blind.why} (${t.blind.file}:${t.blind.line})` : `what is called at ${t.blind.file}:${t.blind.line} could not be found`;
   const own = t.events.filter((e) => e.own);
   t.onlyPasses = !t.opaque && !t.spent && t.passes.size > 0 && !own.some((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && e.v.type !== 'redirect');

@@ -53,6 +53,7 @@ import { accesses, judgeApps, operations, ownWrites, answers, authAt, authsIn, f
 import { specOf } from '../lib/app/known.js';
 import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
+import { apps, TEST } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -173,6 +174,38 @@ function rides(facts) {
   const all = authsIn(facts).filter((a) => !a.place && !(a.how === 'a shared secret' && SEEN.test(a.by?.name ?? '')));
   return all.some(byCookie) && all.every((a) => byCookie(a) || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
 }
+
+// The SameSite a cookie is set with, every way the code may set it: 'none' (no
+// attribute as well: Safari and Firefox send such a cookie from any site),
+// 'lax', 'strict', or 'unknown'.
+function sitesOf(e) {
+  const args = (e.args ?? []).slice(3);
+  if (!args.length) return ['none'];
+  return alts(settled(args.at(-1))).flatMap(({ v }) => {
+    const o = settled(v);
+    if (o.k === 'c' && (o.v === undefined || o.v === null)) return ['none'];
+    if (o.k !== 'obj') return ['unknown'];
+    const same = o.props.get('sameSite');
+    if (!same) return [o.spread.length ? 'unknown' : 'none'];
+    return alts(settled(same)).map((a) => { const w = settled(a.v); return isStr(w) && /^(?:none|lax|strict)$/i.test(w.v) ? w.v.toLowerCase() : w.k !== 'c' ? 'unknown' : w.v === true ? 'strict' : w.v ? 'unknown' : 'none'; });
+  });
+}
+const HOST = /headers?\s*(?:\.\s*get\s*)?(?:\.|\(\s*['"`]|\[\s*['"`])(?:x-forwarded-)?host\b|\.hostname\b|\breq(?:uest)?\.host\b/i;
+const TENANT = /\.split\(\s*['"`]\.['"`]\s*\)|sub_?domain|tenant|custom_?domain/i;
+const NO_NAME = { k: 'c', v: null };
+// domain: '.example.com': sent to every host under it.
+const widened = (e) => alts(settled((e.args ?? []).slice(3).at(-1) ?? NO_NAME)).some(({ v }) => { const d = settled(v).k === 'obj' && settled(v).props.get('domain'); return !!d && alts(settled(d)).some((a) => a.v.k !== 'c' || !!a.v.v); });
+// { sameSite: production ? 'none' : 'lax' }, given to a library or a plugin that
+// sets the cookie itself.
+function wideIn(tokens) {
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (!(isName(tokens[i], 'sameSite') || tokens[i].type === 'str' && tokens[i].value === 'sameSite') || !isPunct(tokens[i + 1], ':')) continue;
+    for (let k = i + 2; k < tokens.length && !isPunct(tokens[k], [',', '}', ';']); k++) if (tokens[k].type === 'str' && /^none$/i.test(tokens[k].value)) return true;
+  }
+  return false;
+}
+const inCookie = (w) => w.src?.in === 'cookie' && !!w.src.path[0] && w.src.path[0] !== '*';
+const namesOf = (facts) => authsIn(facts).filter(byCookie).map((a) => a.by && find(a.by, inCookie)?.src.path[0]);
 
 const NOTHING = (v) => v.k === 'c' && (v.v === undefined || v.v === null || v.v === '');
 const fromBrowser = (h) => (v) => v.k === 'x' && v.src?.in === 'header' && h.test(v.src.path[0] ?? '');
@@ -322,17 +355,18 @@ export function run(root) {
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
     })));
   };
-  const unguarded = (file, open) => {
+  const unguarded = (file, open, certain = false, doubt = null) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
     const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
+    // The code itself lets the cookie go along: nothing is left in doubt.
     findings.push(weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
-      fingerprint: fingerprint(CHECK, file, 'unguarded'),
+      fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
       message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    })));
+    }), certain ? false : doubt));
   };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
@@ -421,6 +455,34 @@ export function run(root) {
 
   const meta = { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] };
   const byApp = new Map();
+  const sure = new Set();
+  const set = new Map();
+  for (const { trace } of apps(root).routes) for (const e of trace.events) if (e.type === 'cookie' && !e.gone) { const name = e.name && isStr(settled(e.name)) ? settled(e.name).v : null; set.set(name, [...(set.get(name) ?? []), ...sitesOf(e)]); }
+  const wide = new Set();
+  // A header written by hand sets a cookie with no call to read SameSite from.
+  let byHand = false;
+  // A subdomain for each customer: another customer's page is the same site,
+  // and Strict lets it send the cookie.
+  let shared = false;
+  for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => {
+    const text = decode(readFileSync(join(root, file)));
+    if (/['"`]set-cookie['"`]/i.test(text)) byHand = true;
+    if (HOST.test(text) && TENANT.test(text)) shared = true;
+    const read = /sameSite/.test(text) && readJs(root, file, notes);
+    if (read && wideIn(read.tokens)) wide.add(projectOf(root, file) ?? '.');
+  });
+  // The SameSite of what proves the caller, where the code says it.
+  const parent = new Set(apps(root).routes.flatMap(({ trace }) => trace.events.filter((e) => e.type === 'cookie' && !e.gone && widened(e)).map((e) => (isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null))));
+  const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
+  const strict = new Set();
+  const siteOf = (r, facts) => {
+    const all = namesOf(facts).map((name) => {
+      const ways = name ? set.get(name) : null;
+      if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
+      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size && !byHand ? 'strict' : null;
+    });
+    return all.length && all.every((w) => w === all[0]) ? all[0] : null;
+  };
   findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
     const { trace } = r;
     if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
@@ -444,6 +506,9 @@ export function run(root) {
       if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) continue;
+      const site = siteOf(r, e.facts);
+      if (site === 'strict') { if (!oneSite(e.facts)) continue; strict.add(r); }
+      if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
       return true;
@@ -451,7 +516,7 @@ export function run(root) {
     return false;
   }));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) unguarded(core.file ?? open[0].file, open);
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
 }

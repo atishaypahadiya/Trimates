@@ -12,6 +12,8 @@ The reason is that the directory is code the scan has not yet judged. Running a 
 
 A report is `complete` only when every check read everything in scope. When something could not be read, such as a migration with a statement the SQL reader cannot follow or an advisory file that is missing, the report is `partial` and its `reason` names each file and why ([Output](../CONTRACT.md#output)). A partial run with no errors or warnings exits 3, not 0, so that a gate in continuous integration does not read an unread file as a clean one.
 
+A Hono or Fastify app can be read to the end and still hold a loop or a value too large to follow. The report is then `complete`, and its last line says how many places were read in part.
+
 The same idea gives the info findings for frameworks and languages whose routes are not read. Each says that nothing was judged there, so that the absence of a finding is never taken as a statement that a route is safe.
 
 ## Intent comes from the owner
