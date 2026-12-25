@@ -799,6 +799,7 @@ export class Evaluator {
   awaits(v) {
     if (!this.trace || !(v.born < this.trace.at) || v.k !== 'arr' && v.k !== 'map' || v.fresh || (v.k === 'arr' ? v.items.length : v.map.size || v.of || v.pairs)) return false;
     (this.trace.emptied ??= new Set()).add(v);
+    (this.trace.waits ??= []).push([v, v.given?.length ?? 0]);
     return !!v.given?.length;
   }
 
@@ -1924,7 +1925,9 @@ export class Evaluator {
     const had = this.calls.get(key);
     const facts = this.facts;
     const { events, lost } = this.trace;
-    if (had) {
+    // A list another route has put something in since: what was kept is of before.
+    if (had && had.waits.every(([l, n]) => (l.given?.length ?? 0) === n)) {
+      for (const w of had.waits) { (this.trace.emptied ??= new Set()).add(w[0]); (this.trace.waits ??= []).push(w); }
       for (const e of had.events) events.push({ ...e.e, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), facts: facts.plus(e.more) });
       for (const l of had.lost) lost.push({ ...l.e, own: this.trace.own, facts: facts.plus(l.more) });
       this.facts = facts.plus(had.more);
@@ -1938,7 +1941,8 @@ export class Evaluator {
     // given what this one had proved.
     this.facts = NONE;
     const { dirty: wasDirty, asks } = this;
-    const { cuts } = this.trace;
+    const { cuts, waits } = this.trace;
+    const nWaits = waits?.length ?? 0;
     const full = () => {
       for (let i = nEvents; i < events.length; i++) events[i] = { ...events[i], facts: facts.plus(events[i].facts) };
       for (let i = nLost; i < lost.length; i++) lost[i] = { ...lost[i], facts: facts.plus(lost[i].facts) };
@@ -1948,7 +1952,7 @@ export class Evaluator {
     if (!wasDirty && this.dirty) this.settleIn(mark, at, !threw && args.every((a) => a.k === 'c'));
     const own = this.trail.slice(mark).every((t) => (t.o ?? t.map).born > at);
     // What was read in part here may be read whole for the next route.
-    if (own && !this.dirty && this.asks === asks && this.trace.cuts === cuts && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.slice(mark).every((t) => t.map === this.births) || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
+    if (own && !this.dirty && this.asks === asks && this.trace.cuts === cuts && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.slice(mark).every((t) => t.map === this.births) || !v || this.keeps(v))) this.calls.set(key, { waits: this.trace.waits?.slice(nWaits) ?? [], v: v && this.settledCopy(v), threw: threw?.v ?? null, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
     full();
     if (v?.k === 'p' && v.facts) v = { ...v, facts: facts.plus(v.facts) };
     if (threw) throw threw;
