@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { madeUpValue, PLAIN_FOLDER, type Service } from './apps.js';
+import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
 import { type AppRecipe, readOwn, writeOwn } from './recipe.js';
 import type { Shape } from './env-shape.js';
 import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
@@ -8,8 +8,9 @@ import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
 // Dockerfile that was followed, or the recipe whole. The file is the project's, so what is read back is checked as
 // strictly as what a model proposes, and the person is shown its commands before any runs.
 export type SavedRecipe = { dockerfile: string } | { recipe: SavedFields };
-// A setting: its plain value, or null for one Trimates makes up, or the form it makes it up in.
-type SavedSetting = string | null | { shape: Shape };
+// A setting: its plain value, or null for one Trimates makes up, or the form it makes it up in, or which of a database's
+// values it is.
+type SavedSetting = string | null | { shape: Shape } | { as: ValueKind };
 export type SavedFields = {
   folder: string;
   install?: { folder: string; run: string };
@@ -50,6 +51,7 @@ function read(x: unknown): SavedRecipe | undefined {
     if (!isName(name)) return undefined;
     if (v === null) settings[name] = null;
     else if (isObject(v) && typeof v.shape === 'string' && SHAPE.test(v.shape)) settings[name] = { shape: v.shape as Shape };
+    else if (isObject(v) && isValueKind(v.as)) settings[name] = { as: v.as };
     else if (typeof v === 'string' && COMMAND.test(v) && !secretSetting(name)) settings[name] = v;
     else return undefined;
   }
@@ -108,6 +110,11 @@ export const readSavedRecipes = (dir: string): Record<string, SavedRecipe> => {
 };
 export const saveRecipes = (dir: string, change: Record<string, SavedRecipe | undefined>): string | undefined => writeOwn(join(dir, 'TRIMATES.md'), (before) => withSavedRecipes(before, change));
 
+const kindOf = (value: string, services: Service[]): SavedSetting => {
+  const as = VALUE_KINDS.find((k) => services.some((s) => k.startsWith(`${s}.`)) && !/(?:host|port)$/.test(k) && valueAs(k) === value);
+  return as ? { as: /\.(?:user|database)$/.test(as) ? (as.replace(/\w+$/, 'password') as ValueKind) : as } : null;
+};
+
 // What of a recipe differs from the one Trimates reads itself, whose addresses, versions and packages are read anew.
 export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
   const services = r.services ?? [];
@@ -115,7 +122,7 @@ export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
   for (const [name, value] of Object.entries(r.env)) {
     const shape = r.shapes?.[name];
     if (rules.env[name] === value && rules.shapes?.[name] === shape) continue;
-    settings[name] = shape ? { shape } : value === madeUpValue(name, services) || secretSetting(name) ? null : value;
+    settings[name] = shape ? { shape } : value === madeUpValue(name, services) ? null : secretSetting(name) ? kindOf(value, services) : value;
   }
   return {
     recipe: {
@@ -139,9 +146,9 @@ export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
   const env: Record<string, string> = Object.fromEntries(kept);
   const made = { ...shapes };
   for (const [name, v] of Object.entries(s.settings)) {
-    env[name] = typeof v === 'string' ? v : madeUpValue(name, s.services);
+    env[name] = typeof v === 'string' ? v : v && 'as' in v ? valueAs(v.as) : madeUpValue(name, s.services);
     delete made[name];
-    if (v && typeof v === 'object') made[name] = v.shape;
+    if (v && typeof v === 'object' && 'shape' in v) made[name] = v.shape;
   }
   for (const n of s.without) delete made[n];
   return {

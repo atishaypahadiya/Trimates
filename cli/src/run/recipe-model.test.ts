@@ -294,7 +294,7 @@ describe('a setting', () => {
   const one = (s: Record<string, unknown>, more: Record<string, unknown> = {}) => check({ settings: [s], ...more });
   it('is refused when the project does not use it, or the VM gives it', () => {
     expect(why(one({ name: 'NOT_USED' }))).toMatch(/does not use/);
-    expect(why(one({ name: 'PORT' }))).toMatch(/may give/);
+    expect(why(one({ name: 'PATH' }))).toMatch(/may give/);
     expect(why(one({ name: 'a b' }))).toMatch(/not plain/);
     expect(why(check({ settings: [{ name: 'REGION' }, { name: 'REGION' }] }))).toMatch(/twice/);
   });
@@ -308,6 +308,23 @@ describe('a setting', () => {
     expect(why(one({ name: 'REGION', file: '.env.example', line: 2 }))).toMatch(/no value/);
     expect(why(one({ name: 'EMPTY', file: '.env.example', line: 6 }))).toMatch(/no value/);
     expect(why(one({ name: 'LEVEL', file: 'compose.yml', line: 5 }))).toMatch(/not plain/);
+  });
+  it('is a database’s own host, user or password when the model says that is what it is, and Trimates gives the value', () => {
+    const more = { ...REPO, 'src/db.ts': 'process.env.SQLHOST; process.env.SQLPASSWORD; process.env.SQLPORT; process.env.USEREDIS' };
+    const get = (settings: unknown[], services = ['mysql']) => {
+      const r = checkProposal({ files: files(more), rules: RULES, proposal: good({ settings, services }) });
+      return 'recipe' in r ? r.recipe.env : r.why;
+    };
+    expect(get([{ name: 'SQLHOST', as: 'mysql.host' }, { name: 'SQLPASSWORD', as: 'mysql.password' }, { name: 'SQLPORT', as: 'mysql.port' }, { name: 'USEREDIS', as: 'false' }])).toMatchObject({ SQLHOST: '127.0.0.1', SQLPASSWORD: madeUpValue('MYSQL_PASSWORD', ['mysql']), SQLPORT: '3306', USEREDIS: 'false' });
+    expect(get([{ name: 'SQLHOST', as: 'mysql.host' }], [])).toMatch(/does not list mysql/);
+    for (const as of ['evil.example', 'mysql.socket', 'mongodb.host', '', 5, { x: 1 }]) expect(get([{ name: 'SQLHOST', as }])).toMatch(/not a kind Trimates knows/);
+    expect(get([{ name: 'SQLHOST', as: 'mysql.host', leaveOut: true }])).toMatch(/both/);
+  });
+  it('passes over a setting the VM gives itself, and refuses one that is not the project’s to set', () => {
+    const r = checkProposal({ files: files(REPO), rules: RULES, proposal: good({ settings: [{ name: 'HOSTNAME' }, { name: 'PORT', leaveOut: true }] }) });
+    expect('recipe' in r && r.recipe.env).not.toHaveProperty('HOSTNAME');
+    expect(r).toHaveProperty('recipe');
+    expect(checkProposal({ files: files(REPO), rules: RULES, proposal: good({ settings: [{ name: 'PATH' }] }) })).toHaveProperty('why');
   });
   it('is read where the project sets it before a command', () => {
     const more = { ...REPO, 'README.md': text('```bash', 'cd api', 'MODE=fast LEVEL="very high" npm run dev', '```', 'or `MODE=slow`, or `echo MODE=odd`'), 'src/mode.ts': 'process.env.MODE; process.env.LEVEL' };

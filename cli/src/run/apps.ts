@@ -500,6 +500,19 @@ export function madeUpValue(name: string, services: Service[]): string {
   return `trimates-made-up-${createHash('sha256').update(name).digest('hex').slice(0, 16)}`;
 }
 
+// What a setting is, for a name that does not say it: one of a database's own values, or a plain word. The value is
+// always Trimates' own.
+export const VALUE_KINDS = [...(['postgres', 'mysql'] as const).flatMap((s) => (['host', 'port', 'user', 'password', 'database', 'url'] as const).map((p) => `${s}.${p}` as const)), 'redis.host', 'redis.port', 'redis.url', 'true', 'false'] as const;
+export type ValueKind = (typeof VALUE_KINDS)[number];
+export const isValueKind = (x: unknown): x is ValueKind => (VALUE_KINDS as readonly unknown[]).includes(x);
+export const serviceOf = (kind: ValueKind): Service | undefined => (kind.includes('.') ? (kind.split('.')[0] as Service) : undefined);
+export function valueAs(kind: ValueKind): string {
+  const [service, part] = kind.split('.') as [string, string | undefined];
+  if (!part) return kind;
+  if (service === 'redis') return part === 'host' ? '127.0.0.1' : part === 'port' ? '6379' : served('REDIS_URL', ['redis'])!;
+  return served(`${service.toUpperCase()}_${part.toUpperCase()}`, [service as Service])!;
+}
+
 // What the VM's own services stand in for: an example's address for them would point at nothing there.
 const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(), services) !== undefined;
 

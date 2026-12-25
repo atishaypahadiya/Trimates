@@ -605,7 +605,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       talking(made, { recipe: RECIPE }, { recipe: { ...RECIPE, start: { run: 'npm run build', file: 'package.json', line: 5 } } }, { recipe: { ...RECIPE, steps: [{ folder: '', run: 'npm run build', file: 'package.json', line: 5 }] } });
       const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
       expect(seen).toHaveLength(5);
-      expect(outcome.run!.parts[0]!.unproved).toMatch(/Kimi did not find a way in 3 tries \(3,000 tokens and 1 min\)/);
+      expect(outcome.run!.parts[0]!.unproved).toMatch(/Kimi did not find a way in 3 tries \(3,000 tokens and 1 min\): no$/);
       expect(existsSync(join(made.project, 'TRIMATES.md'))).toBe(false);
     });
 

@@ -14,6 +14,13 @@ describe('how an app started, as TRIMATES.md keeps it', () => {
     expect(fromSaved(back.recipe, RULES)).toEqual({ ...TRIED, env: { ...TRIED.env, KEY: madeUpValue('KEY', ['postgres']) } });
     expect(text).not.toContain(TRIED.env.DATABASE_URL);
   });
+  it('keeps which of a database’s values a setting is, and never the value of one that names a secret', () => {
+    const r = { ...TRIED, env: { ...TRIED.env, SQLPASSWORD: madeUpValue('POSTGRES_PASSWORD', ['postgres']) } };
+    const text = withSavedRecipes(undefined, { '': toSaved(r, RULES) });
+    expect(text).toContain('"SQLPASSWORD":{"as":"postgres.password"}');
+    const back = savedRecipesIn(text)[''] as Extract<SavedRecipe, { recipe: unknown }>;
+    expect(fromSaved(back.recipe, RULES).env.SQLPASSWORD).toBe(r.env.SQLPASSWORD);
+  });
   it('changes its own section alone, and takes an app out', () => {
     const one = withSavedRecipes('# T\n\n## Services\n\nredis\n', { '': { dockerfile: 'Dockerfile' }, api: { dockerfile: 'api/Dockerfile' } });
     const two = withSavedRecipes(`${one}\n## After\n\nx\n`, { api: undefined });

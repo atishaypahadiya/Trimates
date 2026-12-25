@@ -580,7 +580,8 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
       proving.said = `${name} did not start with ${was}, and did with a recipe ${proving.model.name} worked out from ${places.length ? names(places.slice(0, 6)) : 'what Trimates had read'}, in ${n} (${spent}).`;
       return { r: won, tried };
     }
-    const last = t.ended ?? t.tries.at(-1)?.why;
+    const end = t.tries.at(-1);
+    const last = t.ended ?? end?.needs?.[0] ?? end?.why;
     tried.push(`${proving.model.name} did not find a way in ${n} (${spent})${last ? `: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 240)}` : ''}`);
     return { tried };
   } finally {
