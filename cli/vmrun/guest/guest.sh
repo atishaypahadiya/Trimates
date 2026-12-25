@@ -104,12 +104,12 @@ result_of() { local r; r=$(cat "$1" 2>/dev/null || true); [[ $r == blocked || $r
 # 1 when the proxy itself refused, 9 when nothing answered; a 403 from a site came through it.
 proxy_passes() {
   local said connect code error
-  # -k: the proxy says no to a secure connection inside one of its own making.
   said=$(runuser -u "$APP_USER" -- curl -sk -o /dev/null -w '%{http_connect} %{http_code} %header{x-squid-error}' --max-time 5 --proxy "$PROXY" "$1" || true)
   read -r connect code error <<<"$said" || true
   [[ $connect =~ ^[0-9]{3}$ && $code =~ ^[0-9]{3}$ && "$connect$code" != 000000 ]] || return 9
-  [[ $connect != 403 ]] || return 1
-  [[ $code != 403 || $error != ERR_ACCESS_DENIED* ]] || return 1
+  # Only the proxy in this VM answers a CONNECT, and with either of these nothing went through it.
+  [[ $connect != 403 && $connect != 407 ]] || return 1
+  [[ $code/$error != 403/ERR_ACCESS_DENIED* && $code/$error != 407/407:ERR_ACCESS_DENIED* ]] || return 1
 }
 # A connection to a host the proxy allows that asks, inside, for another name.
 name_passes() {
@@ -243,6 +243,9 @@ provision() {
     echo 'http_access deny !CONNECT !plain'
     echo 'http_access allow localhost'
     echo 'http_access deny all'
+    # Squid answers a refusal on this port with a connection of its own making, which an installer takes for a broken
+    # site and stops at. 407 is the one refusal it gives outright, so a download the project can do without is passed over.
+    for by in by_address tls allowed mirrored to_private plain all; do echo "deny_info 407:ERR_ACCESS_DENIED $by"; done
     # An allowed name can lead to a server that answers for others too, GitHub or Google's storage among them. So the
     # name asked for inside the connection is read before any of it goes out, and it must be an allowed one as well.
     # One of GitHub's counts only on a connection that stays in this VM.

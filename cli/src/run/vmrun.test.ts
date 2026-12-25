@@ -23,6 +23,14 @@ describe("the proving VM's settings", () => {
     expect(lima).toMatch(/^hostResolver:\n {2}enabled: false$/m);
   });
 
+  it('refuses a site outright, whichever rule refuses it, so a download the project can do without is passed over', () => {
+    const guest = read('guest/guest.sh');
+    const last = [...guest.matchAll(/echo 'http_access deny ([^']+)'/g)].map((m) => m[1]!.split(' ').at(-1)!.replace(/^!/, ''));
+    const outright = /for by in ([\w ]+); do echo "deny_info 407:ERR_ACCESS_DENIED \$by"; done/.exec(guest)?.[1]?.split(' ') ?? [];
+    expect(last.length).toBeGreaterThan(5);
+    expect([...new Set(last)].filter((acl) => !outright.includes(acl))).toEqual([]);
+  });
+
   it("lets the proxy reach no private address, by name or by its answer, and fills the probe's arguments without a script", () => {
     const guest = read('guest/guest.sh');
     expect(guest).toMatch(/http_access deny !allowed'\n(?:.*\n)*? *echo 'http_access deny to_private'/);
