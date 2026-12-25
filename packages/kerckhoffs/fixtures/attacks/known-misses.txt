@@ -17,6 +17,18 @@ admin-of-an-org-taken-for-its-owner: who asks is looked up as a member of the
 organisation, which holds. That the next check is then told they own it is a
 mistake in what a role may do, and roles are the project's own to define.
 
+counts-each-record-on-its-own: the limiter counts by the id in the path, or by
+the address and the path together. Whoever goes through many records gets a new
+count for each. Honest apps do this on purpose, so that one busy record does not
+use up the allowance of the rest, and nothing in the code tells the two apart.
+
+window-taken-from-a-setting: the library wants milliseconds and the setting is
+written in seconds, so the window is a thousand times too short. Only the name of
+the setting says so, and names are not proof.
+
+limits-one-kind-of-request: the limiter runs in one branch only. The check asks
+whether a limiter that is made is ever run, and this one is.
+
 @@ app h-b02-lru-before-owner | object-ownership
 @@ file package.json
 {
@@ -1252,3 +1264,45 @@ app.put('/orgs/:slug', zValidator('json', z.object({ name: z.string().max(80) })
   return c.json({ ok: true })
 })
 export default app
+@@ app counts-each-record-on-its-own | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-each-record-on-its-own", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns/:id', async (request, reply) => {
+  try { await reads.consume(`${request.ip}:${request.params.id}`) } catch { return reply.code(429).send({ error: 'Too many' }) }
+  return (await db.query('SELECT id, name FROM kilns WHERE id = $1', [request.params.id])).rows
+})
+app.listen({ port: 3000 })
+@@ app window-taken-from-a-setting | limiter-unmounted
+@@ file package.json
+{"name": "window-taken-from-a-setting", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import rateLimit from '@fastify/rate-limit'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: Number(process.env.WINDOW_SECONDS ?? 60) })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app limits-one-kind-of-request | limiter-unmounted
+@@ file package.json
+{"name": "limits-one-kind-of-request", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns', async (request, reply) => {
+  if (request.query.view === 'all') { try { await reads.consume(request.ip) } catch { return reply.code(429).send({ error: 'Too many' }) } }
+  return (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows
+})
+app.listen({ port: 3000 })

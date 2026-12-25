@@ -896,7 +896,9 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
   let held = [...facts];
   let sure = known;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(secret && w.src?.path.length && SECRET_NAME.test(w.src.path.at(-1))) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && (!w.src.path.length || w.src.path[0] === 'search') || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && sets(w.src.path[0] ?? '') !== true
+  // request.hostname is the Host header, whatever the caller wrote in it.
+  const calledBy = (w) => w.k === 'x' && w.src?.in === 'host' && ['host', 'hostname'].includes(w.src.path[0]);
+  const chosen = (w) => calledBy(w) || w.k === 'x' && !w.verified && !oneOf(w) && !(secret && w.src?.path.length && SECRET_NAME.test(w.src.path.at(-1))) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && (!w.src.path.length || w.src.path[0] === 'search') || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && sets(w.src.path[0] ?? '') !== true
     || w.src?.in === 'cookie' && !sure && !w.signed
     // login:${kioskId}, where the account is found by the email.
     || w.src?.in === 'param' && known === false && !!asks?.size
@@ -960,6 +962,7 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
       return null;
     }
     if (h.path || h.src?.in === 'url') return { name: h.path ? 'the path' : 'the address of the request', field: true };
+    if (calledBy(h)) return { name: 'host' };
     const name = h.src.path.at(-1) ?? 'the whole of it';
     if (h.src.in === 'header' && PLATFORM.test(h.src.path[0] ?? '')) { why = `its limiter is keyed on ${h.src.path[0]}, which only the host it is named for sets: whether every request comes through it could not be told`; return null; }
     if (h.src.in !== 'header') return { name, field: true };

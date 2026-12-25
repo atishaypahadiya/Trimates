@@ -2560,3 +2560,27 @@ app.post('/kilns', async (c) => {
   return c.json({ id: row.id })
 })
 export default app
+@@ app counts-by-the-name-it-was-called-by | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-the-name-it-was-called-by", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import rateLimit from '@fastify/rate-limit'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => `${request.hostname}:${request.ip}` })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app counts-by-the-method-and-the-address | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-method-and-the-address", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import rateLimit from '@fastify/rate-limit'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => `${request.method}:${request.ip}` })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
