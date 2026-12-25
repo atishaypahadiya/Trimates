@@ -261,7 +261,7 @@ export class Evaluator {
   }
 
   raise(v, s) {
-    if (this.trace) for (const { v: o } of alts(settled(v))) { if (o.k === 'obj') { o.flung = new Map(o.props); o.flungAt ??= this.trace.events.length; } (this.trace.raised ??= []).push({ index: this.trace.events.length, v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); }
+    if (this.trace) for (const { v: o } of alts(settled(v))) { if (o.k === 'obj') { o.flung = new Map(o.props); o.flungAt ??= this.trace.events.length; } (this.trace.raised ??= []).push({ index: this.trace.events.length, node: s, v: o, cls: o.cls ?? null, message: o.k === 'obj' ? settled(this.member(o, 'message', s, true)) : null, said: ((q) => (q === o ? null : q))(asJson(this, o, s)), held: o.k === 'obj' ? [...o.props] : [], facts: this.facts }); }
   }
   // reject(err): thrown where the promise is waited for.
   rejects(v, node) {

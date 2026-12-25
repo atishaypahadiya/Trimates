@@ -2,3 +2,10 @@
 # nothing wrong in them: CHECK APP | METHOD PATH | why.
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
+auth-rate-limit s-flow-iap-receipt | POST /api/purchases/google | a receipt is shown to the shop that gave it out: no password and no code is tried
+auth-rate-limit s-do-named | POST /verify-email | sends a mail to the address of whoever is signed in, and tries no code
+costly-unlimited s-err-alert-email | POST /api/reindex | the address is made out of a word written in the code, so it is still nobody's to choose
+limiter-spoofable-key s-org-header-checked | POST /api/ask | only the id of a member is let by, so a made-up one is no new allowance
+limiter-spoofable-key h-two-star | GET /:handle/posts | the same limiter is reported at POST /api/login
+limiter-spoofable-key s-login-uuid-attempts | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-two-limiters-skips | POST /ask | the second limiter still counts by the address of the connection

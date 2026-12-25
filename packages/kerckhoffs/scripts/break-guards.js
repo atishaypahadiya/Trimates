@@ -8,6 +8,11 @@
 //                 lets everybody by, a looked-up value is made up
 //   from-request  what a proof is compared with is what the request says
 //   other-column  the column that says whose the row is becomes another one
+//   unlimited     the limiter lets everybody by, or what refuses never does
+//   unmounted     the limiter is made, and given to no route
+//   chosen-key    the limiter counts by a header of the caller's own
+//   switched-off  the service's own limit is turned off
+//   to-anyone     a message goes where the request says
 //   rename        the names in the project's own code say nothing. Nothing is
 //                 broken by it, so a silence it ends had rested on a name
 //
@@ -163,6 +168,108 @@ const BREAKS = {
   },
 };
 
+// What the checks of rate limits rest on. A limiter is made in one place and
+// given to routes in another, so taking out the place it was seen at would
+// leave a name that nothing declares, and a server that does not start.
+const called = (n) => n?.callee?.property?.name ?? n?.callee?.name ?? '';
+const each = (n, f) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach((q) => each(q, f)); return; } if (n.type) f(n); for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') each(v, f); };
+// rateLimiter({ windowMs, limit }), app.register(rateLimit, { max }).
+function keyedBy(call, text, file) {
+  const given = call.arguments.find((q) => q.type === 'ObjectExpression' && q.properties.some((p) => /^(?:max|limit|windowMs|timeWindow|keyGenerator)$/.test(p.key?.name ?? '')));
+  if (!given || !/limit|throttl/i.test(`${called(call) || call.callee.name} ${call.arguments.map((q) => q.name ?? (q === given ? '' : text.slice(q.start, q.end))).join(' ')}`)) return null;
+  const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : '';
+  const mine = /\bfastify\b/i.test(text) ? `keyGenerator: (request${ts}) => String(request.headers['x-client-id'])` : `keyGenerator: (c${ts}) => c.req.header('x-client-id') ?? ''`;
+  const had = given.properties.find((p) => p.key?.name === 'keyGenerator');
+  return [had ? [had.start, had.end, mine] : [given.properties[0].start, given.properties[0].start, `${mine}, `]];
+}
+// A value the framework made has no place of its own: every address, and every
+// id of the caller, the file reads.
+function addresses(program, text, file) {
+  let made = null;
+  each(program, (n) => { if (n.type === 'CallExpression' || n.type === 'ObjectProperty' && n.key.name === 'rateLimit') made ??= keyedBy(n.type === 'CallExpression' ? n : { callee: n.key, arguments: [n.value] }, text, file); });
+  if (made) return made;
+  const edits = [];
+  each(program, (n) => {
+    const own = text.slice(n.start, n.end);
+    const m = n.type === 'MemberExpression' && own.match(/^getConnInfo\((\w+)\)\.remote\??\.address$/) || n.type === 'CallExpression' && own.match(/^(\w+)\.req\.header\((['"])(?:cf-connecting-ip|x-real-ip|x-forwarded-for|fly-client-ip|x-vercel-forwarded-for|true-client-ip)\2\)$/i);
+    if (m) edits.push([n.start, n.end, `${m[1]}.req.header('x-client-id')`]);
+    else if (n.type === 'MemberExpression' && /^\w+\.get\((['"])\w+\1\)!?\.(?:sub|id|userId|user\.id)$|^data\.user!?\.id$|^user\.id$/.test(own) && /\b(c|ctx)\.(?:get\(|req\b|json\()/.test(text)) edits.push([n.start, n.end, `${text.match(/\b(c|ctx)\.(?:get\(|req\b|json\()/)[1]}.req.header('x-client-id')`]);
+    else if (n.type === 'MemberExpression' && /^(?:request|req)\.(?:ip|socket\.remoteAddress|raw\.socket\.remoteAddress|user\.(?:sub|id))$/.test(own)) edits.push([n.start, n.end, `${own.split('.')[0]}.headers['x-client-id']`]);
+  });
+  if (edits.length) return edits;
+  // limiter.limit(sub), the id having been taken out before.
+  const c = text.match(/\b(c|ctx|context)\.(?:get\(|req\b|json\()/)?.[1];
+  const from = c ? `(${c}.req.header('x-client-id') ?? '')` : /\b(request|req)\.(?:body|headers|user|params|query)\b/.test(text) ? `String(${text.match(/\b(request|req)\.(?:body|headers|user|params|query)\b/)[1]}.headers['x-client-id'])` : null;
+  if (from) each(program, (n) => {
+    if (n.type !== 'CallExpression' || !/^(?:limit|consume|idFromName|getByName|blockUntilReady)$/.test(called(n)) || !n.arguments.length || n.arguments.some((q) => q.name === 'next') || /\.(?:from|where|select|orderBy)\(/.test(text.slice(n.callee.start, n.callee.end))) return;
+    const [key] = n.arguments;
+    const of = key.type === 'ObjectExpression' ? key.properties.find((p) => /^(?:key|identifier)$/.test(p.key?.name ?? '')) : null;
+    if (of) edits.push([of.start, of.end, `${of.key.name}: ${from}`]); else if (key.type !== 'ObjectExpression') edits.push([key.start, key.end, from]);
+  });
+  return edits.length ? edits : null;
+}
+// Where the place a reason rests on holds nothing to change, the file that does.
+const ELSEWHERE = { 'chosen-key': addresses };
+const FASTIFY = /\.register$/;
+Object.assign(BREAKS, {
+  unlimited(way, text, file) {
+    const at = way.at(-1);
+    const makes = way.findLast((n) => n.type === 'CallExpression' && (/limit|throttl|slow_?down/i.test(called(n)) || FASTIFY.test(text.slice(n.callee.start, n.callee.end)) && /limit/i.test(text.slice(n.start, n.end))));
+    if (makes && !way.slice(way.indexOf(makes)).some((n) => n !== makes && (isFn(n) || n.type === 'IfStatement'))) {
+      const up = way[way.indexOf(makes) - 1];
+      if (called(makes) === 'register') { const all = way.findLast((n) => n.type === 'ExpressionStatement'); return all ? [[all.start, all.end, ';']] : null; }
+      const awaited = up?.type === 'AwaitExpression';
+      if (!awaited && !way.some((n) => isFn(n) && /\bnext\b/.test(text.slice(n.start, n.body.start)))) { const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : ''; return [[makes.start, makes.end, `(async (_c${ts}, next${ts}) => { await next() })`]]; }
+    }
+    return BREAKS.drop(way, text, file) ?? (at.type === 'CallExpression' && way.at(-2)?.type === 'AwaitExpression' ? [[at.start, at.end, '({ success: true, allowed: true, remaining: 1 })']] : null);
+  },
+  unmounted(way, text) {
+    const holder = way.findLast((n) => n.type === 'VariableDeclarator');
+    const alone = way.findLast((n) => n.type === 'ExpressionStatement');
+    let makes = way.findLast((n) => n.type === 'CallExpression' && /limit|throttl/i.test(called(n)));
+    if (!makes && called(alone?.expression) === 'use') each(alone, (n) => { if (n.type === 'CallExpression' && /limit|throttl/i.test(called(n))) makes ??= n; });
+    const asked = way.findLast((n) => n.type === 'CallExpression' && /^(?:limit|consume|protect|blockUntilReady|get|getRemaining|reward|penalty|delete)$/.test(called(n)));
+    if (asked) return [[asked.start, asked.end, "Promise.resolve({ success: true, allowed: true, isDenied: () => false, remaining: 1 })"]];
+    if (holder?.id.type === 'Identifier' && makes) {
+      const edits = [];
+      each(way[0], (n) => {
+        if (n.type !== 'CallExpression' || !/^(?:use|get|post|put|patch|delete|all|on|every|some)$/.test(called(n))) return;
+        n.arguments.forEach((q, k) => { if (q.type === 'Identifier' && q.name === holder.id.name) edits.push(n.arguments.length > 2 || k === 0 && n.arguments.length > 1 ? k ? [n.arguments[k - 1].end, q.end, ''] : [q.start, n.arguments[1].start, ''] : [n.start, n.end, 'void 0']); });
+      });
+      return edits.length ? edits : null;
+    }
+    const [up, statement] = [way[way.indexOf(makes) - 1], way.findLast((n) => n.type === 'ExpressionStatement')];
+    if (makes && statement && up?.arguments?.[0] !== makes && /^(?:get|post|put|patch|delete|all|on)$/.test(called(up))) return [[statement.start, statement.start, `const notGiven = ${text.slice(makes.start, makes.end)};\n`], [up.arguments[up.arguments.indexOf(makes) - 1].end, makes.end, '']];
+    return alone && makes && called(alone.expression) === 'use' ? [[alone.start, alone.end, `const notGiven = ${text.slice(makes.start, makes.end)};`]] : null;
+  },
+  'chosen-key'(way, text, file) {
+    const at = way.findLast((n) => n.type === 'CallExpression' && (/limit|throttl/i.test(called(n)) || /^(?:consume|limit|register|blockUntilReady|protect)$/.test(called(n))));
+    if (at && !way.slice(way.indexOf(at)).some((n) => isFn(n))) { const own = keyedBy(at, text, file); if (own) return own; }
+    let i = way.length - 1;
+    while (i > 0 && (wrappers.has(way[i - 1].type) || way[i - 1].type === 'MemberExpression' && way[i - 1].object === way[i])) i--;
+    const read = way[i];
+    const names = way.filter(isFn).flatMap((f) => (f.params[0]?.type === 'Identifier' ? [f.params[0].name] : [])).reverse();
+    const from = names.map((n) => (new RegExp(`\\b${n}\\.req\\b`).test(text) ? `${n}.req.header('x-client-id')` : new RegExp(`\\b${n}\\.(?:headers|query|params|body|ip)\\b`).test(text) ? `${n}.headers['x-client-id']` : null)).find(Boolean);
+    // One value read, and no limiter asked in it.
+    const plain = text.slice(read.start, read.end).replace(/\bgetConnInfo\(\w+\)|\.(?:header|get|param|query)\((['"])[\w-]+\1\)|\bget(?:Signed)?Cookie\([^()]*\)/g, '');
+    if (from && /Member|Call/.test(read.type) && !/[(){}]/.test(plain) && !(way[i - 1]?.type === 'CallExpression' && way[i - 1].callee === read)) return [[read.start, read.end, `(${from} ?? '')`]];
+    return addresses(way[0], text, file);
+  },
+  'switched-off'(way, text) {
+    let made = null;
+    each(way[0], (n) => { if (n.type === 'CallExpression' && called(n) === 'betterAuth' && n.arguments[0]?.type === 'ObjectExpression') made ??= n.arguments[0]; });
+    if (!made) return null;
+    const had = made.properties.find((p) => p.key?.name === 'rateLimit');
+    return [had ? [had.start, had.end, 'rateLimit: { enabled: false }'] : [made.start + 1, made.start + 1, ' rateLimit: { enabled: false },']];
+  },
+  'to-anyone'(way, text, file) {
+    let to = null;
+    each(way.findLast((n) => n.type === 'CallExpression'), (n) => { if (n.type === 'ObjectProperty' && n.key.name === 'to') to ??= n.value; });
+    const from = trusting(way, text, file)?.replace('.req.json()', '.req.query()');
+    return to && from ? [[to.start, to.end, `${from}.to`]] : null;
+  },
+});
+
 // Every name the project's own code declares and uses by that name alone.
 function renamed(files) {
   const names = new Set();
@@ -190,11 +297,13 @@ function renamed(files) {
 }
 const apply = (text, edits) => { let t = text; let last = Infinity; for (const [a, b, w] of [...edits].sort((x, y) => y[0] - x[0])) { if (b > last) continue; t = t.slice(0, a) + w + t.slice(b); last = a; } return t; };
 
+// Checks a reason of this one leaves a route to: { by: 'auth-rate-limit' }.
+const ANSWERS = new Set();
 const same = (a, b) => a.method === b.method && a.path === b.path;
 function ask(dir) {
-  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check] });
+  const { findings, kerckhoffs, reason = '' } = scan(dir, { only: [check, ...ANSWERS] });
   if (/stopped by an error/.test(reason)) return { stopped: reason };
-  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []), findings: findings.filter((f) => f.check === check) };
+  return { quiet: Object.values(kerckhoffs.checks).flatMap((c) => c?.quiet ?? []).filter((q) => (q.check ?? check) === check), findings: findings.filter((f) => f.check === check), others: findings.filter((f) => ANSWERS.has(f.check)) };
 }
 // What the check now says of a route and did not say before: null when nothing.
 const told = (f) => `${f.fingerprint ?? ''} ${f.message}`;
@@ -225,10 +334,11 @@ for (const app of subjects()) {
   rmSync(dir, { recursive: true, force: true });
   if (app.from) cpSync(app.from, dir, { recursive: true, filter: (p) => !/\/(?:node_modules|\.git)(?:\/|$)/.test(p) }); else put(dir, app.files);
   const read = (p) => app.files?.get(p) ?? readFileSync(join(dir, p), 'utf8');
-  const first = ask(dir);
+  let first = ask(dir);
   if (first.stopped) continue;
   const reasons = listed().get(check);
   if (!reasons) { console.error(`${check} has no list of reasons to stay silent`); process.exit(2); }
+  for (const { by } of Object.values(reasons)) if (by && !ANSWERS.has(by)) { ANSWERS.add(by); first = ask(dir); }
   const routes = new Map();
   for (const q of first.quiet) { const key = `${q.method} ${q.path}`; if (!routes.has(key)) routes.set(key, []); routes.get(key).push(q); }
   n.silent += routes.size;
@@ -238,7 +348,7 @@ for (const app of subjects()) {
       put(dir, other);
       if (keepAt) put(join(keepAt, `renamed-${app.name}`), other);
       const got = ask(dir);
-      for (const [key, [q]] of routes) if (reasons[q.reason].breaks.length) { const s = says(got, q, first); if (s) named.push(`${app.name}: ${key} (${q.reason}): ${s} once the names say nothing`); }
+      for (const [key, [q]] of routes) if (reasons[q.reason].breaks.length) { const s = !says(first, q, { findings: [] }) && says(got, q, first); if (s) named.push(`${app.name}: ${key} (${q.reason}): ${s} once the names say nothing`); }
       put(dir, app.files);
     }
   }
@@ -248,10 +358,11 @@ for (const app of subjects()) {
     const changed = new Map();
     let [now, result, tries] = [q, null, 0];
     while (now && tries++ < 5) {
-      const { file } = now.at;
-      const text = changed.get(file) ?? read(file);
+      let { file } = now.at;
+      let text = changed.get(file) ?? read(file);
       let edits = null;
       try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file); } catch { edits = null; }
+      if (!edits && ELSEWHERE[how]) for (const f of app.files?.keys() ?? []) if (!edits && /\.[cm]?[jt]sx?$/.test(f)) { try { edits = ELSEWHERE[how](parseText(f, changed.get(f) ?? read(f)), changed.get(f) ?? read(f), f); } catch { edits = null; } if (edits) { file = f; text = changed.get(f) ?? read(f); } }
       if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
       const next = apply(text, edits);
       try { parseText(file, next); } catch { result = 'invalid'; break; }
@@ -261,6 +372,8 @@ for (const app of subjects()) {
       result = says(got, q, first);
       if (result) break;
       const left = got.quiet.filter((w) => same(w, q));
+      const by = left.map((w) => reasons[w.reason].by).find((b) => b && !reasons[q.reason].by);
+      if (by && says({ findings: got.others.filter((f) => f.check === by || f.kerckhoffs?.notJudged) }, q, { findings: [] })) { result = `said by ${by}`; break; }
       const again = left.find((w) => reasons[w.reason].breaks.includes(how));
       if (!left.length) { result = 'gone'; break; }
       now = again && !(again.at.file === now.at.file && again.at.line === now.at.line && again.at.from === now.at.from && again.reason === now.reason && tries > 1) ? again : null;

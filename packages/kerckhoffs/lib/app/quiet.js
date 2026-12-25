@@ -21,7 +21,8 @@ export function restsOn(e, depth = 0) {
 
 // quiet(CHECK, { key: { says, breaks } }): says is the reason in words, breaks
 // how scripts/break-guards.js takes away what it rests on. A reason that rests
-// on there being nothing to report has none: { says, breaks: [] }.
+// on there being nothing to report has none: { says, breaks: [] }. by names the
+// check that speaks of the route in this one's place.
 export function quiet(check, reasons) {
   all.set(check, reasons);
   return { check, on: (r, unknown) => new Silence(check, reasons, r, unknown) };

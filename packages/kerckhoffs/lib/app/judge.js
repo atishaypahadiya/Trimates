@@ -3,7 +3,7 @@
 // answer is yes, no, or that it could not be told and why; a check reports
 // the last by route (notJudged), and never as safe.
 
-import { keep } from './quiet.js';
+import { keep, restsOn } from './quiet.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
@@ -392,7 +392,7 @@ keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : nul
 keepEither('limit', (f) => {
   if (f.is === 'limit') return f.some || f.fresh || f.skips ? null : f;
   const c = (f.v || f.eq) && !turnedDown(f) ? askedOf(f) : null;
-  return c && !c.looks ? { key: f.key, by: c.key, name: c.name } : null;
+  return c && !c.looks ? { key: f.key, by: c.key, name: c.name, asked: c.v } : null;
 });
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
@@ -833,7 +833,7 @@ export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 // secret the app shares with whoever sent it. A digest anyone can make is
 // none, and the token of a signed-in caller signs no payment.
 const LOGIN = /session|jwt|token|auth|user|password|otp|captcha|turnstile|email/i;
-const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
+const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase|captcha|turnstile/;
 const SIGNS = /signature|webhook|verify|^constructEvent(?:Async)?$|^unmarshal$|^validateEvent$|^validatePaymentVerification$/i;
 const signs = (v) => SIGNS.test(v?.name ?? '') && !LOGIN.test(v.name) && !LOGIN_SPEC.test(specOf(v) ?? '');
 export const signedBy = once((f) => {
@@ -875,7 +875,7 @@ export const refusals = (trace) => trace.refusals ??= trace.events.flatMap((e, i
 const caughtThrows = (trace) => {
   if (!trace.caughtThrows || trace.caughtThrows.of !== trace.raised?.length) {
     const known = new Set(refusals(trace).map((r) => r.e.v));
-    const list = (trace.raised ?? []).filter((r) => !known.has(r.v)).map((r) => { const e = { type: 'throw', v: r.v, facts: r.facts, file: r.v.file, line: r.v.line }; return { e, i: r.index - 0.5, status: REFUSES(e), lost: r.lost }; });
+    const list = (trace.raised ?? []).filter((r) => !known.has(r.v)).map((r) => { const e = { type: 'throw', v: r.v, facts: r.facts, file: r.v.file, line: r.v.line, node: r.node }; return { e, i: r.index - 0.5, status: REFUSES(e), lost: r.lost }; });
     trace.caughtThrows = { of: trace.raised?.length, list };
   }
   return trace.caughtThrows.list;
@@ -1211,6 +1211,10 @@ const YES = /^(?:success|allowed|ok|pass(?:ed)?|isAllowed|allow)$/;
 const turnedDown = (f) => !!f.v && !f.t && YES.test(f.v.name ?? '') || f.v?.name === 'isDenied' && f.t;
 // what: 'good' where it is the requests that succeed that have to be counted
 // (a paid call), 'bad' where it is the ones that fail (a guess).
+// The answer that turns away whoever a fact lets by, or the fact itself.
+// An error a package throws has no line of the project's own: what it was thrown for has.
+const seenAt = (trace, e) => trace.raised?.find((r) => r.node && alts(settled(e.v)).some((a) => a.v === r.v || a.v.born !== undefined && a.v.born === r.v.born && a.v.flungAt === r.v.flungAt)) ?? (restsOn(e) ? e : [...e.facts].reverse().find((f) => restsOn(f)) ?? e);
+const turnedAt = (trace, f) => { const r = refusals(trace).find((q) => q.e.facts.has(opposite(f.key))); if (r) return seenAt(trace, r.e); const many = restsOn(f) ? null : refusals(trace).find(tooMany); return many ? seenAt(trace, many.e) : f; };
 const unseen = (c, trace) => (c.byName && !refusals(trace).some((r) => tooMany(r) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v)) ? `${c.name || 'a call'}(), at ${c.v.file}:${c.v.line}, is named for a limit, and what it counts could not be read` : null);
 function countedBy(facts, trace, what) {
   let maybe = null;
@@ -1218,11 +1222,11 @@ function countedBy(facts, trace, what) {
     if (f.is === 'limit' && f.skips && f.skips.includes(what)) continue;
     // timeWindow: 60, sixty milliseconds; a key that no two requests share.
     if (f.is === 'limit' && (f.windowMs?.k === 'c' && typeof f.windowMs.v === 'number' && f.windowMs.v < 1000 || f.by && anew(f.by))) continue;
-    if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
+    if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name, at: f };
     const c = (f.v || f.eq) && (turnedDown(f) ? null : lookless(askedOf(f), trace) ?? counted(f, trace));
     const why = c && (c.maybe ?? (c.v ? unseen(c, trace) : null));
     if (why) { maybe ??= why; continue; }
-    if (c) return { key: c.key, name: c.name ?? 'its own count' };
+    if (c) return { key: c.key, name: c.name ?? 'its own count', at: turnedAt(trace, f) };
   }
   return maybe ? { maybe } : null;
 }
@@ -1265,6 +1269,7 @@ function byPlace(trace) {
 }
 const asking = new WeakMap();
 const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
+// { ok, key, name, at }, at being what shows it (quiet.js); { maybe }; or { none }.
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const r = limitedBy(trace, facts, before, what);
   if (!r.ok && !r.maybe && trace.events[before]) {
@@ -1316,23 +1321,25 @@ function limitedBy(trace, facts, before, what) {
     // consume(key).then(() => next()): what is in there never runs for one
     // that is refused.
     if (unseen(c, trace)) { if (c.v.missing || c.throws || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) named ??= unseen(c, trace); continue; }
-    if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name };
-    if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name };
+    if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name, at: c.e };
+    if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name, at: c.e };
     // Called only when it is configured, or refusing by throwing.
-    if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name };
+    const turned = refusals(trace).find((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v));
+    if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name, at: turned ? seenAt(trace, turned.e) : c.e };
   }
   let unique = null;
   // UPDATE ... WHERE credits > 0 that throws when no row is left, and a row a
   // day that the database takes only once.
   for (const { e, i, op } of operations(trace)) {
     if (i >= before || !op?.write || !waited.has(e.v) || !alike(e.facts) || ignored.has(e.v) && !refusals(trace).some((r) => r.i < before && madeIn(r, ignored.get(e.v)))) continue;
-    if (/prisma/.test(specOf(e.v) ?? '') && /^(?:update|delete)$/.test(op.call) && whileLeft(op)) return { ok: true, key: { k: 'arr', items: op.given }, name: 'its own count' };
+    if (/prisma/.test(specOf(e.v) ?? '') && /^(?:update|delete)$/.test(op.call) && whileLeft(op)) return { ok: true, key: { k: 'arr', items: op.given }, name: 'its own count', at: e };
     if (onePer(op)) unique ??= `whether ${op.table ?? 'the table'} takes one row a day for each caller (${e.file}:${e.line}) could not be told`;
   }
   // An account, or an address, that is locked after so many wrong tries.
-  if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
+  const locked = what === 'bad' && [...refusals(trace), ...sentAway(trace)].find((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace)))));
+  if (locked && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock', at: seenAt(trace, locked.e) };
   // Sent a while ago, and not again so soon.
-  for (const { r, f, k } of turnsAway(trace).soon) if (stops(r, before) && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count' };
+  for (const { r, f, k } of turnsAway(trace).soon) if (stops(r, before) && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count', at: seenAt(trace, r.e) };
   // if (!seen) { hits.set(ip, { n: 1 }); return next(); } if (seen.n >= 10)
   // return 429: the handler is reached from inside the middleware, before the
   // line that turns the next one away.
@@ -1365,11 +1372,11 @@ function limitedBy(trace, facts, before, what) {
     // Counted only for some requests: if (model === 'gpt-4o') { ... }.
     const only = why.filter((f, i) => !tells(f, i) && !OPENLY(f));
     // if (token) { count the user } else { count the address }: both are.
-    if (only.length === 1 && (n || why.some(tells))) { if (halves.has(opposite(only[0].key))) return { ok: true, key: n?.key, name: 'its own count' }; halves.add(only[0].key); }
+    if (only.length === 1 && (n || why.some(tells))) { if (halves.has(opposite(only[0].key))) return { ok: true, key: n?.key, name: 'its own count', at: seenAt(trace, r.e) }; halves.add(only[0].key); }
     if (only.length) continue;
-    if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count' };
+    if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count', at: seenAt(trace, r.e) };
   }
-  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
+  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name, at: q } : { maybe: q.why };
   if (named) return { maybe: named };
   if (trace.opaque) return { maybe: trace.opaque };
   return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };

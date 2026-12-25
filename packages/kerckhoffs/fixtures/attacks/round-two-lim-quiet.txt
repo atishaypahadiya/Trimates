@@ -137,3 +137,97 @@ export default app
 import { rateLimit } from 'express-rate-limit'
 const few = rateLimit({ windowMs: 60_000, limit: 5 })
 export const all = [few]
+@@ app mail-behind-a-captcha-and-no-limit | costly-unlimited, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "hcaptcha": "^0.2.0", "resend": "^4.0.0", "rate-limiter-flexible": "^5.0.0", "@hono/node-server": "^1.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hcaptcha'
+import { Resend } from 'resend'
+const mail = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.post('/enquiries', async (c) => {
+  const { captcha, note } = await c.req.json<{ captcha: string, note: string }>()
+  const human = await verify(process.env.HCAPTCHA_SECRET!, String(captcha))
+  if (!human.success) return c.json({ error: 'captcha' }, 400)
+  await mail.emails.send({ from: 'desk@club.example', to: String(note).slice(0, 80), subject: 'Your enquiry', text: 'We got it.' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app captcha-and-then-a-limit-by-a-made-up-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "hcaptcha": "^0.2.0", "resend": "^4.0.0", "rate-limiter-flexible": "^5.0.0", "@hono/node-server": "^1.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hcaptcha'
+import { Resend } from 'resend'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const mail = new Resend(process.env.RESEND_API_KEY)
+const limiter = new RateLimiterMemory({ points: 5, duration: 60 })
+const app = new Hono()
+app.post('/enquiries', async (c) => {
+  const { captcha, note } = await c.req.json<{ captcha: string, note: string }>()
+  const human = await verify(process.env.HCAPTCHA_SECRET!, String(captcha))
+  if (!human.success) return c.json({ error: 'captcha' }, 400)
+  try { await limiter.consume(c.req.header('x-client-id') ?? '') } catch { return c.json({ error: 'slow down' }, 429) }
+  await mail.emails.send({ from: 'desk@club.example', to: String(note).slice(0, 80), subject: 'Your enquiry', text: 'We got it.' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app captcha-and-then-a-limit-by-address | silent
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "hcaptcha": "^0.2.0", "resend": "^4.0.0", "rate-limiter-flexible": "^5.0.0", "@hono/node-server": "^1.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hcaptcha'
+import { Resend } from 'resend'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const mail = new Resend(process.env.RESEND_API_KEY)
+const limiter = new RateLimiterMemory({ points: 5, duration: 60 })
+const app = new Hono()
+app.post('/enquiries', async (c) => {
+  const { captcha, note } = await c.req.json<{ captcha: string, note: string }>()
+  const human = await verify(process.env.HCAPTCHA_SECRET!, String(captcha))
+  if (!human.success) return c.json({ error: 'captcha' }, 400)
+  try { await limiter.consume(getConnInfo(c).remote.address ?? '') } catch { return c.json({ error: 'slow down' }, 429) }
+  await mail.emails.send({ from: 'desk@club.example', to: String(note).slice(0, 80), subject: 'Your enquiry', text: 'We got it.' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app limiter-chosen-by-a-setting-and-given-to-nobody | limiter-unmounted, not judged
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "rate-limiter-flexible": "^5.0.0", "ioredis": "^5.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/tables', async (c) => {
+  return c.json({ free: 3 })
+})
+export default app
+@@ file src/limiter.ts
+import { RateLimiterMemory, RateLimiterRedis } from 'rate-limiter-flexible'
+import Redis from 'ioredis'
+const most = { points: 10, duration: 60 }
+export const limiter = process.env.REDIS_URL
+  ? new RateLimiterRedis({ storeClient: new Redis(process.env.REDIS_URL), ...most })
+  : new RateLimiterMemory(most)
+@@ app limiter-chosen-by-a-setting-and-asked | silent, read
+@@ file package.json
+{"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "rate-limiter-flexible": "^5.0.0", "ioredis": "^5.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { limiter } from './limiter'
+const app = new Hono()
+app.get('/tables', async (c) => {
+  try { await limiter.consume('tables') } catch { return c.json({ error: 'slow down' }, 429) }
+  return c.json({ free: 3 })
+})
+export default app
+@@ file src/limiter.ts
+import { RateLimiterMemory, RateLimiterRedis } from 'rate-limiter-flexible'
+import Redis from 'ioredis'
+const most = { points: 10, duration: 60 }
+export const limiter = process.env.REDIS_URL
+  ? new RateLimiterRedis({ storeClient: new Redis(process.env.REDIS_URL), ...most })
+  : new RateLimiterMemory(most)
