@@ -104,7 +104,7 @@ export function run(root) {
     const left = errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed);
     if (left) {
       small.push(file);
-      if (canServe(text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
+      if (canServe(file, text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
     }
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
@@ -144,7 +144,7 @@ const isMinified = (file, text) => /\.[cm]?js$/.test(file) && text.length > 2000
 // hold one long line, and is read everywhere else.
 const packedIn = (text) => { const lines = text.split('\n'); return (t) => (lines[t.line - 1]?.length ?? 0) > 400; };
 // A browser loads no package by its bare name, and serves nobody.
-const canServe = (text) => /(?:\bfrom\s*|\bimport\s*|\brequire\()["'](?:node:)?(?:https?|http2|net|tls)["']|\b(?:Bun|Deno)\.serve\b/.test(text)
+const canServe = (file, text) => file.endsWith('.cjs') || /(?:\bfrom\s*|\bimport\s*|\brequire\()["'](?:node:)?(?:https?|http2|net|tls)["']|\b(?:Bun|Deno)\.serve\b/.test(text)
   || !/\bdefine\.amd\b/.test(text) && (/(?:\bfrom\s*|\bimport\s*|\brequire\()["'](?!https?:)[\w@]/.test(text) || /\bexport\s*default\b|\bas default\b/.test(text) && /\bnew Response\(/.test(text));
 // The findings in compiled files that were made of the same line of their
 // source too. A map is the scanned project's own word: it counts only where the

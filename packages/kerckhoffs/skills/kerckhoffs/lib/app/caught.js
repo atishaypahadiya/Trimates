@@ -26,7 +26,7 @@ export function wrappers(programs, named = NOTHING) {
   for (const p of programs) {
     learn(p);
     some(p, (n) => {
-      if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => some(a, (w) => w.type === 'MemberExpression' && w.property.name === 'message' && !ofInput(w) || w.type === 'CallExpression' && w.callee.name === 'String' || w.type === 'Identifier' && ERR.test(w.name)))) sites.push({ p, n, name: classOf(named, p, n.callee)?.name ?? n.callee.name });
+      if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => carries(a, NONE_HELD) || some(a, (w) => w.type === 'CallExpression' && w.callee.name === 'String'))) sites.push({ p, n, name: classOf(named, p, n.callee)?.name ?? n.callee.name });
       return false;
     });
   }
@@ -37,6 +37,7 @@ export function wrappers(programs, named = NOTHING) {
   return out;
 }
 const NOTHING = () => null;
+const NONE_HELD = new Set();
 const classOf = (named, program, n) => ((v) => (v?.k === 'cls' ? v : null))(named(program, n));
 // What a name at the top of a file stands for, wherever it was brought in from.
 export function namedIn(ev) {
@@ -59,8 +60,11 @@ export function namedIn(ev) {
 // Whether the caught error a new one is given the text of is the app's own.
 function ofOwn(program, n, wraps, named) {
   const names = new Set();
-  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const on = bare(m.object); const root = rootOf(on); names.add(on === root || bound(root?.name, pathTo(program, n.start))?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
-  return names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
+  // const body = await answer.json(): its message is what another service said.
+  const asked = (at) => { const c = bare(at?.type === 'AwaitExpression' ? at.argument : at); if (!isCall(c)) return false; const v = named(program, c.callee); return ['json', 'text'].includes(nameIn(bare(c.callee))) || v?.k === 'x' && !HARMLESS.test(specOf(v) ?? ''); };
+  let fetched = false;
+  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const on = bare(m.object); const root = rootOf(on); const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
+  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
 }
 
 // A text of the app's own errors that no library's error has too: 'not
@@ -416,10 +420,17 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING) {
     if (f?.k === 'global') {
       if (n.type === 'NewExpression' && BUILT_IN.test(f.name) && n.arguments.some((a) => carries(a, ctx.held))) out.lost.add('another text');
       if (QUOTES.test(f.name)) { if (!/^(?:stringify|canParse|createObjectURL|revokeObjectURL|asIntN|asUintN)$/.test(method ?? '')) parses(f.name, n.arguments, m, path, ctx); } else if (PARSES.test(f.name)) { if (n.arguments.some((a) => whose(a, m, path, ctx).has('caller'))) out.reads = true; } else if (!TOTAL.test(f.name)) asks(f.name, method);
+      // A pattern of the caller's own says nothing new to them.
+      if (f.name === 'RegExp' && n.arguments[0] && whose(n.arguments[0], m, path, ctx).has('server')) out.parsed.push({ name: 'RegExp', from: only('server') });
       return;
     }
     if (f?.k === 'x' && f.bound) { asks('a binding', method); return; }
-    if (f?.k === 'x' && specOf(f)) { asks(specOf(f), method ?? callee.name); return; }
+    if (f?.k === 'x' && specOf(f)) {
+      if (/^(?:node:)?url$/.test(specOf(f)) && n.type === 'NewExpression') parses('URL', n.arguments, m, path, ctx);
+      else if (specOf(f) === 'superjson' && (method ?? callee.name) === 'parse') parses('JSON', n.arguments, m, path, ctx);
+      asks(specOf(f), method ?? callee.name);
+      return;
+    }
     if (f?.k === 'request') {
       const on = bare(callee.object);
       // response.json(), of an answer that was fetched and handed on;
