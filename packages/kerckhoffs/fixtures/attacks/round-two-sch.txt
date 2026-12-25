@@ -606,3 +606,95 @@ app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { ty
   return { ok: true }
 })
 app.listen({ port: 3000 })
+@@ app h-body-copied-by-names-that-are-kept | input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.put('/parts/:id', { schema: { body: { type: 'object', additionalProperties: false, properties: { label: { type: 'string', maxLength: 80 }, reorderQty: { type: 'integer', minimum: 0 } } } } }, async (request) => {
+  const body = request.body as Record<string, unknown>
+  const open = await prisma.column.findMany({ where: { open: true } })
+  const data = Object.fromEntries(open.map(({ name }) => [name, body[name]]))
+  await prisma.part.update({ where: { id: (request.params as { id: string }).id }, data })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-body-copied-by-names-that-are-kept-with-both-ends | silent, input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.put('/parts/:id', { schema: { body: { type: 'object', additionalProperties: false, properties: { label: { type: 'string', maxLength: 80 }, reorderQty: { type: 'integer', minimum: 0, maximum: 9999 } } } } }, async (request) => {
+  const body = request.body as Record<string, unknown>
+  const open = await prisma.column.findMany({ where: { open: true } })
+  const data = Object.fromEntries(open.map(({ name }) => [name, body[name]]))
+  await prisma.part.update({ where: { id: (request.params as { id: string }).id }, data })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app h-quantity-kept-by-its-part | input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/orders', { schema: { body: { type: 'object', additionalProperties: false, properties: { quantities: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1 } } } } } } } }, async (request) => {
+  const { quantities } = request.body as { quantities: { part: string; quantity: number }[] }
+  const wanted = new Map(quantities.map(({ part, quantity }) => [part, quantity]))
+  const parts = await prisma.part.findMany({ where: { id: { in: quantities.map((q) => q.part) } } })
+  await prisma.order.create({ data: { lines: { create: parts.map((p) => ({ part: p.id, quantity: wanted.get(p.id) })) } } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-quantity-kept-by-its-part-with-both-ends | silent, input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/orders', { schema: { body: { type: 'object', additionalProperties: false, properties: { quantities: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 99 } } } } } } } }, async (request) => {
+  const { quantities } = request.body as { quantities: { part: string; quantity: number }[] }
+  const wanted = new Map(quantities.map(({ part, quantity }) => [part, quantity]))
+  const parts = await prisma.part.findMany({ where: { id: { in: quantities.map((q) => q.part) } } })
+  await prisma.order.create({ data: { lines: { create: parts.map((p) => ({ part: p.id, quantity: wanted.get(p.id) })) } } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })

@@ -202,8 +202,9 @@ const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
-// body.note is of the body, and does not hand on what else the body holds.
-const partial = (w) => !!w.src?.path.length && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
+// body.note is of the body, and does not hand on what else the body holds:
+// body[name] may be any of it.
+const partial = (w) => !!w.src?.path.length && w.src.path.at(-1) !== '*' && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, given, unknown) {

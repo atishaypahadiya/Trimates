@@ -27,7 +27,7 @@ function objectOf(v, extra) {
 // without a limit.
 const bounded = (re) => re?.k === 're' && /^\^/.test(re.v) && /\$$/.test(re.v) && !/(?<!\\)[*+]|\{\d+,\}/.test(re.v.replace(/\[(?:\\.|[^\]\\])*\]/g, 'x'));
 
-const PASS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 'catch', 'describe', 'meta', 'openapi', 'brand', 'readonly', 'trim', 'toLowerCase', 'toUpperCase', 'normalize', 'refine', 'superRefine', 'check', 'startsWith', 'endsWith', 'includes', 'exactOptional', 'required', 'nonoptional', 'unwrap', 'label', 'strip', 'overwrite', 'register', 'title', 'example', 'examples', 'int', 'finite', 'safe', 'positive', 'nonnegative', 'negative', 'nonpositive', 'multipleOf', 'step', 'nonempty', 'regex', 'min', 'gte', 'gt', 'length', 'max', 'lte', 'lt', 'lowercase', 'uppercase', 'deepPartial', 'partial', 'async', 'clone']);
+const PASS = new Set(['optional', 'nullable', 'nullish', 'default', 'prefault', 'catch', 'describe', 'meta', 'openapi', 'brand', 'readonly', 'trim', 'toLowerCase', 'toUpperCase', 'normalize', 'refine', 'superRefine', 'check', 'startsWith', 'endsWith', 'includes', 'exactOptional', 'required', 'nonoptional', 'unwrap', 'label', 'strip', 'overwrite', 'register', 'title', 'example', 'examples', 'int', 'finite', 'safe', 'positive', 'nonnegative', 'negative', 'nonpositive', 'multipleOf', 'step', 'nonempty', 'regex', 'min', 'gte', 'gt', 'length', 'max', 'lte', 'lt', 'lowercase', 'uppercase', 'deepPartial', 'partial', 'async', 'clone', 'integer', 'precision', 'round', 'truncate', 'unsafe', 'notRequired', 'defined', 'typeError', 'messages', 'error']);
 
 const OPTIONAL = new Set(['optional', 'nullish', 'default', 'prefault', 'catch', 'exactOptional']);
 // Whether something has to be sent for an object to pass.
@@ -124,9 +124,10 @@ function zod(v, depth) {
     case 'superRefine': return args[0]?.k === 'fn' ? { ...base, told: [...base.told ?? [], args[0]] } : base;
     case 'startsWith': return args[0] ? { ...base, starts: args[0] } : base;
     case 'strip': case 'noUnknown': return { ...base, extra: 'strip' };
-    case 'max': case 'lte': case 'lt': case 'length': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
-    case 'min': case 'gte': case 'gt': return { ...base, min: n ?? (args[0] ? 0 : null) };
+    case 'max': case 'lte': case 'lt': case 'length': case 'lessThan': case 'less': return n === null ? { ...base, max: args[0] ? { v: args[0] } : null } : { ...base, max: base.max === null || base.max === undefined ? n : Math.min(base.max, n), ...(name === 'length' ? { min: n } : {}) };
+    case 'min': case 'gte': case 'gt': case 'moreThan': case 'greater': return { ...base, min: n ?? (args[0] ? 0 : null) };
     case 'positive': case 'nonnegative': return { ...base, min: 0 };
+    case 'negative': case 'nonpositive': return { ...base, max: Math.min(typeof base.max === 'number' ? base.max : 0, 0) };
     case 'regex': return bounded(args[0]) ? { ...base, max: base.max ?? 1000, pattern: args[0].v } : { ...base, pattern: args[0]?.v ?? null };
     case 'array': return { type: 'array', max: null, of: v.recv };
     case 'or': return { type: 'union', of: [v.recv, args[0]] };

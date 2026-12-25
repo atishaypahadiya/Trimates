@@ -40,6 +40,10 @@ const COMPARE = new Set(['<', '>', '<=', '>=']);
 const ARITH = new Set(['*', '+', '-', '/', '|', '*=', '+=', '-=']);
 const LOWER = /^(?:min|gte|gt|positive|nonnegative|nonpositive)$/;
 const UPPER = /^(?:max|lte|lt|finite|safe)$/;
+// The other names libraries have for them, read where an app is followed, and
+// where one number alone can be what they bound.
+const LEAST = /^(?:minValue|gtValue|toMinValue|greater|moreThan)$/;
+const MOST = /^(?:maxValue|ltValue|toMaxValue|less|lessThan|negative)$/;
 
 const extension = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'], fix: { kind: 'guided', locations, note } });
 
@@ -93,7 +97,7 @@ function usedIn(tokens, from, to, occ, value) {
 }
 
 // Schema fields: z.object({ name: z.number()... }) -> [{ name, at, lower, upper, schema }].
-function schemaFields(tokens) {
+function schemaFields(tokens, more = false) {
   const out = [];
   for (let i = 0; i + 3 < tokens.length; i++) {
     if (!isName(tokens[i], 'object') || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i + 2], '{')) continue;
@@ -109,7 +113,7 @@ function schemaFields(tokens) {
       // points: z.array(z.object({ x: z.number() })): the number is of x.
       let deep = 0;
       const nested = !tokens.slice(a + 2, b + 1).some((t) => { if (isPunct(t, '{')) deep++; else if (isPunct(t, '}')) deep--; return !deep && t.type === 'name' && ['number', 'bigint'].includes(t.value); });
-      out.push({ name: key.value, at: a, nested, schema, lower: chain.some((t) => LOWER.test(t.value)), upper: chain.some((t) => UPPER.test(t.value)) });
+      out.push({ name: key.value, at: a, nested, one: chain.filter((t) => t.value === 'number' || t.value === 'bigint').length === 1, schema, lower: chain.some((t) => LOWER.test(t.value) || more && LEAST.test(t.value)), upper: chain.some((t) => UPPER.test(t.value) || more && MOST.test(t.value)) });
     }
   }
   return out;
@@ -198,6 +202,9 @@ const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w), () => false);
+// body.note is of the body, and does not hand on what else the body holds:
+// body[name] may be any of it.
+const partial = (w) => !!w.src?.path.length && w.src.path.at(-1) !== '*' && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
 function looseIn(value, given, unknown) {
@@ -253,7 +260,7 @@ function looseIn(value, given, unknown) {
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w });
     return false;
-  }, (w) => !!w.clamp || opaque(w));
+  }, (w) => !!w.clamp || partial(w) || opaque(w));
   walk(value, []);
   return out;
 }
@@ -311,8 +318,9 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
+    const whole = new Set(schemaFields(tokens, true).filter((f) => f.lower && f.upper && f.one).map((f) => f.at));
     for (const f of schemaFields(tokens)) {
-      if (f.lower && f.upper) continue;
+      if (f.lower && f.upper || apps(root).used.length && whole.has(f.at)) continue;
       if (f.nested && apps(root).projects.has(projectOf(root, file) ?? '.')) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
