@@ -244,24 +244,25 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
 
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
 // owns, whose change is blamed on it alone. Every other route is in the compared set, checked for all.
-export type Plan = { routes: string[]; owned: string[]; signIns: string[] };
+// alike: routes that answered with the same body as an earlier one before any fix, said once.
+export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike?: string[] };
 
 // Decided before the agent runs: a finding with no baseline is not sent to it, and the reason says what
 // would make it testable.
 export function planFor(rule: string, proved: string[] | undefined, baselines: Baselines | undefined, examples: Map<string, Record<string, unknown>>, compared: Compared): Plan | Why {
   if (SIGNED_IN.has(rule)) return { why: `a fix to ${rule} changes what a signed-in caller gets, and Trimates does not sign in to the copy in the VM, so it could not tell whether the app still works after one`, hint: NOTHING_YET };
   if (!baselines) return { why: 'the copy in the VM recorded no ordinary answers before any fix', hint: 'run it again' };
-  // Paths that answered with the same body before any fix are one answer, as a dev server that serves its page
-  // for every path gives: checking the second says nothing the first did not.
+  const routes = (proved ?? []).filter((r) => KEY.test(r));
+  // Paths that answered with the same body before any fix, as a dev server that serves its page for every path
+  // gives: all are still checked, since their headers can differ, but what is said counts them once.
   const bodies = new Set<string>();
-  const routes = (proved ?? []).filter((r) => {
-    if (!KEY.test(r)) return false;
+  const alike = routes.filter((r) => {
     const b = baselines[r];
     const whole = b && !('none' in b) ? b.whole : undefined;
-    if (whole === undefined) return true;
-    if (bodies.has(whole)) return false;
+    if (whole === undefined) return false;
+    if (bodies.has(whole)) return true;
     bodies.add(whole);
-    return true;
+    return false;
   });
   if (!routes.length) return { why: "the report that proved it does not say which route it is on, so there is nothing to compare a fix's answer with", hint: NOTHING_YET };
   const owned = OWN_ANSWER_CHANGES.has(rule) ? [] : routes;
@@ -277,7 +278,7 @@ export function planFor(rule: string, proved: string[] | undefined, baselines: B
     if (was.none === 'unreached') return { why: `the copy in the VM ran out of time before it asked ${t}, before any fix`, hint: 'run it again' };
     return { why: `${t} gave no answer to an ordinary request in the copy before any fix`, hint: `make ${t} answer within 10 seconds in a fresh copy` };
   }
-  return { routes, owned, signIns: owned.filter((t) => compared.signIns.includes(t)) };
+  return { routes, owned, signIns: owned.filter((t) => compared.signIns.includes(t)), ...(alike.length ? { alike } : {}) };
 }
 
 // The compare control for one VM: every route of the compared set, with its baseline, / and the routes the
@@ -398,8 +399,8 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[] };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
-  routes: plan.routes,
-  answers: plan.owned.map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
+  routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
+  answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
   ...(check && (check.hosts.length || check.unread.length || check.text?.length) ? { check } : {}),
 });
 

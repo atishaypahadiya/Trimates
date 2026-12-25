@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, checkSaid, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkedOf, checkSaid, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -225,8 +225,11 @@ describe("what the app's own code loads from other origins", () => {
     const compared = comparedSet(baselines, [], new Map(), new Set());
     const plan = planFor('csp-missing', ['GET /', 'GET /health', 'GET /about'], baselines, new Map(), compared);
     if (!('owned' in plan)) throw new Error(plan.why);
-    expect(plan.routes).toEqual(['GET /', 'GET /about']);
-    expect(plan.owned).toEqual(['GET /', 'GET /about']);
+    // All are still checked, since their headers can differ; what is said of the fix counts them once.
+    expect(plan.routes).toEqual(['GET /', 'GET /health', 'GET /about']);
+    expect(plan.alike).toEqual(['GET /health']);
+    const changes = readChanges(JSON.stringify({ format: 'trimates-control/1', mode: 'compare', answers: Object.fromEntries(plan.owned.map((t) => [t, { status: [200, 200], changed: [] }])) }))!;
+    expect(checkedOf(plan, changes)).toEqual({ routes: ['GET /', 'GET /about'], answers: [{ route: 'GET /', status: 200, signIn: false }, { route: 'GET /about', status: 200, signIn: false }] });
   });
 
   // The whole way a run takes: the proving VM's baseline read back on the Mac, then sent to the reproof VM.
