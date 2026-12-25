@@ -14,6 +14,7 @@ mass-assignment h-launch-gate | POST /ask | the answer of a model is kept
 mass-assignment h-lucia-check-only | POST /login | the statement is in a file with no request at hand
 mass-assignment h-mikro-flush | POST /orders/:id/success | the fields are set one by one before flush(), which is given nothing
 mass-assignment h-price-generator | POST /orders | rows made by a generator of named fields
+mass-assignment h-redis-mutex | POST /api/docs/:id/summary | the word '1' is kept as a lock
 mass-assignment h-reset-kysely | POST /password/reset | two fields named in a file with no request at hand
 mass-assignment h-role-mongoose-field-save | PATCH /me | the fields are set one by one before save(), which is given nothing
 mass-assignment h-uw-do-rpc | DELETE /rooms/:room/messages/:id | a method of a Durable Object given an id, and no row
@@ -39,6 +40,7 @@ mass-assignment s08-customerror | POST /api/ask | a number that is counted up is
 mass-assignment shown-booking-written-back-for-them | POST /bookings/:id/move | the fields are set one by one before flush(), which is given nothing
 mass-assignment shown-one-field-of-the-hash | PATCH /me | the field is named beside its value
 object-ownership h-flow-amount-paid-zero | POST /invoices/:id/complete | the row was found by its owner before
+object-ownership h-one-job-at-a-time | POST /images | the job was made for the caller just before
 object-ownership h-price-generator | POST /orders | the order was made for the caller just before
 object-ownership h-price-request-map | POST /orders | products are for sale to anyone, and the order is made for the caller
 object-ownership h-redis-mutex | POST /api/docs/:id/summary | the row was found by its owner before

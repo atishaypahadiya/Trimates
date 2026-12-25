@@ -30,7 +30,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, unpushed, signedBy, signedOver, saysSigned, isCaller, writes as rowsWritten, authAt, adminAt, leaveAt, filters, place, find, dataOp, shownBy } from '../lib/app/judge.js';
 import { alts, chain, settled, isStr } from '../lib/app/values.js';
-import { KEEPS_NO_ROW, PAYMENTS, specOf } from '../lib/app/known.js';
+import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { columnsIn } from '../lib/app/columns.js';
 import { kept as quietOf, quiet } from '../lib/app/quiet.js';
@@ -48,7 +48,7 @@ export const REASONS = quiet(CHECK, {
   'nothing-due': { says: 'the server\'s own total is nothing', breaks: ['not-compared'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared'] },
   'app-key': { says: 'only a program with the app\'s own key gets here', breaks: ['drop'] },
-}, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || MODELS.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
 const DONE = /^(?:paid|succeeded|complete|completed|fulfilled|active)$/i;
 const DONE_SQL = /\b(?:status|payment_status|state)\s*=\s*'(?:paid|succeeded|complete|completed|fulfilled|active)'|\b(?:is_)?paid\s*=\s*true\b/i;
 const STATE_KEY = /^(?:status|paymentStatus|payment_status|state)$/;

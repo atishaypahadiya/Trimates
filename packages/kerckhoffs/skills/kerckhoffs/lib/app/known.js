@@ -105,6 +105,8 @@ export function specOf(v) {
 // Who takes the money. What is asked of them changes no row of the app.
 export const PAYMENTS = /stripe|paypal|razorpay|paystack|mollie|adyen|square|lemonsqueezy|paddle|mercadopago|coinbase|flutterwave|polar|cashfree|braintree|xendit|midtrans/i;
 
+// A model that is asked: it answers, and holds no record of the app.
+export const MODELS = /^(?:openai|@anthropic-ai\/sdk|@google\/(?:genai|generative-ai)|groq-sdk|@mistralai\/mistralai|cohere-ai|replicate|together-ai|@fal-ai\/client|ollama|ai|@ai-sdk\/.*|@openrouter\/.*)$/;
 // Who keeps a file or takes a message, and no row of the app.
 export const KEEPS_NO_ROW = /^(?:@aws-sdk\/(?:client-s3|client-ses(?:v2)?|client-sns|lib-storage|s3-request-presigner)|@google-cloud\/storage|@vercel\/blob|minio|cloudinary|nodemailer|resend|postmark|@sendgrid\/.*|mailgun(?:[-.].*)?|@getbrevo\/.*|twilio|web-push|expo-server-sdk|@slack\/(?:web-api|webhook)|ssh2)$/;
 

@@ -15,7 +15,7 @@
 // A body passed through a schema first is what the schema allows, and not
 // reported (lib/body.js).
 
-import { KEEPS_NO_ROW, PAYMENTS, specOf } from '../lib/app/known.js';
+import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ export const REASONS = quiet(CHECK, {
   'schema-names-the-fields': { says: 'the body went through a schema that lets nothing by but what it names', breaks: ['raw-body', 'loosened'] },
   'keys-held-to-a-list': { says: 'each key was looked for in a list of the app\'s own', breaks: ['any-key'] },
   'one-value': { says: 'what was sent is kept as one value, and names no column', breaks: ['whole-body'] },
-}, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
+}, (r, e) => PAYMENTS.test(specOf(e.v) ?? '') || KEEPS_NO_ROW.test(specOf(e.v) ?? '') || MODELS.test(specOf(e.v) ?? '') || isTally(e) || isTakenAway(e));
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
 const CLIENT = /\.(?:vue|svelte)$/;
 
