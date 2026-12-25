@@ -525,7 +525,7 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
   for (const core of order) {
     // A handler for what no route names can do a route's work.
     const lost = notFoundOf(core);
-    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length || t.events.some((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|run|generate\w*)$/.test(e.v.name ?? ''))) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); else if (t.spent) result.unread.push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, why: t.spent }); }
+    if (lost) { const t = traced(ev, web, model, { ...core, routes: [...core.routes, lost] }, lost, startOf(core, lost)); if (ownWrites(t).length || t.events.some((e) => e.own && e.type === 'call' && !!specOf(e.v) && /^(?:send\w*|create|run|generate\w*)$/.test(e.v.name ?? ''))) done.get(core).push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, entry: lost, core, trace: t }); else if (t.spent && !result.unread.some((u) => u.path === '/*' && u.file === lost.file && u.line === lost.line)) result.unread.push({ framework: name, method: 'ALL', path: '/*', file: lost.file, line: lost.line, column: 1, why: t.spent }); }
     for (const r of done.get(core)) {
       if (files(r.entry)) continue;
       // Middleware that never answers is not a route.

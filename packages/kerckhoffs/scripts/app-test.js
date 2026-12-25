@@ -362,6 +362,11 @@ for (const [name, line] of [
   notesOf('said-nowhere', `app.get('/', (c) => c.text('ok'))\napp.notFound((c) => { ${long(10)}; return c.text('missing', 404) })`);
   const nowhere = apps(join(DIR, 'said-nowhere'));
   ok('limits: an answer for no route that was read in part is not judged, and is no route', !nowhere.routes.some((r) => r.path === '/*') && nowhere.unread.some((u) => u.path === '/*'), JSON.stringify(nowhere.unread.map((u) => u.why)));
+  mkdirSync(join(DIR, 'said-shared'), { recursive: true });
+  writeFileSync(join(DIR, 'said-shared', 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }));
+  writeFileSync(join(DIR, 'said-shared', 'index.js'), `import { Hono } from 'hono'\nconst digits = '0123456789'\nconst nowhere = (c) => { ${long(10)}; return c.text('missing', 404) }\nconst one = new Hono()\nconst two = new Hono()\none.notFound(nowhere)\ntwo.notFound(nowhere)\none.get('/', (c) => c.text('1'))\ntwo.get('/', (c) => c.text('2'))\nBun.serve({ port: 1, fetch: one.fetch })\nBun.serve({ port: 2, fetch: two.fetch })\n`);
+  const shared = (() => { try { return scan(join(DIR, 'said-shared')).findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).filter((r) => r.path === '/*').length; } catch (e) { return e.message; } })();
+  ok('limits: an answer for no route that two apps share is named once', shared === 1, String(shared));
   mkdirSync(join(DIR, 'said-once'), { recursive: true });
   writeFileSync(join(DIR, 'said-once', 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }));
   writeFileSync(join(DIR, 'said-once', 'index.js'), `import { Hono } from 'hono'\nconst digits = '0123456789'\nconst app = new Hono()\n${[1, 2, 3, 4, 5, 6, 7].map((n) => `app.post('/${n}', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`).join('\n')}\nexport default app\n`);

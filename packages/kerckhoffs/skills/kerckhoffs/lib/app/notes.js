@@ -22,7 +22,8 @@ export function gather(findings) {
     for (const r of routes) {
       const k = `${r.method} ${r.path} ${r.file}:${r.line} ${r.why}`;
       if (!at.routes.has(k)) at.routes.set(k, { ...r, checks: [] });
-      at.routes.get(k).checks.push(f.check);
+      const { checks } = at.routes.get(k);
+      if (!checks.includes(f.check)) checks.push(f.check);
     }
   }
   if (!by.size) return findings;
