@@ -54,7 +54,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // Deadlines shorter than the VM's, so a test of them takes a second, not minutes.
 type Deadlines = { request?: number; pass?: number };
 const deadlineEnv = (d: Deadlines) => ({ ...process.env, ...(d.request ? { TRIMATES_CONTROL_REQUEST_MS: String(d.request) } : {}), ...(d.pass ? { TRIMATES_CONTROL_PASS_MS: String(d.pass) } : {}) });
-type CodeLoad = { kind: string; url?: string };
+type CodeLoad = { kind: string; url?: string; tag?: true };
 function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, loads?: CodeLoad[]) {
   const recipe = join(dir, `${mode}.json`);
   writeFileSync(recipe, JSON.stringify({ port, control: { mode, salt: 'test-salt', requests, ...(baseline ? { baseline } : {}), ...(loads ? { loads } : {}) } }));
@@ -188,6 +188,8 @@ describe("what the app's own code loads from other origins", () => {
     expect(await loadsAfter(`${GROSHER_FIX.replace("'wasm-unsafe-eval'", "'wasm-unsafe-eval' https://challenges.cloudflare.com")}`, [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
     expect(await loadsAfter("script-src https://challenges.cloudflare.com/turnstile/", [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
     expect(await loadsAfter("script-src 'nonce-abc' 'strict-dynamic'", [TURNSTILE])).toEqual({ status: [200, 200], changed: [] });
+    // A tag in the markup has no nonce Trimates can see, and 'strict-dynamic' lets none through without one.
+    expect(await loadsAfter("script-src 'nonce-abc' 'strict-dynamic'", [{ ...TURNSTILE, tag: true }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
     expect(await loadsAfter("script-src https://challenges.cloudflare.com/other/", [TURNSTILE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
     expect(await loadsAfter("default-src 'self'", [API, { kind: 'frame', url: 'https://player.example.com/v' }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'default-src' }, { index: 1, directive: 'default-src' }] });
   });

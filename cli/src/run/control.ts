@@ -14,7 +14,7 @@ import { type Load, MAX_LOADS } from './page-loads.js';
 export type ControlRequest = { method: string; path: string; body?: Record<string, unknown> };
 // What the app's code loads from other origins, as the VM checks each page's policy against it: by position, so
 // the VM never sends back the address or the file.
-type VmLoad = { kind: Load['kind']; url?: string };
+type VmLoad = { kind: Load['kind']; url?: string; tag?: true };
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[] };
 
 type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; failing?: string[]; unchecked?: string[] };
@@ -112,7 +112,7 @@ export const ownAnswers = (findings: Finding[]) => new Set(findings.filter((f) =
 
 // The proving VM's control: /, the routes the findings name, then every other route the code shows, each with
 // an ordinary request, sent twice before the probe; and the routes left out, with why.
-const forVm = (loads: Load[]): VmLoad[] => loads.slice(0, MAX_LOADS).map(({ kind, url }) => (url ? { kind, url } : { kind }));
+const forVm = (loads: Load[]): VmLoad[] => loads.slice(0, MAX_LOADS).map(({ kind, url, tag }) => ({ kind, ...(url ? { url } : {}), ...(tag && kind === 'script' ? { tag } : {}) }));
 
 export function provingControl(findings: Finding[], routes: string[], examples: Map<string, Record<string, unknown>>, salt: string, loads: Load[] = []): { input: ControlInput; left: Left[] } {
   const skip = ownAnswers(findings);

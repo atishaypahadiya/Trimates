@@ -255,10 +255,11 @@ const MAX_LOADS = 300;
 // By position, kept even when unreadable, so an index means the same load on the Mac and here.
 const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, MAX_LOADS).map((l) => {
   const kind = Object.hasOwn(CODE_FALLBACK, l?.kind) || l?.kind === 'any' ? l.kind : null;
-  if (typeof l?.url !== 'string') return { kind };
+  const tag = kind === 'script' && l?.tag === true ? { tag: true } : {};
+  if (typeof l?.url !== 'string') return { kind, ...tag };
   try {
     const url = new URL(l.url);
-    return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) ? { kind, url } : { kind: null };
+    return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) ? { kind, url, ...tag } : { kind: null };
   } catch {
     return { kind: null };
   }
@@ -282,7 +283,9 @@ function loadBlockedBy(policy, load, page) {
   if (!directive) return null;
   const sources = policy.get(directive);
   const lower = sources.map((s) => s.toLowerCase());
-  if (load.kind === 'script' && lower.includes("'strict-dynamic'")) return null;
+  // 'strict-dynamic' lets through what a trusted script adds, and blocks a tag in the markup that has no nonce or
+  // hash, which Trimates cannot see from the code: so a tag is said to be blocked, for the person to check.
+  if (load.kind === 'script' && lower.includes("'strict-dynamic'")) return load.tag ? directive : null;
   if (!load.url) return lower.includes('*') || lower.includes('https:') ? null : directive;
   return sources.some((s) => urlMatches(s, load.url, page)) ? null : directive;
 }

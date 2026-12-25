@@ -15,6 +15,8 @@ describe("what the VM says the app ships, read on the Mac as data", () => {
   it('keeps that an address of unknown use was seen only as words, and nothing of the kind on a known use', () => {
     const words = { ...ok, addresses: [{ url: 'https://schema.org/', kind: 'any', text: true }, { url: 'https://cdn.example.com/x.js', kind: 'script', text: true }, { url: 'https://x.com/', kind: 'any', text: 'yes' }] };
     expect(said(words).loads).toEqual([{ kind: 'any', url: 'https://schema.org/', text: true }, { kind: 'script', url: 'https://cdn.example.com/x.js' }, { kind: 'any', url: 'https://x.com/' }]);
+    const tags = { ...ok, addresses: [{ url: 'https://a.example.com/x.js', kind: 'script', tag: true }, { url: 'https://b.example.com/', kind: 'img', tag: true }] };
+    expect(said(tags).loads).toEqual([{ kind: 'script', url: 'https://a.example.com/x.js', tag: true }, { kind: 'img', url: 'https://b.example.com/' }]);
   });
 
   it('uses none of a list with any entry it cannot read, since the control numbers loads by position', () => {

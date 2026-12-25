@@ -18,7 +18,7 @@ function app(files: Record<string, string>): string {
   }
   return root;
 }
-type Read = { from: string; addresses: { url: string; kind: string }[]; unchecked: string[] };
+type Read = { from: string; addresses: { url: string; kind: string; tag?: true }[]; unchecked: string[] };
 const read = (root: string, build?: string, env: Record<string, string> = {}): Read => JSON.parse(execFileSync(process.execPath, [READER, root, '-', ...(build ? [join(root, build)] : [])], { env: { ...process.env, ...env }, encoding: 'utf8' }));
 const said = (r: Read) => r.addresses.map((a) => `${a.kind} ${a.url}`);
 
@@ -62,6 +62,11 @@ describe('what an app ships from other origins, read in the VM', () => {
   // Relay 012, from Grosher at 43e13d9: JSON-LD, meta content, a placeholder and a library's error text are words;
   // a whole value in code, or an attribute the code reads to fetch, is not.
   // From an independent review: five images at one origin hid its script, which a policy can block alone.
+  it('marks a script written as a lowercase tag, never one a component or the code adds', () => {
+    const r = read(app({ 'src/a.tsx': 'export const A=()=> <script src="https://plausible.io/js/script.js" defer />', 'app/b.tsx': '<Script src="https://www.googletagmanager.com/gtag/js?id=G-1" />', 'public/p.js': 'const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"' }));
+    expect(r.addresses.filter((a) => a.tag).map((a) => a.url)).toEqual(['https://plausible.io/js/script.js']);
+  });
+
   it('keeps each use of an origin, however many addresses another use has there', () => {
     const imgs = Array.from({ length: 6 }, (_, i) => `<img src="https://cdn.example.com/a${i}.png">`).join('');
     const r = read(app({ 'index.html': `${imgs}<script src="https://cdn.example.com/zz.js"></script>` }));

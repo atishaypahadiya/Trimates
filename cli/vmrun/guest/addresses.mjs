@@ -76,6 +76,8 @@ function uncommented(text, html) {
 function useOf(before) {
   const b = before.slice(-160);
   if (/<a\b[^<>]*\bhref\s*=\s*\{?\s*["'`]?$/i.test(b)) return 'link';
+  // Lowercase only: a capitalised <Script> is a component, which adds its script from code.
+  if (/<script\b[^<>]*\bsrc\s*=\s*\{?\s*["'`]?$/.test(b)) return 'script-tag';
   if (/<script\b[^<>]*\bsrc\s*=\s*\{?\s*["'`]?$/i.test(b)) return 'script';
   if (/<iframe\b[^<>]*\bsrc\s*=\s*\{?\s*["'`]?$/i.test(b)) return 'frame';
   if (/<img\b[^<>]*\bsrc\s*=\s*\{?\s*["'`]?$/i.test(b)) return 'img';
@@ -174,9 +176,11 @@ for (const f of packaged) {
 const byOrigin = new Map();
 const addresses = [];
 for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
-  // Seen as words in one place and used in another, it is the use that counts.
-  const used = [...a.uses].filter((u) => u !== 'text');
-  const one = used.length ? { url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0] } : { url: a.url, kind: 'any', text: true };
+  // Seen as words in one place and used in another, it is the use that counts. A script written as a tag is
+  // marked: 'strict-dynamic' lets a script that code adds through, never one in the page's markup.
+  const tag = a.uses.has('script-tag');
+  const used = [...new Set([...a.uses].filter((u) => u !== 'text').map((u) => (u === 'script-tag' ? 'script' : u)))];
+  const one = used.length ? { url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0], ...(tag && used.length === 1 && used[0] === 'script' ? { tag: true } : {}) } : { url: a.url, kind: 'any', text: true };
   const key = `${new URL(a.url).origin} ${one.kind}${one.text ? ' text' : ''}`;
   const n = byOrigin.get(key) ?? 0;
   if (n >= MAX_PER_ORIGIN) continue;

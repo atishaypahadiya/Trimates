@@ -26,7 +26,7 @@ export function readShipped(json: string | undefined): Shipped {
   const loads: Load[] = [];
   for (const a of r.addresses as Record<string, unknown>[]) {
     if (!a || typeof a.url !== 'string' || !OUTSIDE.test(a.url) || !KINDS.has(a.kind as Load['kind'])) return none(NOT_READ);
-    loads.push({ kind: a.kind as Load['kind'], url: a.url, ...(a.kind === 'any' && a.text === true ? { text: true as const } : {}) });
+    loads.push({ kind: a.kind as Load['kind'], url: a.url, ...(a.kind === 'any' && a.text === true ? { text: true as const } : {}), ...(a.kind === 'script' && a.tag === true ? { tag: true as const } : {}) });
   }
   const unread = [...new Set((r.unchecked as unknown[]).slice(0, 10).map((u) => (typeof u === 'string' && REASON.test(u) ? u : 'something the reader could not read')))];
   const from = r.from === 'build' || r.from === 'source' ? r.from : 'none';
