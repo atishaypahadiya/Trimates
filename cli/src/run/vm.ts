@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { ControlInput } from './control.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
-import type { AppRecipe } from './recipe.js';
+import { type AppRecipe, REGISTRIES } from './recipe.js';
+import { oneLine } from '../tools/paths.js';
 import { readSeen, type Seen } from './started-app.js';
 
 // The runner Trimates ships, beside its own code: dist/run/vm.js and src/run/vm.ts both sit two folders below it.
@@ -107,6 +108,7 @@ export function kerckhoffsTool(binary: string): { dir: string; script: string } 
 // one read after the install stage began.
 const stale = (pm: string, lock: string) => `${lock} is out of date with a package.json; run ${pm} install and commit ${lock}`;
 const INSTALL_FAILURES: [RegExp, string][] = [
+  [/^npm error .{0,120}https:\/\/storage\.googleapis\.com\/chrome-for-testing-public\//, 'Puppeteer downloads Chrome as it installs, from a site the install in the VM does not reach; set skipDownload: true in .puppeteerrc.cjs, or depend on puppeteer-core'],
   [/^(?:npm error )?gyp ERR! (?:configure|build) error/, 'a dependency builds native code with node-gyp, and that build failed in the VM; one with a prebuilt version for Linux, or no native part, installs without it'],
   [/ERR_PNPM_OUTDATED_LOCKFILE/, stale('pnpm', 'pnpm-lock.yaml')],
   [/ERR_PNPM_BROKEN_LOCKFILE/, 'pnpm-lock.yaml is broken; run pnpm install and commit pnpm-lock.yaml'],
@@ -115,7 +117,7 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/^npm error command git (?:--no-replace-objects )?ls-remote |^error: failed to download \S{1,200}@(?:github|gitlab|bitbucket|git\+)/, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
   [/^Failed to fetch .{1,80} from Google Fonts\.$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
   [/\bRollup failed to resolve import /, "the project's own build imports a module it could not find; run its build to see which"],
-  [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],
+  [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]|returned code) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],
   [/^npm error code EUNSUPPORTEDPROTOCOL$/, "npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses"],
   [/^npm error code ERESOLVE$/, "npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc"],
   [/^FATAL ERROR: .{0,120}JavaScript heap out of memory$/, 'a build ran out of memory in the VM; a start command in TRIMATES.md that needs no build avoids it'],
@@ -147,6 +149,12 @@ function installFailure(lines: string[], recipe: AppRecipe): string | undefined 
   const missed = install.flatMap((l) => /^guest: github (\d{1,2}) (private|failed)$/.exec(l)?.slice(1, 3) ?? []);
   const repo = recipe.github?.[Number(missed[0])]?.repo;
   if (repo) return missed[1] === 'private' ? gitHubPrivateSaid(repo) : `a dependency in ${repo} on GitHub could not be downloaded; check the connection and run again`;
+  // A registry can hand a package on to a host of its own that the lockfile never names, so the person was never
+  // asked about it. The registry is named as the lockfile has it, and nothing of the log's is.
+  const refused = install.map((l) => /^npm error 403 .{0,40}GET https:\/\/([a-z0-9.-]{1,200})\//.exec(l)?.[1]).find(Boolean);
+  const under = (h: string) => h.split('.').slice(-2).join('.');
+  const registry = refused && recipe.egress.find((h) => h !== refused && under(h) === under(refused) && !REGISTRIES.includes(h));
+  if (registry) return `the lockfile takes packages from ${registry}, which hands them on to another address the install in the VM does not reach; install again from registry.npmjs.org and commit the lockfile`;
   const said = installSaid(install, recipe.node ?? '22');
   // One the VM did without is the reason when the install says nothing, or stopped at a repository or a site.
   return !said || /git repository|does not reach/.test(said) ? (gitHubLeftSaid(recipe.githubLeft ?? []) ?? said) : said;
@@ -158,9 +166,28 @@ function installFailure(lines: string[], recipe: AppRecipe): string | undefined 
 // What Yarn says along the way, never why it stopped.
 const YARN_NOTICES = new Set(['YN0000', 'YN0002', 'YN0004', 'YN0005', 'YN0007', 'YN0008', 'YN0013', 'YN0019', 'YN0060', 'YN0061', 'YN0076', 'YN0086']);
 const YARN_STEPS = ['Resolution step', 'Post-resolution validation', 'Fetch step', 'Link step'];
-function installLast(lines: string[], code: number | null): string {
+// What to do about a code the tools give, in words that hold whichever package it was about.
+const REFUSED = 'the registry refused a package; one that is private needs a sign-in, and the VM has none of yours';
+const NOT_THERE = 'a package or version the project names is not on the registry, or is private; run the install in a fresh clone to see which';
+const NO_NETWORK = 'a download failed; check the connection and run again';
+const CODES_SAID: Record<string, string> = {
+  E401: REFUSED, E403: REFUSED, ERR_PNPM_FETCH_401: REFUSED, ERR_PNPM_FETCH_403: REFUSED,
+  E404: NOT_THERE, ETARGET: NOT_THERE, ENOVERSIONS: NOT_THERE, ERR_PNPM_FETCH_404: NOT_THERE, ERR_PNPM_NO_MATCHING_VERSION: NOT_THERE,
+  E500: NO_NETWORK, EAI_AGAIN: NO_NETWORK, ENOTFOUND: NO_NETWORK, ECONNRESET: NO_NETWORK, ECONNREFUSED: NO_NETWORK, ETIMEDOUT: NO_NETWORK, ERR_PNPM_META_FETCH_FAIL: NO_NETWORK,
+  EINTEGRITY: 'a package is not the one the lockfile holds the hash of; install again and commit the lockfile',
+  EBADPLATFORM: 'a package it needs has no version for Linux, which the VM runs',
+  EBADENGINE: 'a package asks for another Node; set the one the project needs in engines in package.json',
+  ERR_PNPM_UNSUPPORTED_ENGINE: 'a package asks for another Node; set the one the project needs in engines in package.json',
+  ENOSPC: 'it filled the disk of the VM',
+};
+function installLast(lines: string[], code: number | null, recipe: AppRecipe): string {
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const install = lines.slice(from + 1).filter((l) => l.trim() && !/^(?:guest|launch): |^time="/.test(l));
+  // The guest names each step as it starts it; the command is the recipe's, which the person was shown.
+  const step = lines.slice(from + 1).map((l) => /^guest: (install|build)$/.exec(l)?.[1]).findLast(Boolean);
+  const command = oneLine((step === 'build' ? recipe.build : recipe.install) ?? '').slice(0, 120);
+  const itself = command ? `run ${command} in a fresh clone to see why` : 'install the project in a fresh clone to see why';
+  if (code === 124 && step === 'build') return `its build, ${command}, did not finish in 15 minutes`;
   if (code === 124) {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
     return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
@@ -169,10 +196,11 @@ function installLast(lines: string[], code: number | null): string {
   const last = codes.findLast((c) => !YARN_NOTICES.has(c));
   if (!last) {
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
-    return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read` : 'it printed no error code Trimates could read';
+    return step ? `Yarn stopped at its ${step.toLowerCase()} without an error Trimates could read; ${itself}` : `${command && lines.some((l) => /^guest: (install|build)$/.test(l)) ? `${command} failed` : 'it failed'} for a reason Trimates could not read; ${itself}`;
   }
   // An uppercase word can still carry a message: only codes the tools really use are named.
-  return KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? `it stopped with ${last}, which Trimates does not explain yet` : 'it stopped with an error code Trimates does not know';
+  if (Object.hasOwn(CODES_SAID, last)) return `${CODES_SAID[last]} (${last})`;
+  return `it stopped with ${KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? last : 'an error code Trimates does not know'}; ${itself}`;
 }
 const KNOWN_CODES = new Set([
   'E401', 'E403', 'E404', 'E500', 'EACCES', 'EAI_AGAIN', 'EBADENGINE', 'EBADPLATFORM', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EINTEGRITY', 'EJSONPARSE', 'ELIFECYCLE', 'ENOENT', 'ENOSPC', 'ENOTFOUND', 'ENOTSUP', 'ENOVERSIONS', 'EOVERRIDE', 'EPERM', 'ETARGET', 'ETIMEDOUT', 'EUSAGE',
@@ -346,7 +374,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
         // The install's own output goes to the launcher's log, not to what it says here.
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
         const install = logged.includes('launch: install') ? logged : lines;
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code)) : undefined);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code, r.recipe)) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));

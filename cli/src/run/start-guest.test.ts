@@ -80,8 +80,8 @@ describe('what the app needed, from its log', () => {
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', [])).toMatch(/^it needs Postgres, and nothing in the repository said so/);
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
     expect(needFrom('SyntaxError: Unexpected token here\n    at JSON.parse (<anonymous>)\nwatching for changes', [])).toMatch(/^SyntaxError: Unexpected token/);
-    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM');
-    for (const l of ['Error: connect ECONNREFUSED 127.0.0.1:5672', 'Error: Failed to connect to a RabbitMQ broker within a timeout of 3000ms']) expect(needFrom(l, [])).toBe('it needs RabbitMQ, which Trimates does not run in the VM');
+    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM yet, so it cannot prove this app');
+    for (const l of ['Error: connect ECONNREFUSED 127.0.0.1:5672', 'Error: Failed to connect to a RabbitMQ broker within a timeout of 3000ms']) expect(needFrom(l, [])).toBe('it needs RabbitMQ, which Trimates does not run in the VM yet, so it cannot prove this app');
     expect(needFrom('Error: Unable to detect a Project Id in the current environment.', [])).toBe('it needs a Google Cloud project, which the VM has none of');
     expect(needFrom("Error: Cannot find module 'dist/server.js'", [])).toBe('a module could not be found (dist/server.js): the install or build may not have made it');
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:3306', [])).toBe('it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services');

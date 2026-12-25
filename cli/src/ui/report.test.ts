@@ -282,7 +282,9 @@ describe("a run's report", () => {
     const shown = flat(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 120));
     expect(shown).toContain(`not tested: ${why}. What you can do: Add redis to TRIMATES.md, under ## Services`);
     expect(shown).toContain('so Trimates does not know why');
-    expect(shown.split('What you can do')).toHaveLength(2);
+    // One for the app whose build comes first, one for the app that stopped and printed nothing.
+    expect(shown.split('What you can do')).toHaveLength(3);
+    expect(shown).toContain('Run its start command in a fresh clone');
   });
 
   it('knows the one thing to do for the reasons the VM gives, and says nothing for the rest', () => {
@@ -291,8 +293,10 @@ describe("a run's report", () => {
     expect(whatYouCanDo('apps/api did not answer in the VM after npm start: it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add redis to TRIMATES.md, under ## Services');
     expect(whatYouCanDo('the top-level package did not answer in the VM after pnpm dev: it stopped before it listened on any port; its last line was "[ERROR] The entry-point file at \'dist/app.mjs\' was not found.", and Trimates does not know more')).toBe('Put its build before the start command in TRIMATES.md, under ## Start command');
     expect(whatYouCanDo('x: its start command runs bun, which is not installed in the VM: give a start command that runs on Node')).toBe('Put a start command that runs on Node in TRIMATES.md, under ## Start command');
-    expect(whatYouCanDo('x: it stopped before it listened on any port and printed nothing, so Trimates does not know why')).toBeUndefined();
-    expect(whatYouCanDo('x: it needs MongoDB, which Trimates does not run in the VM')).toBeUndefined();
+    expect(whatYouCanDo('x: it stopped before it listened on any port and printed nothing, so Trimates does not know why')).toBe('Run its start command in a fresh clone, with only what .env.example sets, to see why');
+    expect(whatYouCanDo('x: it ran for 120 s without listening on any port')).toBe('If this is a server, put the command that starts it in TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('x: a module could not be found (apps/api/dist/main.js): the install or build may not have made it')).toBe('Put its build before the start command in TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('x: it needs MongoDB, which Trimates does not run in the VM yet, so it cannot prove this app')).toBeUndefined();
   });
 
   it('opens with Ctrl+O to each finding’s full message, its rule, and what was sent and seen', () => {

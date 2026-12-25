@@ -172,9 +172,12 @@ export function whatYouCanDo(why: string): string | undefined {
   const service = /it needs (Postgres|Redis|MySQL), and nothing in the repository said so/.exec(why)?.[1];
   if (service) return `Add ${service.toLowerCase()} to TRIMATES.md, under ## Services`;
   if (/its start command runs [\w.-]+, which is not installed in the VM/.test(why)) return 'Put a start command that runs on Node in TRIMATES.md, under ## Start command';
-  if (/entry-point file at .{0,80}(?:dist|build|out)\/.{0,80} was not found|a module could not be found \((?:\.\/)?(?:dist|build|out)\//.test(why)) return 'Put its build before the start command in TRIMATES.md, under ## Start command';
+  if (/entry-point file at .{0,80}(?:dist|build|out)\/.{0,80} was not found|a module could not be found \((?:\.\/)?(?:[\w@.-]+\/){0,4}(?:dist|build|out)\//.test(why)) return 'Put its build before the start command in TRIMATES.md, under ## Start command';
   const setting = /\b([A-Z][A-Z0-9_]{2,63})\b["'`]? (?:must be|must start with|is required|is not set|is missing|is not defined)/.exec(why)?.[1];
   if (setting) return `Set ${setting} in .env.example to a value of the form it needs`;
+  if (/without listening on any port/.test(why)) return 'If this is a server, put the command that starts it in TRIMATES.md, under ## Start command';
+  if (/reaches no name but localhost|cut off from it once the app runs/.test(why)) return 'Let it start when that call fails; the VM has no internet once the app runs';
+  if (/so Trimates does not know why|and Trimates does not know more|answered every request with/.test(why)) return 'Run its start command in a fresh clone, with only what .env.example sets, to see why';
   return undefined;
 }
 const DID_NOT_START = /did not answer in the VM|could not tell how to start the app|started none of the|did not start /;
