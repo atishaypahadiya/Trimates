@@ -40,6 +40,12 @@ describe('the form an example file shows a setting needs', () => {
     expect(exampleShapes(undefined)).toEqual({ shapes: new Map(), optional: new Set() });
   });
 
+  // From an independent review: the key ID took the PEM the comment meant for the private key below it.
+  it('gives a comment\'s form to the one setting under it, never to the first of several', () => {
+    expect(Object.fromEntries(exampleShapes('# Download the .p8 key from Apple (-----BEGIN PRIVATE KEY-----)\nAPNS_KEY_ID=\nAPNS_TEAM_ID=\nAPNS_PRIVATE_KEY=\n').shapes)).toEqual({});
+    expect(Object.fromEntries(exampleShapes('# The .p8 key from Apple (-----BEGIN PRIVATE KEY-----)\nAPNS_PRIVATE_KEY=\n\nAPNS_KEY_ID=\n').shapes)).toEqual({ APNS_PRIVATE_KEY: 'pem' });
+  });
+
   it('gives no form to a sample longer than the VM makes', () => {
     const long = 'Ab1+'.repeat(200);
     expect(exampleShapes(`BIG=${long}\nSMALL=${'Ab1+'.repeat(100)}\n`).shapes).toEqual(new Map([['SMALL', 'base64:300']]));

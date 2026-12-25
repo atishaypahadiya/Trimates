@@ -39,7 +39,20 @@ export function exampleShapes(text: string | undefined): { shapes: Map<string, S
     if (m && !COMMENTED.test(l)) about.set(m[1]!, `${about.get(m[1]!) ?? ''} ${m[2]}`);
   }
   let block: string[] = [];
-  for (const l of lines) {
+  // A comment above several settings that say nothing of their own says which it means nowhere, so its form
+  // goes to none of them; the app's own log names the one that needs it. One with a value or a comment of its
+  // own is told apart.
+  const group = (i: number) => {
+    let n = 0;
+    for (let j = i; j < lines.length && lines[j]!.trim() && !/^\s*#/.test(lines[j]!); j++) {
+      const m = NAME_LINE.exec(lines[j]!);
+      const bare = m && !/\s#/.test(m[2]!) && /^\s*(?:""|'')?\s*$/.test(m[2]!);
+      if (bare && !about.has(m[1]!)) n++;
+    }
+    return n;
+  };
+  let shared = false;
+  for (const [i, l] of lines.entries()) {
     if (/^\s*#/.test(l)) {
       const c = COMMENTED.exec(l);
       if (c) optional.add(c[1]!);
@@ -52,8 +65,9 @@ export function exampleShapes(text: string | undefined): { shapes: Map<string, S
       continue;
     }
     set.add(m[1]!);
+    if (block.length) shared = group(i) > 1;
     const [value, inline = ''] = m[2]!.split(/\s+#/, 2);
-    const shape = shapeOf(`${block.slice(-3).join(' ')} ${inline} ${about.get(m[1]!) ?? ''}`, value ?? '');
+    const shape = shapeOf(`${shared ? '' : block.slice(-3).join(' ')} ${inline} ${about.get(m[1]!) ?? ''}`, value ?? '');
     if (shape) shapes.set(m[1]!, shape);
     block = [];
   }
