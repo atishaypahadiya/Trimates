@@ -713,6 +713,17 @@ describe('what an app needs', () => {
     expect(found.apps.map((a) => [a.dir, a.siblings])).toEqual([['apps/web', [{ dir: 'packages/shared', makes: 'dist/index.mjs', run: 'npm run build' }, { dir: 'packages/ui', makes: 'dist/index.js', run: 'npm run build' }]]]);
   });
 
+  it('builds first a package of the workspace that the app loads by name and does not list', () => {
+    const files = {
+      'package.json': pkg({ private: true, workspaces: ['packages/*'] }),
+      'packages/server/package.json': pkg({ name: 'server', scripts: { start: 'node a.js' } }),
+      'packages/server/a.js': "load('@x/panel'); load('@x/none'); app.listen(1);\n",
+      'packages/panel/package.json': pkg({ name: '@x/panel', main: 'dist/index.js', scripts: { build: 'tsc' } }),
+      'packages/other/package.json': pkg({ name: '@x/other', main: 'dist/index.js', scripts: { build: 'tsc' } }),
+    };
+    expect(only(findApps(repo(files), '', {})).siblings).toEqual([{ dir: 'packages/panel', makes: 'dist/index.js', run: 'npm run build' }]);
+  });
+
   it('generates a Prisma client first where the schema writes it into a folder the repository does not hold', () => {
     const schema = (output: string) => `generator client {\n  provider = "prisma-client"\n${output}}\ndatasource db {\n  provider = "postgresql"\n}\n`;
     const own = (files: Record<string, string>) => only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'node a.js', 'prisma:generate': 'prisma generate' }, devDependencies: { prisma: '^7' } }), ...files }), '', {})).siblings;

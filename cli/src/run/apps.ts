@@ -991,11 +991,17 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
         return;
       }
     };
+    // One the app loads by its name need not be in its package.json: the workspace links it all the same.
+    const named = () => {
+      const files = byEntry(owned.get(dir) ?? []);
+      repo.load(files);
+      return files.flatMap((f) => [...(repo.read(f) ?? '').matchAll(/['"](@[\w.-]{1,60}\/[\w.-]{1,100})['"]/g)].map((m) => m[1]!)).filter((n) => byName.has(n));
+    };
     const visit = (d: string) => {
       generated(d);
       // A workspace root can use a member it does not list, and its scripts then name it (yarn workspace @x/db build).
       const texts = Object.values(pkgs.get(d)?.scripts ?? {}).join('\n').split(/[\s'"=]+/);
-      for (const name of new Set([...(pkgs.get(d)?.all ?? []), ...(workspaces.has(d) ? texts.filter((t) => t.startsWith('@')) : [])])) {
+      for (const name of new Set([...(pkgs.get(d)?.all ?? []), ...(workspaces.has(d) ? texts.filter((t) => t.startsWith('@')) : []), ...(d === dir ? named() : [])])) {
         const to = byName.get(name);
         if (to === undefined || seen.has(to) || !inside(to, installDir)) continue;
         seen.add(to);

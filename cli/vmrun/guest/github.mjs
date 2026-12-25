@@ -2,8 +2,9 @@
 // the lockfile names, and nothing else. The names github.com, codeload.github.com and api.github.com lead here while
 // the project's install runs, so its code never reaches the real ones.
 import { spawnSync } from 'node:child_process';
-import { createReadStream, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,7 +34,11 @@ export function placeOf(host, url) {
 // no other, is the one thing the install is told to trust.
 export function identity() {
   const config = `[req]\ndistinguished_name=dn\nx509_extensions=x\nprompt=no\n[dn]\nCN=github.com\n[x]\nbasicConstraints=critical,CA:FALSE\nsubjectAltName=${[...new Set(PLACES.map(([h]) => h))].map((h) => `DNS:${h}`).join(',')}\n`;
-  const r = spawnSync('openssl', ['req', '-x509', '-config', '/dev/stdin', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '2', '-keyout', '-', '-out', '-'], { input: config, encoding: 'utf8', timeout: 60_000 });
+  // A file, as Node hands a child its input as a socket, which Linux does not open again as /dev/stdin.
+  const at = mkdtempSync(join(tmpdir(), 'mirror-'));
+  writeFileSync(join(at, 'req.cnf'), config);
+  const r = spawnSync('openssl', ['req', '-x509', '-config', join(at, 'req.cnf'), '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '2', '-keyout', '-', '-out', '-'], { encoding: 'utf8', timeout: 60_000 });
+  rmSync(at, { recursive: true, force: true });
   const of = (kind) => new RegExp(`-----BEGIN ${kind}-----[\\s\\S]+?-----END ${kind}-----\\n`).exec(r.stdout ?? '')?.[0];
   const key = of('PRIVATE KEY');
   const cert = of('CERTIFICATE');
