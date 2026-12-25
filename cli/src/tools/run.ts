@@ -88,7 +88,7 @@ function noneStarted(skipped: { dir: string; why: string }[]): string {
 // app: in a run on several apps, the one this proving starts, with its own recipe, in a VM of its own; its key
 // keeps its copies' folders apart from another app's.
 // label: the app's name in what the run says, set only when the run starts several.
-type ProvingApp = { dir: string; key: string; from: string; guess: boolean; talksTo: string[]; label?: string; runs?: string };
+type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; talksTo: string[]; label?: string; runs?: string };
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
@@ -134,6 +134,7 @@ function recipeOf(a: FoundApp): AppRecipe {
     ...(a.port ? { port: a.port } : {}),
     ...(a.node ? { node: a.node } : {}),
     ...(a.bun ? { bun: true } : {}),
+    ...(a.beside ? { beside: true } : {}),
     ...(shapesOf(a).length ? { shapes: Object.fromEntries(shapesOf(a)) } : {}),
   };
 }
@@ -156,13 +157,14 @@ function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: str
     avoid,
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
 }
 
 // Each app is a VM to prove it and up to MAX_VMS more to reprove its fixes: a run starts at most this many apps,
-// those with the most findings.
+// those with a server of their own before those that only serve a page, then those with the most findings.
 const MAX_APPS = 4;
+const mostOf = (provings: Proving[]) => (provings.some((p) => p.app?.page) ? 'a server of their own first, then the most findings' : 'the most findings');
 
 const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'installing', start: 'starting the app', probe: 'probing' };
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
@@ -221,13 +223,14 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const checkout = Boolean(head && reading.length);
   const pageUrl = page && oneLine(page.page!.url);
   const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
-  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with the most findings` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
+  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
   // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
   const browser = provings.some((p) => p.browser !== undefined) ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks` : '';
   const onBun = provings.filter((p) => p.recipe?.bun);
   const databases = (['postgres', 'mysql', 'redis'] as const).filter((s) => provings.some((p) => p.recipe?.services?.includes(s))).map((s) => ({ postgres: 'PostgreSQL', mysql: 'MySQL', redis: 'Redis' })[s]);
   const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub, before any of the project's code runs` : '';
-  const runs = `${before.join(', then ')}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
+  const installs = provings.filter((p) => p.app?.installsAs).map((p) => `; ${several ? appName(p.app!.dir) : 'it'} installs with ${p.app!.installsAs}`).join('');
+  const runs = `${before.join(', then ')}${installs}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
@@ -850,8 +853,9 @@ export const startRun: Tool = {
         const files = commitFiles(repo.root, repo.head);
         const rel = repo.rel;
         const committed = (name: string) => files?.read(rel ? `${rel}/${name}` : name);
-        const start = given ?? savedOne ?? guessStart(target, committed);
+        const start = given ?? savedOne ?? (found.none ? undefined : guessStart(target, committed));
         if (start) provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start, committed).egress.filter((h) => !REGISTRIES.includes(h)) }];
+        else if (found.none) noProof = `this is ${found.none}, so there is nothing to start`;
         else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
         else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";
       }
@@ -868,7 +872,7 @@ export const startRun: Tool = {
     if (fix) {
       if (!kerckhoffs || !repo) return fail(`Only what Kerckhoffs proves can be fixed, and ${kerckhoffs ? 'there is no commit to check out' : `Kerckhoffs cannot run: ${parts.find((p) => p.inspector === 'kerckhoffs')?.cannot ?? 'it is not installed'}`}.`);
       if (!proving) {
-        const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : '';
+        const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : noProof?.endsWith('so there is nothing to start') ? ' If it does serve something, the user can give the command that starts it; without one, a run that only reads works.' : '';
         return fail(`Fixes are made only for findings proved in a fresh VM, and that cannot happen here: ${noProof}.${startAsk}`);
       }
       const fixer = await fixerFor(input, repo.root, id, ctx);
@@ -979,7 +983,7 @@ export const startRun: Tool = {
     const said = new Map<Inspector, string>();
 
     // Several apps: each finding goes to the app whose folder holds it, and each app with findings is started in a
-    // VM of its own, the most findings first; then each app's fixes are made on top of the last app's.
+    // VM of its own, those with a server first and then the most findings; then each app's fixes are made on top of the last app's.
     const proveApps = async (read: PartResult, wt: RunWorktree, folder: string, rel: string, base: string) => {
       tell('prove');
       const salt = newSalt();
@@ -996,9 +1000,9 @@ export const startRun: Tool = {
         if (d === undefined) nowhere.push({ ...f, proof: { state: 'couldnt-test', reason: `which of the ${provings.length} apps serves ${f.file} is not known` } });
         else groups.set(d, [...(groups.get(d) ?? []), f]);
       }
-      const ranked = provings.filter((p) => groups.has(p.app!.dir)).sort((a, b) => groups.get(b.app!.dir)!.length - groups.get(a.app!.dir)!.length);
+      const ranked = provings.filter((p) => groups.has(p.app!.dir)).sort((a, b) => Number(a.app!.page ?? false) - Number(b.app!.page ?? false) || groups.get(b.app!.dir)!.length - groups.get(a.app!.dir)!.length);
       const order = ranked.slice(0, MAX_APPS);
-      for (const p of ranked.slice(MAX_APPS)) nowhere.push(...groups.get(p.app!.dir)!.map((f) => ({ ...f, app: p.app!.dir, proof: { state: 'couldnt-test' as const, reason: `a run starts at most ${MAX_APPS} apps, those with the most findings, and ${appName(p.app!.dir)} had fewer` } })));
+      for (const p of ranked.slice(MAX_APPS)) nowhere.push(...groups.get(p.app!.dir)!.map((f) => ({ ...f, app: p.app!.dir, proof: { state: 'couldnt-test' as const, reason: `a run starts at most ${MAX_APPS} apps, those with ${mostOf(provings)}, and ${appName(p.app!.dir)} ${p.app!.page ? 'only serves a page' : 'had fewer'}` } })));
       const idle = provings.filter((p) => !groups.has(p.app!.dir));
       if (idle.length) shown.push(`${names(idle.map((p) => appName(p.app!.dir)))} had no findings to prove, so ${idle.length === 1 ? 'it was' : 'they were'} not started.`);
       type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; lacking?: string; left: Left[]; brief?: PolicyBrief };

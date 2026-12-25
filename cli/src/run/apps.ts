@@ -47,9 +47,17 @@ export type FoundApp = {
   node?: NodeMajor;
   // It installs with Bun, or its start or build runs it.
   bun?: true;
+  // It serves a web page's files and no code of its own answers a request.
+  page?: true;
+  // Its start command runs a server and that page's dev server together: the page answering is not the server up.
+  beside?: true;
+  // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
+  installsAs?: string;
 };
 // unread: git could not give the commit's files, so no app found is not the same as none there.
-export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string; unread?: true };
+// What a repository is when it holds nothing to start, and is no app whose command was not found.
+export type Nothing = 'a library' | 'a command-line tool' | 'a desktop app';
+export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string; unread?: true; none?: Nothing };
 
 const MAX_TRACKED = 100_000;
 const MAX_CANDIDATES = 500;
@@ -59,7 +67,8 @@ const MAX_SOURCE_FILES = 400;
 const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_SKIPPED = 100;
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.next', 'out', 'coverage', 'fixtures', '__fixtures__', 'test', 'tests', 'e2e', 'examples']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', '.next', 'out', 'coverage', 'fixtures', '__fixtures__', 'test', 'tests', 'e2e', 'examples', 'integration', 'templates']);
+const EXAMPLE_NAME = /[-_](?:examples?|samples?)$/;
 const ENV_EXAMPLES = ['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example', '.env.local.template', '.env.dist', 'env.example', 'template.env', 'example.env', 'sample.env'];
 const DEV_VARS_EXAMPLE = '.dev.vars.example';
 // The order wrangler itself looks for them in.
@@ -92,9 +101,11 @@ const FRAMEWORKS: [string, (dep: string) => boolean][] = [
   ['koa', (d) => d === 'koa'],
   ['express', (d) => d === 'express'],
 ];
+// Their own dev server is the server, though vite may run it.
+const SERVER_FRAMEWORKS = new Set(['next', 'remix', 'react-router', 'astro', 'nuxt', 'sveltekit']);
 const DEV_SERVER: Record<string, string> = { next: 'next dev', remix: 'remix vite:dev', 'react-router': 'react-router dev', astro: 'astro dev', nuxt: 'nuxi dev', sveltekit: 'vite dev', nest: 'nest start', vite: 'vite' };
 // A script that only compiles as files change serves nothing, however it is named.
-const WATCH_ONLY = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:tsc(?!-)|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build|vp\s+pack)\b/;
+const WATCH_ONLY = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:bunx?\s+(?:run\s+)?(?:--bun\s+)?)?(?:tsc(?!-)|tsup|rollup|babel|unbuild|microbundle|swc|esbuild(?!.*--serve)|webpack(?!\s+serve)|vite\s+build|vp\s+pack)\b/;
 const HANDS_OFF = /(?:^|\s)(?:-w|--workspace|-F|--filter|-r|--recursive|--prefix)(?:[\s=]|$)|\b(?:turbo|nx|lerna)\s|\byarn\s+workspace\s|\bcd\s+\S/;
 const DESKTOP = /(?:^|[\s;&|])(?:electron(?:-forge|-vite|mon)?|tauri\s+dev)(?=\s|$)/;
 const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@prisma/client': 'binaries.prisma.sh' };
@@ -102,14 +113,14 @@ const KNOWN_HOSTS: Record<string, string> = { prisma: 'binaries.prisma.sh', '@pr
 type Pm = 'npm' | 'pnpm' | 'yarn' | 'bun';
 const LOCKS: [Pm, string[]][] = [['npm', ['package-lock.json', 'npm-shrinkwrap.json']], ['pnpm', ['pnpm-lock.yaml']], ['yarn', ['yarn.lock']], ['bun', ['bun.lock', 'bun.lockb']]];
 // linked: it depends on another package of its workspace by workspace:, which npm cannot install.
-type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; bins: string[]; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true; peers: Set<string>; entries: string[] };
+type Pkg = { name?: string; scripts: Record<string, string>; deps: Set<string>; all: Set<string>; main?: string; bins: string[]; published: boolean; workspaces?: string[]; packageManager?: string; engines?: string; prismaSeed: boolean; linked?: true; peers: Set<string>; entries: string[] };
 type Wrangler = { file: string; main?: string; assets?: string; pages: boolean; port?: number; vars: Set<string>; bindings: Set<string>; d1: { name: string; dir: string }[] };
 type Repo = { top: string; files: string[]; tracked: Set<string>; read: (rel: string) => string | undefined; load: (rels: string[]) => void; missed: () => boolean; own: Set<string> };
 
 const dirOf = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
 const inside = (path: string, dir: string) => dir === '' || path === dir || path.startsWith(`${dir}/`);
 const at = (dir: string, rel: string) => (dir ? `${dir}/${rel}` : rel);
-const skipPart = (file: string) => file.split('/').slice(0, -1).find((p) => SKIP_DIRS.has(p));
+const skipPart = (file: string) => file.split('/').slice(0, -1).find((p) => SKIP_DIRS.has(p) || EXAMPLE_NAME.test(p));
 const isPort = (n: number) => Number.isInteger(n) && n > 0 && n < 65536;
 
 function openRepo(root: string, commit: string): Repo | undefined {
@@ -160,6 +171,7 @@ function readPkg(text: string | undefined): Pkg | undefined {
     ...(typeof j.packageManager === 'string' ? { packageManager: j.packageManager } : {}),
     ...(typeof obj(j.engines).node === 'string' ? { engines: obj(j.engines).node as string } : {}),
     bins: (typeof j.bin === 'string' ? [j.bin] : Object.values(strings(j.bin))).slice(0, 50),
+    published: j.private !== true && [j.main, j.module, j.exports, j.bin, j.types].some((x) => x !== undefined),
     peers: new Set(Object.keys(obj(j.peerDependencies))),
     entries: [j.main, j.module, ...exportsIn(j.exports)].filter((e): e is string => typeof e === 'string'),
     prismaSeed: typeof obj(j.prisma).seed === 'string',
@@ -479,10 +491,15 @@ export function madeUpValue(name: string, services: Service[]): string {
 // What the VM's own services stand in for: an example's address for them would point at nothing there.
 const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(), services) !== undefined;
 
+// The VM's own address for a database another address names.
+function databaseAt(url: string, services: Service[]): string | undefined {
+  const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb):\/\//i.exec(url)?.[1]!.toLowerCase();
+  return !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : served('MYSQL_URL', services);
+}
+
 function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
   const plain = /^(?:true|false|yes|no|on|off|\d{1,6})$/i.test(example ?? '') && !SECRET_ITSELF.test(name.toUpperCase());
-  const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb):\/\//i.exec(example ?? '')?.[1]!.toLowerCase();
-  const own = !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : served('MYSQL_URL', services);
+  const own = databaseAt(example ?? '', services);
   if (own !== undefined) return { name, value: own, from };
   const keep = example !== undefined && example !== '' && (plain || !SECRET.test(name)) && PRINTABLE.test(example) && !servedBy(name, services);
   return { name, value: keep ? example : madeUpValue(name, services), from };
@@ -497,6 +514,8 @@ type Code = { env: Map<string, string>; tested: Set<string>; bindingReads: Map<s
 // on what it guards, such as reading a certificate from a path that is not there. A negated test is how an app
 // demands a setting, so it is not one.
 const TESTED_AFTER = /^\s*(?:&&|\|\|=?|\?\?=?|\?\.|\?(?!\?)|[!=]==?)/;
+// (process.env.X as string) || 'y': the same, through a type TypeScript gives it.
+const CAST = /^\s+as\s+[\w.]+(?:\s*\|\s*\w+)*\s*/;
 const TESTED_BEFORE = /\bif\s*\(\s*$/;
 const TESTED_CLOSE = /^\s*\)/;
 
@@ -507,8 +526,11 @@ function readCode(repo: Repo, files: string[]): Code {
     test(text, m, name);
   };
   const test = (text: string, m: RegExpMatchArray, name: string) => {
-    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 8);
     const before = text.slice(Math.max(0, m.index! - 12), m.index);
+    let after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 80);
+    const cast = CAST.exec(after)?.[0];
+    // The bracket is the cast's own only when no name stands before it, as a call's does.
+    if (cast) after = after.slice(cast.length).replace(/(?:^|[^\w$)\]\s])\s*\($/.test(before) ? /^\)/ : /^(?!)/, '');
     if (TESTED_AFTER.test(after) || (TESTED_BEFORE.test(before) && TESTED_CLOSE.test(after))) code.tested.add(name);
   };
   const add = (into: Map<string, string>, name: string, file: string) => {
@@ -597,6 +619,13 @@ export const NOT_PLAIN = 'a folder whose name is not a plain path';
 
 // A server listens, or is started by a helper that does. A package where nothing does is a library or a tool, and
 // what looked like its start command would only end, or wait on nothing.
+// Its entry files first, so that one of very many files is not past what is read.
+const ENTRY = /(?:^|\/)(?:server|main|index|app|www|start)\.[cm]?[jt]sx?$/;
+const byEntry = (files: string[]) => {
+  const own = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f));
+  return [...own.filter((f) => ENTRY.test(f)), ...own.filter((f) => !ENTRY.test(f))].slice(0, MAX_SOURCE_FILES);
+};
+const PAGE_SERVER = /\bng\s+serve\b|\breact-scripts\s+start\b|\bwebpack(?:-dev-server\b|\s+serve\b)|(?:^|[\s"'&|;])vite(?!-|\s+build)\b/;
 const LISTENS = /\.listen\s*\(|\bserve\s*\(|\bstart\w{0,40}Server\s*\(|\b(?:app|server)\.start\s*\(/;
 const EXPORTS = /^export\b|\bmodule\.exports\b|^exports\./m;
 const RUNS_FILE = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:node|tsx|ts-node|nodemon)\s+(?:watch\s+)?(?:-{1,2}[\w-]+\s+)*([\w./-]{1,200})\s*$/;
@@ -660,8 +689,9 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   const alone = ![...(pkg?.deps ?? [])].some((d) => repo.own.has(d));
   const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
   const listens = () => {
-    repo.load(sources);
-    return sources.some((f) => LISTENS.test(repo.read(f) ?? ''));
+    const entries = byEntry(files);
+    repo.load(entries);
+    return entries.some((f) => LISTENS.test(repo.read(f) ?? ''));
   };
   const exportsOnly = (rel: string) => {
     const file = within(dir, rel);
@@ -678,7 +708,7 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
   const docker = dockerStart(repo.read(at(dir, 'Dockerfile')) ?? '');
   if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line, which: docker.which } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
-  const dev = framework && DEV_SERVER[framework];
+  const dev = framework && (framework !== 'vite' || repo.tracked.has(at(dir, 'index.html'))) && DEV_SERVER[framework];
   if (dev && (framework !== 'nest' || (nestCli && repo.tracked.has(at(dir, 'src/main.ts'))))) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
   const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
   if (main && pkg!.bins.some((b) => posix.normalize(b).replace(/^\.\//, '') === main)) return { why: COMMAND_LINE };
@@ -748,6 +778,27 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
 // folder as it is.
 // Settings files held only as an example, for the tool that looks for them by name or the script or code beside
 // them that names them. Never an .env or .dev.vars: those are made value by value.
+// The files node-config reads when no environment is named.
+const NODE_CONFIG_FILE = /^(?:default|development|local|local-development)\.(?:json5?|ya?ml|toml|[cm]?[jt]s)$/;
+// The settings in one that name a database the VM runs, for NODE_CONFIG, which node-config puts over its files.
+function ownDatabases(x: unknown, services: Service[], depth = 0): unknown {
+  if (typeof x === 'string') return databaseAt(x, services);
+  if (!x || typeof x !== 'object' || Array.isArray(x) || depth > 5) return undefined;
+  const o = x as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o).slice(0, 200)) {
+    const own = ownDatabases(v, services, depth + 1);
+    if (own !== undefined) out[k] = own;
+  }
+  const said = `${String(o.driver ?? o.dialect ?? o.client ?? o.type ?? '')} ${String(o.port ?? '')}`;
+  const kind = /mysql|mariadb|\b3306\b/i.test(said) ? 'mysql' : /postgres|\bpg\b|\b5432\b/i.test(said) ? 'postgres' : undefined;
+  if (kind && services.includes(kind) && typeof o.host === 'string') {
+    out.host = '127.0.0.1';
+    if ('port' in o) out.port = kind === 'mysql' ? 3306 : 5432;
+    for (const k of ['user', 'username', 'password', 'database']) if (k in o) out[k] = 'app';
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 const EXAMPLE = /^(?:(.+\.(?:toml|jsonc?|ya?ml|[cm]?[jt]s))\.(?:example|sample|template|dist)|(.+)\.(?:example|sample)(\.(?:toml|jsonc?|ya?ml|[cm]?[jt]s)))$/;
 function examplesIn(repo: Repo, pkgs: Map<string, Pkg | undefined>, owned: Map<string, string[]>): Example[] {
   const out: Example[] = [];
@@ -766,7 +817,8 @@ function examplesIn(repo: Repo, pkgs: Map<string, Pkg | undefined>, owned: Map<s
     texts.push(...sources.map((f) => repo.read(f) ?? '').filter((t) => t.length <= MAX_SOURCE_BYTES));
     for (const e of mine.slice(0, 20)) {
       const name = posix.basename(e.to);
-      const byTool = WRANGLER_FILES.includes(name) && !WRANGLER_FILES.some((f) => repo.tracked.has(at(dirOf(e.to), f)));
+      const byConfig = pkgs.get(dir)?.deps.has('config') && dirOf(e.to) === at(dir, 'config') && NODE_CONFIG_FILE.test(name);
+      const byTool = byConfig || WRANGLER_FILES.includes(name) && !WRANGLER_FILES.some((f) => repo.tracked.has(at(dirOf(e.to), f)));
       if (byTool || (!WRANGLER_FILES.includes(name) && texts.some((t) => t.includes(name)))) out.push(e);
     }
   }
@@ -784,7 +836,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   // A folder skipped for where it sits counts against its own share, so many examples never crowd out why an
   // app of the repository's own was not started.
   let placed = 0;
+  const whys = new Map<string, string>();
   const skip = (dir: string, why: string, where = false) => {
+    if (inside(dir, s) && !where) whys.set(dir, why);
     if (!inside(dir, s) || found.skipped.length >= MAX_SKIPPED * 2 || (where ? placed >= MAX_SKIPPED : found.skipped.length - placed >= MAX_SKIPPED)) return;
     if (where) placed++;
     found.skipped.push({ dir: dir && !PLAIN_FOLDER.test(dir) ? NOT_PLAIN : dir, why });
@@ -833,40 +887,48 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   // How the repository installs itself where it says so: its CI, Dockerfiles and README. Only npm's
   // --legacy-peer-deps is taken from there, never a command; a .npmrc in the repository reaches npm by itself.
   const SAYS_HOW = /^(?:\.github\/workflows\/[^/]+\.ya?ml|\.circleci\/config\.ya?ml|\.gitlab-ci\.ya?ml|azure-pipelines\.ya?ml|(?:.+\/)?Dockerfile[^/]*|README\.md)$/;
-  let peers: boolean | undefined;
+  let peers: string | null | undefined;
+  const LEGACY = /\bnpm_config_legacy_peer_deps\s*[:=\s]\s*['"]?true\b|\bnpm config set legacy-peer-deps[=\s]+true\b/i;
   const legacyPeers = () =>
-    (peers ??= [...repo.tracked]
-      .filter((f) => SAYS_HOW.test(f))
-      .slice(0, 50)
-      .some((f) =>
-        shortLines(repo.read(f)).some((l) => {
-          const i = l.search(/\bnpm (?:ci|install|i)\b/);
-          return i >= 0 && l.includes('--legacy-peer-deps', i);
-        }),
-      ));
+    (peers ??=
+      [...repo.tracked]
+        .filter((f) => SAYS_HOW.test(f))
+        .slice(0, 50)
+        .find((f) =>
+          shortLines(repo.read(f)).some((l) => {
+            const i = l.search(/\bnpm (?:ci|install|i)\b/);
+            return (i >= 0 && l.includes('--legacy-peer-deps', i)) || LEGACY.test(l);
+          }),
+        ) ?? null);
   // Of two managers' lockfiles, one is often left over: the one the project's CI installs with is kept up to date.
+  let ciFile: string | undefined;
   const ciManager = (held: Pm[]): Pm | undefined => {
+    ciFile = undefined;
     if (held.length < 2) return undefined;
     const used = new Set<Pm>();
     for (const f of [...repo.tracked].filter((x) => SAYS_HOW.test(x) && /\.ya?ml$/.test(x)).slice(0, 50))
       for (const l of shortLines(repo.read(f)))
-        for (const m of l.matchAll(/\b(npm|pnpm|yarn|bun)\s+(?:ci|install|i)\b(?!\s+(?:-g|--global)\b)/g)) used.add(m[1] as Pm);
+        for (const m of l.matchAll(/\b(npm|pnpm|yarn|bun)\s+(?:ci|install|i)\b(?!\s+(?:-g|--global)\b)/g)) {
+          used.add(m[1] as Pm);
+          if (held.includes(m[1] as Pm)) ciFile ??= f;
+        }
     const known = held.filter((m) => used.has(m));
     return known.length === 1 ? known[0] : undefined;
   };
-  const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string> }>();
+  const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string>; installsAs?: string }>();
   const installAt = (d: string) => {
     let r = installs.get(d);
     if (r) return r;
     const has = (f: string) => repo.tracked.has(at(d, f));
     const pkg = pkgs.get(d);
     const manager = /^(npm|pnpm|yarn|bun)@/.exec(pkg?.packageManager ?? '')?.[1] as Pm | undefined;
+    const byCi = manager ? undefined : ciManager(LOCKS.filter(([, files]) => files.some(has)).map(([m]) => m));
     // The project's own word first, then its lockfile, then what only one manager installs: npm cannot install
     // workspace: dependencies.
     const linked = pkg?.linked || [...pkgs].some(([p, x]) => x?.linked && inside(p, d));
     const pm: Pm =
       manager ??
-      ciManager(LOCKS.filter(([, files]) => files.some(has)).map(([m]) => m)) ??
+      byCi ??
       (has('package-lock.json') || has('npm-shrinkwrap.json')
         ? 'npm'
         : has('pnpm-lock.yaml')
@@ -891,7 +953,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
           : locked ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}` : 'corepack yarn install';
     const egress = new Set(['registry.npmjs.org', ...(pm === 'yarn' ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
     for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) for (const h of lockHosts(lock, repo.read(at(d, lock)))) egress.add(h);
-    r = { pm, ...(install ? { install } : {}), egress };
+    const peers = install?.includes('--legacy-peer-deps') ? legacyPeers() : null;
+    const how = [byCi === pm && ciFile ? ([pm, ciFile] as const) : undefined, peers ? (['--legacy-peer-deps', peers] as const) : undefined].filter((x) => x && PLAIN_FOLDER.test(x[1])).map((x) => `${x![0]}, as ${x![1]} does`).join('; and with ');
+    r = { pm, ...(install ? { install } : {}), egress, ...(how ? { installsAs: how } : {}) };
     installs.set(d, r);
     return r;
   };
@@ -1002,6 +1066,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const rootPkg = pkgs.get('');
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
     const started = findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, saved[dir], owned.get(dir)!, [pkg, installPkg, rootPkg].some((p) => p?.all.has('@nestjs/cli')));
+    if (started === undefined && !worker && pkg?.published) {
+      skip(dir, 'a library: it is published for other code to run, and has nothing that starts it');
+      continue;
+    }
     if (started === undefined) {
       const label = dir || 'The repository root';
       skip(dir, 'Trimates found no command that starts it');
@@ -1054,6 +1122,12 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
         const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined);
         if (at >= 0) env.set(e.name, { name: e.name, value: choiceIn(e.name, texts[at]!)!, from: sources[at]! });
       }
+    }
+    const settings = pkg?.deps.has('config') ? examples.find((e) => dirOf(e.to) === at(dir, 'config') && NODE_CONFIG_FILE.test(posix.basename(e.to))) : undefined;
+    if (settings) {
+      env.set('NODE_ENV', { name: 'NODE_ENV', value: 'development', from: settings.from });
+      const over = settings.to.endsWith('.json') ? ownDatabases(readJsonc(repo.read(settings.from) ?? ''), services) : undefined;
+      if (over !== undefined) env.set('NODE_CONFIG', { name: 'NODE_CONFIG', value: JSON.stringify(over), from: settings.from });
     }
     if (worker) {
       for (const e of devExamples) put(devVars, e.name, e.value, e.from);
@@ -1114,6 +1188,14 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const siblings = siblingsOf(dir, installDir, inst.pm);
     for (const x of siblings) for (const d of pkgs.get(x.dir)?.all ?? []) if (KNOWN_HOSTS[d]) egress.add(KNOWN_HOSTS[d]!);
     const envFiles = [...new Set(Object.values(scripts).flatMap((t) => [...t.matchAll(/--env-file[=\s]([\w./-]{1,100})/g)].map((m) => (m[1]!.startsWith('/') ? undefined : within(dir, m[1]!)))))].filter((f): f is string => f !== undefined && PLAIN_FOLDER.test(f) && (!repo.tracked.has(f) || REAL_ENV.test(posix.basename(f)))).sort().slice(0, 10);
+    const entries = byEntry(files);
+    repo.load(entries);
+    const listens = entries.some((f) => LISTENS.test(repo.read(f) ?? ''));
+    // What the start command runs, with the scripts it names.
+    const runs = [started.text, ...[...started.text.matchAll(/\b(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+([\w:.-]+)/g)].map((m) => scripts[m[1]!] ?? '')].join('\n');
+    const serves = !worker && PAGE_SERVER.test(runs) && !SERVER_FRAMEWORKS.has(framework ?? '');
+    const page = serves && !listens;
+    const beside = serves && listens && /\b(?:concurrently|npm-run-all|run-p)\b|[^&]&[^&]/.test(runs);
     const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
     found.apps.push({
       dir,
@@ -1124,6 +1206,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(install ? { install } : {}),
       ...(node ? { node } : {}),
       ...(bun ? { bun: true as const } : {}),
+      ...(page ? { page: true as const } : {}),
+      ...(beside ? { beside: true as const } : {}),
+      ...(inst.installsAs ? { installsAs: inst.installsAs } : {}),
       ...(started.build ? { build: started.build } : {}),
       ...(examples.length ? { examples } : {}),
       ...(siblings.length ? { siblings } : {}),
@@ -1148,6 +1233,23 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const mine = ports.get(app.dir)!;
     app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
   }
+  // Findings are proved on a server, so a page alone comes after the apps that have one.
+  found.apps.sort((a, b) => Number(a.page ?? false) - Number(b.page ?? false));
   if (repo.missed()) found.unread = true;
+  if (!found.apps.length && !found.question) {
+    const kinds = new Map([...whys].map(([d, why]) => [d, kindOf(why, pkgs.get(d))]));
+    const all = new Set(kinds.values());
+    const none = kinds.get(s === '.' ? '' : s) || (['a library', 'a command-line tool', 'a desktop app'] as const).find((k) => all.has(k));
+    if (none && !all.has(undefined)) found.none = none;
+  }
   return found;
+}
+
+// What a folder left out is: '' says nothing of the repository, and undefined is an app that could not be started.
+function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
+  if (why.startsWith('it is a desktop app')) return 'a desktop app';
+  if (why.startsWith('a command-line tool')) return 'a command-line tool';
+  if (/^(?:a library: no script|it is the workspace root)/.test(why)) return pkg?.published ? 'a library' : '';
+  if (why.startsWith('a library')) return 'a library';
+  return /^it is not one of the workspaces|hands off to /.test(why) ? '' : undefined;
 }

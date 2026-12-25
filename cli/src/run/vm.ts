@@ -117,6 +117,7 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],
   [/^npm error code EUNSUPPORTEDPROTOCOL$/, "npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses"],
   [/^npm error code ERESOLVE$/, "npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc"],
+  [/^FATAL ERROR: .{0,120}JavaScript heap out of memory$/, 'a build ran out of memory in the VM; a start command in TRIMATES.md that needs no build avoids it'],
   [/Permission denied \(publickey\)|Please make sure you have the correct access rights|Host key verification failed/, 'a dependency is installed from a git repository over ssh, which needs a key the VM does not have; depend on a published version or an https address'],
 ];
 
@@ -251,6 +252,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.siblings?.length ? { siblings: r.recipe.siblings } : {}),
       ...(r.recipe.envFiles?.length ? { envFiles: r.recipe.envFiles } : {}),
       ...(r.recipe.spare?.length ? { spare: r.recipe.spare } : {}),
+      ...(r.recipe.beside ? { beside: true } : {}),
       start: r.recipe.start,
       port: r.recipe.port ?? APP_PORT,
       ready: ['/', ...(r.recipe.ready ?? []).filter((p) => p !== '/')].slice(0, 5),

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { moreFor, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
+import { moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -31,6 +31,13 @@ describe('when the app in the VM counts as up', () => {
     };
     expect(appSockets(ss, (pid: string) => cgroups[pid])).toEqual([{ host: '127.0.0.1', port: 8787 }]);
     expect(appSockets(ss, () => undefined)).toEqual([]);
+  });
+
+  it('tells a web page’s dev server from the server a start command runs beside it', () => {
+    const ss = ['LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=7,fd=3))', 'LISTEN 0 511 127.0.0.1:3001 0.0.0.0:* users:(("node",pid=8,fd=3))', 'LISTEN 0 511 127.0.0.1:4000 0.0.0.0:* users:(("node",pid=9,fd=3))'].join('\n');
+    const words: Record<string, string[]> = { 7: ['node', '/srv/app/node_modules/.bin/vite', '--host'], 8: ['node', '/srv/app/node_modules/tsx/dist/cli.mjs', 'api/server.ts'], 9: ['node', '/srv/app/node_modules/vite-node/vite-node.mjs', 'src/main.ts'] };
+    const of = (pid: string) => words[pid] ?? [];
+    expect([5173, 3001, 4000, 9999].map((p) => pageOnly(ss, p, of))).toEqual([true, false, false, false]);
   });
 
   it('asks a socket at the address it listens on, and never at Node’s inspector', () => {
@@ -70,6 +77,7 @@ describe('what the app needed, from its log', () => {
   it('says in one line what a person can act on', () => {
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', [])).toMatch(/^it needs Postgres, and nothing in the repository said so/);
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
+    expect(needFrom('SyntaxError: Unexpected token here\n    at JSON.parse (<anonymous>)\nwatching for changes', [])).toMatch(/^SyntaxError: Unexpected token/);
     expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM');
     for (const l of ['Error: connect ECONNREFUSED 127.0.0.1:5672', 'Error: Failed to connect to a RabbitMQ broker within a timeout of 3000ms']) expect(needFrom(l, [])).toBe('it needs RabbitMQ, which Trimates does not run in the VM');
     expect(needFrom('Error: Unable to detect a Project Id in the current environment.', [])).toBe('it needs a Google Cloud project, which the VM has none of');

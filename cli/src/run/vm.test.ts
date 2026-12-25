@@ -73,10 +73,10 @@ describe('running a copy in the VM', () => {
   });
 
   it("writes an app's own folders, databases, migrations and port, and reads back how starting went as plain text", async () => {
-    const recipe = { start: 'npm run dev', egress: [], env: { A: '1' }, appDir: 'apps/api', installDir: '', services: ['postgres' as const], migrate: ['npx prisma migrate deploy'], seed: [], devVars: true, port: 8787, ready: ['/health'] };
+    const recipe = { start: 'npm run dev', egress: [], env: { A: '1' }, appDir: 'apps/api', installDir: '', services: ['postgres' as const], migrate: ['npx prisma migrate deploy'], seed: [], devVars: true, beside: true as const, port: 8787, ready: ['/health'] };
     const started = ',"start":{"port":8787,"url":"http://127.0.0.1:8787","attempts":2,"added":["SESSION_SECRET","bad name"],"needs":["a\\u001b[31mred\\u0007 line"]}';
     const r = await run(`echo '${RUN(started)}' > "$out/run.json"; echo null > "$out/probe.json"`, { recipe, dir: 'apps' });
-    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ dir: 'apps', appDir: 'apps/api', installDir: '', services: ['postgres'], migrate: ['npx prisma migrate deploy'], devVars: true, port: 8787, ready: ['/', '/health'] });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ dir: 'apps', appDir: 'apps/api', installDir: '', services: ['postgres'], migrate: ['npx prisma migrate deploy'], devVars: true, port: 8787, ready: ['/', '/health'], beside: true });
     expect(r).toMatchObject({ appStarted: true, start: { port: 8787, attempts: 2, added: ['SESSION_SECRET'], needs: ['a[31mred line'] } });
     // An app's line comes back whole: the run hides the values in it before anything cuts it.
     const long = `${'x'.repeat(230)} sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789`;
@@ -123,6 +123,7 @@ describe('running a copy in the VM', () => {
     );
     expect(await said('error Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
     expect(await said('➤ YN0028: The lockfile would have been modified by this install, which is explicitly forbidden.')).toBe('the VM run failed during install (exit 1): yarn.lock is out of date with a package.json; run yarn install and commit yarn.lock');
+    expect(await said('FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory')).toBe('the VM run failed during install (exit 1): a build ran out of memory in the VM; a start command in TRIMATES.md that needs no build avoids it');
     expect(await said('ERR_PNPM_BROKEN_LOCKFILE The lockfile at "/srv/app/pnpm-lock.yaml" is broken: duplicated mapping key (656:3)')).toBe(
       'the VM run failed during install (exit 1): pnpm-lock.yaml is broken; run pnpm install and commit pnpm-lock.yaml',
     );

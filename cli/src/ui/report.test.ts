@@ -269,6 +269,10 @@ describe("a run's report", () => {
     const bun = text(reportLines({ parts: [{ ...LURKER, unproved: 'Trimates started none of the 6 apps it found: each installs with Bun, which Trimates does not run in the VM yet' }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
     expect(bun).toContain('Why it didn’t start   Trimates started none of the 6 apps it found');
     expect(bun).not.toMatch(/What you can do|nothing (?:today|yet)/);
+    // Nothing went wrong here, so it reads as no failure.
+    const library = text(reportLines({ parts: [{ ...LURKER, unproved: 'this is a library, so there is nothing to start' }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(library).toContain('Not started   this is a library, so there is nothing to start');
+    expect(library).not.toMatch(/didn’t start|What you can do/);
     for (const width of [40, 60]) for (const l of reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, width)) expect([...lineText(l)].length).toBeLessThanOrEqual(width);
   });
 

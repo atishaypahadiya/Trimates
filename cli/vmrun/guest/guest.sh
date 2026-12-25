@@ -43,6 +43,7 @@ valid_recipe() {
     and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
+    and (.beside == null or .beside == true)
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
@@ -390,6 +391,9 @@ example_settings() {
   done < <(recipe '.envFiles[]?')
 }
 
+# Node gives itself half the VM's memory, too little for a large type check; the project's own NODE_OPTIONS win.
+HEAP=NODE_OPTIONS=--max-old-space-size=3072
+
 # A package that does not build is not the end: the app may start without it, and says so when it does not.
 # One time limit for them all, so they never hold the VM past its own.
 build_siblings() {
@@ -398,7 +402,7 @@ build_siblings() {
   while IFS=$'\t' read -r dir makes run; do
     [[ ! -e $WORK/$dir/$makes && $left -gt 0 ]] || continue
     from=$SECONDS
-    as_app timeout --kill-after=10 "$left" env "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
+    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
     left=$(( left - (SECONDS - from) ))
   # read drops an empty field before a tab, and the root's folder is one.
   done < <(jq -r '.siblings[] | [(if .dir == "" then "." else .dir end), .makes, .run] | join("\t")' "$R")
@@ -420,7 +424,7 @@ install_stage() {
   if [[ $(recipe '.build // ""') != "" ]]; then
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
-    phase build as_app timeout --kill-after=10 900 env "${envs[@]}" bash -c "cd '$app' && $(recipe .build)"
+    phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" bash -c "cd '$app' && $(recipe .build)"
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
@@ -441,7 +445,7 @@ shipped_addresses() {
       p=${o%%/*}; [[ -e $app/$p ]] && p=$o
       [[ -n $o && ! -e $app/$p ]] && made+=("$p")
     done < <(recipe '.addresses.out[]?')
-    as_app timeout --kill-after=10 900 env "${envs[@]}" bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+    as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
   fi
   if [[ -n $built ]]; then
     while IFS= read -r o; do

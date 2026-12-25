@@ -16,6 +16,8 @@ const APP_USER = 'app';
 const UNIT = 'trimates-app';
 const ATTEMPTS = 3;
 const WAIT_MS = 120_000;
+// How long the server beside a page is waited for once the page answers.
+const BESIDE_MS = 60_000;
 const REQUEST_MS = 30_000;
 const STEP_MS = 300_000;
 // Node's inspector, which a dev server can open beside the app: never the app.
@@ -110,7 +112,7 @@ export function needFrom(log, services, hide = plainWords) {
   const shown = name && hide(name);
   if (name) return `it looked up ${shown.includes('[hidden]') ? 'a name not shown here (it is in its settings files, or could be a secret)' : shown} while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost`;
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
-  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
+  const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err && hide(err);
 }
 
@@ -242,6 +244,20 @@ export function appSockets(ssOut, cgroupOf) {
   return found;
 }
 
+// Whether what holds a port is a web page's own dev server, which serves files and none of the app's routes.
+const PAGE_SERVER = /(?:^|\/)(?:vite|react-scripts|webpack|webpack-dev-server|ng)(?:\.[cm]?js)?$|\/node_modules\/(?:vite|react-scripts|webpack-dev-server|@angular\/cli)\//;
+export function pageOnly(ssOut, port, argvOf) {
+  const pids = ssOut.split('\n').filter((l) => (l.trim().split(/\s+/)[3] ?? '').endsWith(`:${port}`)).flatMap((l) => [...l.matchAll(/pid=(\d+)/g)].map((m) => m[1]));
+  return pids.length > 0 && pids.every((p) => argvOf(p).slice(0, 3).some((a) => PAGE_SERVER.test(a)));
+}
+
+const argvOf = (pid) => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+  } catch {
+    return [];
+  }
+};
 const cgroupOf = (pid) => {
   try {
     return readFileSync(`/proc/${pid}/cgroup`, 'utf8');
@@ -273,6 +289,8 @@ async function answer(recipe) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
   const deadline = Date.now() + WAIT_MS;
   let last = { state: 'silent' };
+  let page;
+  let pageAt = 0;
   while (Date.now() < deadline) {
     const ats = listening().sort((a, b) => (b.port === recipe.port) - (a.port === recipe.port));
     for (const at of ats) {
@@ -280,13 +298,21 @@ async function answer(recipe) {
       for (const p of paths) {
         const s = await get(at, p);
         statuses.push(s);
-        if (s > 0 && s < 500) return { state: 'up', at, status: s, path: p };
+        if (s > 0 && s < 500) {
+          const up = { state: 'up', at, status: s, path: p };
+          if (!recipe.beside || !pageOnly(sh('ss', ['-Hltnp']).stdout ?? '', at.port, argvOf)) return up;
+          page ??= { ...up, alone: true };
+          pageAt ||= Date.now();
+          break;
+        }
       }
       if (verdict(statuses) === 'failing') last = { state: 'failing', at, status: Math.max(...statuses) };
     }
+    if (page && Date.now() - pageAt > BESIDE_MS) return page;
     if (!active()) return last.state === 'failing' ? last : { state: 'exited' };
     await sleep(1000);
   }
+  if (page) return page;
   if (last.state === 'failing') return last;
   const still = listening();
   return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
@@ -341,7 +367,7 @@ export async function main(recipePath, resultPath, secretsPath) {
   for (; attempt < ATTEMPTS; attempt++) {
     start(recipe, dir, env);
     result = await answer(recipe);
-    if (result.state === 'up') break;
+    if (result.state === 'up' && !result.alone) break;
     log = journal();
     const more = moreFor(log, recipe, env, seen);
     if (!Object.keys(more).length) break;
@@ -361,6 +387,11 @@ export async function main(recipePath, resultPath, secretsPath) {
     needs.unshift(need);
   }
   const up = result.state === 'up';
+  if (result.alone) {
+    log ||= journal();
+    const said = needFrom(log, recipe.services ?? [], hide);
+    needs.unshift(`only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
+  }
   writeFileSync(resultPath, JSON.stringify({
     ready: up,
     ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),

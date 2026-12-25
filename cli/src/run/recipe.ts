@@ -31,6 +31,8 @@ export type AppRecipe = {
   bun?: true;
   // Settings the VM gives a throwaway value of a form, in place of the made-up one in env.
   shapes?: Record<string, Shape>;
+  // The start command runs a web page's dev server and a server beside it, so the page answering is not enough.
+  beside?: true;
 };
 
 const MAX_BYTES = 4 * 1024 * 1024;

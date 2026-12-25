@@ -313,7 +313,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
 // the findings are what a person came for.
 function whyLines(unproved: string, width: number): Line[] {
   const why = printable(unproved);
-  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : 'Why none was tried', why]];
+  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : /so there is nothing to start$/.test(why) ? 'Not started' : 'Why none was tried', why]];
   const can = whatYouCanDo(why);
   if (can) pairs.push(['What you can do', can]);
   const at = 2 + Math.max(...pairs.map(([label]) => stringWidth(label))) + GAP;

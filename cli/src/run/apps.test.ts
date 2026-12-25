@@ -200,6 +200,13 @@ describe('what Trimates will run', () => {
     expect(only(findApps(locked, '', {}))).toMatchObject({ install: 'npm ci', egress: ['registry.npmjs.org', 'npm.example.com'] });
   });
 
+  it('takes --legacy-peer-deps from every way a CI or Dockerfile says it, and never from a guess', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node a.js' } }), 'package-lock.json': '{}' };
+    for (const line of ['ENV NPM_CONFIG_LEGACY_PEER_DEPS=true', 'RUN npm config set legacy-peer-deps true', 'ENV npm_config_legacy_peer_deps true'])
+      expect(only(findApps(repo({ ...files, Dockerfile: `FROM node\n${line}\nRUN npm ci\n` }), '', {}))).toMatchObject({ install: 'npm ci --legacy-peer-deps', installsAs: '--legacy-peer-deps, as Dockerfile does' });
+    expect(only(findApps(repo({ ...files, Dockerfile: 'FROM node\nENV NPM_CONFIG_LEGACY_PEER_DEPS=false\nRUN npm ci --omit=dev\n' }), '', {})).install).toBe('npm ci');
+  });
+
   it("chooses the package manager by the project's word, then its lockfile, then what only one manager installs", () => {
     const web = { 'apps/web/package.json': pkg({ scripts: { dev: 'vite' }, dependencies: { vite: '^6', '@x/core': 'workspace:*' } }), 'apps/web/index.html': '', 'packages/core/package.json': pkg({ name: '@x/core' }) };
     const linked = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'] }), ...web });
@@ -340,6 +347,53 @@ describe('what Trimates will run', () => {
     expect(only(findApps(repo(plugin), '', { '': 'node example.js' })).start).toBe('node example.js');
   });
 
+  it('says what a repository with nothing to start is, when that is all it holds', () => {
+    const lib = (x: Record<string, unknown> = {}) => pkg({ main: 'dist/index.js', exports: { '.': './dist/index.js' }, ...x });
+    const none = (files: Record<string, string>) => {
+      const f = findApps(repo(files), '', {});
+      expect([f.apps, f.question]).toEqual([[], undefined]);
+      return f.none;
+    };
+    expect(none({ 'package.json': lib() })).toBe('a library');
+    // Its own tests listen, and it has no start script: still a library, not an app that lost its command.
+    expect(none({ 'package.json': pkg({ private: true, workspaces: ['packages/*'] }), 'packages/suite/package.json': lib({ name: 'suite', dependencies: { express: '^5' } }), 'packages/suite/src/a.ts': 'export const s = app.listen(0);\n' })).toBe('a library');
+    expect(none({ 'package.json': pkg({ main: 'bin/a.js', bin: { a: 'bin/a.js' }, dependencies: { express: '^5' } }), 'bin/a.js': '' })).toBe('a command-line tool');
+    expect(none({ 'package.json': pkg({ scripts: { start: 'electron .' }, devDependencies: { electron: '^30' } }) })).toBe('a desktop app');
+    // Its examples, integration tests and the templates it copies out are not its app.
+    const extras = { 'package.json': lib({ workspaces: ['apps/*', 'integration/*', 'templates/*'] }), 'apps/hono-example/package.json': pkg({ name: 'e', scripts: { dev: 'tsx a.ts' } }), 'integration/mq/package.json': pkg({ name: 'i', scripts: { start: 'node a.js' } }), 'templates/t/package.json': pkg({ name: 't', scripts: { start: 'node a.js' } }) };
+    expect(none(extras)).toBe('a library');
+    // Not one: a project with no sign of being published, or beside an app that could not be read.
+    expect(findApps(repo({ 'package.json': pkg({ scripts: { test: 'vitest' } }) }), '', {}).none).toBeUndefined();
+    expect(findApps(repo({ 'package.json': lib({ workspaces: ['a'] }), 'a/package.json': pkg({ name: 'a', scripts: { start: 'x\ny' } }) }), '', {}).none).toBeUndefined();
+  });
+
+  it('tells an app that only serves a web page from a server, and one that starts both at once', () => {
+    const marks = (files: Record<string, string>) => { const a = only(findApps(repo(files), '', {})); return { page: a.page, beside: a.beside }; };
+    expect(marks({ 'package.json': pkg({ scripts: { dev: 'vite' }, devDependencies: { vite: '^6' } }), 'index.html': '' })).toEqual({ page: true, beside: undefined });
+    expect(marks({ 'package.json': pkg({ scripts: { start: 'ng serve' } }) })).toEqual({ page: true, beside: undefined });
+    const both = { 'package.json': pkg({ scripts: { dev: 'concurrently "nodemon" "vite"' }, dependencies: { express: '^5' }, devDependencies: { vite: '^6' } }), 'index.html': '', 'api/server.ts': 'app.listen(env.port, "127.0.0.1");\n' };
+    expect(marks(both)).toEqual({ page: undefined, beside: true });
+    expect(marks({ ...both, 'package.json': pkg({ scripts: { dev: 'node api/server.ts' }, dependencies: { express: '^5' } }) })).toEqual({ page: undefined, beside: undefined });
+    expect(marks({ 'package.json': pkg({ scripts: { dev: 'next dev' }, dependencies: { next: '^15' } }) })).toEqual({ page: undefined, beside: undefined });
+    // Two scripts of its own, and more source files than are read: its entry file is among the first.
+    const many = Object.fromEntries(Array.from({ length: 420 }, (_, i) => [`api/a${i}.ts`, 'export const a = 1;\n']));
+    const named = { dev: 'concurrently "npm run server:dev" "npm run client:dev"', 'server:dev': 'nodemon', 'client:dev': 'vite --host 0.0.0.0' };
+    expect(marks({ ...both, ...many, 'package.json': pkg({ scripts: named, dependencies: { express: '^5' }, devDependencies: { vite: '^6' } }) })).toEqual({ page: undefined, beside: true });
+    // Two servers and no page's dev server.
+    expect(marks({ ...both, 'package.json': pkg({ scripts: { dev: 'node api/server.ts & node api/ws.ts' }, dependencies: { express: '^5' } }) })).toEqual({ page: undefined, beside: undefined });
+  });
+
+  it('lists an app with a server of its own before one that only serves a page', () => {
+    const vite = (name: string) => pkg({ name, scripts: { dev: 'vite' }, devDependencies: { vite: '^6' } });
+    const files = { 'package.json': pkg({ private: true, workspaces: ['packages/*'] }), 'packages/admin/package.json': vite('admin'), 'packages/admin/index.html': '', 'packages/server/package.json': pkg({ name: 'server', scripts: { start: 'node a.js' } }), 'packages/server/a.js': 'app.listen(1);\n' };
+    expect(findApps(repo(files), '', {}).apps.map((a) => a.dir)).toEqual(['packages/server', 'packages/admin']);
+  });
+
+  it('guesses no page from a vite dependency alone, and no app from a compiler Bun runs', () => {
+    expect(findApps(repo({ 'package.json': pkg({ devDependencies: { vite: '^6' }, dependencies: { express: '^5' } }) }), '', {}).apps).toEqual([]);
+    expect(findApps(repo({ 'package.json': pkg({ main: 'dist/index.js', scripts: { dev: 'bun run --bun tsc --watch' }, dependencies: { hono: '^4' } }) }), '', {})).toMatchObject({ apps: [], none: 'a library' });
+  });
+
   it('guesses nest start only where the Nest command line is installed and there is a main file', () => {
     const nest = { 'package.json': pkg({ dependencies: { '@nestjs/core': '^12' }, devDependencies: { '@nestjs/cli': '^12' } }), 'src/main.ts': 'const app = await NestFactory.create(A);\nawait app.listen(3000);\n' };
     expect(only(findApps(repo(nest), '', {})).start).toBe('npx nest start');
@@ -425,6 +479,15 @@ describe('what an app needs', () => {
       ADMIN_PASSWORD: madeUpValue('ADMIN_PASSWORD', []),
       AUTH_PIN: madeUpValue('AUTH_PIN', []),
     });
+  });
+
+  it('sees that a setting has a fallback through the type a TypeScript file gives it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' } }),
+      '.env.example': 'EMBED_PRIVATE_KEY=\n',
+      'a.ts': "const k = JSON.parse((process.env.EMBED_PRIVATE_KEY as string) || 'null');\nconst m = process.env.LEVEL as string | undefined ?? 'info';\nconst s = check(process.env.NEEDED as string) || 1;\nconst t = (process.env.ALSO_NEEDED as string);\n",
+    }), '', {}));
+    expect(app.env.map((e) => e.name)).toEqual(['ALSO_NEEDED', 'NEEDED']);
   });
 
   it('reads a settings example under the other names projects give it', () => {
@@ -608,6 +671,23 @@ describe('what an app needs', () => {
     expect(named.apps.find((a) => a.dir === 'apps/api')!.examples).toEqual([{ from: 'apps/api/config.json.example', to: 'apps/api/config.json' }, { from: 'apps/api/wrangler.local.toml.example', to: 'apps/api/wrangler.local.toml' }]);
     // One the repository also holds under its real name is left as it is.
     expect(only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'wrangler dev' }, devDependencies: { wrangler: '^4' } }), 'wrangler.toml': 'main = "a.js"\n', 'wrangler.toml.example': 'main = "b.js"\n', 'a.js': '' }), '', {})).examples).toBeUndefined();
+  });
+
+  it('gives node-config the settings a project holds only as a template, with the VM’s own databases in them', () => {
+    const files = {
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { config: '^4', mysql2: '^3', redis: '^5', express: '^5' } }),
+      'a.js': 'config.get(process.env.NODE_ENV + ".host"); app.listen(1);\n',
+      'config/development.json.template': JSON.stringify({ server: { port: 3301, redisUrl: 'redis://:pw@localhost:6379' }, development: { driver: 'mysql', user: 'u', password: '', database: 'd', host: 'db', port: 3306, connectionLimit: 15 } }),
+      'config/production.json.template': '{ "server": { "port": $PORT } }',
+    };
+    const app = only(findApps(repo(files), '', {}));
+    expect(app.examples).toEqual([{ from: 'config/development.json.template', to: 'config/development.json' }]);
+    const env = Object.fromEntries(app.env.map((e) => [e.name, e.value]));
+    expect(env.NODE_ENV).toBe('development');
+    expect(JSON.parse(env.NODE_CONFIG!)).toEqual({ server: { redisUrl: 'redis://127.0.0.1:6379' }, development: { host: '127.0.0.1', port: 3306, user: 'app', password: 'app', database: 'app' } });
+    // One the repository holds under its real name, or a project without node-config, is left as it is.
+    expect(only(findApps(repo({ ...files, 'config/development.json': '{}' }), '', {})).env.map((e) => e.name)).not.toContain('NODE_CONFIG');
+    expect(only(findApps(repo({ ...files, 'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '^5' } }) }), '', {})).examples).toBeUndefined();
   });
 
   it('starts a Worker whose entry is built with the project’s own dev script, or builds it first when it has none', () => {
