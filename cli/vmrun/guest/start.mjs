@@ -111,7 +111,9 @@ export function verdict(statuses) {
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: STEP_MS, maxBuffer: 1 << 22, ...opts });
 
 // A throwaway value of a form a setting needs, made here and used once: a key no one holds, never a copy of one.
+const ONE_OF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
 export function shaped(shape) {
+  if (shape.startsWith('one-of:')) return ONE_OF.test(shape.slice(7)) ? shape.slice(7) : undefined;
   const n = Number(/^(?:base64|hex):(\d{1,3})$/.exec(shape)?.[1] ?? 0);
   if (shape === 'pem' || shape === 'pem-base64') {
     const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
@@ -130,6 +132,9 @@ export function shapesFrom(log) {
   for (const line of log.split('\n').filter((l) => l.length <= 2000)) {
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (?:be|start with)[^.\n]{0,80}?-----BEGIN/g)) found.set(m[1], 'pem');
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:a )?(?:valid )?(UUID|URL|number)\b/gi)) found.set(m[1], m[2].toLowerCase());
+    // One of a fixed list, where the message names the list: the first value in it. zod, joi and envalid say so.
+    const listed = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? .{0,80}?Expected ['"]([^'"]{1,64})['"] \|/.exec(line) ?? /["'`]([A-Z][A-Z0-9_]{1,63})["'`] must be one of \[\s*["']?([^,\]"'\s]{1,64})/.exec(line) ?? /env var ([A-Z][A-Z0-9_]{1,63})\b.{0,160}?not in choices \[\s*["']?([^,\]"'\s]{1,64})/.exec(line);
+    if (listed && ONE_OF.test(listed[2])) found.set(listed[1], `one-of:${listed[2]}`);
   }
   return [...found].slice(0, MAX_ADDED);
 }

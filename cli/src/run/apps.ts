@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { readGit } from '../tools/shell.js';
-import { exampleShapes, type Shape } from './env-shape.js';
+import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { lockHosts, readOwn, servicesIn } from './recipe.js';
 
@@ -821,6 +821,16 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     };
     for (const e of examples) put(env, e.name, e.value, e.from);
     for (const [n, f] of code.env) if (!code.tested.has(n) && !optional.has(n)) put(env, n, undefined, f);
+    // A setting the code allows only a fixed list of values for: one of them, where a made-up word would fail
+    // the app's own check (ducktors' STORAGE_PROVIDER).
+    const madeUp = [...env.values()].filter((e) => e.value.startsWith('trimates-made-up-') && !e.shape);
+    if (madeUp.length) {
+      const texts = sources.map((f) => repo.read(f) ?? '');
+      for (const e of madeUp) {
+        const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined);
+        if (at >= 0) env.set(e.name, { name: e.name, value: choiceIn(e.name, texts[at]!)!, from: sources[at]! });
+      }
+    }
     if (worker) {
       for (const e of devExamples) put(devVars, e.name, e.value, e.from);
       for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);

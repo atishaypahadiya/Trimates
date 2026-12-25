@@ -63,3 +63,27 @@ export function exampleShapes(text: string | undefined): { shapes: Map<string, S
   }
   return { shapes, optional };
 }
+
+// A plain value the code allows, safe to hand to the app as a setting.
+const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
+const first = (re: RegExp, text: string) => re.exec(text)?.[1];
+const esc = (s: string) => s.replace(/[$]/g, '\\$');
+
+// One value of a fixed list the code allows a setting, as a schema near its name says it: the default it names,
+// or else the first allowed value. zod z.enum([...]), joi .valid(...), envalid choices: [...], JSON schema
+// enum: [...], TypeBox Type.Literal / Type.Enum(OBJ) with OBJ a const object or enum in the same file.
+export function choiceIn(name: string, text: string): string | undefined {
+  const at = new RegExp(`(?:^|[\\s{,(])["'\`]?${name}["'\`]?\\s*[:=]`, 'm').exec(text);
+  if (!at) return undefined;
+  const near = text.slice(at.index, at.index + 400).split(/\n\s*["'`]?[A-Z][A-Z0-9_]{2,}["'`]?\s*:/)[0]!;
+  const literal = first(/default\s*:\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/z\.enum\(\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/\.valid\(\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/choices\s*:\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/\benum\s*:\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/Type\.Literal\(\s*["'`]([^"'`]{1,64})["'`]/, near);
+  if (literal) return PLAIN_VALUE.test(literal) ? literal : undefined;
+  const obj = first(/(?:Type\.Enum|z\.nativeEnum)\(\s*([A-Za-z_$][\w$]{0,63})/, near);
+  if (!obj) return undefined;
+  const body = new RegExp(`(?:const|enum)\\s+${esc(obj)}\\s*(?::[^=]{0,80})?=?\\s*\\{([^}]{0,2000})\\}`).exec(text)?.[1];
+  if (!body) return undefined;
+  const member = first(new RegExp(`default\\s*:\\s*${esc(obj)}\\.([A-Za-z_$][\\w$]{0,63})`), near);
+  const valueOf = (key: string) => first(new RegExp(`(?:^|[\\s,{])${esc(key)}\\s*[:=]\\s*["'\`]([^"'\`]{1,64})["'\`]`), body);
+  const value = (member && valueOf(member)) ?? first(/[:=]\s*["'`]([^"'`]{1,64})["'`]/, body);
+  return value && PLAIN_VALUE.test(value) ? value : undefined;
+}

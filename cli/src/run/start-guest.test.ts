@@ -98,6 +98,13 @@ describe('what the app needed, from its log', () => {
     expect(shapesFrom('[lurker] fatal unhandledRejection: Error: LURKER_APNS_KEY must be a value starting with -----BEGIN, or that value base64-encoded')).toEqual([['LURKER_APNS_KEY', 'pem']]);
     expect(shapesFrom('Error: TENANT_ID must be a valid UUID\nWEBHOOK_URL must be a URL')).toEqual([['TENANT_ID', 'uuid'], ['WEBHOOK_URL', 'url']]);
     expect(shapesFrom('the key must be long')).toEqual([]);
+    // One of a fixed list, where the app's message names it: zod, joi, envalid.
+    expect(shapesFrom("STORAGE_PROVIDER: Invalid enum value. Expected 'local' | 's3', received 'trimates-made-up-x'")).toEqual([['STORAGE_PROVIDER', 'one-of:local']]);
+    expect(shapesFrom('ValidationError: "MODE" must be one of [blue, green]')).toEqual([['MODE', 'one-of:blue']]);
+    expect(shapesFrom('Invalid value for env var LOG_LEVEL: Value "x" not in choices [debug,info]')).toEqual([['LOG_LEVEL', 'one-of:debug']]);
+    expect(shapesFrom("MODE: Invalid enum value. Expected 'a b' | 'c'")).toEqual([]);
+    expect(shaped('one-of:local')).toBe('local');
+    expect(shaped('one-of:$(id)')).toBeUndefined();
   });
 
   it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {

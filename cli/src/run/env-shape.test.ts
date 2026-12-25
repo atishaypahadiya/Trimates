@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exampleShapes } from './env-shape.js';
+import { choiceIn, exampleShapes } from './env-shape.js';
 
 describe('the form an example file shows a setting needs', () => {
   it("leaves out what lurker's example lists only commented out, and still reads the key's form from what it says", () => {
@@ -38,5 +38,21 @@ describe('the form an example file shows a setting needs', () => {
     expect(Object.fromEntries(shapes)).toEqual({ SESSION_SECRET: 'base64:32', ENCRYPTION_KEY: 'hex:32', SIGNING_KEY: 'hex:32', TENANT_ID: 'uuid', HASH_SALT: 'hex:32', JWT_PRIVATE_KEY: 'pem', OPTIONAL_THING: 'number' });
     expect(optional.size).toBe(0);
     expect(exampleShapes(undefined)).toEqual({ shapes: new Map(), optional: new Set() });
+  });
+
+  // Relay 012, from ducktors: a setting with a fixed list gets one of its values, never a made-up word.
+  it('reads the default or first allowed value from the schema next to a setting', () => {
+    const ducktors = "export const STORAGE_PROVIDERS = {\n  LOCAL: 'local',\n  S3: 'S3',\n} as const\nconst schema = Type.Object({\n    STORAGE_PROVIDER: Type.Optional(\n      Type.Enum(STORAGE_PROVIDERS, { default: STORAGE_PROVIDERS.LOCAL }),\n    ),\n    STORAGE_PATH: Type.Optional(Type.String()),\n})";
+    expect(choiceIn('STORAGE_PROVIDER', ducktors)).toBe('local');
+    expect(choiceIn('STORAGE_PROVIDER', ducktors.replace("default: STORAGE_PROVIDERS.LOCAL", 'x: 1').replace("LOCAL: 'local',\n  S3: 'S3'", "S3: 'S3',\n  LOCAL: 'local'"))).toBe('S3');
+    expect(choiceIn('STORAGE_PATH', ducktors)).toBeUndefined();
+    expect(choiceIn('MODE', 'const Env = z.object({ MODE: z.enum(["dev", "prod"]), PORT: z.coerce.number() })')).toBe('dev');
+    expect(choiceIn('MODE', 'Joi.object({ MODE: Joi.string().valid("blue", "green").required() })')).toBe('blue');
+    expect(choiceIn('MODE', 'cleanEnv(process.env, { MODE: str({ choices: ["a", "b"], default: "b" }) })')).toBe('b');
+    expect(choiceIn('MODE', 'properties: { MODE: { type: "string", enum: ["x", "y"] } }')).toBe('x');
+    expect(choiceIn('MODE', 'enum Mode { A = "alpha", B = "beta" }\nconst s = { MODE: Type.Enum(Mode) }')).toBe('alpha');
+    // Only a plain value reaches the app: nothing with spaces, quotes or a shell's characters.
+    expect(choiceIn('MODE', 'const s = { MODE: z.enum(["a b; rm -rf ~", "x"]) }')).toBeUndefined();
+    expect(choiceIn('MODE', 'const s = { OTHER: z.enum(["a"]) }')).toBeUndefined();
   });
 });

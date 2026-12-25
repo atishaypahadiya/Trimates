@@ -202,6 +202,19 @@ describe('what Trimates will run', () => {
     expect(env.find((e) => e.name === 'PUBLIC_NAME')).toEqual({ name: 'PUBLIC_NAME', value: 'shop', from: '.env.example' });
   });
 
+  it('gives a setting the code allows only a fixed list for one of its values, as ducktors needs', () => {
+    const files = {
+      'package.json': pkg({ name: 'cache', scripts: { start: 'node dist/index.js' }, dependencies: { fastify: '^5' } }),
+      'package-lock.json': '{}',
+      '.env.example': 'STORAGE_PROVIDER=\nSTORAGE_PATH=\n',
+      'src/env.ts': "export const STORAGE_PROVIDERS = { LOCAL: 'local', S3: 's3' } as const\nexport const schema = Type.Object({\n  STORAGE_PROVIDER: Type.Optional(Type.Enum(STORAGE_PROVIDERS, { default: STORAGE_PROVIDERS.LOCAL })),\n  STORAGE_PATH: Type.Optional(Type.String()),\n})\n",
+      'src/index.ts': 'import "./env"\n',
+    };
+    const env = only(findApps(repo(files), '', {})).env;
+    expect(env.find((e) => e.name === 'STORAGE_PROVIDER')).toEqual({ name: 'STORAGE_PROVIDER', value: 'local', from: 'src/env.ts' });
+    expect(env.find((e) => e.name === 'STORAGE_PATH')!.value).toMatch(/^trimates-made-up-/);
+  });
+
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).services).toEqual([]);
