@@ -917,6 +917,22 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     for (const said of [JSON.stringify(after.outcome), after.forModel]) expect(said).not.toContain(key.slice(0, 16));
   });
 
+  // From an independent review: an app that answered without its database fails its routes for that alone.
+  it('rules nothing out on a copy that answered without what the VM could not set up for it', async () => {
+    // The web app's finding is in its code, and the probe ran its check on / and did not see it.
+    const notSeen = (needs: string[]) => {
+      const { ctx } = twoApps({});
+      const run = ctx.inspectors!.prover!.run;
+      ctx.inspectors!.prover!.run = async (request) => {
+        const r = await run(request);
+        return { ...r, ...(request.recipe.appDir === 'apps/web' ? { report: live(WEB, ['nosniff'], []) } : {}), ...(needs.length ? { start: { status: 'up', attempts: 1, added: [], needs } } : {}) };
+      };
+      return start(ctx, { inspectors: ['kerckhoffs'] }).then((x) => x.outcome.run!.parts[0]!.findings.find((f) => f.rule === 'nosniff')!.proof);
+    };
+    expect(await notSeen([])).toEqual({ state: 'not-reproducible' });
+    expect(await notSeen(['a migration (npm run db:migrate) failed: relation "users" does not exist'])).toEqual({ state: 'couldnt-test', reason: `the app answered in the VM, but a migration (npm run db:migrate) failed: relation 'users' does not exist, so not seeing it there proves nothing` });
+  });
+
   it('keeps no fix that a reproof VM cannot show it started the app for, and says it reproves each app’s fixes', async () => {
     const { ctx, asked } = twoApps({ fixes: { nosniff: [0, 1, 2].map(() => ({ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` })) } });
     const run = ctx.inspectors!.prover!.run;

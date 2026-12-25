@@ -357,7 +357,7 @@ function projectHider(folder: string, located: Located[], report: string): (s: s
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { report: string; exit: number | null; head: string; tree: string; control?: string; addresses?: string; seen?: Seen } | { error: string; ask?: string };
+type Copy = { report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; seen?: Seen } | { error: string; ask?: string };
 async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
@@ -398,7 +398,10 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
     };
   }
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
-  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}) };
+  // What the VM could not set up though the app answered, as a database or a migration: hidden as above.
+  const short = r.start?.needs?.[0];
+  const lacking = short ? oneLine(shownAsOnMac(folder, located, '', ctx.env)(short)).replaceAll('"', "'").slice(0, 240) : undefined;
+  return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}) };
 }
 
 // Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
@@ -439,7 +442,10 @@ async function proveOnCopy(part: PartResult, located: Located[], proving: Provin
   const app = appFolder(proving, folder, rel);
   const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) return { part: all(proved.error) };
-  return { part: { ...part, findings: proved.findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+  // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
+  // the probe did not see there is not ruled out.
+  const findings = copy.lacking ? proved.findings.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : proved.findings;
+  return { part: { ...part, findings, ...(part.partial || proved.partial ? { partial: [part.partial, proved.partial].filter(Boolean).join('; ') } : {}) }, report: copy.report, ...(copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
