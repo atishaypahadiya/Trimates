@@ -633,6 +633,7 @@ const byEntry = (files: string[]) => {
 };
 const TOOL_SETTINGS = /(?:^|\/)\.[^/]+\/|(?:^|\/)(?:jest|vitest|vite|eslint|prettier|babel|commitlint)[\w.-]*\.[cm]?[jt]s$|\.(?:config|setup)\.[cm]?[jt]s$/;
 const PAGE_SERVER = /\bng\s+serve\b|\breact-scripts\s+start\b|\bwebpack(?:-dev-server\b|\s+serve\b)|(?:^|[\s"'&|;])vite(?!-|\s+build)\b/;
+const TOOL_SERVER = /\b(?:storybook\s+dev|start-storybook|expo\s+start)\b/;
 const LISTENS = /\.listen\s*\(|\bserve\s*\(|\bstart\w{0,40}Server\s*\(|\b(?:app|server)\.start\s*\(/;
 const RUNS_FILE = /^\s*(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:node|tsx|ts-node|nodemon)\s+(?:watch\s+)?(?:-{1,2}[\w-]+\s+)*([\w./-]{1,200})\s*$/;
 const SERVES_ANYWAY = 'if it does serve, put the command that starts it in TRIMATES.md, under ## Start command';
@@ -1192,7 +1193,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const runs = [started.text, ...[...started.text.matchAll(/\b(?:npm|pnpm|yarn|bun)(?:\s+run)?\s+([\w:.-]+)/g)].map((m) => scripts[m[1]!] ?? '')].join('\n');
     const serves = !worker && PAGE_SERVER.test(runs) && !SERVER_FRAMEWORKS.has(framework ?? '');
     const page = serves && !listens;
-    const beside = serves && listens && /\b(?:concurrently|npm-run-all|run-p)\b|[^&]&[^&]/.test(runs);
+    const toolBeside = TOOL_SERVER.test(runs) && (listens || SERVER_FRAMEWORKS.has(framework ?? ''));
+    const beside = ((serves && listens) || toolBeside) && /\b(?:concurrently|npm-run-all|run-p)\b|[^&]&[^&]/.test(runs);
     const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
     found.apps.push({
       dir,

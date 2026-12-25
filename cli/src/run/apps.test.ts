@@ -389,6 +389,11 @@ describe('what Trimates will run', () => {
     const named = { dev: 'concurrently "npm run server:dev" "npm run client:dev"', 'server:dev': 'nodemon', 'client:dev': 'vite --host 0.0.0.0' };
     expect(marks({ ...both, ...many, 'package.json': pkg({ scripts: named, dependencies: { express: '^5' }, devDependencies: { vite: '^6' } }) })).toEqual({ page: undefined, beside: true });
     // Two servers and no page's dev server.
+    const two = (dev: string, dependencies: Record<string, string> = { express: '^5' }) => marks({ ...both, 'package.json': pkg({ scripts: { dev }, dependencies }) });
+    expect(two('concurrently "node api/server.ts" "storybook dev -p 6006"')).toEqual({ page: undefined, beside: true });
+    expect(two('concurrently "node api/server.ts" "expo start"')).toEqual({ page: undefined, beside: true });
+    expect(two('concurrently "next dev" "storybook dev -p 6006"', { next: '^15' })).toEqual({ page: undefined, beside: true });
+    expect(two('node api/server.ts')).toEqual({ page: undefined, beside: undefined });
     expect(marks({ ...both, 'package.json': pkg({ scripts: { dev: 'node api/server.ts & node api/ws.ts' }, dependencies: { express: '^5' } }) })).toEqual({ page: undefined, beside: undefined });
   });
 

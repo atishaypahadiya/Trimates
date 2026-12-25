@@ -124,6 +124,39 @@ describe('what the app needed, from its log', () => {
     expect(ownPorts([at(9229), at(9230), at(8788)], 8787)).toEqual([at(8788)]);
   });
 
+  // Each tool's ports are read from its own published source or a real run: vite 24678 when it runs inside another server.
+  describe("another tool's port beside the app's", () => {
+    const at = (port: number) => ({ host: '127.0.0.1', port });
+    const held = (argv: string[]) => pageOnly('LISTEN 0 511 *:6006 *:* users:(("node",pid=7,fd=3))', 6006, () => argv);
+
+    it('wrangler: its random ports and its debugger, which moves up when 9229 is taken', () => {
+      expect(ownPorts([at(9229), at(9231), at(33429), at(42249), at(8787)], 8787)).toEqual([at(8787)]);
+    });
+
+    it('next: its debugger, and never its own port', () => {
+      expect(ownPorts([at(9229), at(9230), at(3000)], 3000)).toEqual([at(3000)]);
+      expect(held(['node', '/srv/app/node_modules/next/dist/bin/next', 'dev'])).toBe(false);
+    });
+
+    it('vite: its reload port answers every plain request with 426, which is no answer from an app', () => {
+      expect(verdict([426, 426])).toBe('silent');
+      expect(verdict([426, 503])).toBe('failing');
+      expect(verdict([404, 426])).toBe('up');
+    });
+
+    it('storybook: a page of parts, not the server the start command runs beside it', () => {
+      expect(held(['node', '/srv/app/node_modules/.bin/storybook', 'dev', '-p', '6006'])).toBe(true);
+      expect(held(['node', '/srv/app/node_modules/storybook/dist/bin/index.js', 'dev'])).toBe(true);
+      expect(held(['node', '/srv/app/src/storybook-api.js'])).toBe(false);
+    });
+
+    it("expo: the phone app's bundler, not the server the start command runs beside it", () => {
+      expect(held(['node', '/srv/app/node_modules/.bin/expo', 'start'])).toBe(true);
+      expect(held(['node', '/srv/app/node_modules/@expo/cli/build/bin/cli', 'start'])).toBe(true);
+      expect(held(['node', '/srv/app/src/expo-push.js'])).toBe(false);
+    });
+  });
+
   it("gives a Worker's own error, not what wrangler and esbuild print as they stop after it", () => {
     const log = [
       "\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mservice core:user:api: Uncaught TypeError: Incorrect type for map entry 'MAX_BODY_BYTES': the provided value is not of type 'function or ExportedHandler'.\x1b[0m",

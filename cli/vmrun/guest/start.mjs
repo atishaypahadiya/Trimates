@@ -126,8 +126,10 @@ export function askAt(local) {
 }
 
 // Up on the first answer that is not a server error; still failing when every answer was one.
+// 426 is what a port that takes only websockets says to any plain request, as vite's reload port does.
+const answered = (s) => s > 0 && s < 500 && s !== 426;
 export function verdict(statuses) {
-  if (statuses.some((s) => s > 0 && s < 500)) return 'up';
+  if (statuses.some(answered)) return 'up';
   if (statuses.some((s) => s >= 500)) return 'failing';
   return 'silent';
 }
@@ -245,7 +247,7 @@ export function appSockets(ssOut, cgroupOf) {
 }
 
 // Whether what holds a port is a web page's own dev server, which serves files and none of the app's routes.
-const PAGE_SERVER = /(?:^|\/)(?:vite|react-scripts|webpack|webpack-dev-server|ng)(?:\.[cm]?js)?$|\/node_modules\/(?:vite|react-scripts|webpack-dev-server|@angular\/cli)\//;
+const PAGE_SERVER = /(?:^|\/)(?:vite|react-scripts|webpack|webpack-dev-server|ng|storybook|start-storybook|expo)(?:\.[cm]?js)?$|\/node_modules\/(?:vite|react-scripts|webpack-dev-server|@angular\/cli|storybook|@storybook\/[\w-]+|expo|@expo\/cli)\//;
 export function pageOnly(ssOut, port, argvOf) {
   const pids = ssOut.split('\n').filter((l) => (l.trim().split(/\s+/)[3] ?? '').endsWith(`:${port}`)).flatMap((l) => [...l.matchAll(/pid=(\d+)/g)].map((m) => m[1]));
   return pids.length > 0 && pids.every((p) => argvOf(p).slice(0, 3).some((a) => PAGE_SERVER.test(a)));
@@ -287,8 +289,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Linux hands out ports in this range when a program asks for any free one. Wrangler opens some for itself before the
 // app's own, and they answer, so one is the app's only when it is the port the app was given.
 const PICKED = [32768, 60999];
-const DEBUGGERS = new Set([9229, 9230]);
-export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || (!DEBUGGERS.has(a.port) && (a.port < PICKED[0] || a.port > PICKED[1]))).sort((a, b) => (b.port === port) - (a.port === port));
+const DEBUGGERS = [9229, 9239];
+export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || ![DEBUGGERS, PICKED].some(([from, to]) => a.port >= from && a.port <= to)).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
 async function answer(recipe) {
@@ -304,7 +306,7 @@ async function answer(recipe) {
       for (const p of paths) {
         const s = await get(at, p);
         statuses.push(s);
-        if (s > 0 && s < 500) {
+        if (answered(s)) {
           const up = { state: 'up', at, status: s, path: p };
           if (!recipe.beside || !pageOnly(sh('ss', ['-Hltnp']).stdout ?? '', at.port, argvOf)) return up;
           page ??= { ...up, alone: true };
