@@ -124,6 +124,15 @@ describe('what the app needed, from its log', () => {
     expect(ownPorts([at(9229), at(9230), at(8788)], 8787)).toEqual([at(8788)]);
   });
 
+  it("gives a Worker's own error, not what wrangler and esbuild print as they stop after it", () => {
+    const log = [
+      "\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mservice core:user:api: Uncaught TypeError: Incorrect type for map entry 'MAX_BODY_BYTES': the provided value is not of type 'function or ExportedHandler'.\x1b[0m",
+      '\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mThe Workers runtime failed to start. There was likely a problem with the workerd binary or your configuration.\x1b[0m',
+      'fatal error: all goroutines are asleep - deadlock!',
+    ].join('\n');
+    expect(needFrom(log, [])).toContain("Uncaught TypeError: Incorrect type for map entry 'MAX_BODY_BYTES'");
+  });
+
   it('reads the message in a log line that is JSON, as pino writes one', () => {
     const line = JSON.stringify({ severity: 'ERROR', level: 50, time: 1, hostname: 'vm', err: { type: 'Error', message: "'allowedTokens' options must be a string[]", stack: 'Error: x\n at y' }, msg: 'other' });
     expect(needFrom(line, [], (s: string) => plainWords(s, new Set(['allowedTokens'])))).toBe("Error: 'allowedTokens' options must be a string[]");
