@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
+import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, sendable, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -81,6 +81,12 @@ describe('what the app needed, from its log', () => {
     // rsshub (relay 009): wrangler's colours hid its plain ERROR line.
     const wrangler = 'Started trimates-app.service - /usr/bin/bash -c "corepack pnpm exec wrangler dev".\n \u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mThe entry-point file at "dist/app.mjs" was not found.\u001b[0m\n🪵  Logs were written to "/home/app/.config/.wrangler/logs/w.log"\ntrimates-app.service: Main process exited, code=exited, status=1/FAILURE';
     expect(needFrom(wrangler, [])).toBe('[ERROR] The entry-point file at "dist/app.mjs" was not found.');
+  });
+
+  it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {
+    const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+    const need = `its last line was "${'x'.repeat(225)} ${key}"`;
+    expect(sendable([need, 'y'.repeat(2401), 'short'])).toEqual([need, 'short']);
   });
 
   it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {

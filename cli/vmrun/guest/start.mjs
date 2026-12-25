@@ -25,6 +25,10 @@ export const REDIS_URL = 'redis://127.0.0.1:6379';
 
 const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const MAX_NEED = 2400;
+// What the VM sends of each need. Never cut: a value cut in two is no longer the one the Mac hides. One too long
+// to send is left out whole.
+export const sendable = (needs) => needs.map((n) => printable(n)).filter((n) => n.length <= MAX_NEED);
 
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
@@ -78,9 +82,9 @@ export function needFrom(log, services) {
   const missing = has(/^(?:.*: )?[A-Za-z0-9._-]{1,40}: (?:command )?not found$/)?.match(/([A-Za-z0-9._-]{1,40}): (?:command )?not found$/)?.[1];
   if (missing) return `its start command runs ${missing}, which is not installed in the VM: give a start command that runs on Node`;
   const taken = has(/EADDRINUSE/);
-  if (taken) return `a port it wanted was taken: ${cut(taken.replace(/^.*?(EADDRINUSE)/, '$1'), 120)}`;
+  if (taken) return `a port it wanted was taken: ${taken.replace(/^.*?(EADDRINUSE)/, '$1')}`;
   const mod = has(/Cannot find (?:module|package) ['"][^'"]{1,120}['"]/);
-  if (mod) return `a module could not be found (${cut(mod.match(/['"]([^'"]{1,120})['"]/)[1], 80)}): the install or build may not have made it`;
+  if (mod) return `a module could not be found (${mod.match(/['"]([^'"]{1,120})['"]/)[1]}): the install or build may not have made it`;
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
@@ -256,7 +260,7 @@ export async function main(recipePath, resultPath) {
     ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),
     attempts: Math.min(attempt + 1, ATTEMPTS),
     added: Object.keys(added),
-    needs: needs.map((n) => cut(printable(n), 240)),
+    needs: sendable(needs),
     ms: Date.now() - startedAt,
     log: up ? null : log.slice(-8000),
   }));
