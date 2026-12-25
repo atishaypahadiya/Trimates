@@ -1,2 +1,53 @@
 # Reasons scripts/break-guards.js cannot take away in an app, each looked at by
 # hand: CHECK APP | METHOD PATH | why.
+client-derived-value s-role-guarded-escalation | POST /invites | the role compared with comes from the token, in a file of its own
+mass-assignment broke-booking-written-back-for-whoever | POST /bookings/:id/move | the fields are set one by one before flush(), which is given nothing
+mass-assignment h-b84-sqlite-named-noowner | PUT /notes/:id | the statement is prepared where there is no request
+mass-assignment h-bounds-loop-count | POST /raffle/entries | rows made one by one of named fields
+mass-assignment h-cache-before-owner | GET /reports/:id | a row of the app's own is cached whole
+mass-assignment h-count-kept-and-no-sign-in | DELETE /notes/:id | a number that is counted up is kept
+mass-assignment h-do-unique-id | POST /api/ask | a number that is counted up is kept
+mass-assignment h-flow-mongoose-set | GET /orders/:id/success | the fields are set one by one before save(), which is given nothing
+mass-assignment h-flow-sqlite-run | POST /checkout/:orderId/complete | the statement is prepared where there is no request
+mass-assignment h-flow-static-map | POST /orders/:id/complete-payment | two constants in an extension of the client, with no request at hand
+mass-assignment h-launch-gate | POST /ask | the answer of a model is kept
+mass-assignment h-lucia-check-only | POST /login | the statement is in a file with no request at hand
+mass-assignment h-mikro-flush | POST /orders/:id/success | the fields are set one by one before flush(), which is given nothing
+mass-assignment h-price-generator | POST /orders | rows made by a generator of named fields
+mass-assignment h-reset-kysely | POST /password/reset | two fields named in a file with no request at hand
+mass-assignment h-role-mongoose-field-save | PATCH /me | the fields are set one by one before save(), which is given nothing
+mass-assignment h-uw-do-rpc | DELETE /rooms/:room/messages/:id | a method of a Durable Object given an id, and no row
+mass-assignment h-ws-handler | GET /documents/:id | written on a message of a socket, where there is no body to spread
+mass-assignment h-ws-onmessage | GET /canvases/:id/live | written on a message of a socket, where there is no body to spread
+mass-assignment m-gate-list-spliced | POST /api/notes | three fields, each named
+mass-assignment m-verdict-in-a-word | POST /ask | a number that is counted up is kept
+mass-assignment s-arktype-cart | POST /cart | the statement names three columns, in a file with no request at hand
+mass-assignment s-count-kept-before-sign-in | DELETE /notes/:id | a number that is counted up is kept
+mass-assignment s-credit-then-llm | POST /ai/title | a counter in a file of its own, with no request at hand
+mass-assignment s-cs-get-rediscache | GET /profile | a row of the app's own is cached whole
+mass-assignment s-dates-made-of-what-was-parsed | PATCH /mine/:kind | each of the schemas is strict, and only their own keys come out
+mass-assignment s-do-named-check | POST /api/ask | a number that is counted up is kept
+mass-assignment s-err-known-messages | POST /seats/:id/reserve | the statement is in a file with no request at hand
+mass-assignment s-err-own-class-text | POST /names | the statement names one column, in a file with no request at hand
+mass-assignment s-kysely-docs-attempts | POST /login | one field named in a file with no request at hand
+mass-assignment s-lim-locked-until | POST /login | the statement counts tries, and names its columns
+mass-assignment s-mass-joi-raw | PATCH /api/me | Joi refuses a key it does not name, and the body is written as it was checked
+mass-assignment s-mass-override-after | PATCH /api/me | pickFields() is given the two names it keeps
+mass-assignment s-owner-then-valid-body | PUT /devices | three fields, each named
+mass-assignment s-ws-origin | GET /term | the statement names one column, on a socket
+mass-assignment s08-customerror | POST /api/ask | a number that is counted up is kept
+mass-assignment shown-booking-written-back-for-them | POST /bookings/:id/move | the fields are set one by one before flush(), which is given nothing
+mass-assignment shown-one-field-of-the-hash | PATCH /me | the field is named beside its value
+object-ownership h-flow-amount-paid-zero | POST /invoices/:id/complete | the row was found by its owner before
+object-ownership h-price-generator | POST /orders | the order was made for the caller just before
+object-ownership h-price-request-map | POST /orders | products are for sale to anyone, and the order is made for the caller
+object-ownership h-redis-mutex | POST /api/docs/:id/summary | the row was found by its owner before
+object-ownership rta-f-key-of-the-settings | PUT /shed/plants/:id | the key comes from the environment through a schema
+object-ownership s-arktype-cart | POST /cart | the owner is given to the function from the token
+object-ownership s-filter-length | DELETE /banners/:id | the keys come from the environment, and filter() keeps only one that is the same
+object-ownership s-kysely-docs | PATCH /pets/:id | the owner is the person the token belongs to, set by the middleware
+object-ownership s-oo-sql-mine-col | GET /notes/:id | the query itself compares the owner and the answer waits on it
+object-ownership s-owner-changes-a-role-in-their-crew | POST /members | the crew is that of the row of the caller
+object-ownership s-session-in-the-body-and-their-own-letter | POST /letters/delete | the owner is the one of a session found by its token
+object-ownership shown-scoped-by-a-kennel-that-is-a-group | GET /letters/:id | the group is read from the row of the caller
+object-ownership shown-scoped-by-who-it-is | GET /letters/:id | the owner is read from the row of the caller

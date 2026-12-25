@@ -66,6 +66,9 @@ function run({ name, want, files }, dir) {
   // Silence is said to be safety, so a check with a list of reasons (lib/app/quiet.js) gives one each time.
   const bare = findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).find((r) => /holds no reason why$/.test(r.why ?? ''));
   if (bare) return `${name}: ${bare.method} ${bare.path}: ${bare.why}`;
+  // Nor is a check that threw one that said it could not tell.
+  const threw = findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).find((r) => /^an error stopped its judging/.test(r.why ?? ''));
+  if (threw) return `${name}: ${threw.method} ${threw.path}: ${threw.why}`;
   const [stopped] = reason.match(/[\w+-]+: stopped by an error.*/) ?? [];
   if (stopped) return `${name}: ${stopped}`;
   return holds ? null : `${name}: expected ${want}, got ${[...real].join(', ') || 'nothing'}${levels.size ? ` (${[...levels].join(', ')})` : ''}${open.has(check) ? ', not judged' : ''}`;

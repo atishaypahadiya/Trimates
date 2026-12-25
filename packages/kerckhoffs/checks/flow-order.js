@@ -225,7 +225,7 @@ function saysPaid(f, sides) {
   return !/status|^state$|type$/i.test(f.v.name ?? '');
 }
 // Asked of the event itself: event.type === '...', payment.status.
-const told = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? ''), () => false));
+const asksOfIt = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? ''), () => false));
 const saysOtherwise = (f) => f.t && !!f.eq?.some((q) => isStr(q) && /expired|fail|cancel|refund|dispute|unpaid|declin|void/i.test(q.v));
 // What the provider was asked, or what it signed, on the way to the write:
 // { ok }, { maybe }, or { lacks }.
@@ -237,7 +237,7 @@ function confirmation(trace, facts, before, op) {
       if (elsewhere(f, op, facts)) { lacks = 'what the provider signed does not name the order that is marked'; continue; }
       // A signature over one payment is made for it. One over a whole event says
       // who sent it, and an expired checkout is signed as well.
-      const all = signedOver(f) ? [] : [...facts].filter((g) => g !== f && told(g));
+      const all = signedOver(f) ? [] : [...facts].filter((g) => g !== f && asksOfIt(g));
       if (signedOver(f) || all.some((g) => saysPaid(g, g.eq ?? [g.v]))) return { ok: true, by: f };
       if (all.some(saysOtherwise)) { lacks = 'the event the provider signed says something else than that it is paid'; continue; }
       unsure ??= all.length ? 'whether the event the provider signed says that it is paid could not be told' : 'the provider signed the event, and whether that says it is paid is not looked at';

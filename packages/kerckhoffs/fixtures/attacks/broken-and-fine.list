@@ -7,3 +7,9 @@ object-ownership s-signed-document-id | POST /partner/documents | what was sent 
 object-ownership s-letter-by-share-token | GET /shared/:id | the row is no longer read: the answer holds only what the same request sent
 object-ownership s-uw-unlock-attempts | POST /posts/:slug/unlock | the row is no longer read: the answer holds only what the same request sent
 unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() given an object back runs neither what follows nor the route, so nothing is deleted
+mass-assignment h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+mass-assignment h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+flow-order h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+flow-order h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+client-derived-value h-chain-old-mail | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs
+client-derived-value h-chain-twice | POST /contact/message | the route is there twice, the first answers, and the copy was broken in the one that never runs

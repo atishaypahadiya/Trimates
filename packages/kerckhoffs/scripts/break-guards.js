@@ -228,6 +228,8 @@ function says(got, route, before) {
   const old = new Set(before.findings.map(told));
   for (const f of got.findings) {
     const all = f.kerckhoffs?.notJudged ? f.kerckhoffs.notJudged.routes ?? [] : (f.where?.endpoints ?? []).map((e) => ({ method: e.method, path: e.route }));
+    // A check that threw on the copy has judged nothing of it.
+    if (f.kerckhoffs?.notJudged && all.some((r) => r.path === route.path && /^an error stopped its judging/.test(r.why ?? ''))) return 'gone';
     const how = f.kerckhoffs?.notJudged ? 'not judged' : f.severity === 'info' ? 'by hand' : 'problem';
     if (all.some((r) => r.path === route.path && (r.method === route.method || r.method === 'ALL' || route.method === 'ALL'))) return how;
     if (!all.some((r) => r.path) && !old.has(told(f))) return how;
