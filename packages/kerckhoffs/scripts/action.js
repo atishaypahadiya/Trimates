@@ -71,4 +71,5 @@ export function main(env = process.env) {
 
 // Compared as real paths, as bin/kerckhoffs.js does, so a symlinked checkout still runs.
 const invoked = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
-if (process.argv[1] && invoked()) process.exit(main());
+// A pipe on macOS is written later, and exit() drops what still waits.
+if (process.argv[1] && invoked()) { const code = main(); process.stdout.write('', () => process.exit(code)); }

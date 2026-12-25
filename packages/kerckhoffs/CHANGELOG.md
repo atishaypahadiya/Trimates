@@ -16,6 +16,10 @@ The route checks now read apps built on Hono and Fastify.
 - **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named by each check that could not judge it, with the reason.
 - **Hono and Fastify with `--live`.** The probes run on their routes too. A route is sent only what its code shows to be harmless.
 
+### Fixed
+
+- On macOS, a long output sent through a pipe is written to its last line. It was cut off before.
+
 ### Exit codes on existing projects
 
 - **0 to 1** on a Hono or Fastify project where a route check finds an error or a warning: its routes were not read before.
