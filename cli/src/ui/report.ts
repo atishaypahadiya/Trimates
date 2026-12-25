@@ -1,7 +1,7 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
 import { bySeverity } from '../inspectors/types.js';
-import type { ComparedSummary, Left } from '../run/control.js';
+import { type ComparedSummary, type Left, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { VmMade } from '../run/vm.js';
 import { hardWrap, type Line, type Seg, wrap } from './lines.js';
@@ -71,7 +71,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
-    const { hosts, unread, text = [], uses = [] } = f.fix.checked.check;
+    const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
     // Hosts the code hands on are named; those seen only as words are counted, and named when opened.
     const named = expanded ? hosts : hosts.slice(0, 8);
@@ -82,7 +82,8 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const these = [listed, words].filter(Boolean).join(hosts.length && n ? (expanded ? '; and, ' : ', and ') : '');
     // What the code does with no address comes first: it is what breaks a page with no error a person sees.
     const forbids = uses.length ? ` It forbids what the app's code does: ${(expanded ? uses : uses.slice(0, 3)).map((u) => printable(u)).join('; ')}${!expanded && uses.length > 3 ? `; and ${uses.length - 3} more` : ''}. Check that this still works.` : '';
-    const what = these ? `${did}.${forbids} Check these before you merge: ${these}.` : forbids ? `${did}.${forbids}` : `${did}, and not everything the app ships was checked against it.`;
+    const loose = unsafeSaid(unsafe.map((u) => printable(u)));
+    const what = these ? `${did}.${loose}${forbids} Check these before you merge: ${these}.` : forbids || loose ? `${did}.${loose}${forbids}` : `${did}, and not everything the app ships was checked against it.`;
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
     // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
     // protects no one.

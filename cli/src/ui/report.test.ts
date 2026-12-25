@@ -163,6 +163,10 @@ describe("a run's report", () => {
     const lines3 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [closeUps] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines3[0]).toBe('● Kerckhoffs · 1 to check before merging');
     expect(lines3.map((l) => l.trim()).join(' ')).toContain("Added a Content-Security-Policy. It forbids what the app's code does: public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src). Check that this still works.");
+    const loose = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unsafe: ['GET /'], unread: [] } } } };
+    const lines4 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [loose] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lines4[0]).toBe('● Kerckhoffs · 1 to check before merging');
+    expect(lines4.map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy. Its policy allows sources Kerckhoffs calls unsafe (csp-unsafe) on GET /, which it did not before the fix: check why before you merge.');
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });

@@ -77,16 +77,17 @@ const SEVERITY = /^(critical|high|medium|low|info|error|warning|note)$/;
 export type PolicyBrief = { pages: string[]; loads: Load[]; uses?: Use[]; unread?: string[] };
 const DIRECTIVE_OF: Record<Exclude<Load['kind'], 'any'>, string> = { script: 'script-src', style: 'style-src', worker: 'worker-src', frame: 'frame-src', connect: 'connect-src', img: 'img-src', font: 'font-src' };
 
-// What each use needs from a policy, in the words the fixer reads.
-const USE_NEEDS: Record<UseKind, string> = {
-  eval: "runs code from a string with eval: needs 'unsafe-eval' in script-src",
-  function: "builds code from strings with Function: needs 'unsafe-eval' in script-src",
-  'string-timer': "gives setTimeout or setInterval a string: needs 'unsafe-eval' in script-src",
-  'inline-handler': "has an inline event handler: needs 'unsafe-inline' in script-src-attr or script-src, which a nonce or hash turns off",
-  'javascript-url': "has a javascript: link: needs 'unsafe-inline' in script-src, which a nonce or hash turns off",
-  'style-attr': "sets a style attribute: needs 'unsafe-inline' in style-src-attr or style-src",
-  'blob-worker': 'starts a worker from a blob, which runs under this policy: needs blob: in worker-src',
-  'data-worker': 'starts a worker from a data: address, which runs under this policy: needs data: in worker-src',
+// What each use is, in the words the fixer reads. Only a blob worker's need is named: the rest would need an
+// unsafe source, which a text match alone never justifies.
+const USE_SAID: Record<UseKind, string> = {
+  eval: 'runs code from a string with eval',
+  function: 'builds code from strings with Function',
+  'string-timer': 'gives setTimeout or setInterval a string',
+  'inline-handler': 'has an inline event handler',
+  'javascript-url': 'has a javascript: link',
+  'style-attr': 'sets a style attribute',
+  'blob-worker': 'starts a worker from a blob, which runs under this policy: blob: in worker-src lets it start',
+  'data-worker': 'starts a worker from a data: address, which runs under this policy',
 };
 
 function policyLines(brief: PolicyBrief): string[] {
@@ -104,7 +105,8 @@ function policyLines(brief: PolicyBrief): string[] {
     else known.set(DIRECTIVE_OF[l.kind], (known.get(DIRECTIVE_OF[l.kind]) ?? new Set()).add(origin));
   }
   const lines = [...[...known].map(([d, o]) => `${d}: ${[...o].slice(0, 20).join(' ')}`), ...(unknown.size ? [`used in a way Trimates could not tell: ${[...unknown].slice(0, 40).join(' ')}`] : [])].map((l) => fenced(l, 1200));
-  const uses = (brief.uses ?? []).filter((u) => PLAIN_USE_FILE.test(u.file)).slice(0, 40).map((u) => fenced(`${u.file}: ${USE_NEEDS[u.what]}`, 400));
+  // A file under node_modules was read from a package the app depends on, which may never ship.
+  const uses = (brief.uses ?? []).filter((u) => PLAIN_USE_FILE.test(u.file)).slice(0, 40).map((u) => fenced(`${u.file}: ${USE_SAID[u.what]}${u.file.startsWith('node_modules/') ? ' (in a package; it may never ship)' : ''}`, 400));
   return [
     '',
     'A Content-Security-Policy applies to every page it is sent with, and to everything those pages load, including what their scripts add later, such as when a form is focused.',
@@ -114,7 +116,7 @@ function policyLines(brief: PolicyBrief): string[] {
           '<<<',
           ...uses,
           '>>>',
-          'A policy that forbids one of these breaks that code on the live site, with no error the person sees: allow what it needs, or leave that directive out. Each one the policy forbids is listed for the person to check before they merge.',
+          "Trimates found these by reading the text of the files, so they may never run. Never add 'unsafe-eval', 'unsafe-inline' or data: for them, and never leave out or loosen a directive you would otherwise write because of them. Write the policy as you would, keeping the uses in mind: each one the policy forbids is listed for the person to check before they merge.",
         ]
       : []),
     ...(pages.length ? [`The policy will be sent with every page of the app, these included: ${pages.join(', ')}.`] : []),

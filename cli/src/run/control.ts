@@ -431,12 +431,14 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 // merging it: hosts the app ships whose use Trimates could not tell and the policy would block, and why not
 // everything the app ships was read.
 // text: hosts seen only as words, which a person is shown as a count with the list a Ctrl+O away.
-export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[] };
+// unsafe: routes where Kerckhoffs now finds the policy allows unsafe sources and did not before the fix, or
+// ['?'] when what it found before was not kept.
+export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[]; unsafe?: string[] };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
   answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
-  ...(check && (check.hosts.length || check.unread.length || check.text?.length || check.uses?.length) ? { check } : {}),
+  ...(check && (check.hosts.length || check.unread.length || check.text?.length || check.uses?.length || check.unsafe?.length) ? { check } : {}),
 });
 
 // What is left to check of a fix that held, as the agent and the pull request say it.
@@ -446,7 +448,14 @@ export function checkSaid(check: PolicyCheck | undefined): string {
   const text = check.text?.length ? ` It also blocks ${check.text.length} more that the app's code holds only as words, such as links or text, and likely never loads: ${check.text.slice(0, 40).join(', ')}.` : '';
   const unread = check.unread.length ? ` Not everything the app ships was checked against it: ${check.unread.slice(0, 3).join('; ')}.` : '';
   const uses = check.uses?.length ? ` It forbids what the app's own code does with no address: ${check.uses.slice(0, 10).join('; ')}. Check that this still works before you merge.` : '';
-  return `${uses}${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+  return `${unsafeSaid(check.unsafe)}${uses}${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+}
+
+export const UNSAFE_AT = new RegExp(`^(?:\\?|the app|a route|${KEY.source.slice(1, -1)})$`);
+export function unsafeSaid(unsafe: string[] | undefined): string {
+  if (!unsafe?.length) return '';
+  const known = unsafe.filter((r) => r !== '?');
+  return known.length ? ` Its policy allows sources Kerckhoffs calls unsafe (csp-unsafe) on ${known.slice(0, 5).join(', ')}, which it did not before the fix: check why before you merge.` : " Its policy allows sources Kerckhoffs calls unsafe (csp-unsafe), and what it found before the fix was not kept: check why before you merge.";
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.
