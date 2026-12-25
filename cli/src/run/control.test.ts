@@ -197,6 +197,14 @@ describe("what the app's own code loads from other origins", () => {
       expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline' https:; worker-src blob:"), '/project/')).answer).toMatchObject({ loosened: ['unsafe-eval', 'unsafe-inline', 'wildcard-script'] });
       expect((await before(html(PAGE, "script-src 'self' 'unsafe-eval'"), html(PAGE, "script-src 'self' 'unsafe-eval' 'nonce-a' 'unsafe-inline'"), '/project/')).answer).not.toHaveProperty('loosened');
       expect((await before(html(PAGE), html(PAGE, "object-src 'none'"), '/project/')).answer).toMatchObject({ loosened: ['no-script-src'] });
+      // Each read from the directive that governs it, any * host, and a policy taken away.
+      expect((await before(html(PAGE), html(PAGE, "script-src 'self'; script-src-elem 'self' https://*:443 blob:; script-src-attr 'unsafe-inline'"), '/project/')).answer).toMatchObject({ loosened: ['data-script', 'unsafe-inline', 'wildcard-script'] });
+      expect((await before(html(PAGE, "script-src 'self'"), html(PAGE), '/project/')).answer).toMatchObject({ loosened: ['no-policy'] });
+      // A baseline from before this was recorded: said, never taken for nothing new.
+      const old = JSON.parse((await before(html(PAGE), html(PAGE), '/project/')).base).answers;
+      delete old['GET /project/'].loose;
+      routes = { 'GET /project/': html(PAGE, "script-src 'self'") };
+      expect(JSON.parse(await control('compare', [{ method: 'GET', path: '/project/' }], old)).answers['GET /project/']).toMatchObject({ loosened: ['not-compared'] });
       // Forbidden before the fix as well: not the fix's doing.
       expect((await before(html(PAGE, "script-src 'self'"), html(PAGE, RUN5_POLICY), '/project/')).answer).toEqual({ status: [200, 200], changed: [] });
       expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline'; worker-src blob:; style-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 2, directive: 'style-src' }], loosened: ['unsafe-eval', 'unsafe-inline'] });

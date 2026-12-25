@@ -18,7 +18,7 @@ type VmLoad = { kind: Load['kind']; url?: string; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
-type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; failing?: string[]; unchecked?: string[] };
+type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -36,7 +36,7 @@ type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean
 // unused, the same for what the code does with no address.
 // loosened: what the page's policy now allows of scripts that it did not before the fix.
 export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
-export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'data-script', 'wildcard-script', 'no-script-src'] as const;
+export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'data-script', 'wildcard-script', 'no-script-src', 'no-policy', 'not-compared'] as const;
 export type Loose = (typeof LOOSE)[number];
 export type Changes = Record<string, Change>;
 
@@ -168,6 +168,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
     if (Array.isArray(a.uses) && a.uses.length <= MAX_USES && a.uses.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_USES)) shape.uses = a.uses as number[];
     if (Array.isArray(a.loose) && a.loose.every((x) => LOOSE.includes(x as Loose))) shape.loose = [...new Set(a.loose as Loose[])];
+    if (typeof a.policy === 'boolean') shape.policy = a.policy;
     if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
     if (Array.isArray(a.unchecked) && a.unchecked.length <= 400 && a.unchecked.every(hex)) shape.unchecked = a.unchecked as string[];
     out[key] = shape;
@@ -455,12 +456,12 @@ export function checkSaid(check: PolicyCheck | undefined): string {
   return `${unsafeSaid(check.unsafe)}${uses}${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
 }
 
-const LOOSE_SAID: Record<Loose, string> = {
+const LOOSE_SAID: Record<Exclude<Loose, 'no-policy' | 'not-compared'>, string> = {
   'unsafe-eval': "lets scripts run code from strings ('unsafe-eval')",
-  'unsafe-inline': "lets inline script run ('unsafe-inline' with no nonce or hash)",
-  'data-script': 'lets scripts load from data: addresses',
+  'unsafe-inline': "lets inline script or handlers run ('unsafe-inline' with no nonce or hash)",
+  'data-script': 'lets scripts load from data: or blob: addresses',
   'wildcard-script': 'lets scripts load from any host',
-  'no-script-src': 'sets no script-src or default-src, so it does not restrict scripts',
+  'no-script-src': 'leaves a kind of script that no directive governs',
 };
 // Each policy the fix sent, on any compared page, allows what it did not before.
 export function loosenedBy(changes: Changes | undefined): Loose[] {
@@ -469,8 +470,11 @@ export function loosenedBy(changes: Changes | undefined): Loose[] {
   return LOOSE.filter((x) => out.has(x));
 }
 export function unsafeSaid(unsafe: readonly string[] | undefined): string {
-  const known = LOOSE.filter((x) => unsafe?.includes(x));
-  return known.length ? ` Its policy ${known.map((x) => LOOSE_SAID[x]).join(', and ')}, which it did not before the fix: check why before you merge.` : '';
+  const known = LOOSE.filter((x): x is keyof typeof LOOSE_SAID => x in LOOSE_SAID && Boolean(unsafe?.includes(x)));
+  const loose = known.length ? ` Its policy ${known.map((x) => LOOSE_SAID[x]).join(', and ')}, which it did not before the fix: check why before you merge.` : '';
+  const gone = unsafe?.includes('no-policy') ? ' A page that sent a Content-Security-Policy before the fix sends none after it: check why before you merge.' : '';
+  const unknown = unsafe?.includes('not-compared') ? ' What its policy allows of scripts could not be compared with the policy before the fix on every page.' : '';
+  return `${loose}${gone}${unknown}`;
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

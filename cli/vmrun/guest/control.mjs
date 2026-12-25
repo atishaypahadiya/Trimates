@@ -330,19 +330,25 @@ function forbiddenUses(res) {
   return out;
 }
 
+// A source that lets any host through: a lone *, a whole scheme, or a * host with any scheme, port or path.
+const ANY_HOST = /^(?:\*|https?:|wss?:|(?:[a-z][a-z0-9+.-]*:\/\/)?\*(?::(?:\*|\d+))?(?:\/[^?#]*)?)$/;
 // What a page's policies allow of scripts that a policy is meant to stop, each as a fixed word: code from strings,
-// inline script with no nonce or hash, scripts from data: or any host, or no script directive at all. Compared
-// before and after a fix, so a fix that loosens what was there is said; with no policy before, all of it is new.
+// inline script or handlers with no nonce or hash, scripts from data: or blob: or any host, or a kind of script
+// no directive governs. Each is read from the directive that governs it, as a browser reads it. Compared before
+// and after a fix, so a fix that loosens what was there is said; with no policy before, all of it is new.
 function loosenings(res) {
   const out = new Set();
   for (const p of policies(res.headers, res.text)) {
-    const directive = ['script-src', 'default-src'].find((d) => p.has(d));
-    if (!directive) { out.add('no-script-src'); continue; }
-    const lower = p.get(directive).map((s) => s.toLowerCase());
-    if (lower.includes("'unsafe-eval'")) out.add('unsafe-eval');
-    if (lower.includes("'unsafe-inline'") && !lower.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s) || s === "'strict-dynamic'")) out.add('unsafe-inline');
-    if (lower.includes('data:')) out.add('data-script');
-    if (lower.some((s) => s === '*' || s === 'http:' || s === 'https:')) out.add('wildcard-script');
+    const of = (chain) => { const d = chain.find((x) => p.has(x)); return d ? p.get(d).map((s) => s.toLowerCase()) : null; };
+    const strings = of(['script-src', 'default-src']);
+    const elem = of(FALLBACK.script);
+    const attr = of(FALLBACK['event handler']);
+    if (!strings || !elem || !attr) out.add('no-script-src');
+    const inline = (l) => l.includes("'unsafe-inline'") && !l.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s) || s === "'strict-dynamic'");
+    if (strings?.includes("'unsafe-eval'")) out.add('unsafe-eval');
+    if ((elem && inline(elem)) || (attr && inline(attr))) out.add('unsafe-inline');
+    if (elem?.some((s) => s === 'data:' || s === 'blob:')) out.add('data-script');
+    if (elem?.some((s) => ANY_HOST.test(s))) out.add('wildcard-script');
   }
   return [...out].sort();
 }
@@ -415,6 +421,7 @@ function shape(r, res) {
     if (codeLoads.length) f.loads = blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.index);
     if (codeUses.length) f.uses = forbiddenUses(res).map((x) => x.index);
     f.loose = loosenings(res);
+    f.policy = policies(res.headers, res.text).length > 0;
   }
   const names = [res.headers['set-cookie'] ?? []].flat().map((c) => String(c).split('=')[0].trim()).filter(Boolean);
   if (names.length) f.cookies = [...new Set(names.map(digest))].sort();
@@ -502,8 +509,9 @@ async function compareOf(r, was) {
   // A page with no record of the code's loads before the fix cannot be compared on them: said, never skipped.
   const unloaded = codeLoads.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.loads) && isHtml(res.headers);
   // The same for what the code does with no address.
-  // A baseline from before this was recorded says nothing of it, and nothing is said.
-  const loosened = Array.isArray(was.loose) && isHtml(res.headers) ? loosenings(res).filter((x) => !was.loose.includes(x)) : [];
+  // A policy taken away from a page that had one, and a page whose baseline recorded none of this, are said too.
+  const loosened = !isHtml(res.headers) ? [] : Array.isArray(was.loose) ? loosenings(res).filter((x) => !was.loose.includes(x)) : Array.isArray(was.blocked) ? ['not-compared'] : [];
+  if (was.policy === true && isHtml(res.headers) && !policies(res.headers, res.text).length) loosened.push('no-policy');
   const uses = [];
   const unused = codeUses.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.uses) && isHtml(res.headers);
   if (Array.isArray(was.uses) && isHtml(res.headers)) {
