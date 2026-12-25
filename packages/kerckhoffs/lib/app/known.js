@@ -11,6 +11,7 @@
 import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 import { saidAdmin } from '../word.js';
+import { namesSite } from './origin.js';
 
 // A container builds a class from what its constructor's parameters are typed
 // as, and each of those the same way.
@@ -129,13 +130,6 @@ const emitting = (ev, c, [handlers]) => obj(['emit', 'emitAsync'].map((k) => [k,
   return promise(UNDEF);
 })]));
 const httpAnswer = (ev, node) => ev.fw.response('text', con('Too many requests'), { status: con(429), node, ev });
-// origin.endsWith('acme.com') takes evilacme.com, origin.includes('acme.com')
-// takes acme.com.evil.com.
-const looselyNamed = (f, sent) => {
-  const said = isStr(f.v?.args?.[0]) ? f.v.args[0].v : null;
-  if (!f.t || f.v.recv !== sent || said === null) return false;
-  return f.v.name === 'includes' || f.v.name === 'endsWith' && !/^(?:\.|https?:\/\/)/.test(said) || f.v.name === 'startsWith' && !/[/:]$/.test(said.replace(/^https?:\/\//, ''));
-};
 const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) => {
   before?.(ev, c, node);
   const was = ev.facts;
@@ -153,7 +147,8 @@ const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) =>
 const opt = (ev, o, k) => (o ? ev.member(o, k, null, true) : UNDEF);
 const isConst = (v, t) => v?.k === 'c' && v.v === t;
 const conUndefined = (v) => isConst(v, undefined);
-const refuse = (ev, node, status, message, ways) => ev.ways([{ run: () => { throw new Thrown(httpError(status, message)); } }, ...ways]);
+const placed = (ev, node) => (node?.loc ? ev.at(node) : {});
+const refuse = (ev, node, status, message, ways) => ev.ways([{ run: () => { throw new Thrown(httpError(status, message, placed(ev, node))); } }, ...ways]);
 
 // A credential handed to the project's own function to decide on.
 function decided(ev, f, args, node, how, next) {
@@ -164,7 +159,7 @@ function decided(ev, f, args, node, how, next) {
   const way = (facts) => [...facts].map((q) => q.key).sort().join('\n');
   const ends = (want) => new Set(alts(settled(r)).filter((a) => truth(a.v) === want).map((a) => way(a.facts)));
   const [refused, passed] = [ends(false), ends(true)];
-  if (!t.T) throw new Thrown(httpError(401, 'Unauthorized'));
+  if (!t.T) throw new Thrown(httpError(401, 'Unauthorized', placed(ev, node)));
   // true, whatever was sent: it checks nothing.
   if (!t.F) { ev.emit('hollow', node, { how }); return ev.call(next, [], node); }
   // What it asks is judged as if the app had asked it itself.
@@ -250,14 +245,16 @@ export const combine = {
 function boolean(ev, r, on, node) {
   const v = settled(r);
   if (isConst(v, true)) return on();
-  if (isConst(v, false)) throw new Thrown(httpError(401, 'Unauthorized'));
+  if (isConst(v, false)) throw new Thrown(httpError(401, 'Unauthorized', placed(ev, node)));
   if (v.k === 'x' && v.when) { const t = ev.holds(v); let out = UNDEF; refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => { out = on(); return null; } }]); return out; }
   return r;
 }
 
 const userOf = (how, more) => x({ name: how, verified: true, ...more });
 // One made while a request is followed is made for that request.
-function made(ev, fw, node, name, options) { if (!ev.trace && node) fw.limiters.push({ name, options, ...ev.at(node) }); return null; }
+function made(ev, fw, node, name, options) { if (!ev.trace && node) fw.limiters.push({ name, options, ran: madeAt(ev, node), ...ev.at(node) }); return null; }
+// Two limiters may be made of one options object.
+const madeAt = (ev, node) => { const at = ev.at(node); return `${at.file}:${at.line}:${at.column}`; };
 const RANDOM = /^(?:randomUUID|random|nanoid|uuid|uuidv?[147]|v4|v7|ulid|createId|cuid)$/;
 const random = (v) => !!v && v.k === 'any' ? v.alts.every((a) => random(a.v)) : v?.k === 'tpl' ? v.parts.some((p) => typeof p !== 'string' && random(settled(p))) : !!v && within(v).some((w) => w.k === 'x' && RANDOM.test(w.name ?? ''));
 // Whether a function calls the i-th thing it is given: a limiter's handler
@@ -269,13 +266,14 @@ function callsParam(node, i) {
 }
 // A limiter's store is its memory: one made for each request remembers none,
 // unless what counts is kept elsewhere.
-const limiter = (name, options, keyOf, fresh = false) => guard(name, (ev, c, node) => {
+const limiter = (name, options, keyOf, fresh = false, ran = null) => guard(name, (ev, c, node) => {
   const o = options ?? UNDEF;
-  if (!ev.fw.dead) ev.fw.limited.add(o);
+  if (!ev.fw.dead) { ev.fw.limited.add(o); ev.fw.limited.add(ran); }
   const key = keyOf(ev, o, c, node);
-  const max = ['limit', 'max', 'points'].map((k) => opt(ev, o, k)).find((v) => !isConst(v, undefined));
+  const most = ['limit', 'max', 'points'].map((k) => opt(ev, o, k)).find((v) => !isConst(v, undefined));
+  const max = most?.k === 'fn' ? ev.awaited(ev.call(most, [c], node)) : most;
   const skip = opt(ev, o, 'skip');
-  if (skip.k === 'fn') { const t = ev.holds(ev.awaited(ev.call(skip, [c], node))); if (!t.F) return []; if (t.T) return [maybeFact('its rate limiter is skipped for some requests', { node }), fact({ is: 'limit', how: `${name}:${node?.start}`, key, max, node, by: key, some: true })]; }
+  if (skip.k === 'fn') { const t = ev.holds(ev.awaited(ev.call(skip, [c], node))); if (!t.F) return []; if (t.T) return [maybeFact('its rate limiter is skipped for some requests', { node }), fact({ is: 'limit', how: `${name}:${node?.start}:${idOf(o)}`, name, max, node, by: key, some: true })]; }
   // windowMs: 60 is less than a tenth of a second, not a minute.
   const span = opt(ev, o, 'windowMs');
   if (isConst(max, 0) || random(key) || within(key).some((w) => w.anew) || span.k === 'c' && typeof span.v === 'number' && span.v < 1000) return [];
@@ -357,7 +355,7 @@ export const PACKAGES = {
     const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
     // The origin that asks is given back to it, whichever it is.
     const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
-    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && [...a.facts].every((f) => f.v === sent || looselyNamed(f, sent))) ? { reflects: true } : {}) })];
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && ![...a.facts].some(namesSite)) ? { reflects: true } : {}) })];
   }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },
@@ -365,15 +363,15 @@ export const PACKAGES = {
     const allow = opt(ev, rules, 'allowList');
     if (allow.k !== 'arr' ? isConst(allow, undefined) : !allow.items.length || allow.items.some((i) => isConst(i, '*'))) return [];
     const from = getIP ? settled(ev.call(getIP, [c], node)) : UNDEF;
-    return [fact({ is: 'ip', how: 'ipRestriction', from, node })];
+    return [fact({ is: 'ip', how: 'ipRestriction', from, node, edge: !!ev.edge?.(ev.at(node).file ?? '.') })];
   }) },
   'hono/combine': { every: (a, ev) => combine.every(ev, a), some: (a, ev) => combine.some(ev, a), except: (a, ev, fw) => combine.except(ev, a, fw) },
   ...Object.fromEntries(Object.entries({
     'hono/logger': 'logger', 'hono/compress': 'compress', 'hono/etag': 'etag', 'hono/cache': 'cache', 'hono/pretty-json': 'prettyJSON', 'hono/powered-by': 'poweredBy', 'hono/request-id': 'requestId',
     'hono/timing': 'timing', 'hono/timeout': 'timeout', 'hono/context-storage': 'contextStorage', 'hono/jsx-renderer': 'jsxRenderer', 'hono/language': 'languageDetector', 'hono/method-not-allowed': 'methodNotAllowed',
   }).map(([k, v]) => [k, { ...passes(v), '*': null }])),
-  // A form may name the method in a field: a POST from any page becomes a DELETE.
-  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) && isConst(opt(ev, o, 'query'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
+  // A form may name the method in a field, or in the address it is sent to: a POST from any page becomes a DELETE.
+  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
   'hono/request-id': { ...leaves('requestId', 'requestId', sentId), '*': null },
   'hono/language': { ...leaves('languageDetector', 'language', () => x({ name: 'language', always: true })), '*': null },
   'hono/trailing-slash': passes('trimTrailingSlash', 'appendTrailingSlash'),
@@ -388,9 +386,9 @@ export const PACKAGES = {
   'hono-openapi': { ...passes('describeRoute'), '*': null },
   'hono-openapi/zod': { ...passes('describeRoute'), '*': null },
   'hono-rate-limiter': {
-    rateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'rateLimiter', o) ?? limiter('rateLimiter', o, (ev, opts, c, node) => { const k = opt(ev, opts, 'keyGenerator'); return k.k === 'fn' ? settled(ev.awaited(ev.call(k, [c], node))) : null; }, !!ev.trace && conUndefined(opt(ev, o, 'store')) && conUndefined(opt(ev, o, 'binding'))),
-    cloudflareRateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'cloudflareRateLimiter', o) ?? limiter('cloudflareRateLimiter', o, (ev, opts, c, node) => { const k = opt(ev, opts, 'keyGenerator'); return k.k === 'fn' ? settled(ev.awaited(ev.call(k, [c], node))) : null; }),
-    honoRateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'honoRateLimiter', o) ?? limiter('rateLimiter', o, () => null),
+    rateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'rateLimiter', o) ?? limiter('rateLimiter', o, (ev, opts, c, node) => { const k = opt(ev, opts, 'keyGenerator'); return k.k === 'fn' ? settled(ev.awaited(ev.call(k, [c], node))) : null; }, !!ev.trace && conUndefined(opt(ev, o, 'store')) && conUndefined(opt(ev, o, 'binding')), madeAt(ev, node)),
+    cloudflareRateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'cloudflareRateLimiter', o) ?? limiter('cloudflareRateLimiter', o, (ev, opts, c, node) => { const k = opt(ev, opts, 'keyGenerator'); return k.k === 'fn' ? settled(ev.awaited(ev.call(k, [c], node))) : null; }, false, madeAt(ev, node)),
+    honoRateLimiter: ([o], ev, fw, node) => made(ev, fw, node, 'honoRateLimiter', o) ?? limiter('rateLimiter', o, () => null, false, madeAt(ev, node)),
     '*': null,
   },
   '@hono-rate-limiter/cloudflare': { cloudflareRateLimiter: ([o], ev, fw, node) => PACKAGES['hono-rate-limiter'].cloudflareRateLimiter([o], ev, fw, node), '*': null },

@@ -18,11 +18,20 @@ export function adder(root) {
   let texts = null;
   const read = () => texts ??= walk(root, (n) => FILES.test(n)).filter((f) => !TESTS.test(f) && !/\.d\.[cm]?ts$/.test(f)).map((f) => { try { return bare(decode(readFileSync(join(root, f)))); } catch { return null; } });
   const known = new Map();
-  return (table, column = null) => {
+  // Whether what a class of the project does in a method of this name counts at
+  // all: false only where the class is here and nothing in it adds.
+  const counts = (method) => {
+    const key = `.${method}`;
+    const m = safe(bare(method));
+    const own = () => read().flatMap((t) => (t === null ? [null] : [...t.matchAll(/\bclass\s+\w[^{]*\{[\s\S]*?\n\}/g)].map((q) => q[0]).filter((q) => new RegExp(`\\n\\s*(?:async\\s+|public\\s+)*${m}\\s*(?:<[^>]*>)?\\(`).test(q))));
+    if (!known.has(key)) { const all = own(); known.set(key, !all.length || all.some((q) => q === null || /\+\+|--|[-+]=|[-+]\s*1\b|\b(?:push|unshift|concat|add|insert|incr\w*|decr\w*|consume|limit)\b|\.\.\.|\bextends\s+(?!durableobject)/.test(q))); }
+    return known.get(key);
+  };
+  return Object.assign((table, column = null) => {
     const key = `${table} ${column}`;
     if (!known.has(key)) known.set(key, !table ? raises(read(), bare(column)) : column ? changes(read(), bare(column)) : grows(read(), bare(table)));
     return known.get(key);
-  };
+  }, { counts });
 }
 
 const safe = (s) => s.replace(/[^\w]/g, '\\W');
@@ -51,6 +60,6 @@ function raises(texts, name) {
 function changes(texts, column) {
   const c = safe(column);
   // attempts: codes.attempts only reads it.
-  const re = new RegExp(`\\b${c}\\s*\\??:(?!\\s*(?:${TYPES}))(?!\\s*(?:\\w+\\??!?\\.)+${c}\\b\\s*(?:[,})\\n;]|$))|\\b${c}\\s*(?:=(?![=>])|[+*/-]=|\\+\\+|--)|(?:\\+\\+|--)[\\w.]*${c}\\b|\\b(?:increment|decrement|inc|incr|hincrby|incrementcolumn)\\b[^;]{0,120}\\b${c}\\b|[{,]\\s*${c}\\s*[,}](?!\\s*(?:=|from))|\\.set\\(\\s*${c}\\b|\\bvirtual\\(\\s*${c}\\b|\\bget\\s+${c}\\b|\\brpc\\(\\s*\\w*(?:inc|use|count|log|track|record|consume|spend)`);
+  const re = new RegExp(`\\b${c}\\s*\\??:(?!\\s*(?:${TYPES}))(?!\\s*(?:\\w+\\??!?\\.)+${c}\\b\\s*(?:[,})\\n;]|$))|\\b${c}\\s*(?:=(?![=>])(?!\\s*(?:\\w+\\.)?${c}\\b(?!\\s*[-+*/(]))|[+*/-]=|\\+\\+|--)|(?:\\+\\+|--)[\\w.]*${c}\\b|\\b(?:increment|decrement|inc|incr|hincrby|incrementcolumn)\\b[^;]{0,120}\\b${c}\\b|[{,]\\s*${c}\\s*[,}](?!\\s*(?:=|from))|\\.set\\(\\s*${c}\\b|\\bvirtual\\(\\s*${c}\\b|\\bget\\s+${c}\\b|\\brpc\\(\\s*\\w*(?:inc|use|count|log|track|record|consume|spend)`);
   return some(texts, (t) => re.test(t));
 }

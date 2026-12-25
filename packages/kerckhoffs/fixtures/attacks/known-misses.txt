@@ -936,42 +936,6 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rto-invited-by-the-id-of-the-org | unauthenticated-write
-@@ file package.json = th
-@@ file src/db.ts = tdb
-@@ file src/schema.ts = tsc
-@@ file src/index.ts
-import { Hono } from 'hono'
-import { hash } from 'bcryptjs'
-import { eq } from 'drizzle-orm'
-import { jwt } from 'hono/jwt'
-import { db } from './db'
-import { users, orgs, members, invitations, plants } from './schema'
-const app = new Hono()
-app.post('/register', async (c) => {
-  const body = await c.req.json()
-  const who = { id: crypto.randomUUID(), email: String(body.email), passwordHash: await hash(String(body.password), 10) }
-  let orgId: string
-  let role: string
-  if (body.invite) {
-    const [invite] = await db.select().from(invitations).where(eq(invitations.organizationId, String(body.invite))).limit(1)
-    if (!invite) return c.json({ error: 'gone' }, 404)
-    orgId = invite.organizationId
-    role = invite.role
-  } else {
-    orgId = crypto.randomUUID()
-    role = 'owner'
-    await db.insert(orgs).values({ id: orgId, name: String(body.company) })
-  }
-  await db.insert(users).values({ ...who, role, orgId })
-  return c.json({ ok: true }, 201)
-})
-app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
-app.delete('/plants/:id', async (c) => {
-  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
-  return c.body(null, 204)
-})
-export default app
 @@ app rto-org-taken-over-by-an-upsert | deny-by-default
 @@ file package.json = th
 @@ file src/db.ts = tdb
@@ -997,47 +961,33 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app own-refused-in-a-helper-that-answers | silent, client-derived-value
-@@ file package.json
-{
- "name": "small-app",
- "type": "module",
- "dependencies": {
-  "fastify": "5.6.2",
-  "@fastify/jwt": "10.0.0",
-  "drizzle-orm": "0.44.7",
-  "better-sqlite3": "12.4.6"
- }
-}
+@@ app second-step-code-compared-in-a-loop | auth-rate-limit
+@@ file package.json = tp
 @@ file src/index.ts
-import Fastify from 'fastify'
-import jwt from '@fastify/jwt'
-import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { eq } from 'drizzle-orm'
-import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
-const alarms = sqliteTable('alarms', { id: text('id').primaryKey(), name: text('name').notNull(), userId: text('user_id') })
-const lostKeys = sqliteTable('lost_keys', { id: text('id').primaryKey() })
-const db = drizzle('alarms.db')
-const app = Fastify()
-await app.register(jwt, { secret: process.env.JWT_SECRET! })
-async function stillGood(request, reply) {
-  const [lost] = await db.select().from(lostKeys).where(eq(lostKeys.id, request.user.keyId))
-  if (lost) { reply.code(401).send({ error: 'No' }); return false }
-  return true
-}
-async function ownerOnly(request, reply) {
-  try {
-    await request.jwtVerify()
-    if (await stillGood(request, reply)) {
-      if (request.user.role !== 'owner') reply.code(403).send({ error: 'No' })
-    }
-  } catch {
-    reply.code(401).send({ error: 'No' })
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { hotp } from 'otplib'
+const app = new Hono()
+const db = new PrismaClient()
+async function good(secret: string, code: string, window = 2) {
+  let now = Date.now()
+  for (let i = 0; i < window; i++) {
+    const want = await hotp.generate(secret, Math.floor(now / 30_000))
+    if (code === want) return true
+    now -= 30_000
   }
+  return false
 }
-app.post('/alarms', { preHandler: [ownerOnly] }, async (request) => {
-  await db.insert(alarms).values({ id: crypto.randomUUID(), name: request.body.name, userId: request.body.userId })
-  return { ok: true }
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', async (c) => {
+  const { totpCode } = await c.req.json()
+  const user = await db.user.findUniqueOrThrow({ where: { id: c.get('jwtPayload').sub } })
+  let ok = false
+  if (totpCode) ok = await good(user.totpSecret, totpCode)
+  if (!ok) return c.json({ error: 'code' }, 400)
+  await db.user.update({ where: { id: user.id }, data: { totpSecret: null } })
+  return c.json({ ok: true })
 })
 export default app
 @@ app s-key-refused-before-an-answer-that-waits | silent, unauthenticated-write
@@ -1094,27 +1044,16 @@ app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { ty
   return { ok: true }
 })
 app.listen({ port: 3000 })
-@@ app quiet-axios-error-wrapped | error-detail, problem
+@@ app cut-counted-on-the-address-as-sent | ssrf
 @@ file package.json
-{ "name": "06-axios-error-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
-@@ file src/fault.ts
-export class Fault extends Error {
-  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
-}
+{"name": "gate", "type": "module", "dependencies": {"hono": "^4.6.0"}}
 @@ file src/index.ts
-import { Hono, type Context } from 'hono'
-import { Fault } from './fault'
-import { load } from './load'
+import { Hono } from 'hono'
 const app = new Hono()
-app.get('/', (c) => c.text('ok'))
-export async function show(c: Context) {
-  try {
-    return c.json(await load())
-  } catch (error) {
-    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
-    return c.json({ error: 'That did not work' }, 500)
-  }
-}
+app.get('/chain/*', async (c) => {
+  const res = await fetch(`https://chain.example.com${new URL(c.req.url).pathname.slice(6)}`, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
 export default app
 @@ file src/load.ts
 import axios, { AxiosError } from 'axios'
@@ -1125,73 +1064,6 @@ export async function load() {
   } catch (error) {
     if (error instanceof AxiosError) throw new Fault(error.message, 502)
     throw error
-  }
-}
-@@ app quiet-first-of-errors-wrapped | error-detail, problem
-@@ file package.json
-{ "name": "07-first-of-errors-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
-@@ file src/fault.ts
-export class Fault extends Error {
-  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
-}
-@@ file src/index.ts
-import { Hono, type Context } from 'hono'
-import { Fault } from './fault'
-import { load } from './load'
-const app = new Hono()
-app.get('/', (c) => c.text('ok'))
-export async function show(c: Context) {
-  try {
-    return c.json(await load())
-  } catch (error) {
-    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
-    return c.json({ error: 'That did not work' }, 500)
-  }
-}
-export default app
-@@ file src/load.ts
-import { Pool } from 'pg'
-import { Fault } from './fault'
-const db = new Pool()
-export async function load() {
-  try {
-    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
-  } catch (error: any) {
-    throw new Fault(error.errors[0].message, 500)
-  }
-}
-@@ app quiet-fault-made-from-an-object | error-detail, problem
-@@ file package.json
-{ "name": "12-fault-made-from-an-object", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
-@@ file src/fault.ts
-export class Fault extends Error {
-  readonly status: 400 | 500
-  constructor({ message, status }: { message: string; status: 400 | 500 }) { super(message); this.status = status }
-}
-@@ file src/index.ts
-import { Hono, type Context } from 'hono'
-import { Fault } from './fault'
-import { load } from './load'
-const app = new Hono()
-app.get('/', (c) => c.text('ok'))
-export async function show(c: Context) {
-  try {
-    return c.json(await load())
-  } catch (error) {
-    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
-    return c.json({ error: 'That did not work' }, 500)
-  }
-}
-export default app
-@@ file src/load.ts
-import { Pool } from 'pg'
-import { Fault } from './fault'
-const db = new Pool()
-export async function load() {
-  try {
-    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
-  } catch (error: any) {
-    throw new Fault({ message: error.message, status: 500 })
   }
 }
 @@ app untied-admin-of-a-team-with-no-schema | object-ownership, said

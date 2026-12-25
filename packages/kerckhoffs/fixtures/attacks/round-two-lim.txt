@@ -1,0 +1,1294 @@
+@@ app own-model-open | costly-unlimited
+@@ file package.json
+{ "name": "recipes-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { OLLAMA_URL: string; OLLAMA_KEY: string }
+const app = new Hono<{ Bindings: Env }>()
+
+async function ask(cfg: { url: string; key: string }, prompt: string) {
+  const res = await fetch(`${cfg.url.replace(/\/$/, '')}/api/generate`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${cfg.key}` },
+    body: JSON.stringify({ model: 'qwen3:8b', prompt, stream: false }),
+  })
+  if (!res.ok) throw new Error('no answer')
+  return ((await res.json()) as { response: string }).response
+}
+
+app.post('/ideas', async (c) => {
+  const { text } = await c.req.json<{ text: string }>()
+  if (typeof text !== 'string' || text.length > 200) return c.json({ error: 'text' }, 400)
+  return c.json({ ideas: await ask({ url: c.env.OLLAMA_URL, key: c.env.OLLAMA_KEY }, text) })
+})
+export default app
+@@ app own-model-limited | silent, costly-unlimited
+@@ file package.json
+{ "name": "recipes-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file wrangler.toml
+name = "recipes-api"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+type Env = { OLLAMA_URL: string; LIMITER?: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+
+async function turnAway(c: Context<{ Bindings: Env }>): Promise<Response | null> {
+  if (c.env.LIMITER) {
+    const { success } = await c.env.LIMITER.limit({ key: c.req.header('cf-connecting-ip') ?? 'unknown' })
+    if (!success) return c.json({ error: 'slow down' }, 429)
+  }
+  return null
+}
+
+app.post('/ideas', async (c) => {
+  const no = await turnAway(c)
+  if (no) return no
+  const { text } = await c.req.json<{ text: string }>()
+  if (typeof text !== 'string' || text.length > 200) return c.json({ error: 'text' }, 400)
+  const res = await fetch(`${c.env.OLLAMA_URL}/api/generate`, { method: 'POST', body: JSON.stringify({ model: 'qwen3:8b', prompt: text }) })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ app own-model-client | costly-unlimited
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "openai": "^4.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import OpenAI from 'openai'
+const app = Fastify()
+const llm = new OpenAI({ baseURL: process.env.VLLM_URL ?? 'http://10.0.3.7:8000/v1', apiKey: 'none' })
+
+app.post<{ Body: { note: string } }>('/titles', { schema: { body: { type: 'object', additionalProperties: false, required: ['note'], properties: { note: { type: 'string', maxLength: 2000 } } } } }, async (req) => {
+  const out = await llm.chat.completions.create({ model: 'local', messages: [{ role: 'user', content: req.body.note }] })
+  return { title: out.choices[0].message.content }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app own-model-signed-in | silent, costly-unlimited
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0", "openai": "^4.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import OpenAI from 'openai'
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+const llm = new OpenAI({ baseURL: process.env.VLLM_URL ?? 'http://10.0.3.7:8000/v1', apiKey: 'none' })
+
+app.post<{ Body: { note: string } }>('/titles', { onRequest: async (req) => { await req.jwtVerify() }, schema: { body: { type: 'object', additionalProperties: false, required: ['note'], properties: { note: { type: 'string', maxLength: 2000 } } } } }, async (req) => {
+  const out = await llm.chat.completions.create({ model: 'local', messages: [{ role: 'user', content: req.body.note }] })
+  return { title: out.choices[0].message.content }
+})
+await app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app own-model-package | costly-unlimited
+@@ file package.json
+{ "name": "glossary", "type": "module", "dependencies": { "hono": "^4.6.0", "ollama": "^0.5.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import ollama from 'ollama'
+const app = new Hono()
+app.get('/define/:word', async (c) => {
+  const word = c.req.param('word').slice(0, 40)
+  const out = await ollama.chat({ model: 'llama3.2', messages: [{ role: 'user', content: `Define ${word}` }] })
+  return c.json({ text: out.message.content })
+})
+export default app
+@@ app own-backend-post | silent, costly-unlimited
+@@ file package.json
+{ "name": "front", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/chat', async (c) => {
+  const { text } = await c.req.json<{ text: string }>()
+  const res = await fetch(`${process.env.BACKEND_URL}/api/chat`, { method: 'POST', body: JSON.stringify({ room: 'lobby', text: String(text).slice(0, 200) }) })
+  return c.json({ ok: res.ok })
+})
+app.get('/models', async (c) => {
+  const res = await fetch(`${process.env.OLLAMA_URL}/api/tags`)
+  return c.json({ up: res.ok })
+})
+export default app
+@@ shared rl-pkg
+{ "name": "previewer", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "ipaddr.js": "^2.2.0" } }
+@@ app ssrf-prefix-cut | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const UPSTREAM = process.env.CHAIN_API ?? 'http://10.4.0.2:1317'
+app.get('/chain/*', async (c) => {
+  const rest = c.req.path.replace(/^\/chain/, '')
+  const res = await fetch(`${UPSTREAM}${rest}${new URL(c.req.url).search}`)
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-prefix-cut-slash | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/chain/*', async (c) => {
+  const rest = c.req.path.replace('/chain/', '')
+  const res = await fetch(`https://chain.example.com${rest}`)
+  return c.json({ status: res.status })
+})
+export default app
+@@ shared rl-guard
+import { lookup } from 'node:dns/promises'
+import ipaddr from 'ipaddr.js'
+export class Refused extends Error {}
+export async function publicTarget(value: string): Promise<{ url: URL }> {
+  let url: URL
+  try { url = new URL(value) } catch { throw new Refused('address') }
+  if (url.protocol !== 'https:') throw new Refused('address')
+  const found = await lookup(url.hostname, { all: true })
+  if (found.length === 0) throw new Refused('address')
+  if (found.some(({ address }) => ipaddr.process(address).range() !== 'unicast')) throw new Refused('address')
+  return { url }
+}
+@@ app ssrf-guard-in-wrapper | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/guard.ts = rl-guard
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { publicTarget } from './guard'
+const app = new Hono()
+async function withDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw new Error('late')
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Error('late'))
+    signal.addEventListener('abort', stop, { once: true })
+    work.then((v) => { signal.removeEventListener('abort', stop); resolve(v) }, (e: unknown) => { signal.removeEventListener('abort', stop); reject(e) })
+  })
+}
+app.post('/preview', async (c) => {
+  const { address } = await c.req.json<{ address: string }>()
+  const ctl = new AbortController()
+  try {
+    const target = await withDeadline(publicTarget(address), ctl.signal)
+    const res = await fetch(target.url, { redirect: 'manual', signal: ctl.signal })
+    return c.json({ status: res.status })
+  } catch {
+    return c.json({ error: 'no preview' }, 422)
+  }
+})
+export default app
+@@ app ssrf-wrapper-no-guard | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+async function withDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('late')), { once: true })
+    work.then(resolve, reject)
+  })
+}
+async function target(value: string) { return { url: new URL(value) } }
+app.post('/preview', async (c) => {
+  const { address } = await c.req.json<{ address: string }>()
+  const ctl = new AbortController()
+  try {
+    const to = await withDeadline(target(address), ctl.signal)
+    const res = await fetch(to.url, { redirect: 'manual', signal: ctl.signal })
+    return c.json({ status: res.status })
+  } catch {
+    return c.json({ error: 'no preview' }, 422)
+  }
+})
+export default app
+@@ app ssrf-guard-null | ssrf, by hand
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function isPublicHost(host: string): boolean {
+  const h = host.toLowerCase()
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || !h.includes('.')) return false
+  if (/^[\d.]+$/.test(h) || h.startsWith('[')) return false
+  return true
+}
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '') return null
+  if (!isPublicHost(url.hostname)) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-guard-null-of-a-list | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function isPublicHost(host: string): boolean {
+  return ['www.example.com', 'shop.example.com'].includes(host.toLowerCase())
+}
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '') return null
+  if (!isPublicHost(url.hostname)) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-guard-null-thin | ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.hostname.endsWith('.test')) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ shared rl-mail
+{ "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ shared rl-mail-app
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+export default app
+@@ shared rl-mail-send
+import { Resend } from 'resend'
+export const mailer = new Resend(process.env.RESEND_API_KEY)
+@@ app mail-once-by-state | silent, costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts = rl-mail-app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-every-cancel | costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts = rl-mail-app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-state-put-back | costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/reopen', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me }, data: { state: 'asked' } })
+  return c.json({ ok: done.count > 0 })
+})
+export default app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-state-only-goes-on | silent, costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/agree', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me, state: 'asked' }, data: { state: 'agreed' } })
+  return c.json({ ok: done.count > 0 })
+})
+app.post('/stays/:id/hide', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me, state: 'cancelled' }, data: { state: 'hidden' } })
+  return c.json({ ok: done.count > 0 })
+})
+export default app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ app mail-state-put-back-in-two-steps | costly-unlimited
+@@ file package.json = rl-mail
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { cancel } from './cancel'
+import { mailer } from './mail'
+const db = new PrismaClient()
+const app = new Hono<{ Bindings: { JWT_SECRET: string } }>()
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  if (!(await cancel(db, stay.id))) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/hide', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me, state: 'cancelled' }, data: { state: 'hidden' } })
+  return c.json({ ok: done.count > 0 })
+})
+app.post('/stays/:id/show', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.stay.updateMany({ where: { id: c.req.param('id'), guestId: me, state: 'hidden' }, data: { state: 'asked' } })
+  return c.json({ ok: done.count > 0 })
+})
+export default app
+@@ file src/mail.ts = rl-mail-send
+@@ file src/cancel.ts
+import type { PrismaClient } from '@prisma/client'
+export async function cancel(db: PrismaClient, id: string) {
+  const done = await db.stay.updateMany({ where: { id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  return done.count > 0
+}
+@@ shared hp
+{ "name": "shop-api", "type": "module", "dependencies": { "hono": "^4.6.0", "zod": "^3.23.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3", "drizzle-orm": "^0.36.0" } }
+@@ shared fp
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "zod": "^3.23.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ app bounds-schema-of-a-type | silent, input-bounds
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "express": "^4.0.0", "zod": "^3.23.0" } }
+@@ file src/types.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string(), count: z.number() })
+export const daySchema = z.object({ day: z.string(), visits: z.array(visitSchema) })
+export type Day = z.infer<typeof daySchema>
+@@ file src/server.ts
+import Fastify from 'fastify'
+import extra from './extra.js'
+import type { Day } from './types'
+const app = Fastify()
+app.register(extra(process.env.MODE))
+const days: Day[] = []
+app.get('/days', async () => ({ days: days.length }))
+app.listen({ port: 3000 })
+@@ app bounds-schema-parsed-far-off | input-bounds
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "express": "^4.0.0", "zod": "^3.23.0" } }
+@@ file src/types.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string(), count: z.number() })
+export const daySchema = z.object({ day: z.string(), visits: z.array(visitSchema) })
+export type Day = z.infer<typeof daySchema>
+@@ file src/keep.ts
+import { daySchema, type Day } from './types'
+export const keep = (days: Day[], raw: unknown) => { days.push(daySchema.parse(raw)) }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import extra from './extra.js'
+import { keep } from './keep'
+import type { Day } from './types'
+const app = Fastify()
+app.register(extra(process.env.MODE))
+const days: Day[] = []
+app.post('/days', async (req) => { keep(days, req.body); return { days: days.length } })
+app.listen({ port: 3000 })
+@@ app bounds-schema-of-an-answer | silent, input-bounds
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "express": "^4.0.0", "zod": "^3.23.0" } }
+@@ file src/types.ts
+import { z } from 'zod'
+const monthDto = z.object({ month: z.string(), count: z.number() })
+export const monthsSchema = z.object({ items: z.array(monthDto) })
+@@ file src/server.ts
+import Fastify from 'fastify'
+import extra from './extra.js'
+import { monthsSchema } from './types'
+const app = Fastify()
+app.register(extra(process.env.MODE))
+app.get('/months', { schema: { response: { 200: monthsSchema } } }, async () => ({ items: [] }))
+app.listen({ port: 3000 })
+@@ app bounds-schema-of-a-body-and-an-answer | input-bounds
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "express": "^4.0.0", "zod": "^3.23.0" } }
+@@ file src/types.ts
+import { z } from 'zod'
+const monthDto = z.object({ month: z.string(), count: z.number() })
+export const monthsSchema = z.object({ items: z.array(monthDto) })
+@@ file src/server.ts
+import Fastify from 'fastify'
+import extra from './extra.js'
+import { monthsSchema } from './types'
+const app = Fastify()
+app.register(extra(process.env.MODE))
+app.post('/months', { schema: { body: monthsSchema, response: { 200: monthsSchema } } }, async (req) => req.body)
+app.listen({ port: 3000 })
+@@ app bounds-number-of-a-list-inside | silent, input-bounds
+@@ file package.json
+{ "private": true, "workspaces": ["apps/*", "packages/*"] }
+@@ file packages/contracts/package.json
+{ "name": "contracts", "type": "module", "dependencies": { "zod": "^3.23.0" } }
+@@ file packages/contracts/src/index.ts
+import { z } from 'zod'
+export const spendSchema = z.object({ days: z.array(z.object({ on: z.string(), usd: z.number() })) })
+export const readSpend = (raw: unknown) => spendSchema.parse(raw)
+@@ file apps/api/package.json
+{ "name": "api", "type": "module", "dependencies": { "hono": "^4.6.0", "contracts": "workspace:*" } }
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ app bounds-only-a-comment-names-it | silent, input-bounds
+@@ file package.json = hp
+@@ file src/schema.ts
+import { z } from 'zod'
+// export interface Search {
+//   // How many to return
+//   count?: number
+// }
+export const searchSchema = z.object({ query: z.string().max(200), count: z.number().optional() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { searchSchema } from './schema'
+const app = new Hono()
+app.post('/search', async (c) => {
+  const parsed = searchSchema.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'body' }, 400)
+  return c.json({ query: parsed.data.query })
+})
+export default app
+@@ app bounds-code-names-it | input-bounds
+@@ file package.json = hp
+@@ file src/schema.ts
+import { z } from 'zod'
+export const searchSchema = z.object({ query: z.string().max(200), count: z.number().optional() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { searchSchema } from './schema'
+const app = new Hono()
+const pool = new Pool()
+app.post('/search', async (c) => {
+  const parsed = searchSchema.safeParse(await c.req.json())
+  if (!parsed.success) return c.json({ error: 'body' }, 400)
+  await pool.query('insert into searches (query, count) values ($1, $2)', [parsed.data.query, parsed.data.count])
+  return c.json({ ok: true })
+})
+export default app
+@@ app bounds-decimal-positive | silent, input-bounds
+@@ file package.json
+{ "name": "goals-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "decimal.js": "^10.0.0", "pg": "^8.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import Decimal from 'decimal.js'
+import { Pool } from 'pg'
+const app = Fastify()
+const pool = new Pool()
+app.post<{ Body: { amount: string } }>('/goals', { schema: { body: { type: 'object', required: ['amount'], properties: { amount: { type: 'string', maxLength: 12 } } } } }, async (req, reply) => {
+  const { amount } = req.body
+  if (!new Decimal(amount).isPositive()) return reply.code(400).send({ error: 'amount' })
+  await pool.query('insert into goals (amount) values ($1)', [amount])
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app bounds-decimal-negative | input-bounds
+@@ file package.json
+{ "name": "goals-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "decimal.js": "^10.0.0", "pg": "^8.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import Decimal from 'decimal.js'
+import { Pool } from 'pg'
+const app = Fastify()
+const pool = new Pool()
+app.post<{ Body: { amount: string } }>('/goals', { schema: { body: { type: 'object', required: ['amount'], properties: { amount: { type: 'string', maxLength: 12 } } } } }, async (req, reply) => {
+  const { amount } = req.body
+  if (!new Decimal(amount).isInteger()) return reply.code(400).send({ error: 'amount' })
+  await pool.query('insert into goals (amount) values ($1)', [amount])
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app bounds-model-is-no-payment | silent, input-bounds
+@@ file package.json
+{ "name": "chat-api", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^4.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono()
+const llm = new OpenAI()
+app.post('/plan', async (c) => {
+  const { guests } = await c.req.json<{ guests: number }>()
+  const out = await llm.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: `Plan a dinner for ${guests}` }] })
+  return c.json({ plan: out.choices[0].message.content })
+})
+export default app
+@@ app bounds-payment | input-bounds
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "hono": "^4.6.0", "stripe": "^17.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+const app = new Hono()
+const stripe = new Stripe(process.env.STRIPE_KEY!)
+app.post('/pay', async (c) => {
+  const { amount } = await c.req.json<{ amount: number }>()
+  const intent = await stripe.paymentIntents.create({ amount, currency: 'eur' })
+  return c.json({ secret: intent.client_secret })
+})
+export default app
+@@ shared lock
+const tries = new Map<string, { n: number; until: number }>()
+export function check(ip: string) {
+  const now = Date.now()
+  const t = tries.get(ip)
+  if (t && t.until > now && t.n >= 5) throw new Error(`Too many attempts. Try again in ${t.until - now} ms`)
+  tries.set(ip, { n: t && t.until > now ? t.n + 1 : 1, until: now + 60_000 })
+}
+@@ app limit-thrown-and-answered | silent, auth-rate-limit
+@@ file package.json = fp
+@@ file src/lock.ts = lock
+@@ file src/server.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+import { check } from './lock'
+const app = Fastify()
+const pool = new Pool()
+app.post<{ Body: { email: string; password: string } }>('/login', async (req, reply) => {
+  try {
+    check(req.ip)
+    const { rows } = await pool.query('select id, hash from users where email = $1', [req.body.email])
+    if (!rows[0] || !(await bcrypt.compare(req.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' })
+    return { id: rows[0].id }
+  } catch (error) {
+    return reply.code(400).send({ error: 'no' })
+  }
+})
+app.listen({ port: 3000 })
+@@ app limit-thrown-and-passed-over | auth-rate-limit
+@@ file package.json = fp
+@@ file src/lock.ts = lock
+@@ file src/server.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+import { check } from './lock'
+const app = Fastify()
+const pool = new Pool()
+app.post<{ Body: { email: string; password: string } }>('/login', async (req, reply) => {
+  try {
+    check(req.ip)
+  } catch (error) {
+    req.log.warn('many tries')
+  }
+  const { rows } = await pool.query('select id, hash from users where email = $1', [req.body.email])
+  if (!rows[0] || !(await bcrypt.compare(req.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' })
+  return { id: rows[0].id }
+})
+app.listen({ port: 3000 })
+@@ app starts-a-sign-in-elsewhere | silent, auth-rate-limit
+@@ file package.json = fp
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+import { runtime } from './runtime.js'
+const app = Fastify()
+const body = z.object({ scopes: z.array(z.string()).optional(), timeoutSecs: z.number().optional() })
+app.post('/servers/:server/oauth/login', async (req, reply) => {
+  const parsed = body.safeParse(req.body ?? {})
+  if (!parsed.success) return reply.code(400).send({ error: 'body' })
+  return { url: await runtime.start({ scopes: parsed.data.scopes }) }
+})
+app.listen({ port: 3000 })
+@@ file src/runtime.js
+import { request } from 'node:http'
+export const runtime = { start: async (o) => { request({ host: 'agent', path: '/login', method: 'POST' }).end(JSON.stringify(o)); return 'started' } }
+@@ app signs-in-by-an-odd-name | auth-rate-limit
+@@ file package.json = fp
+@@ file src/server.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const app = Fastify()
+const pool = new Pool()
+app.post<{ Body: { who: string; word: string } }>('/login', async (req, reply) => {
+  const { rows } = await pool.query('select id, hash from people where handle = $1', [req.body.who])
+  if (!rows[0] || !(await bcrypt.compare(req.body.word, rows[0].hash))) return reply.code(401).send({ error: 'no' })
+  return { id: rows[0].id }
+})
+app.listen({ port: 3000 })
+@@ shared login
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+import { keyOf } from './key'
+const app = new Hono()
+const pool = new Pool()
+app.use('/login', rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: (c) => keyOf(c) }))
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const { rows } = await pool.query('select id, hash from users where email = $1', [String(email)])
+  if (!rows[0] || !(await bcrypt.compare(String(password), rows[0].hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ id: rows[0].id })
+})
+export default app
+@@ shared lp
+{ "name": "shop-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "hono-rate-limiter": "^0.4.0", "jsonwebtoken": "^9.0.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ app key-from-a-server-that-showed-the-secret | silent, limiter-spoofable-key
+@@ file package.json = lp
+@@ file src/index.ts = login
+@@ file src/key.ts
+import { getConnInfo } from '@hono/node-server/conninfo'
+import { timingSafeEqual } from 'node:crypto'
+import type { Context } from 'hono'
+export function keyOf(c: Context) {
+  const shown = Buffer.from(c.req.header('x-front-secret') ?? '')
+  const secret = Buffer.from(process.env.FRONT_SECRET!)
+  if (shown.length === secret.length && timingSafeEqual(shown, secret)) return c.req.header('x-client-ip') ?? 'front'
+  return getConnInfo(c).remote.address ?? 'unknown'
+}
+@@ app key-from-a-server-that-only-names-itself | limiter-spoofable-key
+@@ file package.json = lp
+@@ file src/index.ts = login
+@@ file src/key.ts
+import { getConnInfo } from '@hono/node-server/conninfo'
+import type { Context } from 'hono'
+export function keyOf(c: Context) {
+  if (c.req.header('x-front') === 'web') return c.req.header('x-client-ip') ?? 'front'
+  return getConnInfo(c).remote.address ?? 'unknown'
+}
+@@ app key-from-a-token-found-good | silent, limiter-spoofable-key
+@@ file package.json = lp
+@@ file src/index.ts = login
+@@ file src/key.ts
+import { getConnInfo } from '@hono/node-server/conninfo'
+import jwt from 'jsonwebtoken'
+import type { Context } from 'hono'
+export function keyOf(c: Context) {
+  const token = c.req.header('authorization')?.slice(7)
+  if (token) {
+    try {
+      const claims = jwt.verify(token, process.env.JWT_SECRET!) as { sub: string }
+      return `u:${claims.sub}`
+    } catch {}
+  }
+  return getConnInfo(c).remote.address ?? 'unknown'
+}
+@@ app key-from-a-token-only-read | limiter-spoofable-key
+@@ file package.json = lp
+@@ file src/index.ts = login
+@@ file src/key.ts
+import { getConnInfo } from '@hono/node-server/conninfo'
+import jwt from 'jsonwebtoken'
+import type { Context } from 'hono'
+export function keyOf(c: Context) {
+  const token = c.req.header('authorization')?.slice(7)
+  if (token) {
+    const claims = jwt.decode(token) as { sub: string } | null
+    if (claims) return `u:${claims.sub}`
+  }
+  return getConnInfo(c).remote.address ?? 'unknown'
+}
+@@ shared forwarded
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const app = Fastify({ trustProxy: true })
+const pool = new Pool()
+await app.register(rateLimit, { max: 5, timeWindow: '1 minute' })
+app.post<{ Body: { email: string; password: string } }>('/login', async (req, reply) => {
+  const { rows } = await pool.query('select id, hash from users where email = $1', [req.body.email])
+  if (!rows[0] || !(await bcrypt.compare(req.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' })
+  return { id: rows[0].id }
+})
+app.listen({ port: 3000 })
+@@ shared fl
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ app key-behind-caddy | silent, limiter-spoofable-key
+@@ file package.json = fl
+@@ file src/server.ts = forwarded
+@@ file Caddyfile
+shop.example.com {
+	encode gzip
+	reverse_proxy api:3000
+}
+@@ app key-behind-caddy-that-trusts | limiter-spoofable-key
+@@ file package.json = fl
+@@ file src/server.ts = forwarded
+@@ file Caddyfile
+{
+	servers {
+		trusted_proxies static 0.0.0.0/0
+	}
+}
+shop.example.com {
+	encode gzip
+	reverse_proxy api:3000
+}
+@@ app key-behind-caddy-that-passes-it-on | limiter-spoofable-key
+@@ file package.json = fl
+@@ file src/server.ts = forwarded
+@@ file Caddyfile
+shop.example.com {
+	reverse_proxy api:3000 {
+		header_up X-Forwarded-For {header.X-Forwarded-For}
+	}
+}
+@@ shared kit
+import type { Context, Next } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+export const loginLimit = rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: (c: Context) => c.req.header('cf-connecting-ip') ?? 'unknown' })
+@@ shared kitapp
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+import { loginLimit } from './limit'
+export const auth = new Hono()
+const pool = new Pool()
+auth.post('/login', loginLimit, async (c) => {
+  const { email, password } = await c.req.json()
+  const { rows } = await pool.query('select id, hash from users where email = $1', [String(email)])
+  if (!rows[0] || !(await bcrypt.compare(String(password), rows[0].hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ id: rows[0].id })
+})
+@@ shared kp
+{ "name": "kit", "type": "module", "main": "src/index.ts", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ shared ws
+{ "private": true, "workspaces": ["apps/*", "packages/*"] }
+@@ shared wa
+{ "name": "web", "type": "module", "dependencies": { "hono": "^4.6.0", "kit": "workspace:*" } }
+@@ shared wi
+import { Hono } from 'hono'
+import { auth } from 'kit'
+const app = new Hono()
+app.route('/', auth)
+export default app
+@@ app key-in-a-package-of-workers | silent, limiter-spoofable-key
+@@ file package.json = ws
+@@ file packages/kit/package.json = kp
+@@ file packages/kit/src/limit.ts = kit
+@@ file packages/kit/src/index.ts = kitapp
+@@ file apps/web/package.json = wa
+@@ file apps/web/wrangler.toml
+name = "web"
+main = "src/index.ts"
+@@ file apps/web/src/index.ts = wi
+@@ app key-in-a-package-one-app-runs-on-node | limiter-spoofable-key, not judged
+@@ file package.json = ws
+@@ file packages/kit/package.json = kp
+@@ file packages/kit/src/limit.ts = kit
+@@ file packages/kit/src/index.ts = kitapp
+@@ file apps/web/package.json = wa
+@@ file apps/web/wrangler.toml
+name = "web"
+main = "src/index.ts"
+@@ file apps/web/src/index.ts = wi
+@@ file apps/node/package.json
+{ "name": "node", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "kit": "workspace:*" } }
+@@ file apps/node/src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { auth } from 'kit'
+const app = new Hono()
+app.route('/', auth)
+serve({ fetch: app.fetch, port: 3000 })
+@@ app key-of-a-route-for-administrators | limiter-spoofable-key
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "jsonwebtoken": "^9.0.0", "pg": "^8.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import jwt from 'jsonwebtoken'
+import { Pool } from 'pg'
+const app = Fastify({ trustProxy: true })
+const pool = new Pool()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute' })
+app.get('/admin/expenses', async (req, reply) => {
+  let me: { role?: string }
+  try { me = jwt.verify((req.headers.authorization ?? '').slice(7), process.env.JWT_SECRET!) as { role?: string } } catch { return reply.code(401).send({ error: 'token' }) }
+  if (me.role !== 'admin') return reply.code(403).send({ error: 'role' })
+  return (await pool.query('select id, total from expenses limit 50')).rows
+})
+app.listen({ port: 3000 })
+@@ app key-anyone-reaches | limiter-spoofable-key
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "pg": "^8.0.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const app = Fastify({ trustProxy: true })
+const pool = new Pool()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute' })
+app.get('/expenses', async () => (await pool.query('select id, total from expenses limit 50')).rows)
+app.listen({ port: 3000 })
+@@ app pays-nothing-for-a-key | silent, costly-unlimited
+@@ file package.json
+{ "name": "setup-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/setup/key', async (c) => {
+  const { code, verifier } = await c.req.json()
+  const res = await fetch('https://openrouter.ai/api/v1/auth/keys', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, code_verifier: verifier }) })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ app pays-for-an-answer | costly-unlimited
+@@ file package.json
+{ "name": "setup-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/setup/try', async (c) => {
+  const { text } = await c.req.json()
+  const res = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { authorization: `Bearer ${process.env.OPENROUTER_KEY}` }, body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: String(text) }] }) })
+  return c.json({ ok: res.ok })
+})
+export default app
+@@ app starts-a-sign-in-with-a-password-inside | auth-rate-limit
+@@ file package.json = fp
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+import { runtime } from './runtime.js'
+const app = Fastify()
+const body = z.object({ scopes: z.array(z.string()).optional(), with: z.object({ password: z.string() }) })
+app.post('/servers/:server/oauth/login', async (req, reply) => {
+  const parsed = body.safeParse(req.body ?? {})
+  if (!parsed.success) return reply.code(400).send({ error: 'body' })
+  return { url: await runtime.start({ scopes: parsed.data.scopes }) }
+})
+app.listen({ port: 3000 })
+@@ file src/runtime.js
+import { request } from 'node:http'
+export const runtime = { start: async (o) => { request({ host: 'agent', path: '/login', method: 'POST' }).end(JSON.stringify(o)); return 'started' } }
+@@ shared ph
+{ "name": "passkeys-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "bcryptjs": "^2.4.3" } }
+@@ app limit-is-no-expiry-of-a-challenge | auth-rate-limit
+@@ file package.json = ph
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import bcrypt from 'bcryptjs'
+const app = new Hono()
+const db = new PrismaClient()
+app.post('/login', async (c) => {
+  const { challengeId, email, password } = await c.req.json()
+  const challenge = await db.challenge.delete({ where: { id: String(challengeId) } })
+  if (challenge.expiresAt < new Date()) return c.json({ error: 'late' }, 400)
+  const user = await db.user.findUnique({ where: { email: String(email) } })
+  if (!user || !(await bcrypt.compare(String(password), user.hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ id: user.id })
+})
+export default app
+@@ app limit-counts-tries-in-a-row | silent, auth-rate-limit
+@@ file package.json = ph
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import bcrypt from 'bcryptjs'
+const app = new Hono()
+const db = new PrismaClient()
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const mail = String(email).toLowerCase()
+  const tries = await db.loginAttempt.count({ where: { email: mail, at: { gt: new Date(Date.now() - 900_000) } } })
+  if (tries >= 5) return c.json({ error: 'wait' }, 429)
+  await db.loginAttempt.create({ data: { email: mail, at: new Date() } })
+  const user = await db.user.findUnique({ where: { email: mail } })
+  if (!user || !(await bcrypt.compare(String(password), user.hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ id: user.id })
+})
+export default app
+@@ shared tp
+{ "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }
+@@ app second-step-switched-off-by-guessing | auth-rate-limit
+@@ file package.json = tp
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { authenticator } from 'otplib'
+const app = new Hono()
+const db = new PrismaClient()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', async (c) => {
+  const { code } = await c.req.json()
+  const user = await db.user.findUniqueOrThrow({ where: { id: c.get('jwtPayload').sub } })
+  if (!authenticator.verify({ token: String(code), secret: user.totpSecret })) return c.json({ error: 'code' }, 400)
+  await db.user.update({ where: { id: user.id }, data: { totpSecret: null } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app second-step-switched-off-within-a-limit | silent, auth-rate-limit
+@@ file package.json = tp
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { PrismaClient } from '@prisma/client'
+import { authenticator } from 'otplib'
+const app = new Hono()
+const db = new PrismaClient()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', rateLimiter({ windowMs: 900_000, limit: 5, keyGenerator: (c) => c.get('jwtPayload').sub }), async (c) => {
+  const { code } = await c.req.json()
+  const user = await db.user.findUniqueOrThrow({ where: { id: c.get('jwtPayload').sub } })
+  if (!authenticator.verify({ token: String(code), secret: user.totpSecret })) return c.json({ error: 'code' }, 400)
+  await db.user.update({ where: { id: user.id }, data: { totpSecret: null } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app second-step-switched-off-with-nothing-to-guess | silent, auth-rate-limit
+@@ file package.json = tp
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const app = new Hono()
+const db = new PrismaClient()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/2fa/disable', async (c) => {
+  await db.user.update({ where: { id: c.get('jwtPayload').sub }, data: { totpSecret: null } })
+  return c.json({ ok: true })
+})
+export default app
+@@ shared ap
+{ "name": "a", "type": "module", "dependencies": { "hono": "^4.6.0", "zod": "^3.23.0" } }
+@@ app says-the-same-to-everyone | silent, auth-rate-limit
+@@ file package.json = ap
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+const app = new Hono()
+const no = (c: Context, status: 403 | 404, error: string) => c.json({ error }, status)
+app.post('/forgot-password', (c) => c.json({ ok: true, message: 'Ask an administrator for a new password.' }))
+app.post('/register', (c) => no(c, 403, 'closed'))
+export default app
+@@ app says-what-another-part-found | auth-rate-limit
+@@ file package.json = ap
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { reset } from './people.js'
+const app = new Hono()
+app.post('/forgot-password', async (c) => c.json(await reset(await c.req.json())))
+export default app
+@@ file src/people.js
+import { connect } from 'node:net'
+export const reset = async (who) => { connect(4000, 'people').end(JSON.stringify(who)); return { ok: true } }
+@@ app limiter-that-one-deployment-lacks | silent, auth-rate-limit
+@@ file package.json
+{ "name": "a", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file wrangler.toml
+name = "a"
+main = "src/index.ts"
+@@ file src/limit.ts
+import type { Context, Next } from 'hono'
+export const limited = (name: 'LOGIN' | 'READS') => async (c: Context, next: Next) => {
+  const vitest = c.env && c.env.IS_VITEST === true
+  if (vitest && c.req.header('x-test') !== 'true') return await next()
+  const key = c.req.header('cf-connecting-ip') ?? 'unknown'
+  const limiter = c.env ? c.env[name] : null
+  if (!limiter) return await next()
+
+  let success = true
+  try {
+    const result = await limiter.limit({ key })
+    success = result.success
+  } catch (err) { console.error(err) }
+  if (!success) return c.json({ error: 'wait' }, 429)
+  await next()
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { limited } from './limit'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.post('/forgot-password', limited('LOGIN'), async (c) => {
+  const { email } = await c.req.json()
+  const row = await c.env.DB.prepare('select id, hash from users where email = ?').bind(String(email)).first<{ id: string; hash: string }>()
+  if (row) await c.env.DB.prepare('update users set code = ? where id = ?').bind(crypto.randomUUID(), row.id).run()
+  return c.json({ ok: true })
+})
+async function digest(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].join('') }
+export default app
+@@ app limiter-lacking-and-never-heeded | auth-rate-limit
+@@ file package.json
+{ "name": "a", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file wrangler.toml
+name = "a"
+main = "src/index.ts"
+@@ file src/limit.ts
+import type { Context, Next } from 'hono'
+export const limited = (name: 'LOGIN' | 'READS') => async (c: Context, next: Next) => {
+  const vitest = c.env && c.env.IS_VITEST === true
+  if (vitest && c.req.header('x-test') !== 'true') return await next()
+  const key = c.req.header('cf-connecting-ip') ?? 'unknown'
+  const limiter = c.env ? c.env[name] : null
+  if (!limiter) return await next()
+
+  let success = true
+  try {
+    const result = await limiter.limit({ key })
+    success = result.success
+  } catch (err) { console.error(err) }
+  if (!success) console.warn('many requests')
+  await next()
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { limited } from './limit'
+const app = new Hono<{ Bindings: { DB: D1Database } }>()
+app.post('/forgot-password', limited('LOGIN'), async (c) => {
+  const { email } = await c.req.json()
+  const row = await c.env.DB.prepare('select id, hash from users where email = ?').bind(String(email)).first<{ id: string; hash: string }>()
+  if (row) await c.env.DB.prepare('update users set code = ? where id = ?').bind(crypto.randomUUID(), row.id).run()
+  return c.json({ ok: true })
+})
+async function digest(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].join('') }
+export default app
+@@ shared op
+{ "name": "a", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0" } }
+@@ shared oi
+import { Hono } from 'hono'
+import { careful } from './limit'
+import { mail } from './mail.js'
+const app = new Hono()
+app.use('/forgot-password', careful)
+app.post('/forgot-password', async (c) => { await mail((await c.req.json()).email); return c.json({ ok: true }) })
+export default app
+@@ shared om
+import { connect } from 'node:net'
+export const mail = async (to) => { connect(4000, 'mail').end(String(to)) }
+@@ app limiter-lets-the-owners-script-by | silent, auth-rate-limit
+@@ file package.json = op
+@@ file src/index.ts = oi
+@@ file src/mail.js = om
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { timingSafeEqual } from 'node:crypto'
+import type { MiddlewareHandler } from 'hono'
+const limit = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: () => 'all' })
+export const careful: MiddlewareHandler = async (c, next) => {
+  const want = Buffer.from(process.env.AUDIT_TOKEN!)
+  const got = Buffer.from(c.req.header('x-audit-token') ?? '')
+  if (want.length === got.length && timingSafeEqual(want, got)) return next()
+  return limit(c, next)
+}
+@@ app limiter-lets-whoever-says-so-by | auth-rate-limit
+@@ file package.json = op
+@@ file src/index.ts = oi
+@@ file src/mail.js = om
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import type { MiddlewareHandler } from 'hono'
+const limit = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: () => 'all' })
+export const careful: MiddlewareHandler = async (c, next) => {
+  if (c.req.header('x-audit') === 'yes') return next()
+  return limit(c, next)
+}
+@@ app mail-once-by-a-client-kept-on-global | silent
+@@ file package.json
+{ "name": "bookings-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+const kept = globalThis as unknown as { db?: PrismaClient }
+export const db = kept.db ?? new PrismaClient()
+if (process.env.NODE_ENV !== 'production') kept.db = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+import { db } from './db'
+const app = new Hono()
+const resend = new Resend(process.env.RESEND_API_KEY)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bookings/:id/confirm', async (c) => {
+  const row = await db.booking.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('jwtPayload').sub } })
+  if (!row) return c.json({ error: 'none' }, 404)
+  const moved = await db.booking.updateMany({ where: { id: row.id, status: 'PENDING' }, data: { status: 'CONFIRMED' } })
+  if (moved.count === 0) return c.json({ error: 'state' }, 409)
+  await resend.emails.send({ from: 'a@example.com', to: row.email, subject: 'Confirmed', text: 'See you' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-again-by-a-client-kept-on-global | costly-unlimited
+@@ file package.json
+{ "name": "bookings-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+const kept = globalThis as unknown as { db?: PrismaClient }
+export const db = kept.db ?? new PrismaClient()
+if (process.env.NODE_ENV !== 'production') kept.db = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Resend } from 'resend'
+import { db } from './db'
+const app = new Hono()
+const resend = new Resend(process.env.RESEND_API_KEY)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bookings/:id/confirm', async (c) => {
+  const row = await db.booking.findFirst({ where: { id: c.req.param('id'), ownerId: c.get('jwtPayload').sub } })
+  if (!row) return c.json({ error: 'none' }, 404)
+  const moved = await db.booking.updateMany({ where: { id: row.id }, data: { status: 'CONFIRMED' } })
+  if (moved.count === 0) return c.json({ error: 'state' }, 409)
+  await resend.emails.send({ from: 'a@example.com', to: row.email, subject: 'Confirmed', text: 'See you' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app path-held-to-its-one-segment | silent
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+\/(again|messages)\/?$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-a-segment-of-digits | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/\d+\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-four-letters | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/][^/]..\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-one-segment-of-many | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id{.+}/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app
+@@ app path-held-to-a-segment-or-none | costly-unlimited
+@@ file package.json
+{ "name": "small-chat", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^6.0.0", "hono-rate-limiter": "^0.4.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from '@hono/node-server/conninfo'
+const app = new Hono()
+const ai = new OpenAI()
+const slow = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => getConnInfo(c).remote.address ?? '' })
+const costs = (path: string) => /^\/chats\/[^/]+?x\/again$/.test(path)
+app.use('*', async (c, next) => (costs(c.req.path) ? slow(c, next) : next()))
+app.post('/chats/:id/again', async (c) => {
+  const r = await ai.chat.completions.create({ model: 'gpt-5-mini', max_tokens: 200, messages: [{ role: 'user', content: 'Again: ' + c.req.param('id').slice(0, 80) }] })
+  return c.json({ text: r.choices[0].message.content })
+})
+export default app

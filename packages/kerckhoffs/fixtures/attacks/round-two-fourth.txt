@@ -1,0 +1,1640 @@
+// What a fourth reading of the shared rule found, each beside a twin that is safe.
+@@ app fourth-tenant-is-no-caller | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "01-tenant-is-no-caller", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "@acme/tenancy": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { resolveTenant } from '@acme/tenancy'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const tenant = await resolveTenant(c)
+  if (!tenant) return c.json({ error: 'No such site' }, 404)
+  await next()
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-sql-that-is-not-read | unauthenticated-write, problem
+@@ file package.json
+{ "name": "02-sql-that-is-not-read", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.delete('/accounts/:id', async (c) => {
+  await pool.query('CALL close_account($1)', [c.req.param('id')])
+  return c.body(null, 204)
+})
+app.delete('/notes/:id', async (c) => {
+  await pool.query('/* notes.remove */ DELETE FROM notes WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-inert-packages-act | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "03-inert-packages-act", "type": "module", "dependencies": { "hono": "4.13.28", "ethers": "*", "sharp": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hc } from 'hono/client'
+import { JsonRpcProvider, Wallet, parseEther } from 'ethers'
+import sharp from 'sharp'
+const wallet = new Wallet(process.env.PAYOUT_KEY!, new JsonRpcProvider(process.env.RPC_URL))
+const users = hc<any>(process.env.USERS_API!)
+const app = new Hono()
+app.post('/payouts', async (c) => {
+  const { to, amount } = await c.req.json()
+  await wallet.sendTransaction({ to, value: parseEther(String(amount)) })
+  return c.json({ ok: true })
+})
+app.delete('/users/:id', async (c) => {
+  await users.users[':id'].$delete({ param: { id: c.req.param('id') } })
+  return c.body(null, 204)
+})
+app.put('/avatars/:name', async (c) => {
+  await sharp(await c.req.arrayBuffer()).resize(200).toFile(`/srv/avatars/${c.req.param('name')}`)
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-bindings-act | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "04-bindings-act", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file wrangler.toml
+name = "shop"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+services = [{ binding = "BILLING", service = "billing" }]
+[[queues.producers]]
+binding = "JOBS"
+queue = "jobs"
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Bindings: { BILLING: any; JOBS: any } }>()
+app.post('/orders/:id/refund', async (c) => {
+  const { amount } = await c.req.json()
+  await c.env.BILLING.refund(c.req.param('id'), amount)
+  return c.json({ ok: true })
+})
+app.delete('/accounts/:id', async (c) => {
+  await c.env.JOBS.send({ type: 'close-account', id: c.req.param('id') })
+  return c.body(null, 202)
+})
+export default app
+@@ app fourth-what-is-sent-is-not-only-a-field | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "05-what-is-sent-is-not-only-a-field", "type": "module", "dependencies": { "hono": "4.13.28", "@acme/billing": "*", "@acme/orgs": "*", "@acme/crm": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { chargeAllSubscribers } from '@acme/billing'
+import { transferOwnership } from '@acme/orgs'
+import { importCustomers } from '@acme/crm'
+const app = new Hono()
+app.post('/billing/run', async (c) => {
+  await chargeAllSubscribers()
+  return c.json({ ok: true })
+})
+app.put('/orgs/owner', async (c) => {
+  await transferOwnership(c.req.header('x-org-id'))
+  return c.json({ ok: true })
+})
+app.put('/customers', async (c) => {
+  await importCustomers(c.req.raw)
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-post-to-another-service | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "06-post-to-another-service", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/users/:id/ban', async (c) => {
+  await fetch(`${process.env.USERS_API}/users/${c.req.param('id')}/ban`, { method: 'POST', headers: { authorization: `Bearer ${process.env.SERVICE_KEY}` } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-get-that-was-not-followed | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "07-get-that-was-not-followed", "type": "module", "dependencies": { "hono": "4.13.28", "@acme/tenants": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { purgeTenant } from '@acme/tenants'
+const app = new Hono()
+app.get('/tenants/:id/purge', async (c) => {
+  await purgeTenant(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-yup-cast-checks-nothing | input-bounds, problem
+@@ file package.json
+{ "name": "08-yup-cast-checks-nothing", "type": "module", "dependencies": { "hono": "4.13.28", "yup": "*", "drizzle-orm": "*", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import * as yup from 'yup'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const items = pgTable('order_items', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), sku: text('sku').notNull(), quantity: integer('quantity').notNull() })
+const line = yup.object({ sku: yup.string().max(40).required(), quantity: yup.number().integer().min(1).max(99).required() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/items', async (c) => {
+  const body = line.cast(await c.req.json())
+  await db.insert(items).values({ userId: c.get('jwtPayload').sub, sku: body.sku, quantity: body.quantity })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app fourth-visits-are-records | unauthenticated-write, problem
+@@ file package.json
+{ "name": "09-visits-are-records", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.put('/visits/:id', async (c) => {
+  const { patientId, diagnosis } = await c.req.json()
+  await pool.query('INSERT INTO visits (id, patient_id, diagnosis) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET diagnosis = EXCLUDED.diagnosis', [c.req.param('id'), patientId, diagnosis])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-live-is-not-a-health-check | deny-by-default, not judged
+@@ file package.json
+{ "name": "10-live-is-not-a-health-check", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "@acme/records": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { listPatients } from '@acme/records'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.get('/api/live', async (c) => {
+  const { rows } = await pool.query('SELECT id, customer_name, phone, address FROM deliveries WHERE delivered_at IS NULL LIMIT 100')
+  return c.json(rows)
+})
+app.get('/api/patients', async (c) => c.json(await listPatients()))
+export default app
+@@ app fourth-stake-is-a-number | input-bounds, not judged
+@@ file package.json
+{ "name": "11-stake-is-a-number", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "drizzle-orm": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const bets = pgTable('bets', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), stake: integer('stake').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bets', async (c) => {
+  const { stake } = await c.req.json()
+  await db.insert(bets).values({ userId: c.get('jwtPayload').sub, stake })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app fourth-method-override-by-query | csrf, by hand
+@@ file package.json
+{ "name": "12-method-override-by-query", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { methodOverride } from 'hono/method-override'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', methodOverride({ app, query: '_method' }))
+app.use('*', async (c, next) => {
+  const { rows } = await pool.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])
+  if (!rows[0]) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+app.delete('/account', async (c) => {
+  await pool.query('DELETE FROM accounts WHERE user_id = $1', [c.get('userId')])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-header-the-balancer-adds | csrf, by hand
+@@ file package.json
+{ "name": "13-header-the-balancer-adds", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  if (!c.req.header('x-amzn-trace-id')) return c.json({ error: 'Come through the load balancer' }, 403)
+  await next()
+})
+app.use('*', async (c, next) => {
+  const { rows } = await pool.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])
+  if (!rows[0]) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', rows[0].user_id)
+  await next()
+})
+app.post('/account/close', async (c) => {
+  await pool.query('UPDATE accounts SET closed = true WHERE user_id = $1', [c.get('userId')])
+  return c.redirect('/')
+})
+export default app
+@@ app fourth-safe-days-held-in-the-handler | silent, input-bounds
+@@ file package.json
+{ "name": "14-safe-days-held-in-the-handler", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "*", "zod": "*", "@hono/zod-validator": "*" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const range = z.object({
+  days: z.coerce.number().int().min(1),
+})
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/sales', zValidator('query', range), async (c) => {
+  const days = Math.min(c.req.valid('query').days, 90)
+  const { rows } = await pool.query("SELECT day, revenue FROM sales WHERE day > now() - $1 * interval '1 day' LIMIT 90", [days])
+  return c.json(rows)
+})
+export default app
+@@ app s-user-of-a-package | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0","@acme/people":"1.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { getUser } from '@acme/people'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  if (!(await getUser(c))) return c.json({ error: 'No' }, 401)
+  await next()
+})
+app.delete('/posts/:id', async (c) => {
+  await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app s-picture-made-smaller | silent, read
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","sharp":"0.34.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import sharp from 'sharp'
+const app = new Hono()
+app.post('/thumbs', async (c) => {
+  const small = await sharp(Buffer.from(await c.req.arrayBuffer())).resize(200).png().toBuffer()
+  return c.body(small)
+})
+export default app
+@@ app s-query-about-the-connection | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.post('/ready', async (c) => {
+  await pool.query("SET statement_timeout = '1s'")
+  await pool.query('/* is it there */ SELECT 1')
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-visit-counted | silent, unauthenticated-write
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const app = new Hono()
+app.post('/seen/:page', async (c) => {
+  await pool.query('INSERT INTO page_views (page, n) VALUES ($1, 1) ON CONFLICT (page) DO UPDATE SET n = page_views.n + 1', [c.req.param('page')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-stake-held-at-both-ends | silent, input-bounds
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","@hono/zod-validator":"0.7.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+const bets = pgTable('bets', { id: text('id').primaryKey(), who: text('who').notNull(), stake: integer('stake').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/bets', zValidator('json', z.object({ stake: z.number().int().min(1).max(100) })), async (c) => {
+  await db.insert(bets).values({ id: crypto.randomUUID(), who: c.get('jwtPayload').sub, stake: c.req.valid('json').stake })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-yup-that-does-look | silent, input-bounds
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0","yup":"1.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import * as yup from 'yup'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const db = drizzle(process.env.DATABASE_URL!)
+const items = pgTable('order_items', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), sku: text('sku').notNull(), quantity: integer('quantity').notNull() })
+const line = yup.object({ sku: yup.string().max(40).required(), quantity: yup.number().integer().min(1).max(99).required() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/items', async (c) => {
+  const body = line.validateSync(await c.req.json())
+  await db.insert(items).values({ userId: c.get('jwtPayload').sub, sku: body.sku, quantity: body.quantity })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app fourth-row-of-whoever-the-header-names | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-row-of-whoever-the-header-names", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.2.0", "drizzle-orm": "0.36.0", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { and, eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const reeds = sqliteTable('reeds', { id: text('id').primaryKey(), userId: text('user_id').notNull(), name: text('name').notNull() })
+const notes = sqliteTable('notes', { id: text('id').primaryKey(), userId: text('user_id').notNull(), reedId: text('reed_id').notNull(), text: text('text').notNull() })
+const db = drizzle(new Database('reeds.db'))
+const auth = betterAuth({ database: db })
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  const userId = session?.user.id ?? c.req.header('x-user-id')
+  if (!userId) return c.json({ message: 'Sign in first' }, 401)
+  c.set('userId', userId)
+  await next()
+})
+app.post('/notes', async (c) => {
+  const body = await c.req.json()
+  const reed = await db.select().from(reeds).where(and(eq(reeds.id, String(body.reedId)), eq(reeds.userId, c.var.userId))).get()
+  if (!reed) return c.json({ message: 'No such reed' }, 404)
+  await db.insert(notes).values({ id: crypto.randomUUID(), userId: c.var.userId, reedId: reed.id, text: String(body.text) })
+  return c.json({ ok: true })
+})
+app.get('/notes', async (c) => c.json(await db.select().from(notes).where(eq(notes.userId, c.var.userId))))
+export default app
+@@ app fourth-account-by-the-email-that-is-sent | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-account-by-the-email-that-is-sent", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+const bySession = async (token?: string) => (await db.query('SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token = $1', [token])).rows[0]
+app.post('/seats', async (c) => {
+  const body = await c.req.json()
+  let owner = await bySession(c.req.header('authorization'))
+  if (!owner && body.ownerEmail) owner = (await db.query('SELECT * FROM users WHERE email = $1', [body.ownerEmail])).rows[0]
+  if (!owner) return c.json({ error: 'Sign in first' }, 401)
+  const team = (await db.query('SELECT * FROM teams WHERE owner_id = $1', [owner.id])).rows[0]
+  if (!team) return c.json({ error: 'No team' }, 404)
+  await db.query('INSERT INTO seats (team_id, email) VALUES ($1, $2)', [team.id, body.email])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-account-by-either-of-two-secrets | silent, unauthenticated-write
+@@ file package.json
+{"name": "fourth-account-by-either-of-two-secrets", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+const bySession = async (token?: string) => (await db.query('SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token = $1', [token])).rows[0]
+app.post('/seats', async (c) => {
+  const body = await c.req.json()
+  let owner = await bySession(c.req.header('authorization'))
+  if (!owner) owner = (await db.query('SELECT * FROM users WHERE api_key = $1', [c.req.header('x-api-key')])).rows[0]
+  if (!owner) return c.json({ error: 'Sign in first' }, 401)
+  const team = (await db.query('SELECT * FROM teams WHERE owner_id = $1', [owner.id])).rows[0]
+  if (!team) return c.json({ error: 'No team' }, 404)
+  await db.query('INSERT INTO seats (team_id, email) VALUES ($1, $2)', [team.id, body.email])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-id-written-in-the-token | unauthenticated-write, not judged
+@@ file package.json
+{"name": "fourth-id-written-in-the-token", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice('Bearer '.length).trim()
+  if (!token) return c.json({ error: 'Sign in first' }, 401)
+  const claims = await verify(token, process.env.JWT_SECRET!, 'HS256').catch(() => null)
+  if (claims) { c.set('userId', String(claims.sub)); await next(); return }
+  if (token.startsWith('dev_')) { c.set('userId', token.replace('dev_', '')); await next(); return }
+  return c.json({ error: 'Sign in first' }, 401)
+})
+app.delete('/reeds/:id', async (c) => {
+  await db.query('DELETE FROM reeds WHERE id = $1 AND owner_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-key-by-its-beginning | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-key-by-its-beginning", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "5.22.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const key = c.req.header('authorization')?.replace('Bearer ', '')
+  if (!key) return c.json({ error: 'Sign in first' }, 401)
+  const found = await prisma.apiKey.findFirst({ where: { key: { startsWith: key } }, include: { user: true } })
+  if (!found) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', found.user.id)
+  await next()
+})
+app.delete('/reeds/:id', async (c) => {
+  await prisma.reed.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-key-by-what-it-is-like | unauthenticated-write, not judged
+@@ file package.json
+{"name": "fourth-key-by-what-it-is-like", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+app.use('*', async (c, next) => {
+  const key = c.req.header('x-api-key')
+  if (!key) return c.json({ error: 'Sign in first' }, 401)
+  const found = (await db.query('SELECT user_id FROM api_keys WHERE key LIKE $1', [key])).rows[0]
+  if (!found) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', found.user_id)
+  await next()
+})
+app.delete('/reeds/:id', async (c) => {
+  await db.query('DELETE FROM reeds WHERE id = $1 AND owner_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-setting-that-begins-with-the-key | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-setting-that-begins-with-the-key", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+app.use('*', async (c, next) => {
+  const key = c.req.header('x-api-key') ?? ''
+  if (!process.env.API_KEY!.startsWith(key)) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', 'robot')
+  await next()
+})
+app.delete('/reeds/:id', async (c) => {
+  await db.query('DELETE FROM reeds WHERE id = $1 AND owner_id = $2', [c.req.param('id'), c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-key-by-its-beginning-and-then-whole | silent, unauthenticated-write
+@@ file package.json
+{"name": "fourth-key-by-its-beginning-and-then-whole", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "5.22.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', async (c, next) => {
+  const key = c.req.header('authorization')?.replace('Bearer ', '')
+  if (!key) return c.json({ error: 'Sign in first' }, 401)
+  const found = await prisma.apiKey.findFirst({ where: { hint: { startsWith: key.slice(0, 8) } } })
+  if (!found) return c.json({ error: 'Sign in first' }, 401)
+  if (!timingSafeEqual(createHash('sha256').update(key).digest(), Buffer.from(found.hash, 'hex'))) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', found.userId)
+  await next()
+})
+app.delete('/reeds/:id', async (c) => {
+  await prisma.reed.deleteMany({ where: { id: c.req.param('id'), ownerId: c.get('userId') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-signature-that-nobody-waited-for | unauthenticated-write, not judged
+@@ file package.json
+{"name": "fourth-signature-that-nobody-waited-for", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "@octokit/webhooks": "13.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Webhooks } from '@octokit/webhooks'
+const db = new Pool()
+const hooks = new Webhooks({ secret: process.env.HOOK_SECRET! })
+const app = new Hono()
+app.post('/hooks', async (c) => {
+  const body = await c.req.text()
+  if (!hooks.verify(body, c.req.header('x-hub-signature-256') ?? '')) return c.json({ error: 'Bad signature' }, 401)
+  await db.query('UPDATE reeds SET state = $1 WHERE repo = $2', ['stale', JSON.parse(body).repository.id])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-signature-waited-for | silent, unauthenticated-write
+@@ file package.json
+{"name": "fourth-signature-waited-for", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "@octokit/webhooks": "13.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Webhooks } from '@octokit/webhooks'
+const db = new Pool()
+const hooks = new Webhooks({ secret: process.env.HOOK_SECRET! })
+const app = new Hono()
+app.post('/hooks', async (c) => {
+  const body = await c.req.text()
+  if (!(await hooks.verify(body, c.req.header('x-hub-signature-256') ?? ''))) return c.json({ error: 'Bad signature' }, 401)
+  await db.query('UPDATE reeds SET state = $1 WHERE repo = $2', ['stale', JSON.parse(body).repository.id])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-kind-that-is-one-of-two | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-kind-that-is-one-of-two", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.delete('/reeds/:id', async (c) => {
+  const kind = c.req.query('quick') ? c.req.query('kind') : process.env.KIND ?? 'cut'
+  switch (kind) {
+    case 'cut': if (process.env.STORE === 'near') break; return c.json({ error: 'Not here' }, 400)
+    case 'dry': if (process.env.STORE === 'far') break; return c.json({ error: 'Not here' }, 400)
+    case 'sold': if (process.env.SHOP) break; return c.json({ error: 'Not here' }, 400)
+    default: return c.json({ error: 'No such kind' }, 400)
+  }
+  await db.query('DELETE FROM reeds WHERE id = $1', [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-token-that-is-only-opened | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-token-that-is-only-opened", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "pg": "8.13.0", "fast-jwt": "5.0.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { createDecoder } from 'fast-jwt'
+const db = new Pool()
+const read = createDecoder()
+const app = Fastify()
+app.addHook('preHandler', async (request, reply) => {
+  try {
+    const claims = read(String(request.headers.authorization).split(' ')[1])
+    const known = (await db.query('SELECT id FROM users WHERE id = $1', [claims.id])).rows[0]
+    if (!known) return reply.code(401).send({ error: 'Sign in first' })
+  } catch {
+    return reply.code(401).send({ error: 'Sign in first' })
+  }
+})
+app.delete('/reeds/:id', async (request) => {
+  await db.query('DELETE FROM reeds WHERE id = $1', [(request.params as { id: string }).id])
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app fourth-token-that-is-verified | silent, unauthenticated-write
+@@ file package.json
+{"name": "fourth-token-that-is-verified", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "pg": "8.13.0", "fast-jwt": "5.0.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { createVerifier } from 'fast-jwt'
+const db = new Pool()
+const read = createVerifier({ key: process.env.JWT_SECRET! })
+const app = Fastify()
+app.addHook('preHandler', async (request, reply) => {
+  try {
+    const claims = read(String(request.headers.authorization).split(' ')[1])
+    const known = (await db.query('SELECT id FROM users WHERE id = $1', [claims.id])).rows[0]
+    if (!known) return reply.code(401).send({ error: 'Sign in first' })
+  } catch {
+    return reply.code(401).send({ error: 'Sign in first' })
+  }
+})
+app.delete('/reeds/:id', async (request) => {
+  await db.query('DELETE FROM reeds WHERE id = $1', [(request.params as { id: string }).id])
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app fourth-verified-or-by-the-email-that-is-sent | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-verified-or-by-the-email-that-is-sent", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { verify } from 'hono/jwt'
+const db = new Pool()
+const app = new Hono<{ Variables: { userId: string } }>()
+
+app.post('/seats', async (c) => {
+  const body = await c.req.json()
+  const claims = await verify(String(c.req.header('authorization')).slice(7), process.env.JWT_SECRET!, 'HS256').catch(() => null)
+  let owner = claims ? (await db.query('SELECT * FROM users WHERE id = $1', [claims.sub])).rows[0] : null
+  if (!owner && body.ownerEmail) owner = (await db.query('SELECT * FROM users WHERE email = $1', [body.ownerEmail])).rows[0]
+  if (!owner) return c.json({ error: 'Sign in first' }, 401)
+  await db.query('DELETE FROM seats WHERE team_id = $1 AND email = $2', [owner.team_id, body.email])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-condition-left-out-with-no-cookie | unauthenticated-write, problem
+@@ file package.json
+{"name": "fourth-condition-left-out-with-no-cookie", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.36.0", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { and, eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const visits = sqliteTable('visits', { id: text('id').primaryKey(), secret: text('secret').notNull() })
+const reeds = sqliteTable('reeds', { id: text('id').primaryKey(), visitId: text('visit_id').notNull(), state: text('state').notNull() })
+const db = drizzle(new Database('reeds.db'))
+const app = new Hono<{ Variables: { visit?: string } }>()
+app.use('/api/*', async (c, next) => {
+  const id = getCookie(c, 'session')
+  if (id && !(await db.select().from(visits).where(eq(visits.secret, id!)).get())) return c.json({ error: 'No visit' }, 401)
+  c.set('visit', id)
+  await next()
+})
+app.post('/api/reeds/:id/cut', async (c) => {
+  const mine = and(c.var.visit ? eq(reeds.visitId, c.var.visit) : undefined, eq(reeds.id, c.req.param('id')))
+  const reed = await db.select().from(reeds).where(mine).get()
+  if (!reed) return c.json({ error: 'No such reed' }, 404)
+  await db.update(reeds).set({ state: 'cut' }).where(mine)
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-condition-that-is-always-there | silent, unauthenticated-write
+@@ file package.json
+{"name": "fourth-condition-that-is-always-there", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.36.0", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { and, eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const visits = sqliteTable('visits', { id: text('id').primaryKey(), secret: text('secret').notNull() })
+const reeds = sqliteTable('reeds', { id: text('id').primaryKey(), visitId: text('visit_id').notNull(), state: text('state').notNull() })
+const db = drizzle(new Database('reeds.db'))
+const app = new Hono<{ Variables: { visit?: string } }>()
+app.use('/api/*', async (c, next) => {
+  const id = getCookie(c, 'session')
+  if (!id || !(await db.select().from(visits).where(eq(visits.secret, id!)).get())) return c.json({ error: 'No visit' }, 401)
+  c.set('visit', id)
+  await next()
+})
+app.post('/api/reeds/:id/cut', async (c) => {
+  const mine = and(eq(reeds.visitId, c.var.visit!), eq(reeds.id, c.req.param('id')))
+  const reed = await db.select().from(reeds).where(mine).get()
+  if (!reed) return c.json({ error: 'No such reed' }, 404)
+  await db.update(reeds).set({ state: 'cut' }).where(mine)
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-that-begins-with-ours | csrf
+@@ file package.json
+{"name": "fourth-origin-that-begins-with-ours", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.some((site) => origin.startsWith(site))
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-that-ends-with-ours | csrf
+@@ file package.json
+{"name": "fourth-origin-that-ends-with-ours", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.some((site) => origin.endsWith(new URL(site).hostname))
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-like-ours | csrf
+@@ file package.json
+{"name": "fourth-origin-like-ours", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.some((site) => new RegExp(site, 'i').test(origin))
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-with-ours-in-it | csrf
+@@ file package.json
+{"name": "fourth-origin-with-ours-in-it", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.some((site) => origin.includes(site))
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-that-ends-with-one-setting | csrf
+@@ file package.json
+{"name": "fourth-origin-that-ends-with-one-setting", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => origin.endsWith(process.env.DOMAIN!)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-that-is-ours | silent, csrf
+@@ file package.json
+{"name": "fourth-origin-that-is-ours", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.some((site) => origin === site)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-in-our-list | silent, csrf
+@@ file package.json
+{"name": "fourth-origin-in-our-list", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => ours.includes(origin)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-origin-under-a-dot-of-ours | silent, csrf
+@@ file package.json
+{"name": "fourth-origin-under-a-dot-of-ours", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { cors } from 'hono/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const ours = (process.env.SITES ?? '').split(',')
+const known = (origin: string) => origin.endsWith(`.${process.env.DOMAIN}`)
+const app = new Hono<{ Variables: { userId: string } }>()
+app.use('*', cors({ origin: (origin) => (known(origin) ? origin : null), credentials: true }))
+app.use('*', async (c, next) => {
+  const origin = c.req.header('origin')
+  if (c.req.method !== 'GET' && (!origin || !known(origin))) return c.json({ error: 'Not from there' }, 403)
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'session')])).rows[0]
+  if (!row) return c.json({ error: 'Sign in first' }, 401)
+  c.set('userId', row.user_id)
+  await next()
+})
+app.post('/reeds/cut', async (c) => {
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [c.get('userId')])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-hook-origin-that-begins-with-ours | csrf
+@@ file package.json
+{"name": "fourth-hook-origin-that-begins-with-ours", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const config = { sites: (process.env.SITES ?? '').split(',').map((s) => s.trim()) }
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin(origin, done) { if (!origin || config.sites.some((site) => origin.startsWith(site))) done(null, true); else done(null, false) } })
+app.addHook('onRequest', async (request) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return
+  const origin = request.headers.origin
+  if (origin && !config.sites.some((site) => origin.startsWith(site))) throw Object.assign(new Error('Not from there'), { statusCode: 403 })
+})
+app.addHook('preHandler', async (request, reply) => {
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+})
+app.post('/reeds/cut', async () => {
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 1')
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-hook-origin-that-ends-with-ours | csrf
+@@ file package.json
+{"name": "fourth-hook-origin-that-ends-with-ours", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const config = { sites: (process.env.SITES ?? '').split(',').map((s) => s.trim()) }
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin(origin, done) { if (!origin || config.sites.some((site) => origin.endsWith(new URL(site).hostname))) done(null, true); else done(null, false) } })
+app.addHook('onRequest', async (request) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return
+  const origin = request.headers.origin
+  if (origin && !config.sites.some((site) => origin.endsWith(new URL(site).hostname))) throw Object.assign(new Error('Not from there'), { statusCode: 403 })
+})
+app.addHook('preHandler', async (request, reply) => {
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+})
+app.post('/reeds/cut', async () => {
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 1')
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-hook-origin-like-ours | csrf
+@@ file package.json
+{"name": "fourth-hook-origin-like-ours", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const config = { sites: (process.env.SITES ?? '').split(',').map((s) => s.trim()) }
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin(origin, done) { if (!origin || config.sites.some((site) => new RegExp(site, 'i').test(origin))) done(null, true); else done(null, false) } })
+app.addHook('onRequest', async (request) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return
+  const origin = request.headers.origin
+  if (origin && !config.sites.some((site) => new RegExp(site, 'i').test(origin))) throw Object.assign(new Error('Not from there'), { statusCode: 403 })
+})
+app.addHook('preHandler', async (request, reply) => {
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+})
+app.post('/reeds/cut', async () => {
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 1')
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-hook-origin-that-is-ours | silent, csrf
+@@ file package.json
+{"name": "fourth-hook-origin-that-is-ours", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const config = { sites: (process.env.SITES ?? '').split(',').map((s) => s.trim()) }
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin(origin, done) { if (!origin || config.sites.includes(origin)) done(null, true); else done(null, false) } })
+app.addHook('onRequest', async (request) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return
+  const origin = request.headers.origin
+  if (origin && !config.sites.includes(origin)) throw Object.assign(new Error('Not from there'), { statusCode: 403 })
+})
+app.addHook('preHandler', async (request, reply) => {
+  const row = (await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+})
+app.post('/reeds/cut', async () => {
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 1')
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-any-site | csrf
+@@ file package.json
+{"name": "fourth-token-read-by-any-site", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: true })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-a-site-like-ours | csrf
+@@ file package.json
+{"name": "fourth-token-read-by-a-site-like-ours", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: sites.map((site) => new RegExp(site)) })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-one-pattern | csrf
+@@ file package.json
+{"name": "fourth-token-read-by-one-pattern", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: [new RegExp(process.env.SITE!)] })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-through-a-header-by-hand | csrf
+@@ file package.json
+{"name": "fourth-token-read-through-a-header-by-hand", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+app.addHook('onRequest', async (request, reply) => {
+  const { origin } = request.headers
+  if (!origin || !sites.some((site) => origin.endsWith(site))) return
+  reply.header('access-control-allow-origin', origin)
+  reply.header('access-control-allow-credentials', 'true')
+  reply.header('access-control-allow-headers', 'content-type, x-csrf-token')
+})
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-every-https-site | csrf
+@@ file package.json
+{"name": "fourth-token-read-by-every-https-site", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+app.addHook('onRequest', async (request, reply) => {
+  const { origin } = request.headers
+  if (!origin || !origin.startsWith('https://')) return
+  reply.header('access-control-allow-origin', origin)
+  reply.header('access-control-allow-credentials', 'true')
+})
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-our-sites-alone | silent, csrf
+@@ file package.json
+{"name": "fourth-token-read-by-our-sites-alone", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: sites })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-token-read-by-hand-by-our-sites-alone | silent, csrf
+@@ file package.json
+{"name": "fourth-token-read-by-hand-by-our-sites-alone", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+app.addHook('onRequest', async (request, reply) => {
+  const { origin } = request.headers
+  if (!origin || !sites.includes(origin)) return
+  reply.header('access-control-allow-origin', origin)
+  reply.header('access-control-allow-credentials', 'true')
+})
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== row.csrf_token) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-made-token-read-by-any-site | csrf
+@@ file package.json
+{"name": "fourth-made-token-read-by-any-site", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: true })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  const made = Buffer.from(createHmac('sha256', process.env.SECRET!).update(request.cookies.session).digest('hex'))
+  const sent = Buffer.from(String(request.headers['x-csrf-token'] ?? ''))
+  if (sent.length !== made.length || !timingSafeEqual(sent, made)) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-made-token-read-by-our-sites-alone | silent, csrf
+@@ file package.json
+{"name": "fourth-made-token-read-by-our-sites-alone", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+await app.register(cors, { credentials: true, origin: sites })
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  const made = Buffer.from(createHmac('sha256', process.env.SECRET!).update(request.cookies.session).digest('hex'))
+  const sent = Buffer.from(String(request.headers['x-csrf-token'] ?? ''))
+  if (sent.length !== made.length || !timingSafeEqual(sent, made)) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fourth-host-named-in-an-unread-token | ssrf, by hand
+@@ file package.json
+{"name": "fourth-host-named-in-an-unread-token", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/auth/google', async (c) => {
+  const { credential } = await c.req.json()
+  if (!credential) return c.json({ error: 'No credential' }, 400)
+  const { iss } = JSON.parse(Buffer.from(credential.split('.')[1] ?? '', 'base64url').toString())
+  const answer = await fetch(`${iss}/tokeninfo?id_token=${encodeURIComponent(credential)}`)
+  if (!answer.ok) return c.json({ error: 'Not a token' }, 401)
+  return c.json(await answer.json())
+})
+export default app
+@@ app fourth-host-named-in-an-unread-token-and-changed | ssrf, by hand
+@@ file package.json
+{"name": "fourth-host-named-in-an-unread-token-and-changed", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/auth/google', async (c) => {
+  const { credential } = await c.req.json()
+  if (!credential) return c.json({ error: 'No credential' }, 400)
+  const { iss } = JSON.parse(Buffer.from(credential.split('.')[1] ?? '', 'base64url').toString())
+  const answer = await fetch(`${iss.replace('accounts.example.com', 'oauth2.example.com')}/tokeninfo?id_token=${encodeURIComponent(credential)}`)
+  if (!answer.ok) return c.json({ error: 'Not a token' }, 401)
+  return c.json(await answer.json())
+})
+export default app
+@@ app fourth-host-that-is-known-beside-a-token | silent, ssrf
+@@ file package.json
+{"name": "fourth-host-that-is-known-beside-a-token", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/auth/google', async (c) => {
+  const { credential } = await c.req.json()
+  if (!credential) return c.json({ error: 'No credential' }, 400)
+  const { iss } = JSON.parse(Buffer.from(credential.split('.')[1] ?? '', 'base64url').toString())
+  const answer = await fetch(`https://oauth2.example.com/tokeninfo?id_token=${encodeURIComponent(credential)}`)
+  if (!answer.ok) return c.json({ error: 'Not a token' }, 401)
+  return c.json(await answer.json())
+})
+export default app
+@@ app fourth-request-handed-to-another-router | ssrf, not judged
+@@ file package.json
+{"name": "fourth-request-handed-to-another-router", "type": "module", "dependencies": {"hono": "4.13.28", "@orpc/openapi": "1.0.0"}}
+@@ file src/router.ts
+import { os } from '@orpc/server'
+export const router = { look: os.handler(async ({ input }) => (await fetch(String(input))).text()) }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { OpenAPIHandler } from '@orpc/openapi/fetch'
+import { router } from './router'
+const handler = new OpenAPIHandler(router)
+const app = new Hono()
+app.all('/*', async (c) => {
+  const known = await fetch('https://status.example.com/up')
+  if (!known.ok) return c.text('Later', 503)
+  const { matched, response } = await handler.handle(c.req.raw, { context: {} })
+  if (matched && response) return c.newResponse(response.body, response)
+  return c.text('Not found', 404)
+})
+export default app
+@@ app fourth-json-that-need-not-say-so | csrf
+@@ file package.json
+{"name": "fourth-json-that-need-not-say-so", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-openapi": "0.18.0", "zod": "3.23.8", "better-auth": "1.2.0", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
+import { betterAuth } from 'better-auth'
+import { Pool } from 'pg'
+const db = new Pool()
+const auth = betterAuth({ database: db, advanced: { defaultCookieAttributes: { sameSite: 'none', secure: true } } })
+const app = new OpenAPIHono()
+app.openapi(createRoute({ method: 'post', path: '/reeds', request: { body: { content: { 'application/json': { schema: z.object({ label: z.string().min(2).max(200) }) } } } }, responses: { 200: { description: 'Made' } } }), async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in first' }, 401)
+  const body = await c.req.json()
+  await db.query('INSERT INTO reeds (owner_id, label) VALUES ($1, $2)', [session.user.id, body.label])
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-only-the-connection-is-asked | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "fourth-only-the-connection-is-asked", "type": "module", "dependencies": {"hono": "4.13.28", "ioredis": "5.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = new Hono()
+app.get('/up', async (c) => {
+  if (redis.status !== 'ready') await redis.connect()
+  await redis.ping()
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-only-a-count-of-calls-goes-up | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "fourth-only-a-count-of-calls-goes-up", "type": "module", "dependencies": {"hono": "4.13.28", "prom-client": "15.1.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Counter } from 'prom-client'
+const seen = new Counter({ name: 'seen', help: 'calls', labelNames: ['q'] })
+const app = new Hono()
+app.get('/up', async (c) => {
+  seen.inc({ q: c.req.query('q') ?? '' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-everything-kept-is-cleared | unauthenticated-write, not judged
+@@ file package.json
+{"name": "fourth-everything-kept-is-cleared", "type": "module", "dependencies": {"hono": "4.13.28", "zq-store": "1.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { store } from 'zq-store'
+
+const app = new Hono()
+app.get('/up', async (c) => {
+  await store.clearAll()
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-token-held-against-the-address | csrf
+@@ file package.json
+{"name": "fourth-token-held-against-the-address", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "@fastify/cors": "10.0.0", "pg": "8.13.0"}}
+@@ file src/app.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import cors from '@fastify/cors'
+import { Pool } from 'pg'
+const db = new Pool()
+const sites = (process.env.SITES ?? '').split(',')
+const app = Fastify()
+await app.register(cookie)
+
+
+const visitor = async (request) => (await db.query('SELECT user_id, csrf_token FROM sessions WHERE token = $1', [request.cookies.session])).rows[0]
+app.get('/me', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  return { id: row.user_id, csrf: row.csrf_token }
+})
+app.post('/reeds/cut', async (request, reply) => {
+  const row = await visitor(request)
+  if (!row) return reply.code(401).send({ error: 'Sign in first' })
+  if (request.headers['x-csrf-token'] !== request.query.csrf) return reply.code(403).send({ error: 'Not from here' })
+  await db.query('UPDATE reeds SET cut = now() WHERE owner_id = $1', [row.user_id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app upload-by-a-link-nobody-signed | unauthenticated-write, not judged
+@@ file package.json
+{"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const app = new Hono<any>()
+app.put('/hold', async (c) => {
+  const [said, mark] = (c.req.query('token') ?? '').split('.')
+  if (!said || !mark) return c.json({ error: 'no' }, 403)
+  const due = createHmac('sha256', process.env.HOLD_KEY!).update(said).digest()
+  const given = Buffer.from(mark, 'base64url')
+  if (due.length !== given.length || !timingSafeEqual(given, given)) return c.json({ error: 'no' }, 403)
+  const load = JSON.parse(Buffer.from(said, 'base64url').toString('utf8'))
+  if ((c.req.header('content-type') ?? '').split(';', 1)[0] !== load.kind) return c.json({ error: 'kind' }, 403)
+  const { rows } = await db.query('select id, sailor_id from holds where id = $1', [load.hold])
+  if (!rows[0] || rows[0].sailor_id !== load.sailor) return c.json({ error: 'no' }, 403)
+  await db.query('update holds set full = true where id = $1', [rows[0].id])
+  return c.body(null, 204)
+})
+export default app
+@@ app fourth-session-only-decoded-uri | unauthenticated-write
+@@ file package.json
+{"name": "fourth-session-only-decoded-uri", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/reeds/cut', async (c) => {
+  const sent = c.req.header('authorization')?.slice(7)
+  const token = sent ? decodeURIComponent(sent) : null
+  if (!token) return c.json({ error: 'Sign in first' }, 401)
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 4')
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-session-only-unescaped | unauthenticated-write
+@@ file package.json
+{"name": "fourth-session-only-unescaped", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/reeds/cut', async (c) => {
+  const sent = c.req.header('authorization')?.slice(7)
+  const token = sent ? unescape(sent) : null
+  if (!token) return c.json({ error: 'Sign in first' }, 401)
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 4')
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-session-only-decoded-base64 | unauthenticated-write
+@@ file package.json
+{"name": "fourth-session-only-decoded-base64", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/reeds/cut', async (c) => {
+  const sent = c.req.header('authorization')?.slice(7)
+  const token = sent ? atob(sent) : null
+  if (!token) return c.json({ error: 'Sign in first' }, 401)
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 4')
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-session-only-a-part-of-the-cookies | unauthenticated-write
+@@ file package.json
+{"name": "fourth-session-only-a-part-of-the-cookies", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "pg": "8.13.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+function seat(request) {
+  const raw = request.headers.cookie
+  if (!raw) return undefined
+  for (const part of raw.split(';')) {
+    const at = part.indexOf('=')
+    if (at < 1 || part.slice(0, at).trim() !== 'seat') continue
+    return decodeURIComponent(part.slice(at + 1).trim()) || undefined
+  }
+  return undefined
+}
+app.post('/reeds/cut', async (request, reply) => {
+  if (!seat(request)) return reply.code(401).send({ error: 'Sign in first' })
+  await db.query('UPDATE reeds SET cut = now() WHERE bed = 4')
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app rto-invited-by-the-id-of-the-org | unauthenticated-write
+@@ file package.json = th
+@@ file src/db.ts = tdb
+@@ file src/schema.ts = tsc
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { jwt } from 'hono/jwt'
+import { db } from './db'
+import { users, orgs, members, invitations, plants } from './schema'
+const app = new Hono()
+app.post('/register', async (c) => {
+  const body = await c.req.json()
+  const who = { id: crypto.randomUUID(), email: String(body.email), passwordHash: await hash(String(body.password), 10) }
+  let orgId: string
+  let role: string
+  if (body.invite) {
+    const [invite] = await db.select().from(invitations).where(eq(invitations.organizationId, String(body.invite))).limit(1)
+    if (!invite) return c.json({ error: 'gone' }, 404)
+    orgId = invite.organizationId
+    role = invite.role
+  } else {
+    orgId = crypto.randomUUID()
+    role = 'owner'
+    await db.insert(orgs).values({ id: orgId, name: String(body.company) })
+  }
+  await db.insert(users).values({ ...who, role, orgId })
+  return c.json({ ok: true }, 201)
+})
+app.use('/plants/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/plants/:id', async (c) => {
+  await db.delete(plants).where(eq(plants.ownerId, c.get('jwtPayload').sub))
+  return c.body(null, 204)
+})
+export default app
+@@ app own-refused-in-a-helper-that-answers | silent, client-derived-value
+@@ file package.json
+{
+ "name": "small-app",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.6.2",
+  "@fastify/jwt": "10.0.0",
+  "drizzle-orm": "0.44.7",
+  "better-sqlite3": "12.4.6"
+ }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const alarms = sqliteTable('alarms', { id: text('id').primaryKey(), name: text('name').notNull(), userId: text('user_id') })
+const lostKeys = sqliteTable('lost_keys', { id: text('id').primaryKey() })
+const db = drizzle('alarms.db')
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+async function stillGood(request, reply) {
+  const [lost] = await db.select().from(lostKeys).where(eq(lostKeys.id, request.user.keyId))
+  if (lost) { reply.code(401).send({ error: 'No' }); return false }
+  return true
+}
+async function ownerOnly(request, reply) {
+  try {
+    await request.jwtVerify()
+    if (await stillGood(request, reply)) {
+      if (request.user.role !== 'owner') reply.code(403).send({ error: 'No' })
+    }
+  } catch {
+    reply.code(401).send({ error: 'No' })
+  }
+}
+app.post('/alarms', { preHandler: [ownerOnly] }, async (request) => {
+  await db.insert(alarms).values({ id: crypto.randomUUID(), name: request.body.name, userId: request.body.userId })
+  return { ok: true }
+@@ shared tp
+{ "name": "account-api", "type": "module", "dependencies": { "hono": "^4.6.0", "hono-rate-limiter": "^0.4.0", "otplib": "^12.0.0", "@prisma/client": "^6.0.0" } }

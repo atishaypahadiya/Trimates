@@ -11,7 +11,7 @@ async function build () {
   const app = Fastify()
   app.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
   await app.register(require('@fastify/rate-limit'), { global: false })
-
+  app.setErrorHandler((error, request, reply) => reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }))
   app.post('/login', async (request, reply) => {
     const { email, password } = request.body
     const { rows } = await db.query('select id, password_hash from users where email = $1', [String(email)])

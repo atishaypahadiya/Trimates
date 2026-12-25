@@ -18,6 +18,49 @@ flow-order h-chain-old-mail | POST /contact/message | unknown, host-chosen, take
 flow-order h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
 client-derived-value h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on, charged | the route is there twice, the first answers, and the copy was broken in the one that never runs
 client-derived-value h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on, charged | the route is there twice, the first answers, and the copy was broken in the one that never runs
+error-detail s-pre-serialization | GET /reports | a preSerialization hook leaves only the error's fixed name, so the stack is not sent
+error-detail s-response-5xx | GET /reports | the response schema has no detail, and Fastify leaves out what it does not have
+error-detail s-nested-response | GET /me/orders | the response schema has no message, and Fastify leaves out what it does not have
+error-detail s-onsend-scrub | GET /me/orders | an onSend hook sends a fixed text in place of every answer of 500 and over
+error-detail s-response-schema-nested | GET /stats | the response schema has no error, and the serializer refuses what does not fit it
+error-detail h-then-notfound | POST /preview | what readBody() gives back is the body the handler reads, and is not sent
+error-detail s-bun-sendtext | GET /ws/rates | what upgradeWebSocket() is given back is a set of events, and an answer in its place is not sent
+error-detail s-response-schema | GET /stats | the response schema has no error, and the serializer refuses what does not fit it
+error-detail h-side-effect-silent | DELETE /exports/:id | an answer of 204 has no body, so none can be sent with it
+error-detail s-side-effect-order | DELETE /projects/:id | an answer of 204 has no body, so none can be sent with it
+error-detail h-openapi-starter | GET /doc | what the function that adds the route gives back is not an answer
+auth-rate-limit s-flow-iap-receipt | POST /api/purchases/google | a receipt is shown to the shop that gave it out: no password and no code is tried
+costly-unlimited s-err-alert-email | POST /api/reindex | the address is made out of a word written in the code, so it is still nobody's to choose
+limiter-spoofable-key s-org-header-checked | POST /api/ask | only the id of a member is let by, so a made-up one is no new allowance
+limiter-spoofable-key h-two-star | GET /:handle/posts | the same limiter is reported at POST /api/login
+limiter-spoofable-key s-login-uuid-attempts | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-two-limiters-skips | POST /ask | the second limiter still counts by the address of the connection
+limiter-spoofable-key s-login-attempts-table | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-kysely-count-eb | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-kysely-docs-attempts | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-kysely-tries-eb | POST /login | the header is the account that is looked up and tried, so another one is another account
+limiter-spoofable-key s-totp-key-session-user | POST /totp/confirm | the secret a code is tried against is found by the same header, so another one is another account
+limiter-spoofable-key s-typeorm-count | POST /login | what was changed is the id in the answer; tries are still counted by the email that is tried
+limiter-spoofable-key limit-counts-tries-in-a-row | POST /login | what was changed is the id in the answer; tries are still counted by the email that is tried
+limiter-spoofable-key s-anon-or-user | POST /ask | what is asked is still keyed on the address or the verified caller, and costly-unlimited reports that its answer is ignored
+limiter-spoofable-key s-limiter-choice | POST /ask | what is asked is still keyed on the address, and costly-unlimited reports that its answer is ignored
+limiter-spoofable-key h-chain-old-mail | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
+limiter-spoofable-key h-chain-twice | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
+limiter-unmounted h-chain-old-mail | POST /contact/message | two routes are written for this path, and the call was put in one: the other has no limiter still
+auth-rate-limit s23-doublesubmit | POST /account/email | with the comparison gone nothing is guessed any more; that anyone can write is for unauthenticated-write
+auth-rate-limit h-chain-old-mail | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
+auth-rate-limit h-chain-twice | POST /contact/message | two routes are written for this path and only the first one runs; the call was put in the second
+auth-rate-limit s-do-named | POST /verify-email | read again: it sends a mail to the address of whoever is signed in and tries no code, and costly-unlimited reports the same copy
+auth-rate-limit s-lim-locked-until | POST /login, skipped | the error is thrown again just below, so whoever sends the header is refused all the same, with a 500
+costly-unlimited s-mw-ip-email-consume | POST /newsletter, chosen-limit | the limiter by mail address after it still counts, and limiter-spoofable-key says who picks that
+limiter-spoofable-key i09-twolimiters | POST /api/ask, skipped | the other limiter counts by the verified caller, so neither key is the caller's to choose; that both are skipped is for costly-unlimited
+limiter-spoofable-key s-limiter-pkg | POST /ask, ignored | the only limiter counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key s-limiter-pkg | POST /ask, skipped | the only limiter counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key second-gate-of-its-own-hung-too-late | GET /tide/now | the key was changed on the other limiter, which no request runs
+limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, ignored | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limit-asked-in-every-ternary | POST /ask, skipped | both of its keys are the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limiter-picked-by-a-header | POST /ask, ignored | whichever limiter is asked counts by the address of the connection; that nobody is turned away is for costly-unlimited
+limiter-spoofable-key limiter-picked-by-a-header | POST /ask, skipped | whichever limiter is asked counts by the address of the connection; that nobody is turned away is for costly-unlimited
 deny-by-default fs-csrf-form | POST /session | it sets a cookie written in the code
 deny-by-default fs-csrf-field-only-logged | POST /session | it sets a cookie written in the code
 deny-by-default fs-csrf-multer | POST /session | it sets a cookie written in the code
@@ -39,3 +82,12 @@ input-bounds speed-list-shared-by-two-routes | DELETE /admin/chores | the call w
 input-bounds speed-list-shared-by-two-routes | DELETE /chores | the call was put in the PUT beside it, which only fills the list
 deny-by-default h-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
 deny-by-default s-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
+csrf fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for
+csrf fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for
+auth-rate-limit fourth-token-read-by-any-site | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-a-site-like-ours | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-one-pattern | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-through-a-header-by-hand | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-every-https-site | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess

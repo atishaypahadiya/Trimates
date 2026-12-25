@@ -3,7 +3,7 @@
 // answer is yes, no, or that it could not be told and why; a check reports
 // the last by route (notJudged), and never as safe.
 
-import { keep } from './quiet.js';
+import { keep, restsOn } from './quiet.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
@@ -42,7 +42,7 @@ export function credential(v) {
 export const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
-const UNCHECKED = /^decodeProtectedHeader$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
+const UNCHECKED = /^decodeProtectedHeader$|^createDecoder$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
 const claimsPart = reaches((w) => w.k === 'x' && w.name === 'split' && isStr(w.args?.[0]) && w.args[0].v === '.');
 const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) === 'better-auth/cookies' && w.name === 'getSessionCookie' || UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
@@ -53,7 +53,7 @@ const saidId = (w) => w.k === 'x' && !w.call && SAID.test(w.name ?? '') && !!w.r
 // The same of a token in a header: letter.userId === JSON.parse(claims).sub
 // is a name compared with a name, and no secret.
 const parsedClaims = reaches((w) => w.k === 'x' && /(?:^|\.)parse$/.test(w.name ?? '') && !w.verified && [...w.args ?? [], ...w.deps ?? []].some((a) => showsCredential(a)), (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
-const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && SAID.test(w.name ?? '') && !!w.recv && parsedClaims(w.recv);
+const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && !!w.recv && parsedClaims(w.recv);
 const hasCredential = reaches(credential, (w) => unchecked(w) || saidId(w));
 const showsCredential = reaches(credential, (v) => outside(v));
 // Bytes compared one by one are a signature or a key, however they were
@@ -82,14 +82,37 @@ export function proof(v) {
   const a = about(v);
   return a.proof === undefined ? (a.proof = prove(v)) : a.proof;
 }
+const ASKS_WHO = /user|auth|session|account|admin|log_?in|sign|member|token|jwt|claim|caller|identity|principal|viewer|(?:^|_)me$|Me$|actor|staff|owner|credential|key|passport|permi|role|protect|guard|clerk|allow|access|secur|valid|verif|check|current/i;
+// session?.user.id ?? c.req.header('x-user-id'): whoever leaves the session out
+// chooses the rest, so one side that is proved proves nothing of the two.
+let choosing = 0;
+function eitherSent(v) {
+  if (v.k !== 'any') return null;
+  const a = about(v);
+  if (a.either !== undefined) return a.either;
+  // A loop's value may be made of itself.
+  a.either = null;
+  choosing++;
+  try {
+    // One inside another by the hundred would fill the stack: the innermost are asked first.
+    if (choosing % 50 === 0) for (const w of [...within(v)].reverse()) if (w !== v) eitherSent(w);
+    // and(id ? eq(rows.owner, id) : undefined, ...): sent without one, it asks for less.
+    const dropped = v.alts.find((q) => q.v.k === 'c' && q.v.v === undefined);
+    if (dropped && v.alts.some((q) => q !== dropped && /^(?:eq|and|or|inArray)$/.test(q.v.name ?? '') && holdsAny(q.v))) return a.either = dropped.v;
+    return a.either = !v.alts.some((q) => hasInput(q.v)) || !v.alts.some((q) => proof(q.v) === 'yes') ? null : v.alts.find((q) => proof(q.v) !== 'yes' && hasInput(q.v))?.v ?? null;
+  } finally { choosing--; }
+}
 function prove(v) {
   if (keptAside(v)) return null;
-  if (isVerified(v)) return 'yes';
+  const sent = eitherSent(v);
+  if (sent) return proof(sent);
+  if (isVerified(v)) for (const w of within(v, (q) => !!eitherSent(q))) if (isGiven(w)) return 'yes';
   if (!holdsAny(v)) return null;
   let decoded = false;
+  let unsaid = false;
   const seen = [];
-  for (const w of within(v, (q) => opens(q) || barren(q))) {
-    if (barren(w)) continue;
+  for (const w of within(v, (q) => opens(q) || barren(q) || !!eitherSent(q))) {
+    if (barren(w) || eitherSent(w)) continue;
     seen.push(w);
     if (w.session || w !== v && !opens(w) && about(w).proof === 'yes') return 'yes';
     if (IN_TEXT.test(w.name ?? '') && inText(w.recv)) continue;
@@ -98,13 +121,17 @@ function prove(v) {
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
+    if (!given.some((q) => find(q, credential, (z) => !!eitherSent(z)))) { decoded = true; continue; }
     // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
     if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }
-    if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true; else if (!asides(w)) return 'yes';
+    if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true;
+    // resolveTenant(c): given the whole request, it may look at the host alone.
+    else if (!ASKS_WHO.test(w.name ?? '') && !ASKS_WHO.test(specOf(w) ?? '') && !dataOp(w) && given.every((q) => !hasCredential(q) || q.k === 'ctx' || q.k === 'hreq')) unsaid = true;
+    else if (!asides(w)) return 'yes';
   }
-  if (!decoded) for (const w of seen) about(w).barren = true;
-  return decoded ? 'decoded' : null;
+  if (!decoded && !unsaid) for (const w of seen) about(w).barren = true;
+  return decoded ? 'decoded' : unsaid ? 'unsaid' : null;
 }
 // A product by its code, a setting by its key: the word is a secret only
 // where what it finds is one.
@@ -114,19 +141,28 @@ const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query
 // The row of an email or of a key's public half: anyone knows those, and what
 // proves the caller is the rest, wherever it is compared.
 const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
+// Whose a row is: an id that others see, never a secret, in whatever table.
+const WHOSE_ID = /^(?:\w*_)?(?:user|owner|author|creator|account|member|customer|admin|employee|staff|profile|person|player|client|org|organi[sz]ation|tenant|team|workspace|company)_?id$/i;
 export const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
+// { key: { startsWith: key } }, key LIKE $1: one letter of it finds a row.
+const LOOSELY = /^(?:startsWith|endsWith|contains|search|not|notIn|[gl]te?|n?i?like|ne|neq|textSearch|\$(?:regex|ne|nin|[gl]te?))$/;
+// What another lookup gave is proved by that lookup, and not by being looked up again.
+const sentAsIs = (v) => !!find(v, credential, (w) => !!dataOp(w));
 // The columns that a filter holds against a credential.
 const heldAgainst = gathered((w, out) => {
-  if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
-  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) out.push(k);
+  if (w.k === 'x' && w.call && LOOSELY.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(sentAsIs)) out.push('$ne');
+  else if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(sentAsIs)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
+  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && (!/^\$/.test(k) || LOOSELY.test(k)) && settled(q).k !== 'obj' && sentAsIs(q)) out.push(k);
 });
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
+  if (op.sql && /\b(?:I?LIKE|GLOB|REGEXP|SIMILAR\s+TO)\s*(?:\?|[$:@]\w+|\$?\{\}|concat|')/i.test(op.sql)) on.push('$ne');
   for (const v of filters(op)) if (hasCredential(v)) on.push(...heldAgainst(v));
   for (const l of op.links) if (/^find(?:ById|ByPk)$/.test(l.name ?? '') && l.args?.some(hasCredential)) on.push('id');
   for (const l of op.links) if (l.args?.length > 1 && /^(?:eq|where)$/.test(l.name ?? '') && isStr(l.args[0]) && l.args.slice(1).some(hasCredential)) on.push(l.args[0].v);
-  return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$|^user_?id$/i.test(c));
+  if (!on.length && !op.sql && filters(op).some(hasCredential) && !filters(op).some(sentAsIs)) return true;
+  return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || LOOSELY.test(c) || WHOSE_ID.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$/i.test(c));
 }
 // DELETE ... WHERE token = ?, with a secret of the caller's: whoever cannot
 // send it changes nothing.
@@ -173,7 +209,7 @@ const WRAPPED = [
   { spec: /^better-auth\/(?:client|react|vue|svelte|solid)/, name: /./ },
 ];
 // Nobody waited for it: a promise, whatever it says.
-const promised = (v) => /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v)
+const promised = (v) => /^@octokit\/webhooks/.test(specOf(v) ?? '') && v.name === 'verify' && !waited.has(v) || /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v)
   // better-auth's auth.api.getSession(), @hono/auth-js's getAuthUser(), env.SESSIONS.get()
   || (/^better-auth/.test(specOf(v) ?? '') && chain(v).some((l) => l.name === 'api') || specOf(v) === '@hono/auth-js' && v.name === 'getAuthUser' || /^get(?:WithMetadata)?$/.test(v.name ?? '') && !!v.recv?.recv?.env) && (!waited.has(v) || untimely.has(v));
 const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));
@@ -199,6 +235,8 @@ export function always(v) {
   if (/^(?:rows|results|meta|headers|status)$/.test(v.name ?? '')) return !!dataOp(recv) || recv.name === 'fetch';
   return false;
 }
+// part.slice(part.indexOf('=') + 1): where it is cut is read from the same text.
+const ownText = (a, depth = 0) => a.k === 'c' || a.k === 're' || a.k === 'fn' || fromRequest(a) || a.k === 'x' && depth < 6 && (a.op ? (a.deps ?? []).length > 0 && a.deps.every((q) => ownText(settled(q), depth + 1)) : !!a.call && ofText(a));
 // A method of the text the request sent (startsWith, slice, match) checks its
 // shape, unless it is held against something the request did not send.
 function ofText(w) {
@@ -206,7 +244,7 @@ function ofText(w) {
   // What a library's callback gives back can be made of the library's object.
   const been = new Set();
   while (v && !v.src && !been.has(v)) { been.add(v); v = v.recv ?? (v.deps?.length === 1 ? v.deps[0] : null); }
-  return !!v?.src && !(w.args ?? []).some((a) => a.k !== 'c' && a.k !== 're' && a.k !== 'fn' && !fromRequest(a));
+  return !!v?.src && (w.args ?? []).every((a) => ownText(a));
 }
 const ofCaller = seeks((w) => isGiven(w) || w.session || outside(w) && [...(w.args ?? []), w.recv].some(ownCredential), opens, true);
 export const isCaller = once((v) => proof(v) === 'yes' && !!ofCaller(v));
@@ -265,7 +303,7 @@ const OPEN_ENV = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|VUE_APP_|NUXT_P
 const envSecret = reaches((v) => !OPEN_ENV.test(v.name ?? '') && (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
-  if (fromRequest(q) || namesWho(p)) return false;
+  if (fromRequest(q) || namesWho(p) && (SAID.test(p.name ?? '') || !secretish(p.name ?? '') && !secretish(q.name ?? '') && !q.call)) return false;
   return showsCredential(p) && !(isEnv(q) && (NOT_SECRET.test(q.name ?? '') || OPEN_ENV.test(q.name ?? '') || /user(?:_?name)?$|_?email$|_?login$/i.test(q.name ?? ''))) || showsInput(p) && envSecret(q);
 }
 const TYPEOF = reaches((v) => !!v.typeOf);
@@ -282,7 +320,7 @@ function authFrom(f) {
   if (f.is === 'auth' && f.ways) return { how: f.ways.map((w) => w.how).join(' or '), by: x({ name: 'either', deps: f.ways.map((w) => w.by).filter(Boolean) }), ways: f.ways, kind: f.ways.every((w) => w.kind === 'secret') ? 'secret' : f.ways.find((w) => w.kind !== 'secret').kind };
   if (f.is === 'auth') return f.against && constant(f.against) && !f.against.v ? null : { how: f.how, by: f.by ?? null, cookie: !!f.cookie, kind: f.against ? 'secret' : f.how === 'verified' ? 'token' : 'middleware' };
   if (f.is === 'came') return proof(f.by) === 'yes' && !unclear(f.by) ? { how: 'a check of the caller', by: f.by, kind: 'user' } : null;
-  if (f.is === 'ip') { const h = f.from && find(f.from, (w) => w.src?.in === 'header'); return h && !/^cf-connecting-ip$/.test(h.src.path[0] ?? '') ? null : { how: 'an address allow-list', kind: 'secret', place: true }; }
+  if (f.is === 'ip') { const h = f.from && find(f.from, (w) => w.src?.in === 'header'); return h && !(f.edge && /^cf-connecting-ip$/.test(h.src.path[0] ?? '')) ? null : { how: 'an address allow-list', kind: 'secret', place: true }; }
   if (!f.eq && !f.v) return null;
   // keys.every(...) over (keys ?? []): the empty list passes.
   if (f.v?.k === 'any' && f.v.alts.some((a) => a.v.k === 'c')) return null;
@@ -414,7 +452,7 @@ keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : nul
 keepEither('limit', (f) => {
   if (f.is === 'limit') return f.some || f.fresh || f.skips ? null : f;
   const c = (f.v || f.eq) && !turnedDown(f) ? askedOf(f) : null;
-  return c && !c.looks ? { key: f.key, by: c.key, name: c.name } : null;
+  return c && !c.looks ? { key: f.key, by: c.key, name: c.name, asked: c.v } : null;
 });
 // Everything the facts say of the caller, the one that names them first: a
 // key every client holds, or an address, does not say which user asks.
@@ -577,12 +615,14 @@ function decide(trace, facts, before) {
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
   for (const f of facts) {
     if (f.is === 'maybe' && !PLAIN.test(f.name ?? '')) return { maybe: f.why };
+    if (f.is === 'ip' && !f.edge && f.from && find(f.from, (w) => w.src?.in === 'header' && w.src.path[0] === 'cf-connecting-ip')) return { maybe: 'its list of addresses is held against cf-connecting-ip, which only Cloudflare sets: whether every request comes through Cloudflare could not be told' };
     // Run by a package that was given who is asking: when it does is its own.
     if (f.is === 'within' && !dataOp(f.call) && [...f.call.args ?? [], f.call.recv].some((v) => v && v.k !== 'fn' && proof(v) === 'yes')) return { maybe: `when ${chain(f.call).map((l) => l.name).filter(Boolean).slice(-2).join('.')}() runs the code it is given could not be told` };
     if (f.v && f.t && find(f.v, (w) => w.missing)) return { maybe: find(f.v, (w) => w.missing).why };
     // createThing: (_, args, { user }) => user ? ... : ..., run by a package
     // that was given what it knows of the caller.
     if (f.v && f.t && ofContext(f.v)) return { maybe: `whether ${ofContext(f.v)}, handed to this code by the package that runs it, is there only for a signed-in caller could not be told` };
+    if (f.v && f.t && !always(f.v) && proof(f.v) === 'unsaid') return { maybe: `what ${find(f.v, (w) => outside(w))?.name ?? 'a call'}() checks could not be followed` };
     // A test of something this reader does not know, refused when it fails.
     if (f.v && f.t && f.v.k === 'x' && !always(f.v) && proof(f.v) !== 'decoded' && find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? ''))) return { maybe: `what ${find(f.v, (w) => outside(w) && AUTHISH.test(w.name ?? '')).name}() checks could not be followed` };
   }
@@ -653,6 +693,8 @@ const READ = /^(?:getOne|getOneOrFail|getMany|getManyAndCount|getRawOne|getRawMa
 const RUNS = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|prepare|all|get|first|none|one|any|many|manyOrNone|oneOrNone|result|\$queryRaw|\$executeRaw|\$queryRawUnsafe|\$executeRawUnsafe|sql|values|batch)$/;
 export const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|upsert|merge|truncate|replace\s+into)\b/i;
 const ANY_SQL = /^\s*(?:select|insert|update|delete|with|merge|replace|truncate)\b[\s\S]*\b(?:from|into|set|values|where|table)\b|^\s*select\b/i;
+// /* notes.remove */ DELETE FROM notes
+const bare = (text) => text?.replace(/^(?:\s*(?:\/\*[\s\S]*?\*\/|--[^\n]*\n))+/, '');
 const HASHES = /^(?:createHash|createHmac|createSign|createVerify|createCipheriv|createDecipheriv|digest)$/;
 
 // Calls that hand on what they are given, changed at most in form: a query
@@ -683,7 +725,7 @@ function readOp(v) {
   const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? (from ? specOf(from) : null);
   if (/dynamodb/.test(spec ?? '')) { const c = command(v, links, spec); if (c) return c; }
   const calls = links.filter((l) => l.args);
-  const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => shape(q.v)))).filter(Boolean);
+  const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => bare(shape(q.v))))).filter(Boolean);
   const sql = texts.find((t) => ANY_SQL.test(t)) ?? null;
   const env = links[0].v.env || links[0].v.k === 'x' && links[0].v.name === 'env';
   const isDb = sql || (spec ? DB.test(spec) || !HARMLESS.test(spec) && (DB_NAME.test(links.find((l) => l.v.ext)?.v.ext.path.at(-1) ?? '') || BUILT(links)) : names.some((n) => DB_NAME.test(n))) || (env && names.some((n) => /^(?:prepare|batch)$/.test(n))) || (env && calls.some((l) => ['put', 'delete'].includes(l.name) || l.name === 'get' && prefixed(l.args[0])) && !names.some((n) => /limit/i.test(n)));
@@ -703,8 +745,8 @@ function readOp(v) {
   const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (/^(?:sequelize|typeorm)/.test(spec ?? '') && links.length > 1 ? calls.find((l) => /^(?:increment|decrement|clear|restore)$/.test(l.name ?? '')) : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
-  const { table, columns, declares = null } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  const { table, columns, numbers = [], declares = null } = tableOf(links, sql);
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, numbers, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
@@ -730,13 +772,15 @@ const prefixed = (a) => a?.k === 'tpl' && typeof a.parts[0] === 'string' && /^\w
 // them (Drizzle).
 // (select count(*) from likes ...) beside what is shown names no row's table.
 function outermost(sql) { let d = 0; let out = ''; for (const ch of sql) { if (ch === ')') d--; out += d > 0 ? ' ' : ch; if (ch === '(') d++; } return out; }
+const NUMERIC = /^(?:integer|int|smallint|bigint|tinyint|mediumint|real|numeric|decimal|double|doublePrecision|float|money)$/;
 function tableOf(links, sql) {
   if (sql) { const re = /\b(?:from|into|update|join)\s+(?:only\s+)?["`[]?(?:[A-Za-z_][\w$]*["`\]]?\.)?["`[]?([A-Za-z_][\w$]*)/i; const m = (/^\s*select\b/i.test(sql) && outermost(sql).match(re)) || sql.match(re); return { table: m?.[1].toLowerCase() ?? null, columns: null }; }
   for (const l of links) for (const a of l.args ?? []) {
     if (a.k !== 'x' || !a.call) continue;
     if (/(?:Table|table|collection|model|createTable)$/.test(a.name ?? '') && isStr(a.args?.[0])) {
       const c = settled(a.args[1] ?? a.args[0]);
-      return { table: a.args[0].v.toLowerCase(), declares: a, columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
+      const numbers = c.k === 'obj' ? [...c.props].filter(([, w]) => w.k === 'x' && NUMERIC.test(chain(w).find((q) => q.args)?.name ?? '')).map(([k]) => k) : [];
+      return { numbers, table: a.args[0].v.toLowerCase(), declares: a, columns: c.k === 'obj' ? [...c.props].flatMap(([k, w]) => [k, ...(w.k === 'x' ? chain(w).flatMap((q) => (q.args && isStr(q.args[0]) ? [q.args[0].v] : [])) : [])]) : null };
     }
   }
   const kind = links.find((l) => l.name === 'getRepository' && l.args)?.args[0];
@@ -932,7 +976,9 @@ const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
 // kv.put(key, String(seen + 1), { expirationTtl: 60 }), seen being what is
 // under that key: a limiter's own count.
 const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0))), () => false)), () => false));
-const trail = (op, all) => ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table));
+// INSERT INTO visits ... ON CONFLICT DO UPDATE SET diagnosis: written over, and no trail.
+const writtenOver = (op) => /\bon\s+(?:conflict\b[\s\S]*\bdo\s+update|duplicate\s+key\s+update)\b/i.test(op.sql ?? '') && !/\b(\w+)\s*=\s*(?:\w+\.)?\1\s*[+-]/i.test(op.sql);
+const trail = (op, all) => !writtenOver(op) && (ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table)));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
 // A sign-up, whatever its path: the one way in is a new account with a
@@ -992,7 +1038,7 @@ export const signsIn = (events) => events.find((e) => (e.own || e.mine) && (e.ty
 // secret the app shares with whoever sent it. A digest anyone can make is
 // none, and the token of a signed-in caller signs no payment.
 const LOGIN = /session|jwt|token|auth|user|password|otp|captcha|turnstile|email/i;
-const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase/;
+const LOGIN_SPEC = /jwt|jsonwebtoken|^jose|paseto|clerk|firebase|better-auth|google-auth|cognito|supabase|captcha|turnstile/;
 const SIGNS = /signature|webhook|verify|^constructEvent(?:Async)?$|^unmarshal$|^validateEvent$|^validatePaymentVerification$/i;
 const signs = (v) => SIGNS.test(v?.name ?? '') && !LOGIN.test(v.name) && !LOGIN_SPEC.test(specOf(v) ?? '');
 export const signedBy = once((f) => {
@@ -1028,6 +1074,18 @@ export const factsIn = (trace) => trace.every ??= [...new Set(trace.events.flatM
 // throw err, where err is what a limiter's refusal threw or something else.
 const eachThrown = (e) => (e.type === 'throw' && e.v?.k === 'any' ? e.v.alts.map((a) => ({ ...e, v: a.v, facts: union(e.facts, a.facts) })) : [e]);
 export const refusals = (trace) => trace.refusals ??= trace.events.flatMap((e, i) => eachThrown(e).map((w) => ({ e: w, i: Math.min(i, (w.v?.seq ?? i + 1) - 0.5, (w.v?.flungAt ?? i + 1) - 0.5), status: REFUSES(w) }))).filter((r) => r.status >= 400 && !r.e.adrift);
+
+// Thrown where the project's own code catches it and answers: { lost } where
+// that code goes on instead, and at which event.
+const caughtThrows = (trace) => {
+  if (!trace.caughtThrows || trace.caughtThrows.of !== trace.raised?.length) {
+    const known = new Set(refusals(trace).map((r) => r.e.v));
+    const list = (trace.raised ?? []).filter((r) => !known.has(r.v)).map((r) => { const e = { type: 'throw', v: r.v, facts: r.facts, file: r.v.file, line: r.v.line, node: r.node }; return { e, i: r.index - 0.5, status: REFUSES(e), lost: r.lost }; });
+    trace.caughtThrows = { of: trace.raised?.length, list };
+  }
+  return trace.caughtThrows.list;
+};
+const stops = (r, before) => r.i < before && (r.lost === undefined || before < r.lost);
 
 // A form's own way of turning someone away: back to the page, with a word.
 const sentAway = (trace) => trace.events.map((e, i) => ({ e, i: Math.min(i, (e.v?.seq ?? i + 1) - 0.5) })).filter(({ e }) => e.type === 'respond' && e.v.type === 'redirect');
@@ -1085,6 +1143,8 @@ function readLimiter(v) {
     // Its answer is an object, true whatever it says.
     object: (known || bound) && last.name === 'limit',
     bucket: !!bucket,
+    // Taken for a limiter by its name alone: what it counts was not read.
+    byName: !known && !bound && !bucket,
     // Looking at a limiter counts nothing.
     looks: LIMITS.test(spec ?? '') && /^(?:get|getRemaining)$/.test(last.name),
     // Made for this one request, it has counted nothing.
@@ -1149,6 +1209,72 @@ const otherKind = (read, write) => {
 // 'idle' where nothing in the project ever adds to it, 'never' where nothing on
 // this route was seen to.
 const alikeKeys = (a, b) => { const plain = (k) => k.replace(/\$?\{[^}]*\}/g, '*').split('*').filter(Boolean); const [p, q] = [plain(a), plain(b)]; return !p.length || !q.length || p.join() === q.join(); };
+// SET n = n, SET n = 1, or a SET that leaves n out: held to a number that stays.
+const unmoved = (op, name) => {
+  const [, set] = /\bset\b((?:(?!\bset\b)[\s\S])*?)(?:\bwhere\b|\breturning\b|$)/i.exec(op.sql ?? '') ?? [];
+  if (!set) return false;
+  const to = new RegExp(`(?:^|[\\s,."'\`])${name.replace(/\W/g, '\\W')}["'\`]?\\s*=\\s*([^,]*)`, 'i').exec(set)?.[1].trim();
+  return to === undefined ? !/[$?*{(]\s*$|\?\?/.test(set.trim()) : new RegExp(`^(?:\\d+|(?:["'\`]?\\w+["'\`]?\\.)?["'\`]?${name.replace(/\W/g, '\\W')}["'\`]?)$`, 'i').test(to);
+};
+// The number of WHERE n < 20.
+const heldTo = (sql) => [.../\bwhere\b([\s\S]*)$/i.exec(sql ?? '')?.[1].matchAll(/(\w+)["'`]?\s*[<>]=?\s*(?:[\d?$:@]|now\(|\w+\b(?!\s*\())/g) ?? []].map((m) => m[1]).filter((n) => COUNT.test(n) || SENT_AT.test(n));
+// Which way a write moves a number: 'up', 'down', 'still' where it is put back
+// or set to a word of the code's own, or 'some' where that could not be told.
+const plainly = (text, name) => { const m = new RegExp(`^\\W*(?:\\w+\\W+)*?${name.replace(/\W/g, '\\W')}\\W*?\\s*([-+])\\s*(0\\b(?!\\.))?`, 'i').exec(text); return !m ? null : m[2] ? 'still' : m[1] === '+' ? 'up' : 'down'; };
+function wayOf(value, name, by = null, depth = 0) {
+  const v = settled(value);
+  if (/^\$?(?:inc|increment|decrement)$/.test(by ?? '')) return v.k === 'c' && typeof v.v === 'number' ? (v.v === 0 ? 'still' : (v.v > 0) === !/dec/.test(by) ? 'up' : 'down') : /dec/.test(by) ? 'down' : 'up';
+  if (v.k === 'c') return 'still';
+  if (v.k === 'any' && depth < 4) { const all = new Set(v.alts.map((a) => wayOf(a.v, name, null, depth + 1)).filter((w) => w !== 'still')); return all.size === 1 ? [...all][0] : all.size ? 'some' : 'still'; }
+  if (v.k === 'obj') { const [k, w] = [...v.props].find(([q]) => /^\$?(?:inc|increment|decrement|set)$/.test(q)) ?? []; return !k ? 'some' : /set/.test(k) ? wayOf(w, name, null, depth + 1) : wayOf(w, name, k); }
+  // eb('credits', '-', 1), sql`${crew.credits} - 1`, row.credits - 1
+  const args = (v.args ?? []).map(settled);
+  if (args.length === 3 && isStr(args[1]) && /^[-+]$/.test(args[1].v)) return args[2].k === 'c' && Number(args[2].v) === 0 ? 'still' : args[1].v === '+' ? 'up' : 'down';
+  if (/^[-+]$/.test(v.op ?? '') && v.deps?.length === 2) { const by1 = settled(v.deps[1]); return by1.k === 'c' && by1.v === 0 ? 'still' : v.op === '+' ? 'up' : 'down'; }
+  const tpl = v.k === 'tpl' ? v : args.find((a) => a.k === 'tpl');
+  if (tpl) { const text = tpl.parts.map((q) => (typeof q === 'string' ? q : ` ${settled(q).name ?? 'x'} `)).join(''); return plainly(text, name) ?? (text.replace(/[\W_]/g, '').toLowerCase() === name.replace(/_/g, '').toLowerCase() ? 'still' : 'some'); }
+  if (args.length === 1 && isStr(args[0])) return plainly(args[0].v, name) ?? 'some';
+  // Put back as it was read.
+  return v.name === name && !!v.recv && !v.call ? 'still' : 'some';
+}
+const flatly = (n) => String(n).replace(/[\W_]/g, '').toLowerCase();
+// How this one write moves a column: [] where it leaves it alone.
+function movesOf(op, name) {
+  if (op.sql) {
+    const out = [];
+    for (const [, set] of op.sql.matchAll(/\bset\b((?:(?!\bset\b)[\s\S])*?)(?:\bwhere\b|\breturning\b|$)/gi)) {
+      const mine = set.split(/,(?![^(]*\))/).map((q) => q.match(/^\s*(?:["'`]?\w+["'`]?\.)?["'`]?(\w+)["'`]?\s*=\s*([\s\S]*)$/)).filter((m) => m && flatly(m[1]) === flatly(name));
+      for (const [, col, to] of mine) out.push(/^(?:null|false|true|-?\d+)\s*;?$/i.test(to.trim()) || unmoved({ sql: `set ${col} = ${to}` }, col) ? 'still' : plainly(to, col) ?? 'some');
+      if (!mine.length && /[$?*{(]\s*$|\?\?/.test(set.trim()) && !/=/.test(set)) out.push('some');
+    }
+    if (!out.length && /^\s*insert\b/i.test(op.sql) && new RegExp(`\\b${name}\\b`, 'i').test(op.sql.replace(/\breturning\b[\s\S]*$/i, ''))) out.push('some');
+    return out;
+  }
+  const out = [];
+  // { $inc: { credits: -1 } }, which is no row that holds a -1.
+  for (const l of op.links) for (const a of l.args ?? []) { const o = settled(a); const inc = o.k === 'obj' && o.props.has('$inc') ? settled(o.props.get('$inc')) : null; if (inc?.k === 'obj') for (const [k, w] of inc.props) if (flatly(k) === flatly(name)) out.push(wayOf(w, name, '$inc')); }
+  if (out.length) return out;
+  const open = (o, by, depth) => { for (const [k, w] of o.props) { if (flatly(k) === flatly(name)) out.push(wayOf(w, name, by)); else if (depth < 4 && (/^\$/.test(k) || /^(?:data|set|update|create|values?|fields|attributes)$/i.test(k)) && settled(w).k === 'obj') open(settled(w), k, depth + 1); } if (o.spread?.length || o.open) out.push('some'); };
+  for (const q of op.rows) { const o = settled(q); if (o.call && /(?:table|collection|model)$/i.test(o.name ?? '')) continue; if (o.k === 'obj') open(o, null, 0); else if (o.k !== 'c') { const n = find(o, (w) => w.name === name || isStr(w) && w.v === name, () => false); if (n || o.missing || /^(?:save|persist|merge|flush)/i.test(op.verb)) out.push('some'); } }
+  // increment({ id }, 'credits', 1), .decrement('credits')
+  for (const l of op.links) if (/^(?:incr|decr)ement$/i.test(l.name ?? '') && (l.args ?? []).some((a) => !!find(a, (w) => isStr(w) && flatly(w.v) === flatly(name) || w.k === 'obj' && [...w.props.keys()].some((k) => flatly(k) === flatly(name)), () => false))) out.push(/^incr/i.test(l.name) ? 'up' : 'down');
+  if (!op.rows.length && /^(?:save|persist|flush)/i.test(op.verb ?? '')) out.push('some');
+  return out;
+}
+// me.credits -= 1, me.save(): a save by itself says nothing of what was changed.
+function movesIn(trace, op, name) {
+  if (op.sql || op.rows.length || !/^(?:save|persist|flush)/i.test(op.verb ?? '')) return movesOf(op, name);
+  const set = trace.events.filter((e) => e.type === 'field' && typeof e.key === 'string' && flatly(e.key) === flatly(name));
+  if (set.length) return set.map((e) => wayOf(e.v, name));
+  // me.set('credits', n), spend(me), me[key] = n
+  const row = (v) => !!find(v, (w) => isStr(w) && flatly(w.v) === flatly(name) || !!w.call && !!dataOp(w) && !dataOp(w).write, () => false);
+  return trace.events.some((e) => e.type === 'field' && (typeof e.key !== 'string' || e.key === 'spread') || e.type === 'call' && (e.v.args ?? []).some(row)) ? ['some'] : [];
+}
+// The same of all that this route does: what a call that was not read does to
+// it, only its name says.
+const movedHere = (trace, table, name) => operations(trace).flatMap(({ e, op }) => (op ? (op.write && (!table || !op.table || singularly(op.table) === singularly(table)) ? movesIn(trace, op, name) : []) : SPENDS.test(e.v.name ?? '') ? ['some'] : []));
+const singularly = (t) => t.replace(/s$/, '');
+const sameAs = (v, w, depth = 0) => { const o = settled(v); return o === w || o.k === 'c' || depth < 6 && (o.k === 'any' ? o.alts.every((a) => sameAs(a.v, w, depth + 1)) : ['??', '||'].includes(o.op) && (o.deps ?? []).every((q) => sameAs(q, w, depth + 1))); };
 const starving = new WeakMap();
 function starved(w, trace, whole = null, most = null) {
   if (!trace) return starves(w, trace, whole, most);
@@ -1162,17 +1288,33 @@ function starved(w, trace, whole = null, most = null) {
 }
 function starves(w, trace, whole, most) {
   if (trace && givenBack(w, trace)) return 'idle';
+  // redis.multi().get(key).expire(key, 60).exec(): it reads what nobody adds to.
+  const together = trace && w.name === 'exec' ? chain(w).filter((l) => l.args) : [];
+  if (together.some((l) => /^(?:multi|pipeline)$/.test(l.name ?? '') && !l.args.length) && together.length > 2 && !together.some((l) => ADDS.test(l.name ?? '') && !/^(?:multi|pipeline)$/.test(l.name) || /^(?:z|s|h|x)?add$|^call$|^append$|^publish$/i.test(l.name ?? ''))) return 'never';
   const kept = w.store && w.name === 'get' && w.recv?.store;
   // hits.get([ip, path]): a list made just now is the key of nothing.
   // if (row.n >= 10), where n is set to 1 and never raised.
   const held = kept && whole && trace?.adds && find(whole, (q) => q.k === 'x' && !q.call && !!q.name && q.recv === w && !/^(?:length|size)$/.test(q.name), () => false);
   if (held && !trace.adds(null, held.name)) return 'idle';
+  // Started at 1 on this route, and raised on another.
+  const puts = held ? trace.events.filter((e) => e.type === 'kept' || e.type === 'field') : [];
+  const put = (e) => { const o = settled(e.type === 'field' ? e.v : e.v.args?.[0] ?? con0); return e.type === 'field' ? (e.key === held.name ? o : null) : o.k === 'obj' ? (o.props.has(held.name) ? settled(o.props.get(held.name)) : null) : o; };
+  if (held && kept.born < trace.at && puts.every((e) => !put(e))) return 'never';
+  if (puts.some((e) => put(e)?.k === 'c') && puts.every((e) => { const o = put(e); return !o || o.k === 'c'; })) return 'never';
+  // hits.get(ip).length >= 10, and nothing here puts one more in the list.
+  const long = kept && whole && trace && find(whole, (q) => q.k === 'x' && /^(?:length|size)$/.test(q.name ?? '') && !!q.recv && !!find(q.recv, (o) => o === w, () => false), () => false);
+  if (long && !trace.events.some((e) => ['call', 'kept'].includes(e.type) && (/^(?:push|unshift|splice|concat|add|set)$/.test(e.v.name ?? '') && (e.type === 'call' || e.v.name !== 'set' || !!find(e.v.args[0], (q) => q.k === 'arr' && (q.items.length > 0 || q.open) || q.name === 'concat', () => false))))) return 'never';
   if (kept) return trace && kept.born < trace.at && (!kept.filled || ['arr', 'obj'].includes(settled(w.args?.[0] ?? con0).k)) ? 'idle' : false;
   // pexpire(key, 60): forgotten in 60 milliseconds.
   if (trace?.events.some((e) => e.type === 'call' && e.v.name === 'pexpire' && ((q) => q.k === 'c' && q.v < 1000)(settled(e.v.args?.[1] ?? con0)) && idOf(settled(e.v.args[0])) === idOf(settled(w.args?.[0] ?? con0)))) return 'idle';
+  // A script that reads the count and adds nothing to it.
+  const script = /^eval$/i.test(w.name ?? '') && isStr(settled(w.args?.[0] ?? con0)) ? settled(w.args[0]).v : null;
+  if (script && /\bcall\(/.test(script) && !/\bcall\(\s*['"](?:h?(?:incr|decr)\w*|set\w*|hset\w*|hmset|zadd|[lr]push\w*|sadd|append|pfadd|xadd|bf\.\w+|cl\.\w+)/i.test(script)) return 'never';
   const op = whole && dataOp(w);
+  if (op?.write && !op.sql) { const n = find(whole, (q) => q.k === 'x' && !q.call && COUNT.test(q.name ?? '') && !!q.recv && chain(q).some((l) => l.v === w), () => false); const ways = n ? movesOf(op, n.name) : []; if (ways.length && ways.every((m) => m === 'still')) return 'never'; }
+  if (op?.write && op.sql) { const read = settled(whole); const n = find(whole, (q) => q.k === 'x' && !q.call && COUNT.test(q.name ?? '') && !!q.recv && chain(q).some((l) => l.v === w), () => false) ?? read; if (n.name && COUNT.test(n.name) && unmoved(op, n.name)) return 'never'; }
   if (op && !op.write && !op.keyed && op.table && trace?.adds) {
-    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => (a.k === 'fn' ? countsIn(a, trace) : !!find(a, (q) => !!q.call && /^count/.test(q.name ?? ''), () => false))));
+    const rows = /count/i.test(`${op.call ?? ''} ${op.sql ?? ''}`) || op.links.some((l) => l.name === 'select' && l.args?.some((a) => (a.k === 'fn' ? countsIn(a, trace) : a.k === 'obj' && a.props.has('count') ? true : !!find(a, (q) => !!q.call && /^count/.test(q.name ?? ''), () => false))));
     if (rows) {
       if (!trace.adds(op.table)) return 'idle';
       const here = operations(trace).filter((q) => q.op?.write && q.op.table === op.table && !otherKind(op, q.op));
@@ -1182,14 +1324,19 @@ function starves(w, trace, whole, most) {
       return good.length > 0 && here.every(({ e }) => [...e.facts].some((q) => !CONFIG(q) && (q.v || q.eq) && !OPENLY(q) && good.some((a) => a.facts.has?.(q.key) === false)));
     }
     const column = find(whole, (q) => q.k === 'x' && !q.call && !!q.name && !/^\d+$|^(?:rows|data|length|\[\])$/.test(q.name) && !!q.recv && chain(q).some((l) => l.v === w) && [w, '0', 'rows', 'data', '[]'].includes(q.recv === w ? w : q.recv.name), () => false);
-    if (column) return COUNT.test(column.name) && !trace.adds(op.table, column.name) ? 'idle' : false;
+    if (column && COUNT.test(column.name)) return !trace.adds(op.table, column.name) ? 'idle' : movedHere(trace, op.table, column.name).some((m) => m !== 'still') ? false : 'never';
+    if (column) return false;
   }
+  // (await tx.get(ref)).data().n, and no write to anything after it.
+  if (trace && op && !op.write && !op.table && chain(w).some((l) => l.name === 'get') && !trace.events.some((e) => e.type === 'call' && (dataOp(e.v)?.write || !!e.v.missing || ADDS.test(e.v.name ?? '') || SPENDS.test(e.v.name ?? '')))) return 'never';
   const [top] = chain(w);
   // A Map in memory is changed in ways that are no calls.
   if (!trace || !/^(?:get|hget|mget)$/.test(w.name ?? '') || !top.v.env && !specOf(w) || (w.args ?? []).some((a) => /^(?:idFromName|idFromString|newUniqueId)$/.test(a.name ?? ''))) return false;
   const store = (v) => { const l = chain(v); return l[0].v.env ? l[1]?.name ?? '' : l[0].v; };
   const adds = trace.events.filter((e) => e.type === 'call' && ADDS.test(e.v.name ?? '') && chain(e.v).length > 1 && (store(e.v) === store(w) || !!top.v.ext && chain(e.v)[0].v.ext?.spec === top.v.ext.spec));
   if (!adds.length) return 'never';
+  // put('n', n), as it was read.
+  if (adds.every((e) => /^(?:put|set)$/.test(e.v.name ?? '') && e.v.args?.length === 2 && sameAs(e.v.args[1], w))) return 'never';
   // put(key, '1') where ten are allowed: it never gets there.
   if (typeof most === 'number' && adds.every((e) => /^(?:put|set|setex)$/.test(e.v.name ?? '') && ((q) => q?.k === 'c' && q.v !== '' && Number(q.v) < most)(settled(e.v.args?.[e.v.name === 'setex' ? 2 : 1] ?? con0)))) return 'idle';
   // Read as ratelimit:<ip> and added to as rate-limit:<ip>.
@@ -1199,6 +1346,18 @@ function starves(w, trace, whole, most) {
   const good = answers(trace);
   return good.length > 0 && !adds.some((e) => good.some((a) => [...e.facts].every((f) => CONFIG(f) || a.facts.has?.(f.key) !== false))) && !good.every((a) => refusesWith(a.v.status));
 }
+// limit: (c) => (c.req.header('x-plan') === 'pro' ? 1_000_000 : 10): what is
+// chosen is counted as the highest there is to choose, and ten times as much is
+// taken for no limit.
+export function widened(v) {
+  if (!v?.k || v.k === 'fn') return false;
+  const o = settled(v);
+  if (o.k !== 'any') return o.k === 'x' && !find(o, (w) => /^(?:min|clamp)$/.test(w.name ?? '') && !!w.call, () => false) && !!find(o, (w) => CHOSEN(w) && !w.src.valid, opaque);
+  if (!o.alts.some((a) => widened(a.v) || [...a.facts].some((f) => sidesOf(f).some((q) => find(q, CHOSEN, opaque)) && !sidesOf(f).some((q) => find(q, (w) => !!w.env, () => false))))) return false;
+  const all = o.alts.map((a) => settled(a.v)).map((q) => (q.k === 'c' && typeof q.v === 'number' ? q.v : NaN));
+  return !(Math.min(...all) > 0 && Math.max(...all) <= 10 * Math.min(...all));
+}
+const chosenBy = (at) => `how many are let by before ${at.file ?? 'it'}:${at.line ?? '?'} turns a caller away is for the caller to choose`;
 // if (minutesSince(user.link_sent_at) < 10) return 409, and the time is kept.
 const SENT_AT = /(?:sent|asked|requested|mailed|emailed|called|used|tried|last\w*)_?at$|^last_?(?:sent|request|used|email|call|attempt)/i;
 // How a time moves what it stands in: 1 up with it, -1 down, 0 not there.
@@ -1212,7 +1371,8 @@ function moved(v, at, depth = 0) {
   return 0;
 }
 // refused: whether the fact is one of an answer that turns the request away.
-function cooled(f, trace, refused = false) {
+function waits(f, trace, refused = false) {
+  if (f.v?.deps?.length !== 2 || !f.v.op) return null;
   const at = find(f.v, (w) => SENT_AT.test(w.name ?? '') && !!w.recv && !!find(w.recv, (o) => !!dataOp(o), () => false), () => false);
   if (!at || !trace) return null;
   // now - session.used_at > IDLE turns away the one that waited.
@@ -1220,8 +1380,14 @@ function cooled(f, trace, refused = false) {
   const up = moved(a, at) || -moved(b, at);
   if (up && ((f.v.op[0] === '>') === f.t === (up > 0)) !== refused) return null;
   const from = dataOp(find(at.recv, (o) => !!dataOp(o), () => false));
-  const kept = operations(trace).find(({ op }) => op?.write && op.table === from.table && (op.sql ?? '').concat(' ', (op.columns ?? []).join(' '), ' ', op.rows.flatMap((r) => (r.k === 'obj' ? [...r.props.keys()] : [])).join(' ')).includes(at.name));
-  return kept ? { key: { k: 'arr', items: from.given } } : null;
+  // A row for each has its time from the table, where the code gives it none.
+  const kept = operations(trace).some(({ op }) => op?.write && op.table === from.table && (/^(?:insert|create|add)/i.test(op.verb ?? '') && !movesIn(trace, op, at.name).length || movesIn(trace, op, at.name).some((m) => m !== 'still')));
+  return { at, from, kept };
+}
+function cooled(f, trace, refused = false) {
+  const { at, from, kept } = waits(f, trace, refused) ?? {};
+  const [a, b] = f.v?.deps ?? [];
+  return kept ? { key: { k: 'arr', items: from.given }, ...([a, b].some((q) => q && widened(q)) ? { maybe: chosenBy(at), wide: true } : {}) } : null;
 }
 // How many run at once: taken back when each is done, it holds back nobody who
 // waits their turn. One given back only where the work failed still counts.
@@ -1290,7 +1456,12 @@ function counted(f, trace = null) {
       key = keptUnder(w, op);
       // since(now - DAY), asked of a table, is no key.
       if (key.some(op && !op.keyed && !/redis|valkey|keyv|vercel\/kv/i.test(specOf(w) ?? '') ? random : anew) || starved(w, trace, v, to.v) || op && caps(op)) { dead = true; return false; }
+      // wrong.length > 0, of what a binding read out of the request.
+      if (none && !op && / length\b/.test(names) && !names.split(' ').some((n) => COUNT.test(n))) { dead = true; return false; }
       if (none && op && !op.keyed && (!timed(op) || trace && !refusals(trace).some((r) => [...r.e.facts].some((q) => q.v === f.v && q.t !== f.t)))) return false;
+      // if (challenge.expiresAt < now), of a row that was taken out to be used
+      // once: when it ends, not how many there were.
+      if (op?.write && ORDER.test(f.v.op) && /(?:_at|At)$|expir/i.test(settled(v).name ?? '') && !whileLeft(op)) { dead = true; return false; }
       // How many rows a write that asks for no allowance changed.
       if (op?.write && CHANGED_ROWS.test(names.trim().split(' ')[0]) && !whileLeft(op)) { dead = true; return false; }
       // if (now - kept.at < HOUR) return kept.data: an answer kept, whoever asks.
@@ -1299,23 +1470,34 @@ function counted(f, trace = null) {
       return kept || op ? kept || COUNT.test(op.table ?? '') || op.write || (op.columns ?? []).some((c) => names.includes(c) && COUNT.test(c)) || names.split(' ').some((n) => COUNT.test(n)) : true;
     }, (w) => ofChange(w) || w.name === 'fetch' && !w.recv);
     // left = await env.QUOTA.getByName(ip).spend(): asking takes one.
-    if (at && !dataOp(at) && chain(at)[0].v.env && SPENDS.test(at.name ?? '')) return { key: { k: 'arr', items: key } };
+    if (at && !dataOp(at) && chain(at)[0].v.env && SPENDS.test(at.name ?? '')) return { key: { k: 'arr', items: key }, maybe: `${at.name}(), at ${at.file}:${at.line}, is named for an allowance, and what it counts could not be read` };
     // At least one of something they have, or of an allowance nothing takes from.
     if (at && trace && bound(f, i) === 'over' && (!LEFT.test(names) || !operations(trace).some(({ e, op }) => (op ? op.write : SPENDS.test(e.v.name ?? ''))))) continue;
-    if (at) return { key: { k: 'arr', items: key } };
+    // Topped up, and never taken from.
+    const of = at && trace && dataOp(at);
+    const column = of && !of.write && of.table && find(v, (q) => q.k === 'x' && !q.call && COUNT.test(q.name ?? '') && !!q.recv && chain(q).some((l) => l.v === at), () => false);
+    if (column) { const ways = movedHere(trace, of.table, column.name).filter((m) => m !== 'still'); if (ways.length && ways.every((m) => m === (bound(f, i) === 'over' ? 'up' : 'down'))) continue; }
+    if (at) return { key: { k: 'arr', items: key }, ...(widened(f.v.deps[1 - i]) ? { maybe: chosenBy(at), wide: true } : {}) };
   }
   return null;
 }
 // A write that goes through only while there is some of it left, or once in a
 // while: UPDATE ... WHERE credits > 0, SET key NX EX.
-const timed = (op) => /_at\b|At\b|\bnow\b|date|time|since|window|interval|expires|day|hour|minute/i.test(op.sql ?? '') || op.given.some((g) => !!find(g, (w) => w.k === 'obj' ? [...w.props.keys()].some((k) => /_at$|At$|date|time|day|window/i.test(k)) : /_at$|At$|^now$|Date|time/.test(w.name ?? '')));
+// The dates a table is declared with are asked for by nobody.
+const declares = (w) => !!w.call && /(?:[a-z]Table|^table|createTable)$/.test(w.name ?? '');
+const timed = (op) => /_at\b|At\b|\bnow\b|date|time|since|window|interval|expires|day|hour|minute/i.test(op.sql ?? '') || op.given.some((g) => !!find(g, (w) => w.k === 'obj' ? [...w.props.keys()].some((k) => /_at$|At$|date|time|day|window/i.test(k)) : /_at$|At$|^now$|Date|time/.test(w.name ?? ''), declares));
 const WHILE = /\bwhere\b[\s\S]*(?:(?:credits|balance|quota|tokens|remaining|usage|count|used|requests)\w*["`]?\s*[<>]|_at["`]?\s*<|<\s*now)/i;
 // { updatedAt: { lte: body.readAt } }: the row as it was seen, not a wait.
 const spans = (o, depth = 0) => o?.k === 'obj' && depth < 4 && [...o.props].some(([k, w]) => { const q = settled(w); return q.k === 'obj' && (COUNT.test(k) || /At$|_at$/.test(k) && !/^(?:expires|valid|trial|subscri|publish|schedul|releas|available|visible|period|deleted|revoked|renews|ends|starts)/i.test(k)) && [...q.props].some(([p, z]) => /^\$?(?:gte?|lte?)$/.test(p) && !hasInput(z)) || spans(q, depth + 1); });
 // .where(gt(users.credits, 0)), .where('credits', '>', 0)
 const countName = (v) => COUNT.test(isStr(v) ? v.v.split('.').at(-1) : v?.name ?? '');
 const overLeft = (l) => (l.args?.length === 3 && isStr(l.args[1]) && ORDER.test(l.args[1].v) || l.args?.length === 2 && /^(?:gte?|lte?)$/.test(l.name ?? '')) && countName(l.args[0]) && !hasInput(l.args.at(-1));
-const whileLeft = (op) => (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))) || op.links.some((l) => overLeft(l) || /where|and/i.test(l.name ?? '') && (l.args ?? []).some((a) => !!find(a, (w) => !!w.call && overLeft(w), () => false))));
+const whileLeft = (op) => asksLeft(op) && !idles(op);
+// ... WHERE credits > 0, where credits stay as they were.
+const idles = (op) => !op.sql && ((rows) => rows.length > 0 && rows.every((q) => { const o = settled(q); return o.k === 'obj' && !o.spread?.length && !o.open; }))(op.rows.filter((q) => !declares(settled(q)))) && ((names) => names.length > 0 && names.every((n) => { const ways = movesOf(op, n); return ways.length ? ways.every((m) => m === 'still') : !op.rows.some((q) => [...settled(q).props?.keys() ?? []].some((k) => COUNT.test(k) || /_at$|At$|date|day/i.test(k))); }))(leftIn(op));
+const leftIn = (op) => { const out = []; const over = (l) => { if (overLeft(l)) out.push(((v) => (isStr(v) ? v.v.split('.').at(-1) : v.name))(settled(l.args[0]))); }; for (const g of op.given) spansIn(settled(g), out); for (const l of op.links) { over(l); if (/where|and/i.test(l.name ?? '')) for (const a of l.args ?? []) find(a, (w) => { if (w.call) over(w); return false; }, () => false); } return out.filter((n) => COUNT.test(n ?? '')); };
+const spansIn = (o, out, depth = 0) => { if (o?.k === 'obj' && depth < 5) for (const [k, w] of o.props) { const q = settled(w); if (q.k !== 'obj') continue; if (COUNT.test(k) && [...q.props].some(([p]) => /^\$?(?:gte?|lte?)$/.test(p))) out.push(k); else spansIn(q, out, depth + 1); } };
+const asksLeft = (op) => (op.sql ? WHILE.test(op.sql) : op.given.some((g) => spans(settled(g))) || op.links.some((l) => overLeft(l) || /where|and/i.test(l.name ?? '') && (l.args ?? []).some((a) => !!find(a, (w) => !!w.call && overLeft(w), () => false))));
 // One row for each day, where a second is refused by the database.
 const PERIOD = /^(?:day|date|period|window|hour|week|month)(?:_?key)?$/i;
 const onePer = (op) => /^(?:insert|create)/i.test(op.verb) && !op.links.some((l) => /conflict|duplicate/i.test(l.name ?? '')) && op.rows.some((r) => { const o = settled(r); return o.k === 'obj' && [...o.props.keys()].some((k) => PERIOD.test(k)); });
@@ -1325,7 +1507,7 @@ function spent(f, trace = null) {
   if (!v) return null;
   // runTransaction(async (tx) => { if (n >= 20) return false; ... return true })
   const told = v.call && /transaction/i.test(v.name ?? '') && (v.deps ?? []).map(settled).find((d) => d.k === 'any' && d.alts.some((a) => a.v.k === 'c' && !a.v.v));
-  if (told) { const by = told.alts.filter((a) => !(a.v.k === 'c' && !a.v.v)).map((a) => [...a.facts].map((q) => (q.v && q !== f ? counted(q) : null)).find(Boolean)); if (by.length && by.every(Boolean)) return by[0]; }
+  if (told) { const by = told.alts.filter((a) => !(a.v.k === 'c' && !a.v.v)).map((a) => [...a.facts].map((q) => (q.v && q !== f ? counted(q, trace) : null)).find(Boolean)); if (by.length && by.every(Boolean)) return by[0]; }
   for (let at = v; at; at = at.recv) {
     const op = at.call && dataOp(at);
     if (!op) continue;
@@ -1336,7 +1518,9 @@ function spent(f, trace = null) {
     // get_quota('...') only looks.
     if (at.name === 'rpc' && isStr(at.args?.[0]) && !/^(?:get|list|read|fetch|show|view|has|is|count|select|find|load)_/i.test(at.args[0].v) && /(?:^|_)(?:use|consume|take|spend|charge|deduct|claim)_|quota|limit|allowance|credits?/i.test(at.args[0].v) && !!at.args[1]
       // use_template(slug): named for a thing, whoever asks.
-      && (/quota|limit|allowance|credits?|daily/i.test(at.args[0].v) || !(at.args[1].k === 'obj' && at.args[1].props.size > 0 && [...at.args[1].props.values()].every((q) => ['param', 'body', 'query'].includes(settled(q).src?.in))))) return { key: at.args[1] };
+      && (/quota|limit|allowance|credits?|daily/i.test(at.args[0].v) || !(at.args[1].k === 'obj' && at.args[1].props.size > 0 && [...at.args[1].props.values()].every((q) => ['param', 'body', 'query'].includes(settled(q).src?.in))))) return { key: at.args[1], maybe: `the database function ${at.args[0].v}, asked at ${at.file}:${at.line}, is named for an allowance, and what it counts could not be read` };
+    const held = op.write ? heldTo(op.sql) : [];
+    if (held.length && held.every((n) => unmoved(op, n))) return null;
     if (op.write && op.sql && (/\bon\s+conflict\b[\s\S]*\bdo\s+update\b[\s\S]*\bwhere\b[\s\S]*[\w"]\s*<=?\s*[\d?$]/i.test(op.sql) || /\bon\s+conflict\s*\([^)]*\b(?:day|date|hour|week|month|minute|window)\w*[^)]*\)\s*do\s+nothing\b/i.test(op.sql) || /\bset\b[\s\S]*?\b(\w+)\s*=\s*(?:true|1|now\(\))[\s\S]*\bwhere\b[\s\S]*\b\1\s*(?:=\s*(?:false|0)|is\s+(?:null|not\s+true))/i.test(op.sql))) return { key: { k: 'arr', items: op.given } };
     if (op.write && !/insert|create/.test(op.verb) && whileLeft(op)) return { key: { k: 'arr', items: op.given } };
     const nx = op.call === 'set' && op.given.some((a) => isStr(a) && /^nx$/i.test(a.v) || a.k === 'obj' && settled(a.props.get('nx') ?? a.props.get('NX') ?? { k: 'c' }).v === true);
@@ -1351,24 +1535,97 @@ const YES = /^(?:success|allowed|ok|pass(?:ed)?|isAllowed|allow)$/;
 const turnedDown = (f) => !!f.v && !f.t && YES.test(f.v.name ?? '') || f.v?.name === 'isDenied' && f.t;
 // what: 'good' where it is the requests that succeed that have to be counted
 // (a paid call), 'bad' where it is the ones that fail (a guess).
+// The answer that turns away whoever a fact lets by, or the fact itself.
+// An error a package throws has no line of the project's own: what it was thrown for has.
+const seenAt = (trace, e) => trace.raised?.find((r) => r.node && alts(settled(e.v)).some((a) => a.v === r.v || a.v.born !== undefined && a.v.born === r.v.born && a.v.flungAt === r.v.flungAt)) ?? (restsOn(e) ? e : [...e.facts].reverse().find((f) => restsOn(f)) ?? e);
+const turnedAt = (trace, f) => { const r = refusals(trace).find((q) => q.e.facts.has(opposite(f.key))); if (r) return seenAt(trace, r.e); const many = restsOn(f) ? null : refusals(trace).find(tooMany); return many ? seenAt(trace, many.e) : f; };
+// env.LIMITER.get(id).hit(), whose class is here and puts back the number it read.
+const putBack = (trace) => {
+  const kept = trace.events.filter((e) => e.type === 'call' && chain(e.v).at(-2)?.name === 'storage');
+  const read = kept.filter((e) => e.v.name === 'get');
+  if (!read.length || kept.some((e) => !/^(?:get|put|delete|deleteAll|setAlarm|getAlarm|deleteAlarm|list|sync)$/.test(e.v.name ?? '') || e.v.name === 'put' && !read.some((q) => sameAs(e.v.args?.[1] ?? con0, q.v)))) return null;
+  return read[0];
+};
+// (c.req.header('x-plan') === 'pro' ? wide : narrow).limit(ip). Where it is only
+// asked whether a token was sent, both are limits all the same.
+const pickedOf = (f, trace) => {
+  const all = f.ways ? waysOf(f).map((w) => w.asked && limiterCalls(trace).find((c) => c.v === w.asked)).filter(Boolean) : [];
+  return new Set(all.map((c) => c.v.recv && settled(c.v.recv))).size > 1 ? all.find((c) => [...c.e.facts].some((q) => q.eq?.some((v) => settled(v).k === 'c') && q.eq.some((v) => find(v, CHOSEN, opaque)))) : null;
+};
+const unseen = (c, trace) => ((c.byName || c.bucket) && trace.adds?.counts?.(c.v.name) === false ? `nothing in ${c.name || 'the class'}(), asked at ${c.v.file}:${c.v.line}, was seen to add to a count` : c.byName && !!chain(c.v)[0].v.env && putBack(trace) ? ((e) => `what adds to the count read at ${e.file}:${e.line} was not found on this route`)(putBack(trace)) : c.byName && !refusals(trace).some((r) => tooMany(r) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v)) ? `${c.name || 'a call'}(), at ${c.v.file}:${c.v.line}, is named for a limit, and what it counts could not be read` : null);
+// Whether a limiter said yes or no, the request goes on: that is no limit.
+const waysOf = (f) => (f.ways ? f.ways.flatMap(waysOf) : [f]);
+export const eitherWay = (f) => { const all = f.ways ? waysOf(f) : []; return all.some((w) => w.asked && all.some((q) => q.asked === w.asked && q.key === opposite(w.key))); };
 function countedBy(facts, trace, what) {
+  let maybe = null;
   for (const f of facts) {
-    if (f.is === 'limit' && f.skips && f.skips.includes(what)) continue;
+    if (f.is === 'limit' && (f.skips?.includes(what) || eitherWay(f))) continue;
     // timeWindow: 60, sixty milliseconds; a key that no two requests share.
     if (f.is === 'limit' && (f.windowMs?.k === 'c' && typeof f.windowMs.v === 'number' && f.windowMs.v < 1000 || f.by && anew(f.by))) continue;
-    if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name };
+    const one = f.is === 'limit' && pickedOf(f, trace);
+    if (one) { maybe ??= `which limiter is asked at ${one.v.file}:${one.v.line} is for the caller to choose`; continue; }
+    if (f.is === 'limit' && widened(f.max)) { maybe ??= chosenBy(restsOn(f) ?? {}); continue; }
+    if (f.is === 'limit' && !f.some && !f.fresh) return { key: f.by, name: f.name, at: f };
     const c = (f.v || f.eq) && (turnedDown(f) ? null : lookless(askedOf(f), trace) ?? counted(f, trace));
-    if (c) return { key: c.key, name: c.name ?? 'its own count' };
+    // const { ok } = c.req.header('x-api-key') ? { ok: true } : await limiter.limit(ip)
+    const asked = c?.v && limiterCalls(trace).find((q) => q.v === c.v);
+    if (asked && excused({ e: asked.e }, c, facts)) continue;
+    const why = c && (c.maybe ?? (c.v ? unseen(c, trace) : null));
+    if (why) { maybe ??= why; continue; }
+    if (c) return { key: c.key, name: c.name ?? 'its own count', at: turnedAt(trace, f) };
   }
-  return null;
+  return maybe ? { maybe } : null;
 }
 const lookless = (c, trace) => (c?.looks && !limiterCalls(trace).some((q) => /^(?:consume|penalty|limit)$/.test(q.v.name ?? '')) ? null : c);
 // Told by something kept, not by what the request sent alone.
 const kept429 = (w) => !!w.call && !w.pure && !never(w) && (!!dataOp(w) || !!limiterCall(w) && !limiterCall(w).looks || !!chain(w)[0].v.env || !(w.args ?? []).some(hasInput) || /limit|count|allow|quota|throttl|recent|attempt|incr|hit/i.test(w.name ?? ''));
 const madeIn = ({ e }, { from, to, first, last }) => (e.v?.nth !== undefined ? e.v.nth > first && e.v.nth <= last : (e.index ?? -1) >= from && e.index < to);
+const LOCKED = /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i;
 const ofLock = reaches((w) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(w.name ?? '') || /^(?:exists|get|has|p?ttl)$/.test(w.name ?? '') && /lock|block/i.test(shape(w.args?.[0]) ?? ''));
 // An account that nothing in the project ever locks.
 const neverLocked = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:locked|blocked)(?:_?(?:at|until|out))?$/i.test(q.name ?? '') && !!q.recv, () => false); const op = w && trace.adds && dataOp(find(w.recv, (q) => !!q.call && !!dataOp(q), () => false) ?? w); return !!op?.table && !trace.adds(op.table, w.name); };
+// Whether the count a lock waits for, tries >= 9, is one that nothing here adds
+// to: it then locks nobody.
+const RAISES = /[+]\s*(?:[1-9]|\$|\?|:)/;
+function stands(trace, e, sql, v) {
+  const names = new Set([...(sql ?? '').matchAll(/(\w+)\s*(?:\+\s*\d+\s*)?[<>]=?\s*(?:\d|\$|\?)/g)].map((m) => m[1]));
+  const over = (w) => { if (w.k === 'x' && ORDER.test(w.op ?? '')) for (const q of w.deps ?? []) find(q, (n) => { if (n.k === 'x' && n.recv && !n.call && !!find(n, (o) => !!o.call && !!dataOp(o), () => false)) names.add(n.name); return false; }, () => false); return false; };
+  if (v) find(v, over, () => false);
+  for (const f of e.facts) if (f.v) find(f.v, over, () => false);
+  const flat = (n) => n.replace(/_/g, '').toLowerCase();
+  const counts = [...names].filter((n) => !LOCKED.test(n) && !/(?:_at|At|until|time|date|expir\w*|seconds|ms)$/i.test(n));
+  // const n = await redis.get(key), where nothing here calls incr(key).
+  const read = [];
+  for (const w of [v, ...[...e.facts].map((f) => f.v)]) if (w) find(w, (q) => { if (q.k === 'x' && ORDER.test(q.op ?? '')) for (const d of q.deps ?? []) find(d, (o) => { if (o.call && /^(?:get|hget)$/.test(o.name ?? '') && !!dataOp(o) && !dataOp(o).sql && !dataOp(o).table) read.push(o); return false; }, () => false); return false; }, () => false);
+  if (read.some((o) => { const k = shape(o.args?.[0]); return !!k && !operations(trace).some(({ op }) => op?.write && !/^(?:p?expire\w*|del|unlink)$/i.test(op.verb ?? '') && op.given.some((g) => { const n = shape(g); return !!n && alikeKeys(n, k); })); })) return true;
+  const more = (w) => !!find(w, (q) => q.op === '+' && !(q.deps ?? []).some((d) => { const c = settled(d); return c.k === 'c' && c.v === 0; }) || /^(?:increment|\$inc)$/.test(q.name ?? ''), () => false);
+  const raised = (name) => operations(trace).some(({ op }) => op?.write && (op.sql
+    ? [...op.sql.matchAll(new RegExp(`\\b${name}["\`]?\\s*=\\s*([^,]*)`, 'gi'))].some((m) => RAISES.test(m[1]) || /^\s*(?:\$|\?|:)/.test(m[1]) && parameters(op).some(more))
+    : op.rows.some((q) => { const o = settled(q); return o.k === 'obj' && [...o.props].some(([k, w]) => flat(k) === flat(name) && (more(w) || settled(w).k === 'obj' && [...settled(w).props.keys()].some((n) => /^(?:increment|\$inc)$/.test(n)) || settled(w).k === 'x' && (settled(w).call || !!settled(w).tagged))); })));
+  return counts.length > 0 && !counts.some(raised);
+}
+// What on this route locks what the refusal looks at: { ok }, or { maybe } where
+// tries are counted and nothing seen here locks for them, or null.
+function closedBy({ e: refusal }, trace, facts) {
+  const marks = [...refusal.facts].filter((f) => !facts.has?.(f.key)).flatMap((f) => (f.is === 'lock' ? f.fact ? sidesOf(f.fact) : [] : sidesOf(f)));
+  const names = marks.flatMap((v) => { const out = []; find(v, (w) => { if (w.recv && LOCKED.test(w.name ?? '')) out.push(w.name); return false; }, () => false); return out; });
+  const keys = marks.flatMap((v) => { const out = []; find(v, (w) => { if (/^(?:exists|get|has|p?ttl)$/.test(w.name ?? '') && /lock|block/i.test(shape(w.args?.[0]) ?? '')) out.push(shape(w.args[0])); return false; }, () => false); return out; });
+  const flat = (n) => n.replace(/_/g, '').toLowerCase();
+  const wanted = new Set(names.map(flat));
+  const open = (v) => { const q = settled(v); return q.k === 'c' && !q.v; };
+  let counted = null;
+  const shuts = (e, said, v = null) => !stands(trace, e, said, v);
+  for (const { e, op } of operations(trace)) {
+    if (!op?.write) continue;
+    if (op.sql) for (const [, set] of op.sql.matchAll(/\bset\b([\s\S]*?)(?:\bwhere\b|\breturning\b|$)/gi)) for (const m of set.matchAll(/["`]?(\w+)["`]?\s*=\s*(null\b|false\b|0\b)?/gi)) if (wanted.has(flat(m[1])) && !m[2]) { if (shuts(e, op.sql, { k: 'arr', items: parameters(op) })) return { ok: true }; counted ??= e; }
+    const set = op.sql ? null : op.rows.flatMap((q) => { const o = settled(q); return o.k === 'obj' ? [...o.props].filter(([k, w]) => wanted.has(flat(k)) && !open(w)).map(([, w]) => w) : []; })[0];
+    if (set) { if (shuts(e, null, set)) return { ok: true }; counted ??= e; }
+    if (!/^(?:del|delete|unlink|remove)/i.test(op.verb ?? '') && op.given.some((g) => { const k = shape(g); return !!k && keys.some((q) => alikeKeys(q, k)); })) { if (shuts(e, null)) return { ok: true }; counted ??= e; }
+    if (LOCKS.test(op.sql ? op.sql.replace(/\binsert\s+into\s+\S+/i, '').replace(/'[^']*'/g, '') : op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' '))) counted ??= e;
+  }
+  counted ??= trace.events.find((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? ''));
+  return counted ? { maybe: `a wrong try is written down at ${counted.file}:${counted.line}, and what locks the account for it could not be told` } : null;
+}
 // is_blocked, which signing in never sets: somebody was turned away for good.
 const banned = (v, trace) => { const w = find(v, (q) => /^(?:is_?)?(?:blocked|banned)$/i.test(q.name ?? '') && !!q.recv, () => false); return !!w && !operations(trace).some(({ op }) => op?.write && (op.sql ? op.sql.includes(w.name) : op.rows.some((q) => q.k === 'obj' && q.props.has(w.name)))); };
 // Locked by one count or by another: which one, the refusal does not say.
@@ -1379,15 +1636,16 @@ const BUSY = /^(?:running|processing|in_?progress|pending|queued|started|working
 const atOnce = (v, trace) => { const w = find(v, (q) => !!q.call && !!dataOp(q), () => false); const op = w && dataOp(w); return !!op && !op.write && op.given.some((g) => !!find(g, (q) => isStr(q) && BUSY.test(q.v), () => false)) && operations(trace).some(({ op: o }) => o?.write && o.table === op.table && !/insert|create/i.test(o.verb) && o.rows.some((r) => !!find(r, (q) => isStr(q) && !BUSY.test(q.v), () => false))); };
 // errors.invalid('Too many attempts. Try again later.'): said in words, with
 // whatever status its error has.
-const saysTooMany = reaches((w) => isStr(w) && /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i.test(w.v), (v) => !!v.call);
+const MANY = /\btoo many\b|\brate.?limit|\btry again (?:later|in\b)/i;
+const saysTooMany = reaches((w) => (isStr(w) ? MANY.test(w.v) : w.k === 'tpl' && w.parts.some((p) => typeof p === 'string' && MANY.test(p))), (v) => !!v.call && v.name !== 'String');
 const tooMany = (r) => r.status === 429 || !!r.e.v && [r.e.v, r.e.v.body, heldBy(r.e.v, 'message')].some((v) => v?.k && saysTooMany(v));
 // Whether requests are counted and refused before index i of the trace.
 // if (!success && !isMobileApp) return 429, where a header says which it is:
 // whoever sends that header is never refused.
-const CHOSEN = (w) => ['body', 'query', 'cookie'].includes(w.src?.in) && w.src.path.length > 0 || w.src?.in === 'header' && /^(?:user-agent|x-(?!api-key)[\w-]+|referer|origin|authorization)$/.test(w.src.path[0] ?? '');
+const CHOSEN = (w) => ['body', 'query', 'cookie'].includes(w.src?.in) && w.src.path.length > 0 || w.src?.in === 'header' && !/^(?:cf-|cookie$)/.test(w.src.path[0] ?? '');
 // Held to a secret the app keeps, a header is no choice; where a page came
 // from is no secret.
-const excused = (r, c, facts) => [...r.e.facts].some((f) => !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
+const excused = (r, c, facts, by = null) => [...r.e.facts].some((f) => f !== by && !facts.has?.(f.key) && !CONFIG(f) && (f.v || f.eq) && askedOf(f)?.v !== c.v && sidesOf(f).some((v) => find(v, CHOSEN, opaque)) && (!sidesOf(f).some((v) => find(v, (w) => !!w.env, () => false)) || sidesOf(f).some((v) => find(v, (w) => w.src?.in === 'header' && /^(?:origin|referer)$/.test(w.src.path[0] ?? ''), opaque))));
 // Which events stand at a line: a route of thousands asks for each of them.
 const placing = new WeakMap();
 function byPlace(trace) {
@@ -1400,8 +1658,17 @@ function byPlace(trace) {
 }
 const asking = new WeakMap();
 const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
+// { ok, key, name, at }, at being what shows it (quiet.js); { maybe }; or { none }.
 export function limitedAt(trace, facts, before = Infinity, what = null) {
   const r = limitedBy(trace, facts, before, what);
+  if (!r.ok && !r.maybe && trace.events[before]) {
+    // if (!env.LIMITER) return next(): the way of a deployment that was not
+    // given its limiter. What counts is the way of one that was.
+    const off = [...facts].find((f) => f.v && !f.t && f.v.recv?.env && limiterCalls(trace).some((c) => c.v.recv && settled(c.v.recv) === settled(f.v)));
+    const at = trace.events[before];
+    const i = off ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(off.key)) ?? -1 : -1;
+    if (i >= 0) return limitedAt(trace, trace.events[i].facts, i, what);
+  }
   const m = r.ok && [...facts].find((f) => f.is === 'maybe' && f.path);
   const at = m && trace.events[before];
   if (!at) return r;
@@ -1420,7 +1687,7 @@ function neverAdded(f, trace) {
 // route has thousands of them, and each of its events asks.
 const turning = new WeakMap();
 function turnsAway(trace) {
-  const all = refusals(trace);
+  const all = [...refusals(trace), ...caughtThrows(trace)];
   if (turning.get(trace)?.of === all.length) return turning.get(trace);
   const out = { of: all.length, soon: [], counts: [] };
   turning.set(trace, out);
@@ -1433,31 +1700,51 @@ function turnsAway(trace) {
   }
   return out;
 }
+// Whether one limiter that is called turns callers away before index i:
+// { ok, key, name, at }, { maybe } or null.
+export function turnedBy(trace, c, facts, before, what = null) {
+  const alike = (list) => list === facts || asksOf(list).every((k) => facts.has?.(k));
+  if (c.i >= before || c.fresh || !lookless(c, trace) || !alike(c.e.facts) || returned(c, trace, what)) return null;
+  // Every refusal it leads to lets by whoever asks to be: whatever else it does.
+  const led = [...refusals(trace), ...caughtThrows(trace)].filter((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v));
+  const why = led.length ? led : refusals(trace).filter((r) => r.status === 429 && r.i > c.i && stops(r, before));
+  if (why.length && why.every((r) => excused(r, c, facts))) return null;
+  // consume(key).then(() => next()): what is in there never runs for one
+  // that is refused.
+  if (unseen(c, trace)) { if (c.v.missing || c.throws || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v))) return { maybe: unseen(c, trace) }; return null; }
+  if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name, at: c.e };
+  if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name, at: c.e };
+  // Called only when it is configured, or refusing by throwing.
+  const turned = refusals(trace).find((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v));
+  if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || [...refusals(trace), ...caughtThrows(trace)].some((r) => stops(r, before) && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name, at: turned ? seenAt(trace, turned.e) : c.e };
+  return null;
+}
 function limitedBy(trace, facts, before, what) {
   const held = countedBy(facts, trace, what);
-  if (held) return { ok: true, ...held };
+  if (held && !held.maybe) return { ok: true, ...held };
+  let named = held?.maybe ?? null;
   const alike = (list) => list === facts || asksOf(list).every((k) => facts.has?.(k));
   for (const c of limiterCalls(trace)) {
-    if (c.i >= before || c.fresh || !lookless(c, trace) || !alike(c.e.facts) || returned(c, trace, what)) continue;
-    // consume(key).then(() => next()): what is in there never runs for one
-    // that is refused.
-    if (c.throws && trace.then.some((t) => t.of === c.v && t.from <= before && before < t.to)) return { ok: true, key: c.key, name: c.name };
-    if (c.throws && refusals(trace).some((r) => r.status === 429 && r.i < before && [...r.e.facts].some((f) => f.is === 'refused' && (f.by === c.v || f.ways?.some((w) => w.fact.by === c.v))))) return { ok: true, key: c.key, name: c.name };
-    // Called only when it is configured, or refusing by throwing.
-    if (c.bucket && refusals(trace).some((r) => r.status === 429 && r.i > c.i && r.i < before) || c.throws && waited.has(c.v) && (!ignored.has(c.v) || refusals(trace).some((r) => r.status === 429 && r.i < before && madeIn(r, ignored.get(c.v)))) || c.v.missing || refusals(trace).some((r) => r.i < before && [...r.e.facts].some((f) => (f.v || f.eq) && askedOf(f)?.v === c.v) && !excused(r, c, facts))) return { ok: true, key: c.key, name: c.name };
+    const does = turnedBy(trace, c, facts, before, what);
+    if (does?.ok) return does;
+    named ??= does?.maybe ?? null;
   }
   let unique = null;
   // UPDATE ... WHERE credits > 0 that throws when no row is left, and a row a
   // day that the database takes only once.
   for (const { e, i, op } of operations(trace)) {
     if (i >= before || !op?.write || !waited.has(e.v) || !alike(e.facts) || ignored.has(e.v) && !refusals(trace).some((r) => r.i < before && madeIn(r, ignored.get(e.v)))) continue;
-    if (/prisma/.test(specOf(e.v) ?? '') && /^(?:update|delete)$/.test(op.call) && whileLeft(op)) return { ok: true, key: { k: 'arr', items: op.given }, name: 'its own count' };
+    if (/prisma/.test(specOf(e.v) ?? '') && /^(?:update|delete)$/.test(op.call) && whileLeft(op)) return { ok: true, key: { k: 'arr', items: op.given }, name: 'its own count', at: e };
     if (onePer(op)) unique ??= `whether ${op.table ?? 'the table'} takes one row a day for each caller (${e.file}:${e.line}) could not be told`;
   }
-  // An account, or an address, that is locked after so many wrong tries.
-  if (what === 'bad' && [...refusals(trace), ...sentAway(trace)].some((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))))) && (trace.events.some((e) => e.type === 'call' && !!e.v.recv && /(?:inc|add|record|register|count|bump)\w*(?:fail|attempt|tries)/i.test(e.v.name ?? '')) || operations(trace).some(({ op }) => op?.write && LOCKS.test(`${op.sql ?? ''} ${(op.columns ?? []).join(' ')} ${op.sql ? '' : op.given.map((g) => shape(g) ?? '').join(' ')} ${op.rows.flatMap((q) => (q.k === 'obj' ? [...q.props.keys()] : [])).join(' ')}`.replace(/\binsert\s+into\s+\S+/i, ''))))) return { ok: true, name: 'its own lock' };
+  // An account, or an address, that a wrong try locks once there were so many:
+  // one that somebody else locks, or that tries are only written down beside, is
+  // still open to every guess.
+  const locked = what === 'bad' && [...refusals(trace), ...sentAway(trace)].find((r) => r.i < before && [...r.e.facts].some((f) => !facts.has?.(f.key) && (f.is === 'lock' || sidesOf(f).some((v) => ofLock(v) && !neverLocked(v, trace) && !banned(v, trace))) && !excused(r, { v: f.v }, facts, f)));
+  const closes = locked && closedBy(locked, trace, facts);
+  if (closes?.ok) return { ok: true, name: 'its own lock', at: seenAt(trace, locked.e) };
   // Sent a while ago, and not again so soon.
-  for (const { r, f, k } of turnsAway(trace).soon) if (r.i < before && !facts.has?.(f.key)) return { ok: true, key: k.key, name: 'its own count' };
+  for (const { r, f, k } of turnsAway(trace).soon) if (stops(r, before) && !facts.has?.(f.key) && !excused(r, { v: f.v }, facts, f)) if (k.wide) named ??= k.maybe; else return { ok: true, key: k.key, name: 'its own count', at: seenAt(trace, r.e) };
   // if (!seen) { hits.set(ip, { n: 1 }); return next(); } if (seen.n >= 10)
   // return 429: the handler is reached from inside the middleware, before the
   // line that turns the next one away.
@@ -1466,7 +1753,7 @@ function limitedBy(trace, facts, before, what) {
   let lostCount = null;
   const halves = new Set();
   for (const { r, many, idle } of turnsAway(trace).counts) {
-    if (r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
+    if (r.lost !== undefined && !stops(r, before) || r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
     if (!many) {
       const q = uncounted ? null : idle.find(({ f }) => !facts.has?.(f.key));
       if (q) uncounted = `what adds to the count read at ${q.w.file ?? r.e.file}:${q.w.line ?? r.e.line} was not found on this route`;
@@ -1484,67 +1771,27 @@ function limitedBy(trace, facts, before, what) {
     if (why.some((f) => f.eq?.some(isStr)) && why.every((f) => (f.eq ? f.eq.some(isStr) : f.t) && sidesOf(f).some((q) => q.k === 'x' && find(q, (w) => !!w.call && !hasInput({ k: 'arr', items: w.args ?? [] }) && /^(?:get|getItem)$/.test(w.name ?? ''))))) continue;
     const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !!starved(q, trace, whole, most), () => false); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
     if (lost) { if (lost.says === 'never') uncounted ??= `what adds to the count read at ${lost.file ?? r.e.file}:${lost.line ?? r.e.line} was not found on this route`; continue; }
+    // A wait that nothing here starts.
+    const unstarted = why.map((f) => (ORDER.test(f.v?.op ?? '') ? waits(f, trace, true) : null)).find((q) => q && !q.kept && !q.from.write);
+    if (unstarted) { uncounted ??= `what starts the wait read at ${unstarted.at.file ?? r.e.file}:${unstarted.at.line ?? r.e.line} was not found on this route`; continue; }
     const by = why.map((f) => counted(f));
-    const n = by.find(Boolean) ?? null;
+    const n = [...by, ...why.map((f) => (ORDER.test(f.v?.op ?? '') ? cooled(f, trace, true) : null)).filter((q) => q?.wide)].find((q) => q?.wide) ?? by.find(Boolean) ?? null;
     const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, (w) => w.k === 'x' && !!w.call && never(w)));
+    // 429 until locked_until: as good as what sets it.
+    if (why.some((f) => sidesOf(f).some((v) => ofLock(v) && !!find(v, (w) => !!dataOp(w), () => false))) && !why.some((f) => !sidesOf(f).some(ofLock) && tells(f, why.indexOf(f)))) { const shut = closedBy(r, trace, facts); if (!shut?.ok) { lostCount ??= shut?.maybe ?? `what locks the account that ${r.e.file}:${r.e.line} turns away could not be told`; continue; } }
     // Counted only for some requests: if (model === 'gpt-4o') { ... }.
     const only = why.filter((f, i) => !tells(f, i) && !OPENLY(f));
     // if (token) { count the user } else { count the address }: both are.
-    if (only.length === 1 && (n || why.some(tells))) { if (halves.has(opposite(only[0].key))) return { ok: true, key: n?.key, name: 'its own count' }; halves.add(only[0].key); }
+    if (n?.wide) { named ??= n.maybe; continue; }
+    if (only.length === 1 && (n || why.some(tells))) { if (halves.has(opposite(only[0].key))) return { ok: true, key: n?.key, name: 'its own count', at: seenAt(trace, r.e) }; halves.add(only[0].key); }
     if (only.length) continue;
-    if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count' };
+    if (n || why.some(tells)) return { ok: true, key: n?.key, name: 'its own count', at: seenAt(trace, r.e) };
   }
-  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return !q.path && limits(q.name ?? '') || LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name } : { maybe: q.why };
+  for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name, at: q } : { maybe: q.why };
+  if (named) return { maybe: named };
   if (trace.opaque) return { maybe: trace.opaque };
-  return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };
+  return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe } : { none: true };
 }
-
-const platform = new Map();
-// Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
-export function onCloudflare(root, file) {
-  const key = `${root}\0${projectOf(root, file) ?? '.'}`;
-  if (!platform.has(key)) {
-    const dir = projectOf(root, file) ?? '.';
-    const CONFIGS = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'];
-    // One further up is this project's where its main is in here.
-    const above = () => { for (let at = posix.dirname(dir); dir !== '.'; at = posix.dirname(at)) { for (const f of CONFIGS.slice(0, 3)) { try { const main = readFileSync(join(root, at, f), 'utf8').match(/["']?\bmain["']?\s*[=:]\s*["'](?:\.\/)?([^"']+)/)?.[1]; if (main && posix.join(at, main).startsWith(`${dir}/`)) return true; } catch { /* none there */ } } if (at === '.' || at === '/') return false; } return false; };
-    platform.set(key, CONFIGS.some((f) => existsSync(join(root, dir, f))) || above());
-  }
-  return platform.get(key);
-}
-
-// Headers a host other than Cloudflare writes over whatever the client sent.
-const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }, { files: ['fly.toml'], sets: ['fly-client-ip'] }];
-// proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
-const PROXY_FILES = ['nginx.conf', 'nginx/nginx.conf', 'nginx/default.conf', 'deploy/nginx.conf', 'docker/nginx.conf'];
-const proxied = new Map();
-function setByProxy(root, dir, name) {
-  const key = `${root}\0${dir}`;
-  if (!proxied.has(key)) proxied.set(key, [...new Set([dir, '.'])].flatMap((d) => PROXY_FILES.map((f) => join(root, d, f))).filter((f) => existsSync(f)).flatMap((f) => { try { return passes(readFileSync(f, 'utf8')); } catch { return []; } }));
-  const ways = proxied.get(key);
-  return ways.length > 0 && ways.every((headers) => headers.get(name) === '$remote_addr');
-}
-// The headers each proxy_pass of an nginx config sends on. A block that sets
-// one takes none from the block around it.
-function passes(text) {
-  const out = [];
-  const open = [{ own: null, pass: false }];
-  const close = () => { const b = open.pop(); if (b.pass) out.push(b.own ?? open.findLast((o) => o.own)?.own ?? new Map()); };
-  for (const [, quoted, mark, word] of text.replace(/(^|\s)#.*$/gm, '$1').matchAll(/("[^"]*"|'[^']*')|([;{}])|([^\s;{}"']+)/g)) {
-    const at = open.at(-1);
-    if (mark === '{') { open.push({ own: null, pass: false }); at.words = []; } else if (mark === '}') { if (open.length > 1) close(); } else if (mark) {
-      const [name, header, value] = at.words ?? [];
-      if (name === 'proxy_set_header' && header) (at.own ??= new Map()).set(header.toLowerCase(), value);
-      if (name === 'proxy_pass') at.pass = true;
-      at.words = [];
-    } else (at.words ??= []).push(quoted ? quoted.slice(1, -1) : word);
-  }
-  while (open.length) close();
-  return out;
-}
-export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
-// Where a request gets in only by a host name the project owns.
-export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
 
 export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${v.src.path.length ? `.${v.src.path.join('.')}` : ''}`;
 // The ways a route answers a request it did what was asked for.

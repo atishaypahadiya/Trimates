@@ -6,6 +6,9 @@ import { checked } from '../extension.js';
 
 export const CHECK = 'routes-not-judged';
 const LISTED = 200;
+// A reason that is the app's and not one route's is said once, with its routes.
+export const byDefault = (app) => `the Fastify app at ${app.file}:${app.line} has no error handler that was seen, so Fastify sends the message of whatever a library throws there`;
+const OF_APP = /^the Fastify app at \S+ has no error handler /;
 
 export function gather(findings) {
   const notes = findings.filter((f) => f.kerckhoffs?.notJudged?.what === 'routes');
@@ -33,9 +36,14 @@ export function gather(findings) {
     const list = [...routes.values()];
     const checks = [...new Set([...whole, ...list.flatMap((r) => r.checks)])].sort();
     const places = new Set(list.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`)).size;
-    const say = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'a route'} (${r.file}:${r.line}): ${r.why} [${r.checks.join(', ')}]`;
+    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'a route'} (${r.file}:${r.line})`;
+    const say = (r) => `${at(r)}: ${r.why} [${r.checks.join(', ')}]`;
+    const told = new Map();
+    for (const r of list) { const k = OF_APP.test(r.why) ? `${r.why} ${r.checks.join()}` : r; told.set(k, [...told.get(k) ?? [], r]); }
+    const lines = [...told.values()].sort((a, b) => OF_APP.test(b[0].why) - OF_APP.test(a[0].why));
+    const line = (rs) => (rs.length === 1 ? say(rs[0]) : `${rs[0].why}: ${rs.slice(0, 5).map(at).join(', ')}${rs.length > 5 ? ` and ${rs.length - 5} more` : ''} [${rs[0].checks.join(', ')}]`);
     const all = whole.length ? `No ${framework} route in ${where} was judged by ${whole.join(', ')}: ${first.where.locations[0].file}:${first.where.locations[0].line} says the project uses ${framework}, and none that was read serves it.` : '';
-    const parts = list.length ? `${places === 1 ? `One ${framework} route` : `${places} ${framework} routes`} in ${where} could not be judged by every check: ${list.slice(0, 5).map(say).join('; ')}${list.length > 5 ? `; and ${list.length - 5} more, listed in notJudged` : ''}.` : '';
+    const parts = list.length ? `${places === 1 ? `One ${framework} route` : `${places} ${framework} routes`} in ${where} could not be judged by every check: ${lines.slice(0, 5).map(line).join('; ')}${lines.length > 5 ? `; and ${lines.slice(5).flat().length} more, listed in notJudged` : ''}.` : '';
     const locations = list.length ? list.slice(0, 50).map((r) => ({ file: r.file, line: r.line })) : first.where.locations;
     const { strength, cwe, top10 } = first.kerckhoffs;
     out.push(finding({

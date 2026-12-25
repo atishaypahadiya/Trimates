@@ -11,5 +11,5 @@ app.register(cookie)
 app.get('/health', async () => 'ok')
 await app.register(autoload, { dir: join(import.meta.dirname, 'routes') })
 app.register(rateLimit, { max: 100, timeWindow: '1 minute' })
-
+app.setErrorHandler((error, request, reply) => reply.code(error.statusCode ?? 500).send({ error: 'That did not work' }))
 app.listen({ host: '127.0.0.1', port: 3000 })

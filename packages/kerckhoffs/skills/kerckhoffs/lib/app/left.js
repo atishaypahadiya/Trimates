@@ -4,21 +4,30 @@
 
 import { DB, dataOp, find } from './judge.js';
 import { HARMLESS, WORKS_OUT, specOf } from './known.js';
-import { SIGN_IN, UNDEF, seeks, settled } from './values.js';
+import { SIGN_IN, UNDEF, chain, isStr, seeks, settled, shape } from './values.js';
 
 // Packages whose calls work on what they are given and reach nothing outside.
 // A model answers what it is asked, and what that costs is costly-unlimited's to say.
 const MODELS = /^(?:openai|@anthropic-ai\/.*|ai|@ai-sdk\/.*|@google\/.*|@google-ai\/.*|@mistralai\/.*|groq-sdk|cohere-ai|replicate|ollama|@huggingface\/.*|together-ai)$/;
-const INERT = /^(?:(?:node:)?(?:crypto|buffer|stream(?:\/.*)?|string_decoder|querystring|zlib|dns(?:\/promises)?|v8|assert)|hono(?:\/.*)?|@hono\/.*|fastify(?:-.*)?|@fastify\/.*|jose|jsonwebtoken|jwt-(?:decode|simple)|@tsndr\/.*jwt|fast-jwt|bcrypt(?:js)?|argon2|@node-rs\/.*|@phc\/.*|scrypt.*|oslo(?:\/.*)?|@oslojs\/.*|arctic|otplib|@simplewebauthn\/.*|speakeasy|(?:@noble|@scure)\/.*|tweetnacl|drizzle-.*|@prisma\/.*|\.prisma\/.*|@casl\/.*|accesscontrol|joi|yup|ajv(?:-.*)?|@sinclair\/typebox(?:\/.*)?|typebox|arktype|superstruct|class-(?:validator|transformer)|@?effect(?:\/.*)?|neverthrow|ts-pattern|sanitize-.*|dompurify|isomorphic-dompurify|xss|marked|markdown-it|cheerio|handlebars|mustache|ejs|eta|react(?:-dom)?(?:\/.*)?|@react-email\/.*|csv-.*|papaparse|xlsx|exceljs|pdf-.*|sharp|qrcode|music-metadata|file-type|object-hash|fast-.*|flatted|deepmerge|dot-prop|immer|slugify|@sindresorhus\/.*|jszip|busboy|formidable|iconv-lite|libphonenumber.*|ip(?:addr\.js|-.*)?|ua-parser-js|semver|(?:snakecase|camelcase|decamelize)(?:-keys)?|change-case|humps|yaml|js-yaml|toml|xml2js|fast-xml-parser|graphql|bn\.js|ethers|viem|web3-utils|p-limit|p-map|p-queue|async-mutex|lru-cache|node-cache|jsdom|turndown|diff|fuse\.js|natural|@fastify\/.*)$/;
+const INERT = /^(?:change-case|(?:snakecase|camelcase|decamelize)(?:-keys)?|humps|prom-client|crypto-js|better-auth\/(?:plugins|adapters|crypto)(?:\/.*)?|(?:node:)?(?:crypto|buffer|stream(?:\/.*)?|string_decoder|querystring|zlib|dns(?:\/promises)?|v8|assert)|hono(?:\/(?!client).*)?|@hono\/.*|fastify(?:-.*)?|@fastify\/.*|jose|jsonwebtoken|jwt-(?:decode|simple)|@tsndr\/.*jwt|fast-jwt|bcrypt(?:js)?|argon2|@node-rs\/.*|@phc\/.*|scrypt.*|oslo(?:\/.*)?|@oslojs\/.*|arctic|otplib|@simplewebauthn\/.*|speakeasy|(?:@noble|@scure)\/.*|tweetnacl|drizzle-.*|@prisma\/.*|\.prisma\/.*|@casl\/.*|accesscontrol|joi|yup|ajv(?:-.*)?|@sinclair\/typebox(?:\/.*)?|typebox|arktype|superstruct|class-(?:validator|transformer)|@?effect(?:\/.*)?|neverthrow|ts-pattern|sanitize-.*|dompurify|isomorphic-dompurify|xss|marked|markdown-it|cheerio|handlebars|mustache|ejs|eta|react(?:-dom)?(?:\/.*)?|@react-email\/.*|csv-.*|papaparse|xlsx|exceljs|pdf-.*|sharp|qrcode|music-metadata|file-type|object-hash|fast-.*|flatted|deepmerge|dot-prop|immer|slugify|@sindresorhus\/.*|jszip|busboy|formidable|iconv-lite|libphonenumber.*|ip(?:addr\.js|-.*)?|ua-parser-js|semver|yaml|js-yaml|toml|xml2js|fast-xml-parser|graphql|bn\.js|web3-utils|p-limit|p-map|p-queue|async-mutex|lru-cache|node-cache|jsdom|turndown|diff|fuse\.js|natural|@fastify\/.*)$/;
 // By the habit of every client library, a call of these names asks and does not do.
 const ASKS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check|read|retrieve|query|select|load|look|lookup|parse|validate|verify|decode|encode|decrypt|compare|hash|to|from|format|stringify|serialize|deserialize|convert|build|estimate|calculate|describe|head|stat|stats|lstat|exists|access|realpath|createReadStream|scan|introspect|constructEvent|construct|safeParse|assert|with|where|order|limit|on|once|off|catch|then|finally|as|of|and|or|not|eq|pipe|sign|encrypt)(?:[A-Z_]|Sync$|$)/;
 
 // Packages that speak only to a server the project named when it set them up,
 // or to whoever is connected: what they are sent chooses no host, and is no sum.
 const ONE_SERVER = /^(?:openai|@anthropic-ai\/.*|ai|@ai-sdk\/.*|@google\/.*|@google-ai\/.*|@mistralai\/.*|groq-sdk|cohere-ai|replicate|ollama|@huggingface\/.*|together-ai|socket\.io.*|ws|stripe|@?firebase.*|nodemailer|resend|postmark|twilio|@sendgrid\/.*|@aws-sdk\/.*|kafkajs|amqplib|bull(?:mq)?|mqtt|@upstash\/.*|rate-limiter-flexible|(?:node:)?fs(?:\/promises)?|fs-extra)$/;
-export const oneServer = (e) => { const spec = e.type === 'call' && !e.v.missing && specOf(e.v); return !!spec && !chosen(e.v) && (ONE_SERVER.test(spec) || DB.test(spec) || SIGN_IN.test(spec)); };
+// sharp(body).toFile(path), xlsx.writeFile(): of a package that else works on what it is given.
+const ACTS = /^(?:toFile|(?:write|save)(?:[A-Z]|$)|send(?:[A-Z]|$)|append(?:File|$))/;
+// c.env.BILLING.refund(id), c.env.JOBS.send(message): another Worker, or
+// whoever takes the message, does it, and its code is not here.
+export const ofBinding = (v) => { const links = chain(v); return links[0].name === 'env' && links.length > 2 && links.filter((l) => l.args).length === 1 && !/^(?:ASSETS|STATIC\w*)$/.test(links[1].name ?? '') && !/^(?:idFrom\w+|newUniqueId|getByName|limit|prepare|batch|exec|withSession|get|getWithMetadata|list|head)$/.test(v.name ?? '') && !TEXT.test(v.name ?? '') && !(v.name === 'run' && isStr(v.args?.[0]) && /^@/.test(v.args[0].v)); };
+const RUNTIME = /^(?:Bun\.(?:write|spawn|spawnSync|file\.(?:delete|unlink|write))|Deno\.(?:remove|write\w*|mkdir|rename|truncate|copyFile|symlink|run|Command\b.*|kill)(?:Sync)?|process\.(?:kill|exit|abort))$/;
+export const ofRuntime = (v) => RUNTIME.test(chain(v).map((l) => l.name ?? '').join('.'));
+export const oneServer = (e) => { const spec = e.type === 'call' && !e.v.missing && specOf(e.v); return e.type === 'call' && !e.v.missing && (ofBinding(e.v) || ofRuntime(e.v)) || !!spec && !chosen(e.v) && (ONE_SERVER.test(spec) || DB.test(spec) || SIGN_IN.test(spec)); };
 
-const TEXT = /^(?:replace(?:All)?|split|slice|trim|toString|toLowerCase|toUpperCase|padStart|padEnd|concat|join)$/;
+const TEXT = /^(?:replace(?:All)?|split|slice|trim|toString|toLowerCase|toUpperCase|padStart|padEnd|concat|join|substring|substr|startsWith|endsWith|includes|indexOf|charAt|charCodeAt|at|match|test|normalize|localeCompare)$/;
+// client.connect(), client.ping(), em.fork(): about the connection, and no record.
+const CONNECTION = /^(?:fork|connect|ping|quit|disconnect|end|close|duplicate|release)$/;
 // import page from './page.html': a text, and its calls are those of one.
 const PAGE = /^\S+\.(?:html?|css|txt|md|svg|sql), imported by /;
 const OF_REQUEST = (w) => ['param', 'body', 'query'].includes(w.src?.in);
@@ -29,9 +38,18 @@ const placed = seeks((w) => (w.k === 'obj' && [...w.props].some(([k, q]) => PLAC
 const CONNECTS = /^(?:connect|create(?:Connection|Client|Pool|RemoteJWKSet|Transport)|http|webSocket|open|dial)$/;
 const chosen = (v) => { for (let at = v, n = 0; at?.k === 'x' && n < 12; at = at.recv, n++) if ((at.args ?? []).some((a) => placed(a)) || (at.made || CONNECTS.test(at.name ?? '')) && specOf(at) && !HARMLESS.test(specOf(at)) && !!at.args?.[0] && at.args[0].k !== 'obj' && !!find(at.args[0], OF_REQUEST) && !TAKES_TEXT.test(specOf(at))) return true; return false; };
 const TAKES_TEXT = /^(?:(?:node:)?(?:buffer|crypto|stream|url|util)|date-fns.*|dayjs|moment|luxon|decimal\.js|bignumber\.js|big\.js|mongodb|bson|ulid|nanoid|jose|hono.*|@hono\/.*)$/;
+// The whole request, or a header of it, is as good as a field.
+const SENT = (w) => OF_REQUEST(w) || ['header', 'cookie'].includes(w.src?.in) || w.k === 'ctx' || w.k === 'hreq' || !!w.request;
+const given = (v) => (v.args ?? []).some((a) => !!find(a, SENT));
+// handler.handle(c.req.raw): what it reads of it is any field there is.
+const handedOver = (v) => !SIGN_IN.test(specOf(v) ?? '') && (v.args ?? []).some((a) => settled(a).k === 'obj' && !!settled(a).request);
+const RUNS_SQL = /^(?:query|queryObject|queryArray|execute|exec|run|raw|unsafe|none|one|any|oneOrNone|manyOrNone|\$(?:query|execute)Raw(?:Unsafe)?)$/;
+// BEGIN, SET search_path, CREATE TABLE IF NOT EXISTS: about the connection or the tables, and no record.
+const HOUSE = /^\s*(?:begin|start|commit|rollback|savepoint|release|set|show|pragma|listen|notify|explain|analyze|vacuum|create|alter|reset|discard|lock|refresh)\b/i;
 const says = (v) => (v.args ?? []).some((a) => !!find(a, OF_REQUEST));
 const CLEARS = /^(?:delete|remove|rm|unlink|rmdir|truncate|reset|clear|drop|purge|wipe|flush(?:all|db)|destroy|revoke|cancel|terminate|shutdown|restart)(?:[A-Z_]|Sync$|$)/i;
-const sendsOn = (v) => { const o = settled(v.args?.[1] ?? UNDEF); const how = o.k === 'obj' ? settled(o.props.get('method') ?? UNDEF) : null; return how?.k === 'c' && /^(?:DELETE|PUT|PATCH)$/i.test(how.v ?? '') && says(v) ? how.v.toUpperCase() : null; };
+const sendsOn = (v) => { const o = settled(v.args?.[1] ?? UNDEF); const how = o.k === 'obj' ? settled(o.props.get('method') ?? UNDEF) : null; return how?.k === 'c' && /^(?:DELETE|PUT|PATCH|POST)$/i.test(how.v ?? '') && says(v) ? how.v.toUpperCase() : null; };
+const sqlOf = (a) => { const v = settled(a); return shape(v.k === 'obj' ? v.props.get('text') ?? v.props.get('sql') ?? v : v) ?? null; };
 const nameOf = (v) => (v.name && !v.name.startsWith('[') ? v.name : 'a function');
 
 // hits.set(ip, { n: n + 1, at: Date.now() }): what was sent only says which one,
@@ -63,11 +81,19 @@ export function unread(e, asks) {
   // fetch(USERS_API + id, { method: 'DELETE' }): what the other service does with it is out of sight.
   if (!spec && v.name === 'fetch' && !v.recv && !asks) return sendsOn(v) ? `what is changed by the ${sendsOn(v)} sent at ${e.file}:${e.line} is up to the service it goes to` : null;
   // rm('/data/uploads'), client.flushAll(): nothing of the request in it, and a change all the same.
+  if (ofBinding(v)) return asks ? (says(v) ? `what ${nameOf(v)}() of ${chain(v)[1].name} does with what it is sent (${e.file}:${e.line}) is up to who takes it` : null) : ASKS.test(v.name ?? '') && v.name !== 'fetch' ? null : `what ${nameOf(v)}() of ${chain(v)[1].name} does (${e.file}:${e.line}) is up to who takes it`;
+  if (ofRuntime(v) && !asks) return `what ${chain(v).map((l) => l.name).join('.')}() changes on the machine it runs on (${e.file}:${e.line}) is not known here`;
+  // pool.query('CALL close_account($1)'), or a text that is put together out of sight.
+  if (DB.test(spec ?? '') && RUNS_SQL.test(v.name ?? '') && !!v.args?.length && !asks) { const text = sqlOf(v.args[0]); return text !== null && HOUSE.test(text) ? null : `what the query at ${e.file}:${e.line} does could not be read`; }
+  if (DB.test(spec ?? '') && CONNECTION.test(v.name ?? '') && !says(v)) return null;
+  // auth.handler(request): what it changes is its own, and it asks who is calling where that matters.
+  if (/^better-auth(?:$|\/)/.test(spec ?? '') && v.name === 'handler' && !asks) return null;
   if (spec && !asks && !says(v) && CLEARS.test(v.name ?? '') && !HARMLESS.test(spec) && !WORKS_OUT.test(spec) && !INERT.test(spec)) return `what ${nameOf(v)}() of ${spec} takes away (${e.file}:${e.line}) is not known here`;
-  if (!spec || HARMLESS.test(spec) || WORKS_OUT.test(spec) || INERT.test(spec) || MODELS.test(spec) || !says(v)) return null;
+  if (!spec || HARMLESS.test(spec) || WORKS_OUT.test(spec) || INERT.test(spec) && !ACTS.test(v.name ?? '') || MODELS.test(spec)) return null;
+  if (asks ? !says(v) && !handedOver(v) : !given(v) && (v.args ?? []).length > 0) return null;
   // Not a call that was made: the client itself, from what it was set up with.
   // A gRPC client says Decrypt and GetUser.
-  if (v.made || !asks && ASKS.test((v.name ?? '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()))) return null;
+  if (v.made || !asks && ASKS.test((v.name ?? '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())) && !(INERT.test(spec) && ACTS.test(v.name))) return null;
   return `what ${nameOf(v)}() of ${spec} does with what it is sent (${e.file}:${e.line}) is not known here`;
 }
 
@@ -78,11 +104,17 @@ export function leftOver(trace, past = () => false, asks = false, all = asks) {
   if (trace.opaque) return trace.opaque;
   const open = (e, i) => (all || e.own || e.mine) && !past(e, i);
   for (const [i, e] of trace.events.entries()) {
-    if (!open(e, i)) continue;
-    if (e.type === 'kept' && says(e.v)) return `it changes what the server holds in memory for everyone (${e.file}:${e.line}), and what that decides could not be told`;
+    const kept = e.type === 'kept' && says(e.v);
     const why = e.type === 'call' && unread(e, asks);
-    if (why) return why;
+    // Asked last: what a check need not mind can take long to work out.
+    if (!kept && !why || !open(e, i)) continue;
+    if (kept) return `it changes what the server holds in memory for everyone (${e.file}:${e.line}), and what that decides could not be told`;
+    return why;
   }
-  if (trace.cut && trace.events.some((e, i) => e.type === 'respond' && open(e, i) && !(e.v.status?.k === 'c' && e.v.status.v >= 400))) return trace.cut;
+  if (trace.cut && trace.events.some((e, i) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && open(e, i))) return trace.cut;
   return null;
 }
+
+// listPatients() of a package that is not here: it changes nothing by its
+// name, and what it hands back is what the route answers with.
+export const asked = (e) => { const { v } = e; const spec = specOf(v); return e.type === 'call' && (v.missing || !!spec && !HARMLESS.test(spec) && !WORKS_OUT.test(spec) && !INERT.test(spec) && !MODELS.test(spec) && !v.made) && !dataOp(v) ? nameOf(v) : null; };

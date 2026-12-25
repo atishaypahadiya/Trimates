@@ -882,7 +882,7 @@ app.post('/notes/:id/print', async (c) => {
   return c.json(rows[0])
 })
 export default app
-@@ app shown-only-a-count-is-held | silent, read
+@@ app shown-only-a-count-is-held | silent, object-ownership, read
 @@ file package.json
 { "name": "shown-only-a-count-is-held", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "ioredis": "^5.4.0", "snakecase-keys": "^8.0.0", "@prisma/client": "^6.0.0", "@supabase/supabase-js": "^2.45.0" } }
 @@ file src/index.ts

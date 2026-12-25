@@ -1580,7 +1580,7 @@ app.delete('/teams/:team/sailors/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app shown-guild-by-their-seat-in-it | silent, read
+@@ app shown-guild-by-their-seat-in-it | silent, object-ownership, read
 @@ file package.json
 { "name": "shown-guild-by-their-seat-in-it", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
 @@ file prisma/schema.prisma
@@ -1738,7 +1738,7 @@ app.post('/bookings/:id/move', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app shown-booking-written-back-for-them | silent, read
+@@ app shown-booking-written-back-for-them | silent
 @@ file package.json
 { "name": "shown-booking-written-back-for-them", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "zod": "^3.23.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "fastify": "^5.0.0", "@fastify/jwt": "^9.0.0" } }
 @@ file src/entities.ts

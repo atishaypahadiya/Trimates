@@ -1762,7 +1762,7 @@ app.post('/sailors', { preValidation: [whoAsks, only('ADMIN')] }, async (request
   return { ok: true }
 })
 export default app
-@@ app s-sailor-put-in-by-any-member | silent, read
+@@ app s-sailor-put-in-by-any-member | silent, object-ownership, read
 @@ file package.json = fastify-jwt
 @@ file src/tables.ts = tables
 @@ file src/index.ts
