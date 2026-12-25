@@ -54,5 +54,12 @@ describe('the form an example file shows a setting needs', () => {
     // Only a plain value reaches the app: nothing with spaces, quotes or a shell's characters.
     expect(choiceIn('MODE', 'const s = { MODE: z.enum(["a b; rm -rf ~", "x"]) }')).toBeUndefined();
     expect(choiceIn('MODE', 'const s = { OTHER: z.enum(["a"]) }')).toBeUndefined();
+    // A default alone, or one that is not in the list, is never taken: it could be a real value from the code.
+    expect(choiceIn('MODE', 'const s = { MODE: z.string().default("hunter2") }')).toBeUndefined();
+    expect(choiceIn('MODE', 'cleanEnv(process.env, { MODE: str({ choices: ["a", "b"], default: "zzz" }) })')).toBe('a');
+    // Long runs of spaces near the name stay quick.
+    const t0 = Date.now();
+    choiceIn('MODE', `const s = { MODE: Type.Enum(E) }\nconst E${' '.repeat(50_000)}:${' '.repeat(50_000)}x`);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });

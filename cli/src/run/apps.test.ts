@@ -213,6 +213,9 @@ describe('what Trimates will run', () => {
     const env = only(findApps(repo(files), '', {})).env;
     expect(env.find((e) => e.name === 'STORAGE_PROVIDER')).toEqual({ name: 'STORAGE_PROVIDER', value: 'local', from: 'src/env.ts' });
     expect(env.find((e) => e.name === 'STORAGE_PATH')!.value).toMatch(/^trimates-made-up-/);
+    // A secret-named setting never takes a value from the code, listed or not.
+    const secret = only(findApps(repo({ ...files, '.env.example': 'AUTH_MODE=\n', 'src/env.ts': 'export const schema = { AUTH_MODE: z.enum(["dev", "prod"]) }\n' }), '', {})).env;
+    expect(secret.find((e) => e.name === 'AUTH_MODE')!.value).toMatch(/^trimates-made-up-/);
   });
 
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {

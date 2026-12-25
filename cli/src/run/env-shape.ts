@@ -73,17 +73,30 @@ const esc = (s: string) => s.replace(/[$]/g, '\\$');
 // or else the first allowed value. zod z.enum([...]), joi .valid(...), envalid choices: [...], JSON schema
 // enum: [...], TypeBox Type.Literal / Type.Enum(OBJ) with OBJ a const object or enum in the same file.
 export function choiceIn(name: string, text: string): string | undefined {
-  const at = new RegExp(`(?:^|[\\s{,(])["'\`]?${name}["'\`]?\\s*[:=]`, 'm').exec(text);
+  if (text.length > 512 * 1024) return undefined;
+  const at = new RegExp(`(?:^|[\\s{,(])["'\`]?${name}["'\`]?[ \\t]{0,20}[:=]`, 'm').exec(text);
   if (!at) return undefined;
-  const near = text.slice(at.index, at.index + 400).split(/\n\s*["'`]?[A-Z][A-Z0-9_]{2,}["'`]?\s*:/)[0]!;
-  const literal = first(/default\s*:\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/z\.enum\(\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/\.valid\(\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/choices\s*:\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/\benum\s*:\s*\[\s*["'`]([^"'`]{1,64})["'`]/, near) ?? first(/Type\.Literal\(\s*["'`]([^"'`]{1,64})["'`]/, near);
-  if (literal) return PLAIN_VALUE.test(literal) ? literal : undefined;
-  const obj = first(/(?:Type\.Enum|z\.nativeEnum)\(\s*([A-Za-z_$][\w$]{0,63})/, near);
+  const near = text.slice(at.index, at.index + 400).split(/\n[ \t]{0,40}["'`]?[A-Z][A-Z0-9_]{2,}["'`]?[ \t]{0,20}:/)[0]!;
+  // The list first; a default counts only as one of its members, so a lone default, a secret's above all, is
+  // never taken.
+  const QUOTED = `["'\`]([^"'\`]{1,64})["'\`]`;
+  const listed = (lead: string) => {
+    const m = new RegExp(`${lead}([^\\])]{0,600})`).exec(near)?.[1];
+    return m ? [...m.matchAll(new RegExp(QUOTED, 'g'))].map((x) => x[1]!) : undefined;
+  };
+  const literals = [...near.matchAll(new RegExp(`Type\\.Literal\\(\\s{0,20}${QUOTED}`, 'g'))].map((x) => x[1]!);
+  const list = listed('z\\.enum\\(\\s{0,20}\\[') ?? listed('\\.valid\\(') ?? listed('choices\\s{0,20}:\\s{0,20}\\[') ?? listed('\\benum\\s{0,20}:\\s{0,20}\\[') ?? (literals.length ? literals : undefined);
+  const fallback = first(new RegExp(`default\\s{0,20}:\\s{0,20}${QUOTED}`), near);
+  if (list?.length) {
+    const value = fallback !== undefined && list.includes(fallback) ? fallback : list[0]!;
+    return PLAIN_VALUE.test(value) ? value : undefined;
+  }
+  const obj = first(/(?:Type\.Enum|z\.nativeEnum)\(\s{0,20}([A-Za-z_$][\w$]{0,63})/, near);
   if (!obj) return undefined;
-  const body = new RegExp(`(?:const|enum)\\s+${esc(obj)}\\s*(?::[^=]{0,80})?=?\\s*\\{([^}]{0,2000})\\}`).exec(text)?.[1];
+  const body = new RegExp(`(?:const|enum)[ \\t]{1,20}${esc(obj)}[ \\t]{0,20}(?::[^={\\n]{0,80})?(?:=[ \\t]{0,20})?\\{([^}]{0,2000})\\}`).exec(text)?.[1];
   if (!body) return undefined;
-  const member = first(new RegExp(`default\\s*:\\s*${esc(obj)}\\.([A-Za-z_$][\\w$]{0,63})`), near);
-  const valueOf = (key: string) => first(new RegExp(`(?:^|[\\s,{])${esc(key)}\\s*[:=]\\s*["'\`]([^"'\`]{1,64})["'\`]`), body);
-  const value = (member && valueOf(member)) ?? first(/[:=]\s*["'`]([^"'`]{1,64})["'`]/, body);
+  const member = first(new RegExp(`default\\s{0,20}:\\s{0,20}${esc(obj)}\\.([A-Za-z_$][\\w$]{0,63})`), near);
+  const valueOf = (key: string) => first(new RegExp(`(?:^|[\\s,{])${esc(key)}\\s{0,20}[:=]\\s{0,20}${QUOTED}`), body);
+  const value = (member && valueOf(member)) ?? first(new RegExp(`[:=]\\s{0,20}${QUOTED}`), body);
   return value && PLAIN_VALUE.test(value) ? value : undefined;
 }

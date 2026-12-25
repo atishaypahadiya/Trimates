@@ -823,9 +823,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     for (const [n, f] of code.env) if (!code.tested.has(n) && !optional.has(n)) put(env, n, undefined, f);
     // A setting the code allows only a fixed list of values for: one of them, where a made-up word would fail
     // the app's own check (ducktors' STORAGE_PROVIDER).
-    const madeUp = [...env.values()].filter((e) => e.value.startsWith('trimates-made-up-') && !e.shape);
+    // Never a secret's: a value from the repository's code is no value to give a secret, even a listed one.
+    const madeUp = [...env.values()].filter((e) => e.value.startsWith('trimates-made-up-') && !e.shape && !SECRET.test(e.name));
     if (madeUp.length) {
-      const texts = sources.map((f) => repo.read(f) ?? '');
+      const texts = sources.map((f) => {
+        const t = repo.read(f) ?? '';
+        return t.length > MAX_SOURCE_BYTES ? '' : t;
+      });
       for (const e of madeUp) {
         const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined);
         if (at >= 0) env.set(e.name, { name: e.name, value: choiceIn(e.name, texts[at]!)!, from: sources[at]! });
