@@ -608,6 +608,141 @@ app.post('/stays/:id/trip', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app mail-again-by-an-insert-that-finds-the-row | costly-unlimited, problem
+@@ file package.json
+{"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { PrismaClient } from '@prisma/client'
+import { Resend } from 'resend'
+const db = new PrismaClient()
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const few = rateLimiter({ windowMs: 3_600_000, limit: 5, keyGenerator: (c) => c.get('jwtPayload').sub })
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  const done = await db.stay.updateMany({ where: { id: stay.id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  if (!(done.count > 0)) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays', few, async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { hostId } = await c.req.json<{ hostId: string }>()
+  const stay = await db.stay.create({ data: { guestId: me, hostId: String(hostId), state: 'asked' } })
+  return c.json({ id: stay.id })
+})
+app.post('/stays/:id/put', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const body = await c.req.json()
+  await db.$executeRaw`insert into stay (id, guest_id, state) values (${c.req.param('id')}, ${me}, 'asked') on conflict (id) do update set state = excluded.state`
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-again-by-a-builder-that-finds-the-row | costly-unlimited, problem
+@@ file package.json
+{"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const stays = pgTable('stays', { id: text('id').primaryKey(), guestId: text('guest_id'), mail: text('mail'), state: text('state') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { and, eq } from 'drizzle-orm'
+import { Resend } from 'resend'
+import { db, stays } from './db'
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const few = rateLimiter({ windowMs: 3_600_000, limit: 5, keyGenerator: (c) => c.get('jwtPayload').sub })
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.update(stays).set({ state: 'cancelled' }).where(and(eq(stays.id, c.req.param('id')), eq(stays.guestId, me), eq(stays.state, 'asked'))).returning()
+  if (done.length === 0) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: done[0].mail!, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.put('/stays/:id', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { mail } = await c.req.json<{ mail: string }>()
+  await db.insert(stays).values({ id: c.req.param('id'), guestId: me, mail, state: 'asked' }).onConflictDoUpdate({ target: stays.id, set: { state: 'asked' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-once-by-another-builder | silent, read
+@@ file package.json
+{"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const stays = pgTable('stays', { id: text('id').primaryKey(), guestId: text('guest_id'), mail: text('mail'), state: text('state') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { and, eq } from 'drizzle-orm'
+import { Resend } from 'resend'
+import { db, stays } from './db'
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const few = rateLimiter({ windowMs: 3_600_000, limit: 5, keyGenerator: (c) => c.get('jwtPayload').sub })
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.update(stays).set({ state: 'cancelled' }).where(and(eq(stays.id, c.req.param('id')), eq(stays.guestId, me), eq(stays.state, 'asked'))).returning()
+  if (done.length === 0) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: done[0].mail!, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.put('/stays/:id', few, async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { mail } = await c.req.json<{ mail: string }>()
+  await db.insert(stays).values({ id: c.req.param('id'), guestId: me, mail, state: 'asked' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app mail-again-only-as-often-as-a-limit-lets | silent, costly-unlimited
+@@ file package.json
+{"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "pg": "^8.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+export const stays = pgTable('stays', { id: text('id').primaryKey(), guestId: text('guest_id'), mail: text('mail'), state: text('state') })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { rateLimiter } from 'hono-rate-limiter'
+import { and, eq } from 'drizzle-orm'
+import { Resend } from 'resend'
+import { db, stays } from './db'
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const few = rateLimiter({ windowMs: 3_600_000, limit: 5, keyGenerator: (c) => c.get('jwtPayload').sub })
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const done = await db.update(stays).set({ state: 'cancelled' }).where(and(eq(stays.id, c.req.param('id')), eq(stays.guestId, me), eq(stays.state, 'asked'))).returning()
+  if (done.length === 0) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: done[0].mail!, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.put('/stays/:id', few, async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { mail } = await c.req.json<{ mail: string }>()
+  await db.insert(stays).values({ id: c.req.param('id'), guestId: me, mail, state: 'asked' }).onConflictDoUpdate({ target: stays.id, set: { state: 'asked' } })
+  return c.json({ ok: true })
+})
+export default app
 @@ app mail-once-though-another-column-is-set | silent, read
 @@ file package.json
 {"name": "rooms", "type": "module", "dependencies": {"hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0", "hono-rate-limiter": "^0.4.0"}}

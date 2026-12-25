@@ -389,6 +389,8 @@ function mayHold(value, column, depth = 0) {
 function moves(op, about = null) {
   if (op.sql) return movesIn(op.sql);
   const out = [];
+  // insert(...).onConflictDoUpdate({ set: { state } })
+  if (op.links.some((l) => /conflict.*update|duplicate|doUpdateSet/i.test(l.name ?? ''))) return [{ column: null }];
   if (ADDS.test(op.verb ?? '') || GONE.test(op.verb ?? '')) return out;
   // stay: { update: { state } }, or a call that writes in a way of its own.
   if (!op.rows.length) return [{ column: null }];
@@ -438,6 +440,8 @@ function sentOnce(root, r, e, i) {
   const lost = traces.filter((q) => q.trace.opaque || q.trace.spent || handsOver(q.trace));
   if (lost.some((q) => !/^(?:GET|HEAD|OPTIONS)$/.test(q.method ?? r.method))) return {};
   const all = traces.flatMap((q) => accesses(q.trace).filter(({ op }) => op.write).map((w) => ({ ...w, trace: q.trace })));
+  // What only an administrator or a server that signs can do, or anyone only so often.
+  const held = ({ e: w, i: n, trace }) => (adminAt(w.facts) || [...w.facts].some(signedBy) ? { ok: true } : limitedAt(trace, w.facts, n, 'good'));
   let maybe = null;
   for (const { op, m } of once) {
     const table = singular(op.table);
@@ -445,7 +449,7 @@ function sentOnce(root, r, e, i) {
     const others = all.filter(({ op: o }) => o !== op && (!o.table || singular(o.table) === table || !!o.sql !== !!op.sql && moves(o).some((n) => bare(n.column) === bare(m.column))));
     const nested = all.filter(({ op: o }) => singular(o.table) !== table && !o.sql && through(o, table));
     if (nested.length) continue;
-    const back = others.flatMap(({ op: o }) => moves(o, m.column)).filter((n) => !n.column || bare(n.column) === bare(m.column) && !(n.to === undefined && kept(op.table, m.column)(n.v)));
+    const back = others.filter((w) => !held(w).ok).flatMap(({ op: o }) => moves(o, m.column)).filter((n) => !n.column || bare(n.column) === bare(m.column) && !(n.to === undefined && kept(op.table, m.column)(n.v)));
     const at = new Set([m.to]);
     let again = false;
     for (const state of at) for (const n of back) {
@@ -455,7 +459,7 @@ function sentOnce(root, r, e, i) {
     if (again) continue;
     const made = others.filter(({ op: o }) => ADDS.test(o.verb ?? '') || EITHER.test(o.verb ?? ''));
     if (!made.length) { maybe ??= `it is sent once for each row of ${op.table}, and what makes one was not found on the routes that were read`; continue; }
-    const free = made.filter(({ e: w }) => !adminAt(w.facts) && ![...w.facts].some(signedBy)).map(({ e: w, i: n, trace }) => limitedAt(trace, w.facts, n, 'good')).filter((l) => !l.ok);
+    const free = made.map(held).filter((l) => !l.ok);
     if (!free.length && !lost.length && !found.unread.length) return { ok: true };
     if (free.every((l) => l.maybe)) maybe ??= free[0]?.maybe ?? `it is sent once for each row of ${op.table}, and some routes that may put a row back could not be read`;
   }
