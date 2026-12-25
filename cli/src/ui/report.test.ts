@@ -312,6 +312,8 @@ describe('a report on several apps', () => {
       '  Proved',
       '    medium  No X-Content-Type-Options header   apps/web/server.js:1',
       '',
+      '  The whole repository',
+      '',
       '  Not checked',
       '    Known vulnerabilities in 12 packages       no advisory file',
     ]);

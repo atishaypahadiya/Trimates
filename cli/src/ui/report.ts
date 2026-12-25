@@ -256,7 +256,9 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   const out: Line[] = [...head];
   for (const { app, bySection } of grouped) {
     for (const [sec, secRows] of bySection) {
-      if (app !== undefined && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: app ? printable(app) : 'the top folder', bold: true, color: PATH }]);
+      // With several apps what no one app holds has a heading of its own, so it is never read as the last app's.
+      const heading = app !== undefined ? (app ? printable(app) : 'the top folder') : grouped.length > 1 ? 'The whole repository' : undefined;
+      if (heading && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: heading, bold: true, ...(app !== undefined ? { color: PATH } : {}) }]);
       const said = sec === 'To review' && part.unproved && !report.stopped ? 'Found in the code' : sec;
       out.push([], [{ text: '  ', chrome: true }, { text: said, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
       secRows.forEach((r, i) => {
