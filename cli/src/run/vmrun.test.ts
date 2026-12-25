@@ -91,6 +91,8 @@ describe("the proving VM's settings", () => {
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
+    // A shape is one of the forms start.mjs makes, never a value.
+    expect(check).toContain('test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")');
   });
 
   it('makes the VM the size the run question says it costs', () => {

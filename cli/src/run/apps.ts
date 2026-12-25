@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { readGit } from '../tools/shell.js';
+import { exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { lockHosts, readOwn, servicesIn } from './recipe.js';
 
@@ -9,7 +10,8 @@ import { lockHosts, readOwn, servicesIn } from './recipe.js';
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
 export type Confidence = 'saved' | 'read' | 'guess';
 export type Service = 'postgres' | 'redis';
-export type EnvVar = { name: string; value: string; from: string };
+// shape: the form its example file shows, for a value Trimates made up; the VM makes one of that form.
+export type EnvVar = { name: string; value: string; from: string; shape?: Shape };
 export type FoundApp = {
   dir: string;
   name: string;
@@ -792,6 +794,10 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
 
     const files = owned.get(dir)!;
     const examples = ENV_EXAMPLES.flatMap((f) => dotenv(repo.read(at(dir, f))).map(([n, v]) => ({ name: n, value: v, from: at(dir, f) })));
+    const told = ENV_EXAMPLES.map((f) => exampleShapes(repo.read(at(dir, f))));
+    const shapeOf = (n: string) => told.find((t) => t.shapes.has(n))?.shapes.get(n);
+    // Listed only commented out in an example file, and set in none: the project says the app runs without it.
+    const optional = new Set(told.flatMap((t) => [...t.optional]).filter((n) => !examples.some((e) => e.name === n)));
     const devExamples = worker ? dotenv(repo.read(at(dir, DEV_VARS_EXAMPLE))).map(([n, v]) => ({ name: n, value: v, from: at(dir, DEV_VARS_EXAMPLE) })) : [];
     const exampleDb = examples.find((e) => e.name === 'DATABASE_URL')?.value;
     const { services, unsupported, prisma } = servicesOf(repo, dir, pkg, files, exampleDb);
@@ -801,10 +807,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const env = new Map<string, EnvVar>();
     const devVars = new Map<string, EnvVar>();
     const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
-      if (!NOT_ENV.test(name) && !into.has(name) && into.size < MAX_NAMES) into.set(name, envVar(name, example, from, services));
+      if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES) return;
+      const v = envVar(name, example, from, services);
+      const shape = v.value !== example ? shapeOf(name) : undefined;
+      into.set(name, shape ? { ...v, shape } : v);
     };
     for (const e of examples) put(env, e.name, e.value, e.from);
-    for (const [n, f] of code.env) if (!code.tested.has(n)) put(env, n, undefined, f);
+    for (const [n, f] of code.env) if (!code.tested.has(n) && !optional.has(n)) put(env, n, undefined, f);
     if (worker) {
       for (const e of devExamples) put(devVars, e.name, e.value, e.from);
       for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);

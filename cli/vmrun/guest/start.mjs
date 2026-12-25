@@ -5,6 +5,7 @@
 // An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
 // included: an API with no route at / is still up.
 import { spawnSync } from 'node:child_process';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
@@ -109,8 +110,34 @@ export function verdict(statuses) {
 
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: STEP_MS, maxBuffer: 1 << 22, ...opts });
 
+// A throwaway value of a form a setting needs, made here and used once: a key no one holds, never a copy of one.
+export function shaped(shape) {
+  const n = Number(/^(?:base64|hex):(\d{1,3})$/.exec(shape)?.[1] ?? 0);
+  if (shape === 'pem' || shape === 'pem-base64') {
+    const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1', privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    return shape === 'pem' ? privateKey : Buffer.from(privateKey).toString('base64');
+  }
+  if (shape === 'uuid') return randomUUID();
+  if (shape === 'number') return '1';
+  if (shape === 'url') return 'http://127.0.0.1:9';
+  if (n >= 1 && n <= 512) return randomBytes(n).toString(shape.startsWith('hex') ? 'hex' : 'base64');
+  return undefined;
+}
+
+// The form an app's log says a setting must have, as common checks print it.
+export function shapesFrom(log) {
+  const found = new Map();
+  for (const line of log.split('\n').filter((l) => l.length <= 2000)) {
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (?:be|start with)[^.\n]{0,80}?-----BEGIN/g)) found.set(m[1], 'pem');
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:a )?(?:valid )?(UUID|URL|number)\b/gi)) found.set(m[1], m[2].toLowerCase());
+  }
+  return [...found].slice(0, MAX_ADDED);
+}
+
+let made;
 function appEnv(recipe, added) {
-  return { ...(recipe.env ?? {}), ...added };
+  made ??= Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && shaped(s) !== undefined ? [[k, shaped(s)]] : [])));
+  return { ...(recipe.env ?? {}), ...made, ...added };
 }
 
 function asApp(dir, env, command) {
@@ -238,8 +265,12 @@ export async function main(recipePath, resultPath) {
     if (result.state === 'up') break;
     log = journal();
     const fresh = missingNames(log).filter((n) => !(n in env) && placeholder(n, recipe.services ?? []) !== undefined);
-    if (!fresh.length) break;
+    // A setting the log says must have a form it does not have yet: once each, so a check that is never met
+    // does not use up the attempts.
+    const reshaped = shapesFrom(log).filter(([n, s]) => !(n in added) && recipe.shapes?.[n] !== s);
+    if (!fresh.length && !reshaped.length) break;
     for (const n of fresh) added[n] = placeholder(n, recipe.services ?? []);
+    for (const [n, s] of reshaped) added[n] = shaped(s);
     env = appEnv(recipe, added);
     if (recipe.devVars) devVars(dir, env);
   }

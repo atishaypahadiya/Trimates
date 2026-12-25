@@ -107,8 +107,10 @@ function recipeOf(a: FoundApp): AppRecipe {
     devVars: a.runtime === 'worker',
     ...(a.port ? { port: a.port } : {}),
     ...(a.node ? { node: a.node } : {}),
+    ...(shapesOf(a).length ? { shapes: Object.fromEntries(shapesOf(a)) } : {}),
   };
 }
+const shapesOf = (a: FoundApp) => [...a.env, ...(a.runtime === 'worker' ? a.devVars : [])].flatMap((e) => (e.shape ? [[e.name, e.shape] as const] : []));
 
 // A script as the Yes/No screen shows it: what cannot be shown plainly is shown as a mark, never dropped, and a long
 // one is cut where it says it was.

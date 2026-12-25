@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Shape } from './env-shape.js';
 import type { NodeMajor } from './node-major.js';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
@@ -21,6 +22,8 @@ export type AppRecipe = {
   port?: number;
   ready?: string[];
   node?: NodeMajor;
+  // Settings the VM gives a throwaway value of a form, in place of the made-up one in env.
+  shapes?: Record<string, Shape>;
 };
 
 const MAX_BYTES = 4 * 1024 * 1024;

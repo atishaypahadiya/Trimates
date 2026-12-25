@@ -189,6 +189,19 @@ describe('what Trimates will run', () => {
     expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
   });
 
+  it('leaves unset what the example lists only commented out, and asks the VM for a value of the form it shows', () => {
+    const files = {
+      'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }),
+      'package-lock.json': '{}',
+      'server.js': 'const k = process.env.APNS_KEY;\nconst s = process.env.SESSION_SECRET;\nconst p = process.env.PUBLIC_NAME;\n',
+      '.env.example': '# APNS_KEY — the .p8 key, PEM\n# APNS_KEY=\n\n# openssl rand -base64 32\nSESSION_SECRET=\nPUBLIC_NAME=shop\n',
+    };
+    const env = only(findApps(repo(files), '', {})).env;
+    expect(env.map((e) => e.name)).toEqual(['PUBLIC_NAME', 'SESSION_SECRET']);
+    expect(env.find((e) => e.name === 'SESSION_SECRET')).toMatchObject({ shape: 'base64:32', value: expect.stringMatching(/^trimates-made-up-/) });
+    expect(env.find((e) => e.name === 'PUBLIC_NAME')).toEqual({ name: 'PUBLIC_NAME', value: 'shop', from: '.env.example' });
+  });
+
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).services).toEqual([]);

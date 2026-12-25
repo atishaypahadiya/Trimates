@@ -1,9 +1,10 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, sendable, verdict } from '../../vmrun/guest/start.mjs';
+import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -81,6 +82,22 @@ describe('what the app needed, from its log', () => {
     // rsshub (relay 009): wrangler's colours hid its plain ERROR line.
     const wrangler = 'Started trimates-app.service - /usr/bin/bash -c "corepack pnpm exec wrangler dev".\n \u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mThe entry-point file at "dist/app.mjs" was not found.\u001b[0m\n🪵  Logs were written to "/home/app/.config/.wrangler/logs/w.log"\ntrimates-app.service: Main process exited, code=exited, status=1/FAILURE';
     expect(needFrom(wrangler, [])).toBe('[ERROR] The entry-point file at "dist/app.mjs" was not found.');
+  });
+
+  it('makes a throwaway value of the form a setting needs, a fresh one each time, and reads that form from the log', () => {
+    const pem = shaped('pem')!;
+    expect(createPrivateKey(pem).asymmetricKeyType).toBe('ec');
+    expect(shaped('pem')).not.toBe(pem);
+    expect(createPrivateKey(Buffer.from(shaped('pem-base64')!, 'base64').toString()).asymmetricKeyType).toBe('ec');
+    expect(Buffer.from(shaped('base64:32')!, 'base64')).toHaveLength(32);
+    expect(shaped('hex:32')).toMatch(/^[0-9a-f]{64}$/);
+    expect(shaped('uuid')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(shaped('hex:999')).toBeUndefined();
+    expect(shaped('sk_live')).toBeUndefined();
+    // lurker's own words, before its example was read.
+    expect(shapesFrom('[lurker] fatal unhandledRejection: Error: LURKER_APNS_KEY must be a value starting with -----BEGIN, or that value base64-encoded')).toEqual([['LURKER_APNS_KEY', 'pem']]);
+    expect(shapesFrom('Error: TENANT_ID must be a valid UUID\nWEBHOOK_URL must be a URL')).toEqual([['TENANT_ID', 'uuid'], ['WEBHOOK_URL', 'url']]);
+    expect(shapesFrom('the key must be long')).toEqual([]);
   });
 
   it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {

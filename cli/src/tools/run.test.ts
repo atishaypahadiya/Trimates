@@ -612,6 +612,10 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const a = withProver({ files: { 'package.json': PKG, '.nvmrc': '26\n' } }, asked.p);
     await start(a.ctx, { inspectors: ['kerckhoffs'] });
     expect(asked.seen[0]!.request.recipe.node).toBe('26');
+    const shaped = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const b = withProver({ files: { 'package.json': PKG, '.env.example': '# openssl rand -hex 32\nAPP_SECRET=\n' } }, shaped.p);
+    await start(b.ctx, { inspectors: ['kerckhoffs'] });
+    expect(shaped.seen[0]!.request.recipe.shapes).toEqual({ APP_SECRET: 'hex:32' });
   });
 
   it('starts the app with the command TRIMATES.md names, and saves nothing; a command the user gave wins and is saved', async () => {

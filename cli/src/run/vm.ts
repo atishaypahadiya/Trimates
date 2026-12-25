@@ -247,6 +247,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.seed?.length ? { seed: r.recipe.seed } : {}),
       ...(r.recipe.devVars ? { devVars: true } : {}),
       ...(r.recipe.node ? { node: r.recipe.node } : {}),
+      ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
