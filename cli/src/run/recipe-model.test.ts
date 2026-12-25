@@ -309,6 +309,17 @@ describe('a setting', () => {
     expect(why(one({ name: 'EMPTY', file: '.env.example', line: 6 }))).toMatch(/no value/);
     expect(why(one({ name: 'LEVEL', file: 'compose.yml', line: 5 }))).toMatch(/not plain/);
   });
+  it('is read where the project sets it before a command', () => {
+    const more = { ...REPO, 'README.md': text('```bash', 'cd api', 'MODE=fast LEVEL="very high" npm run dev', '```', 'or `MODE=slow`, or `echo MODE=odd`'), 'src/mode.ts': 'process.env.MODE; process.env.LEVEL' };
+    const get = (name: string, line: number) => {
+      const r = checkProposal({ files: files(more), rules: RULES, proposal: good({ settings: [{ name, file: 'README.md', line }] }) });
+      return 'recipe' in r ? r.recipe.env[name] : r.why;
+    };
+    expect(get('MODE', 3)).toBe('fast');
+    expect(get('LEVEL', 3)).toBe('very high');
+    expect(get('MODE', 5)).toBe('slow');
+    expect(get('MODE', 2)).toMatch(/gives MODE no value/);
+  });
   it('is made up by Trimates, or read from its line, or left out', () => {
     expect(recipe(one({ name: 'API_KEY' })).env.API_KEY).toBe(madeUpValue('API_KEY', []));
     expect(recipe(one({ name: 'MODE', file: 'compose.yml', line: 4 })).env.MODE).toBe('standalone');
@@ -407,6 +418,20 @@ describe('one proposal', () => {
     expect(await proposeRecipe(input(ask))).toHaveProperty('recipe');
     expect(lastSaid(ask.seen[1]!)).toContain('Line 4 of package.json does not say the start command.');
     expect(await proposeRecipe(input(scripted(bad, bad)))).toMatchObject({ why: 'Line 4 of package.json does not say the start command.' });
+  });
+  it('ends at once when the model says it has none to give', async () => {
+    const ask = scripted({ none: true });
+    const t = await nextTries({ files: files(REPO), rules: RULES, failed: { log: 'x' }, ask, attempt: async () => ({ started: true }), hide: (s) => s, signal });
+    expect(t).toMatchObject({ ended: SAID.none, tokens: 10 });
+    expect(t.tries).toHaveLength(1);
+    expect(t.started).toBeUndefined();
+  });
+  it('tells the next try why the last was refused', async () => {
+    const bad = { recipe: good({ services: ['mongodb'] }) };
+    const ask = scripted(bad, bad, { recipe: good() });
+    await nextTries({ files: files(REPO), rules: RULES, failed: { log: 'x' }, ask, attempt: async () => ({ started: true }), hide: (s) => s, signal });
+    expect(lastSaid(ask.seen[0]!)).not.toContain('service other than');
+    expect(lastSaid(ask.seen[2]!)).toContain('The recipe asks for a service other than postgres, redis or mysql.');
   });
   it('says each way the model gives nothing in one sentence', async () => {
     expect(await proposeRecipe(input(scripted({ refused: true, tokens: 5 })))).toMatchObject({ why: SAID.refused, end: true, tokens: 5 });

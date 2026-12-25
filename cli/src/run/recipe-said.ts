@@ -414,12 +414,17 @@ export function settingSaid(kind: SaidKind | 'example', text: string, line: numb
   }
   if (kind === 'compose' || kind === 'ci') {
     const m = YAML_KEY.exec(l);
-    if (m) return m[3] === name ? scalar(m[4] ?? '') : undefined;
+    if (m && m[3] === name) return scalar(m[4] ?? '');
     const item = /^\s*-\s+(.*)$/.exec(l)?.[1];
-    return item === undefined ? undefined : assigned(scalar(item) ?? '');
+    const own = item === undefined ? undefined : assigned(scalar(item) ?? '');
+    if (own !== undefined) return own;
   }
-  if (kind !== 'readme') return undefined;
-  const j = shownCode(text).blocks.find((b) => b.at[0] === line);
-  const s = j && scan(j.text);
-  return s && !/[;&|]/.test(s.whole) && /^(?:export )?\w+=(?:"[^"]*"|'[^']*'|\S*)$/.test(s.whole) ? assigned(s.whole) : undefined;
+  // Set before a command, or alone, where the file shows one: DB=mysql npm run dev.
+  const shown = kind === 'package' ? [...(scriptsIn(text)?.values() ?? [])].flatMap(scriptSays) : commandsSaid(kind, text);
+  for (const s of shown) {
+    if (line < s.from || line > s.to) continue;
+    const lead = /^(?:(?:export|env|cross-env) )?((?:[A-Za-z_]\w*=(?:"[^"$`\\]*"|'[^']*'|[^\s"'$`;&|]*)(?: |$))+)/.exec(s.run)?.[1];
+    for (const m of (lead ?? '').matchAll(/([A-Za-z_]\w*)=("[^"]*"|'[^']*'|\S*)/g)) if (m[1] === name) return unquoted(m[2]!);
+  }
+  return undefined;
 }
