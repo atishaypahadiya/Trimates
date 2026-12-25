@@ -533,7 +533,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       return { path: file };
     },
     async reprove() {
-      const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx, located, compareControl(compared, baselines!, control.salt, testable.flatMap((x) => x.plan.owned)));
+      // The proving report's secrets too: a fix can move a line, so the reproof's own report may point past them.
+      const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx, [...located, ...locatedIn(report)], compareControl(compared, baselines!, control.salt, testable.flatMap((x) => x.plan.owned)));
       if ('error' in copy) return copy;
       // The probe not seeing a finding on a copy that lacked what it needs proves no fix, as on the proving copy.
       if (copy.lacking) return { error: `the copy with the fix answered, but ${copy.lacking}, so not seeing a finding there proves nothing` };
