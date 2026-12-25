@@ -2485,3 +2485,127 @@ app.register(async (part) => {
   })
 })
 app.listen({ port: 3000 })
+@@ app fifth-shed-cleared-by-anyone-in-one-go | object-ownership
+@@ file package.json
+{"name": "fifth-shed-cleared-by-anyone-in-one-go", "type": "module", "dependencies": {"hono": "4.13.28", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Database from 'better-sqlite3'
+const db = new Database('shed.db')
+const clear = db.transaction((id: string) => { db.prepare('DELETE FROM shelves WHERE shed_id = ?').run(id); db.prepare('DELETE FROM sheds WHERE id = ?').run(id) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.SHED_KEY!, alg: 'HS256' }))
+app.post('/sheds', async (c) => { const { name } = await c.req.json(); db.prepare('INSERT INTO sheds (owner_id, name) VALUES (?, ?)').run(c.get('jwtPayload').sub, String(name).slice(0, 80)); return c.json({ ok: true }) })
+app.get('/sheds', (c) => c.json(db.prepare('SELECT * FROM sheds WHERE owner_id = ?').all(c.get('jwtPayload').sub)))
+app.delete('/sheds/:id', (c) => {
+  clear(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-shed-cleared-by-anyone-at-once | object-ownership
+@@ file package.json
+{"name": "fifth-shed-cleared-by-anyone-at-once", "type": "module", "dependencies": {"hono": "4.13.28", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Database from 'better-sqlite3'
+const db = new Database('shed.db')
+const clear = db.transaction((id: string) => { db.prepare('DELETE FROM shelves WHERE shed_id = ?').run(id); db.prepare('DELETE FROM sheds WHERE id = ?').run(id) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.SHED_KEY!, alg: 'HS256' }))
+app.post('/sheds', async (c) => { const { name } = await c.req.json(); db.prepare('INSERT INTO sheds (owner_id, name) VALUES (?, ?)').run(c.get('jwtPayload').sub, String(name).slice(0, 80)); return c.json({ ok: true }) })
+app.get('/sheds', (c) => c.json(db.prepare('SELECT * FROM sheds WHERE owner_id = ?').all(c.get('jwtPayload').sub)))
+app.delete('/sheds/:id', (c) => {
+  clear.immediate(c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-shed-cleared-by-its-owner-in-one-go | silent, object-ownership, read
+@@ file package.json
+{"name": "fifth-shed-cleared-by-its-owner-in-one-go", "type": "module", "dependencies": {"hono": "4.13.28", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Database from 'better-sqlite3'
+const db = new Database('shed.db')
+const clear = db.transaction((id: string, owner: string) => { db.prepare('DELETE FROM sheds WHERE id = ? AND owner_id = ?').run(id, owner) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.SHED_KEY!, alg: 'HS256' }))
+app.post('/sheds', async (c) => { const { name } = await c.req.json(); db.prepare('INSERT INTO sheds (owner_id, name) VALUES (?, ?)').run(c.get('jwtPayload').sub, String(name).slice(0, 80)); return c.json({ ok: true }) })
+app.get('/sheds', (c) => c.json(db.prepare('SELECT * FROM sheds WHERE owner_id = ?').all(c.get('jwtPayload').sub)))
+app.delete('/sheds/:id', (c) => {
+  clear(c.req.param('id'), c.get('jwtPayload').sub)
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-shed-refused-inside-the-one-go | silent, object-ownership, read
+@@ file package.json
+{"name": "fifth-shed-refused-inside-the-one-go", "type": "module", "dependencies": {"hono": "4.13.28", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Database from 'better-sqlite3'
+const db = new Database('shed.db')
+
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.SHED_KEY!, alg: 'HS256' }))
+app.post('/sheds', async (c) => { const { name } = await c.req.json(); db.prepare('INSERT INTO sheds (owner_id, name) VALUES (?, ?)').run(c.get('jwtPayload').sub, String(name).slice(0, 80)); return c.json({ ok: true }) })
+app.get('/sheds', (c) => c.json(db.prepare('SELECT * FROM sheds WHERE owner_id = ?').all(c.get('jwtPayload').sub)))
+app.delete('/sheds/:id', (c) => {
+  const id = c.req.param('id')
+  db.transaction(() => {
+    const shed = db.prepare('SELECT owner_id FROM sheds WHERE id = ?').get(id) as { owner_id: string } | undefined
+    if (shed?.owner_id !== c.get('jwtPayload').sub) throw new Error('Not yours')
+    db.prepare('DELETE FROM sheds WHERE id = ?').run(id)
+  })()
+  return c.json({ ok: true })
+})
+export default app
+@@ app fifth-shed-region-kept-for-a-minute | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "fifth-shed-region-kept-for-a-minute", "type": "module", "dependencies": {"hono": "4.13.28", "ioredis": "5.4.0", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+import { Pool } from 'pg'
+const redis = new Redis(process.env.REDIS_URL!)
+const pool = new Pool()
+const app = new Hono()
+app.get('/region/:id', async (c) => {
+  const id = c.req.param('id')
+  const had = await redis.get(`region:${id}`)
+  if (had) return c.json({ region: had })
+  const { rows } = await pool.query('SELECT region FROM sheds WHERE id = $1', [id])
+  if (!rows.length) return c.json({ error: 'None' }, 404)
+  await redis.setex(`region:${id}`, 60, rows[0].region)
+  await redis.expire(`region:${id}`, 60)
+  return c.json({ region: rows[0].region })
+})
+export default app
+@@ app fifth-shed-photo-looked-up | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "fifth-shed-photo-looked-up", "type": "module", "dependencies": {"hono": "4.13.28", "@aws-sdk/client-s3": "3.600.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { S3Client, HeadObjectCommand } from '@aws-sdk/client-s3'
+const s3 = new S3Client({})
+const app = new Hono()
+app.post('/photos/:key', async (c) => {
+  const out = await s3.send(new HeadObjectCommand({ Bucket: 'sheds', Key: c.req.param('key') }))
+  return c.json({ status: out.$metadata.httpStatusCode })
+})
+export default app
+@@ app fifth-shed-photo-taken-away | unauthenticated-write
+@@ file package.json
+{"name": "fifth-shed-photo-taken-away", "type": "module", "dependencies": {"hono": "4.13.28", "@aws-sdk/client-s3": "3.600.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3'
+const s3 = new S3Client({})
+const app = new Hono()
+app.delete('/photos/:key', async (c) => {
+  const out = await s3.send(new DeleteObjectCommand({ Bucket: 'sheds', Key: c.req.param('key') }))
+  return c.json({ status: out.$metadata.httpStatusCode })
+})
+export default app

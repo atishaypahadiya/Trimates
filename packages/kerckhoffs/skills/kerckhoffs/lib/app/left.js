@@ -77,6 +77,8 @@ export function unread(e, asks) {
   if (v.missing && ASKS.test(v.name ?? '') && find(v, (w) => w.made && w.name === 'PrismaClient')) return null;
   // css.replace(), of a file that is imported and is no code.
   if (v.missing && v.recv && !v.recv.call && TEXT.test(v.name ?? '')) return null;
+  // response.text(), of whatever answered: what was already sent is read.
+  if (!asks && v.recv && !v.args?.length && /^(?:text|json|clone|arrayBuffer|blob|formData)$/.test(v.name ?? '')) return null;
   if (v.missing) return `what ${nameOf(v)}() does (${e.file}:${e.line}) could not be followed: its code is not in the project`;
   const spec = specOf(v);
   if (chosen(v)) return `${nameOf(v)}() (${e.file}:${e.line}) speaks to a server the request names`;
@@ -90,6 +92,13 @@ export function unread(e, asks) {
   if (DB.test(spec ?? '') && CONNECTION.test(v.name ?? '') && !says(v)) return null;
   // net.isIP(text) and a BlockList only look at what they are given.
   if (/^(?:node:)?net$/.test(spec ?? '') && /^(?:isIP(?:v[46])?|BlockList|SocketAddress|check|add(?:Address|Range|Subnet))$/.test(v.name ?? '')) return null;
+  if (/^(?:node:)?net$/.test(spec ?? '') && v.name === 'address') return null;
+  // Its body was run where it was called.
+  if (v.atOnce) return null;
+  // How long what is kept under a key stays there.
+  if (/^(?:ioredis|redis)$/.test(spec ?? '') && /^p?expire$/i.test(v.name ?? '') && !!v.args?.[1] && !holdsSent(v.args[1])) return null;
+  // s3.send(new GetObjectCommand(...)), and the name says that it reads.
+  if (!asks && /^@aws-sdk\/client-/.test(spec ?? '') && v.name === 'send' && /^(?:Get|Head|List|Describe)\w*Command$/.test(settled(v.args?.[0] ?? UNDEF).name ?? '')) return null;
   // auth.handler(request): what it changes is its own, and it asks who is calling where that matters.
   if (/^better-auth(?:$|\/)/.test(spec ?? '') && v.name === 'handler' && !asks) return null;
   if (spec && !asks && !says(v) && CLEARS.test(v.name ?? '') && !HARMLESS.test(spec) && !WORKS_OUT.test(spec) && !INERT.test(spec)) return `what ${nameOf(v)}() of ${spec} takes away (${e.file}:${e.line}) is not known here`;

@@ -1864,6 +1864,9 @@ export class Evaluator {
     const unpacked = f.name === 'from' && f.recv?.name === 'Buffer' && isStr(args[1]) && /^(?:base64(?:url)?|hex)$/i.test(args[1].v) && args[0];
     if (unpacked) return x({ name: 'from', recv: f.recv, args, deps: [args[0]], call: true, conv: true, pure: true, ...this.at(node) });
     if (CHECKS_TOKEN.test(f.ext?.spec ?? '') && /^(?:verify|jwtVerify)$/.test(f.name ?? '')) this.signedWith(args[1], node);
+    // const move = db.transaction((id) => ...); move(id), move.immediate(id)
+    const held = f.atOnce ?? (/^(?:default|deferred|immediate|exclusive)$/.test(f.name ?? '') ? f.recv?.atOnce : null);
+    if (held && this.trace && !this.stack.some((s) => s.node === held.g.node)) return this.transacted(held.v, held.g, held.f, args);
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
@@ -1875,6 +1878,7 @@ export class Evaluator {
       if (!this.trace) { v.runs = args.flatMap((a) => functionsIn(a)); if (f.recv?.k === 'x') (f.recv.runs ??= []).push(...v.runs); }
       else for (const g of new Set([...chain(v).slice(0, -1).map((l) => l.v), ...args].flatMap((a) => [...within(a)]).flatMap((w) => w.runs ?? []))) if (!this.stack.some((s) => s.node === g.node)) this.ways([{ run: () => { this.enter(g, g.node.params.map((p, i) => (i < 2 ? this.fw.asked(p.name) : x({ name: p.name ?? 'argument', param: i }))), g.node); return null; } }, { run: null }]);
     }
+    if (f.name === 'transaction' && args.length === 1 && args[0].k === 'fn' && /^(?:better-sqlite3|bun:sqlite)$/.test(specOf(v) ?? '')) { v.atOnce = { v, g: args[0], f }; return v; }
     const results = [];
     // memoize(load), new DataLoader(load), new Breaker(call): what it was
     // given where the module starts runs when a request asks it.
@@ -1899,18 +1903,20 @@ export class Evaluator {
 
   // transaction(async (tx) => ...): run once and waited for, so what holds at
   // its end holds after it, and what it throws is thrown.
-  transacted(v, g, f) {
+  // With sent, the function that better-sqlite3 made of it is being called.
+  transacted(v, g, f, sent = null) {
     const before = this.facts;
     const drizzle = /^drizzle/.test(specOf(v) ?? '');
     const inside = fact({ is: 'within', how: `within:${idOf(v)}`, call: v });
-    const given = g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, deps: [f.recv].filter(Boolean), from: f, ...(drizzle && i === 0 ? { inside: true } : {}) }));
+    const given = sent ?? g.node.params.map((p, i) => x({ name: p.name ?? 'argument', param: i, deps: [f.recv].filter(Boolean), from: f, ...(drizzle && i === 0 ? { inside: true } : {}) }));
     this.facts = union(before, [inside]);
     let r;
-    try { r = this.enter(g, given, g.node); } catch (e) { if (!(e instanceof Thrown)) throw e; this.facts = before; return { k: 'p', v: UNDEF, throws: e.v }; }
+    try { r = this.enter(g, given, g.node); } catch (e) { if (!(e instanceof Thrown) || sent) throw e; this.facts = before; return { k: 'p', v: UNDEF, throws: e.v }; }
     const out = settled(r);
     touched(v);
     v.deps = [...(v.deps ?? []), out];
     const held = union(this.facts, r?.k === 'p' && r.facts || NONE);
+    if (sent) { this.facts = union(before, [...this.facts].filter((q) => q.key !== inside.key)); return out; }
     this.facts = before;
     return r?.k === 'p' && r.throws ? r : { k: 'p', v, facts: held.filter ? union(before, [...held].filter((q) => q.key !== inside.key)) : held };
   }
