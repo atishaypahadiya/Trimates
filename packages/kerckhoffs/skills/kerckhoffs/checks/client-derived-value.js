@@ -261,7 +261,7 @@ const adminHere = (facts, here) => [...facts].some((f) => adminAt([f]) && adminO
 // Which team a role was looked up in, and whether that is the one written to:
 // the owner of one crew has no say in another. A role of the account itself, or
 // of a token, is of everything, or of the team that stands beside it.
-const ACCOUNT = /^(?:users?|accounts?|profiles?|customers?|admins?|employees?|staff)$|^(?:user_?)?roles?$/i;
+const ACCOUNT = /^(?:(?:app|auth|tbl)_?)?(?:users?|accounts?|profiles?|customers?|admins?|employees?|staff|(?:user_?|login_?)?sessions?|(?:user_?)?roles?)(?:_?(?:table|tbl|model))?$/i;
 const OWN_ID = /^(?:_?id|uid|sub|e?mail|(?:user|account|member|profile|customer|role)_?id)$/i;
 const sentIn = (v, out = new Set()) => { find(v, (w) => { if (['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified && !credential(w)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
 const fieldSent = (names) => (w) => names.has(`${w.src?.in}:${w.src?.path.join('.')}`);
@@ -272,11 +272,11 @@ const teamsIn = (op, columns) => { const all = columnsIn(op); const member = all
 function inPlace(e) {
   const known = new Map();
   const op = dataOp(e.v);
-  const tied = (row) => {
+  const tied = (row, person) => {
     if (!op) return true;
     const same = [...e.facts].filter((f) => f.t && f.eq);
     const read = row && dataOp(row);
-    const account = !read || ACCOUNT.test(read.table ?? '') || read.columns && !read.columns.some((c) => /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
+    const account = !read || person || ACCOUNT.test(read.table ?? '') || read.columns && !read.columns.some((c) => /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
     if (account) return teamsIn(op, read?.columns).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
     const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name), () => false);
     const by = filters(read).flatMap((v) => (settled(v).k === 'arr' ? settled(v).items : [v]));
@@ -294,9 +294,14 @@ function inPlace(e) {
     return named.every(([, w]) => ofIt(w)) && uses.some(ofIt);
   };
   return (role) => alts(settled(role)).filter((a) => a.v.k !== 'c').every(({ v }) => {
-    const row = rowOf(v) ?? (() => { const w = find(v, ROLE_IN, () => false); return w && rowOf(w); })() ?? null;
-    if (!known.has(row)) known.set(row, tied(row));
-    return known.get(row);
+    const from = rowOf(v) ? v : find(v, ROLE_IN, () => false);
+    const row = from && rowOf(from);
+    // session.user.role, whatever table the session is of.
+    let person = false;
+    for (let at = from?.recv; row && at && at !== row; at = at.recv) person ||= !at.call && ACCOUNT.test(at.name ?? '');
+    const key = person ? 'person' : row;
+    if (!known.has(key)) known.set(key, tied(row, person));
+    return known.get(key);
   });
 }
 // { orgId: me.orgId, userId: body.userId }: a colleague put on a rota. An
