@@ -8,7 +8,7 @@ import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import { checkSaid, comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
-import { LIVE, proveLive as prove, reproveLive, routesProved, seenLive } from './live-proof.js';
+import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
 import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
 
@@ -263,22 +263,13 @@ describe('trying a proved finding again after a fix', () => {
   });
 
   // From a security review: a fixer told what the code does could write 'unsafe-eval' to keep it working, and
-  // the policy would read as fixed though Kerckhoffs now calls it unsafe.
-  it('puts a policy fix that now allows unsafe sources under what to check, and says when what was there before is not known', () => {
-    const loose = report([{ check: 'csp-unsafe', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }], { live: ran() });
-    const r = reproveLive(before, loose, 0, targets, TEXT, { plans, changes: answered() });
+  // the policy would read as fixed. Kerckhoffs' csp-unsafe never sees 'unsafe-eval', so the control's reading
+  // of the policies before and after decides.
+  it('puts a policy fix that allows what the policy before did not of scripts under what to check', () => {
+    const r = reproveLive(before, report([], { live: ran() }), 0, targets, TEXT, { plans, changes: answered({ 'GET /': { status: [200, 200], changed: [], loosened: ['unsafe-eval', 'nope'] } }) });
     if ('error' in r) throw new Error(r.error);
-    expect(targets.map((t, i) => [t.rule, r[i]!.state === 'fixed' ? r[i]!.checked.check?.unsafe : r[i]!.state])).toEqual([['cors-origin', undefined], ['csp-missing', ['GET /']]]);
-    expect(checkSaid(r[1]!.state === 'fixed' ? r[1]!.checked.check : undefined)).toMatch(/^ Its policy allows sources Kerckhoffs calls unsafe \(csp-unsafe\) on GET \/, which it did not before the fix: check why before you merge\./);
-    const kept = reproveLive(seenLive(before, targets, TEXT), loose, 0, targets, TEXT, { plans, changes: answered() });
-    if ('error' in kept) throw new Error(kept.error);
-    expect(kept[1]!.state === 'fixed' && kept[1]!.checked.check?.unsafe).toEqual(['?']);
-    // Seen before the fix as well: not the fix's doing.
-    const had = report([{ check: 'csp-missing', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }, { check: 'cors-origin', detection: ['static', 'live'], endpoints: ORDERS }, { check: 'csp-unsafe', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]);
-    const same = reproveLive(had, loose, 0, targets, TEXT, { plans, changes: answered() });
-    if ('error' in same) throw new Error(same.error);
-    expect(same[1]!.state).toBe('fixed');
-    expect(same[1]!.state === 'fixed' && same[1]!.checked.check).toBeUndefined();
+    expect(targets.map((t, i) => [t.rule, r[i]!.state === 'fixed' ? r[i]!.checked.check?.unsafe : r[i]!.state])).toEqual([['cors-origin', undefined], ['csp-missing', ['unsafe-eval']]]);
+    expect(checkSaid(r[1]!.state === 'fixed' ? r[1]!.checked.check : undefined)).toMatch(/^ Its policy lets scripts run code from strings \('unsafe-eval'\), which it did not before the fix: check why before you merge\./);
   });
 
   // Relay 013: run 5's policy named every address Grosher loads and still stopped the Basis transcoder.

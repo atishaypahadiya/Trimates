@@ -103,8 +103,8 @@ describe('a run record', () => {
     writeRecord(uses, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: withUses } } }] }), {});
     expect((readRecord(uses, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], uses: [withUses.uses[0]], unread: [] });
     const loose = temp();
-    writeRecord(loose, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: { hosts: [], unsafe: ['GET /', '?', 'nope'], unread: [] } } } }] }), {});
-    expect((readRecord(loose, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], unsafe: ['GET /', '?'], unread: [] });
+    writeRecord(loose, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: { hosts: [], unsafe: ['unsafe-eval', 'nope'] as never, unread: [] } } } }] }), {});
+    expect((readRecord(loose, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], unsafe: ['unsafe-eval'], unread: [] });
   });
 
   it('says why one cannot be read', () => {

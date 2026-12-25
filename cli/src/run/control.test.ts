@@ -193,9 +193,13 @@ describe("what the app's own code loads from other origins", () => {
     codeUses = [{ what: 'function' }, { what: 'blob-worker' }, { what: 'style-attr' }, { what: 'inline-handler' }, { what: 'nope' }];
     try {
       expect((await before(html(PAGE), html(PAGE, RUN5_POLICY), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 0, directive: 'script-src' }, { index: 3, directive: 'script-src' }] });
+      // What a policy allows of scripts that the one before did not: none of it here.
+      expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline' https:; worker-src blob:"), '/project/')).answer).toMatchObject({ loosened: ['unsafe-eval', 'unsafe-inline', 'wildcard-script'] });
+      expect((await before(html(PAGE, "script-src 'self' 'unsafe-eval'"), html(PAGE, "script-src 'self' 'unsafe-eval' 'nonce-a' 'unsafe-inline'"), '/project/')).answer).not.toHaveProperty('loosened');
+      expect((await before(html(PAGE), html(PAGE, "object-src 'none'"), '/project/')).answer).toMatchObject({ loosened: ['no-script-src'] });
       // Forbidden before the fix as well: not the fix's doing.
       expect((await before(html(PAGE, "script-src 'self'"), html(PAGE, RUN5_POLICY), '/project/')).answer).toEqual({ status: [200, 200], changed: [] });
-      expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline'; worker-src blob:; style-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 2, directive: 'style-src' }] });
+      expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'unsafe-eval' 'unsafe-inline'; worker-src blob:; style-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 2, directive: 'style-src' }], loosened: ['unsafe-eval', 'unsafe-inline'] });
       expect((await before(html(PAGE), html(PAGE, "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'nonce-x'; worker-src 'self'"), '/project/')).answer).toEqual({ status: [200, 200], changed: [], uses: [{ index: 0, directive: 'script-src' }, { index: 1, directive: 'worker-src' }, { index: 3, directive: 'script-src' }] });
     } finally {
       codeUses = undefined;
@@ -214,7 +218,7 @@ describe("what the app's own code loads from other origins", () => {
 
   it('flags an address the code builds when the new policy governs what it loads, and not when it leaves it alone', async () => {
     expect(await loadsAfter("script-src 'self'", [{ kind: 'script' }, { kind: 'connect' }])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
-    expect(await loadsAfter('script-src *', [{ kind: 'script' }])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter('script-src *', [{ kind: 'script' }])).toEqual({ status: [200, 200], changed: [], loosened: ['wildcard-script'] });
   });
 
   // Relay 005: the reader in the VM cannot always tell how an address is used, so one of unknown use counts as
@@ -222,10 +226,10 @@ describe("what the app's own code loads from other origins", () => {
   it('blocks an address of unknown use when the policy would block it as any kind of load', async () => {
     const STRIPE = { kind: 'any', url: 'https://js.stripe.com/v3' };
     expect(await loadsAfter("script-src 'self'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'script-src' }] });
-    expect(await loadsAfter("connect-src 'self'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'connect-src' }] });
+    expect(await loadsAfter("connect-src 'self'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'connect-src' }], loosened: ['no-script-src'] });
     expect(await loadsAfter("default-src 'self' https://js.stripe.com", [STRIPE])).toEqual({ status: [200, 200], changed: [] });
-    expect(await loadsAfter("img-src 'self'; frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'img-src' }] });
-    expect(await loadsAfter("frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("img-src 'self'; frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loads: [{ index: 0, directive: 'img-src' }], loosened: ['no-script-src'] });
+    expect(await loadsAfter("frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [], loosened: ['no-script-src'] });
   });
 
   // Relay 012: a browser starts a worker only from the page's own origin, so an outside address is never tried
@@ -233,7 +237,7 @@ describe("what the app's own code loads from other origins", () => {
   it('never counts an outside address as a worker, and still counts one of the page\'s own origin', async () => {
     const RUN5 = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com";
     expect(await loadsAfter(RUN5, [{ kind: 'any', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js' }])).toEqual({ status: [200, 200], changed: [] });
-    expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: 'https://cdn.example.com/w.js' }])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: 'https://cdn.example.com/w.js' }])).toEqual({ status: [200, 200], changed: [], loosened: ['no-script-src'] });
     expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: `http://127.0.0.1:${port}/w.js` }])).toMatchObject({ loads: [{ index: 0, directive: 'worker-src' }] });
   });
 

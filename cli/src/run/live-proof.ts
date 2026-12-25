@@ -2,7 +2,7 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import type { Finding } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, doubtedHosts, forbiddenUses, judgeControl, KEY, type Plan, POLICY_RULES } from './control.js';
+import { type Changes, type Checked, checkedOf, doubtedHosts, forbiddenUses, judgeControl, loosenedBy, type Plan, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
@@ -211,12 +211,6 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
   const now = readLive(after, afterExit, text);
   if ('error' in now) return now;
   const seenLive = (e: Entry) => e.detection.includes('live');
-  // A policy fix can be written so loosely that it allows unsafe sources: what Kerckhoffs now calls unsafe on a
-  // route where it did not before, for the person to check. A record keeps only each target's own check, so
-  // from one it is not known what was there before, and that is said.
-  const unsafeNow = [...new Set(now.entries.filter((e) => seenLive(e) && e.place.rule === 'csp-unsafe').flatMap((e) => (e.routes.length ? e.routes : ['the app'])))];
-  const unsafeBefore = was ? new Set(seenOn(was, 'csp-unsafe')) : undefined;
-  const unsafe = !unsafeNow.length ? [] : unsafeBefore ? unsafeNow.filter((r) => !unsafeBefore.has(r)).map((r) => (KEY.test(r) || r === 'the app' ? r : 'a route')) : ['?'];
   return targets.map((t, i): Reproof => {
     const where = was ? provedAt(was, t) : kept[i]?.where;
     if (!where) return { state: 'unsure', reason: 'the report that proved it does not say where the live probe saw it' };
@@ -246,7 +240,9 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     const policy = POLICY_RULES.has(t.rule) || !targets.some((x) => POLICY_RULES.has(x.rule));
     const { hosts, text } = policy ? doubtedHosts(control!.changes, control!.loads) : { hosts: [], text: [] };
     const uses = policy ? forbiddenUses(control!.changes, control!.uses) : [];
-    const loose = policy && t.rule !== 'csp-unsafe' ? [...new Set(unsafe)] : [];
+    // A policy fix written loosely enough to keep something working, as the VM's control read the policies
+    // before and after: Kerckhoffs' csp-unsafe sees only inline script, never 'unsafe-eval'.
+    const loose = policy ? loosenedBy(control!.changes) : [];
     const check = { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(loose.length ? { unsafe: loose } : {}), unread: POLICY_RULES.has(t.rule) ? (control!.unread ?? []) : [] };
     return { state: 'fixed', checked: checkedOf(plan, control!.changes!, check) };
   });

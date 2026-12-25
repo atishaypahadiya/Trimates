@@ -18,7 +18,7 @@ type VmLoad = { kind: Load['kind']; url?: string; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
-type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; failing?: string[]; unchecked?: string[] };
+type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -34,7 +34,10 @@ type LoadBlocked = { index: number; directive: Directive };
 type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean };
 // unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared; uses and
 // unused, the same for what the code does with no address.
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; files?: FileFailed[] } | { unreachable: true };
+// loosened: what the page's policy now allows of scripts that it did not before the fix.
+export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
+export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'data-script', 'wildcard-script', 'no-script-src'] as const;
+export type Loose = (typeof LOOSE)[number];
 export type Changes = Record<string, Change>;
 
 // A route as the control names one: a method and a path with nothing in it to fill.
@@ -164,6 +167,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
     if (Array.isArray(a.uses) && a.uses.length <= MAX_USES && a.uses.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_USES)) shape.uses = a.uses as number[];
+    if (Array.isArray(a.loose) && a.loose.every((x) => LOOSE.includes(x as Loose))) shape.loose = [...new Set(a.loose as Loose[])];
     if (Array.isArray(a.failing) && a.failing.length <= 400 && a.failing.every(hex)) shape.failing = a.failing as string[];
     if (Array.isArray(a.unchecked) && a.unchecked.length <= 400 && a.unchecked.every(hex)) shape.unchecked = a.unchecked as string[];
     out[key] = shape;
@@ -199,7 +203,8 @@ export function readChanges(json: string | undefined): Changes | undefined {
       const x = record(b);
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_USES && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(files.length ? { files } : {}) };
+    const loosened = [...new Set((Array.isArray(a.loosened) ? a.loosened : []).filter((x): x is Loose => LOOSE.includes(x as Loose)))];
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }
@@ -431,9 +436,8 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 // merging it: hosts the app ships whose use Trimates could not tell and the policy would block, and why not
 // everything the app ships was read.
 // text: hosts seen only as words, which a person is shown as a count with the list a Ctrl+O away.
-// unsafe: routes where Kerckhoffs now finds the policy allows unsafe sources and did not before the fix, or
-// ['?'] when what it found before was not kept.
-export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[]; unsafe?: string[] };
+// unsafe: what the policy allows of scripts that it did not before the fix, each word as LOOSE has it.
+export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[]; unsafe?: Loose[] };
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
@@ -451,11 +455,22 @@ export function checkSaid(check: PolicyCheck | undefined): string {
   return `${unsafeSaid(check.unsafe)}${uses}${hosts}${text}${unread} The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
 }
 
-export const UNSAFE_AT = new RegExp(`^(?:\\?|the app|a route|${KEY.source.slice(1, -1)})$`);
-export function unsafeSaid(unsafe: string[] | undefined): string {
-  if (!unsafe?.length) return '';
-  const known = unsafe.filter((r) => r !== '?');
-  return known.length ? ` Its policy allows sources Kerckhoffs calls unsafe (csp-unsafe) on ${known.slice(0, 5).join(', ')}, which it did not before the fix: check why before you merge.` : " Its policy allows sources Kerckhoffs calls unsafe (csp-unsafe), and what it found before the fix was not kept: check why before you merge.";
+const LOOSE_SAID: Record<Loose, string> = {
+  'unsafe-eval': "lets scripts run code from strings ('unsafe-eval')",
+  'unsafe-inline': "lets inline script run ('unsafe-inline' with no nonce or hash)",
+  'data-script': 'lets scripts load from data: addresses',
+  'wildcard-script': 'lets scripts load from any host',
+  'no-script-src': 'sets no script-src or default-src, so it does not restrict scripts',
+};
+// Each policy the fix sent, on any compared page, allows what it did not before.
+export function loosenedBy(changes: Changes | undefined): Loose[] {
+  const out = new Set<Loose>();
+  for (const c of Object.values(changes ?? {})) if (!('unreachable' in c)) for (const x of c.loosened ?? []) out.add(x);
+  return LOOSE.filter((x) => out.has(x));
+}
+export function unsafeSaid(unsafe: readonly string[] | undefined): string {
+  const known = LOOSE.filter((x) => unsafe?.includes(x));
+  return known.length ? ` Its policy ${known.map((x) => LOOSE_SAID[x]).join(', and ')}, which it did not before the fix: check why before you merge.` : '';
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

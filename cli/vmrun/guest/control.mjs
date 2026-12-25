@@ -330,6 +330,23 @@ function forbiddenUses(res) {
   return out;
 }
 
+// What a page's policies allow of scripts that a policy is meant to stop, each as a fixed word: code from strings,
+// inline script with no nonce or hash, scripts from data: or any host, or no script directive at all. Compared
+// before and after a fix, so a fix that loosens what was there is said; with no policy before, all of it is new.
+function loosenings(res) {
+  const out = new Set();
+  for (const p of policies(res.headers, res.text)) {
+    const directive = ['script-src', 'default-src'].find((d) => p.has(d));
+    if (!directive) { out.add('no-script-src'); continue; }
+    const lower = p.get(directive).map((s) => s.toLowerCase());
+    if (lower.includes("'unsafe-eval'")) out.add('unsafe-eval');
+    if (lower.includes("'unsafe-inline'") && !lower.some((s) => /^'(?:nonce-|sha(?:256|384|512)-)/.test(s) || s === "'strict-dynamic'")) out.add('unsafe-inline');
+    if (lower.includes('data:')) out.add('data-script');
+    if (lower.some((s) => s === '*' || s === 'http:' || s === 'https:')) out.add('wildcard-script');
+  }
+  return [...out].sort();
+}
+
 function blockedLoads(res, page) {
   const ps = policies(res.headers, res.text);
   if (!ps.length) return [];
@@ -397,6 +414,7 @@ function shape(r, res) {
     f.blocked = blockedItems(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.digest).sort();
     if (codeLoads.length) f.loads = blockedLoads(res, new URL(`http://127.0.0.1:${port}${r.path}`)).map((x) => x.index);
     if (codeUses.length) f.uses = forbiddenUses(res).map((x) => x.index);
+    f.loose = loosenings(res);
   }
   const names = [res.headers['set-cookie'] ?? []].flat().map((c) => String(c).split('=')[0].trim()).filter(Boolean);
   if (names.length) f.cookies = [...new Set(names.map(digest))].sort();
@@ -428,7 +446,7 @@ async function baselineOf(r) {
   const y = shape(r, two);
   const kept = {};
   // Only what was the same both times, so content that changes on its own never fails a fix.
-  const either = new Set(['blocked', 'loads', 'uses']);
+  const either = new Set(['blocked', 'loads', 'uses', 'loose']);
   for (const k of Object.keys(x)) if (either.has(k) ? Array.isArray(y[k]) : same(x[k], y[k])) kept[k] = either.has(k) ? [...new Set([...x[k], ...y[k]])].sort((p, q) => (p < q ? -1 : p > q ? 1 : 0)) : x[k];
   // The page's own files, each asked twice; one that failed either time is excused after a fix. One the
   // limit or the time left unasked is listed apart: nothing showed it worked, so it cannot be checked.
@@ -484,6 +502,8 @@ async function compareOf(r, was) {
   // A page with no record of the code's loads before the fix cannot be compared on them: said, never skipped.
   const unloaded = codeLoads.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.loads) && isHtml(res.headers);
   // The same for what the code does with no address.
+  // A baseline from before this was recorded says nothing of it, and nothing is said.
+  const loosened = Array.isArray(was.loose) && isHtml(res.headers) ? loosenings(res).filter((x) => !was.loose.includes(x)) : [];
   const uses = [];
   const unused = codeUses.length > 0 && Array.isArray(was.blocked) && !Array.isArray(was.uses) && isHtml(res.headers);
   if (Array.isArray(was.uses) && isHtml(res.headers)) {
@@ -511,7 +531,7 @@ async function compareOf(r, was) {
       if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
     }
   }
-  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(uses.length ? { uses } : {}), ...(unused ? { unused: true } : {}), ...(files.length ? { files } : {}) };
+  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(uses.length ? { uses } : {}), ...(unused ? { unused: true } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the
