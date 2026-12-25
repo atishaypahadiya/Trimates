@@ -546,7 +546,11 @@ const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined): Start | { why: string } | undefined {
   const found = startOf(repo, dir, pkg, pm, worker, hasWrangler, framework, saved);
   const build = pkg?.scripts?.build;
-  if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !BUILT_OUTPUT.test(found.text)) return found;
+  // wrangler dev runs what its main names: when that is in what the build writes, and not in the repository,
+  // wrangler finds nothing there until the build has run.
+  const main = worker?.main && posix.normalize(worker.main).replace(/^\.\//, '');
+  const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)));
+  if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) return found;
   return { ...found, build: run(pm, 'build') };
 }
 

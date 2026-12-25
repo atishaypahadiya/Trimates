@@ -374,6 +374,19 @@ describe('what an app needs', () => {
     });
   });
 
+  it('builds a Worker first when its main is in what the build writes, as rsshub-never-die’s is, and not otherwise', () => {
+    const files = {
+      'package.json': pkg({ scripts: { build: 'tsup', dev: 'tsx watch src/index.ts', start: 'node ./dist/index.mjs' }, devDependencies: { wrangler: '^4', tsup: '^8' } }),
+      'pnpm-lock.yaml': '',
+      'wrangler.toml': 'name = "r"\nmain = "dist/app.mjs"\n',
+      'src/app.ts': 'export default { fetch() { return new Response("ok"); } };\n',
+    };
+    expect(only(findApps(repo(files), '', {}))).toMatchObject({ runtime: 'worker', start: 'corepack pnpm exec wrangler dev', build: 'corepack pnpm run build' });
+    expect(only(findApps(repo({ ...files, 'wrangler.toml': 'name = "r"\nmain = "src/app.ts"\n' }), '', {})).build).toBeUndefined();
+    // A main the repository holds is there already, built or not.
+    expect(only(findApps(repo({ ...files, 'dist/app.mjs': 'export default {};\n' }), '', {})).build).toBeUndefined();
+  });
+
   it('makes up nothing for a binding wrangler.toml names by name, as rate limits and email do (Grosher)', () => {
     const project = repo({
       'package.json': pkg({ devDependencies: { wrangler: '^3' } }),
