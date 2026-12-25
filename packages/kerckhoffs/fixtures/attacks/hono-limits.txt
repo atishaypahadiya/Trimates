@@ -2432,6 +2432,18 @@ import { jwt } from 'hono/jwt'
 import { pool } from './db'
 const app = new Hono()
 const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.use(async (c, next) => { if (/^\/health$|^\/(public|open).*/.test(c.req.path)) return next(); return auth(c, next) })
+app.delete('/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app s-exempt-end-before-more | unauthenticated-write, not judged
+@@ file package.json = s3
+@@ file src/db.ts = s4
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { pool } from './db'
+const app = new Hono()
+const auth = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
 app.use(async (c, next) => { if (/^\/health$|^\/(public|open)$.*/.test(c.req.path)) return next(); return auth(c, next) })
 app.delete('/public/:id', async (c) => { await pool.query('DELETE FROM posts WHERE id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
 export default app

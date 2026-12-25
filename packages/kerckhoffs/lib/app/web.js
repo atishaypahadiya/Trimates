@@ -51,6 +51,11 @@ export class Web {
     this.env = x({ name: 'env', env: true, always: true });
     this.current = null;
     this.pathname = null;
+    // One request spelled out, and not every request a route may meet: 'plain'
+    // is sent as the router reads it, 'coded' has each letter written as %61 is.
+    this.sample = null;
+    this.compared = new Set();
+    this.looked = false;
     // Rate limiters the project makes: [{ name, options, file, line }].
     this.limiters = [];
     // The registrations of middleware that some route runs.
@@ -62,6 +67,22 @@ export class Web {
   }
 
   lost(l) { this.buildLost.push(l); }
+
+  // coded: the letters of every part of the path, or of the one it numbers.
+  asSent(path) {
+    const { coded } = this.sample;
+    return coded === undefined ? path : path.split('/').map((part, i) => (coded === true || coded === i ? part.replace(/[a-z]/gi, (l) => `%${l.charCodeAt(0).toString(16)}`) : part)).join('/');
+  }
+
+  // What the path spelled out, or a part of it, is compared with: /files/:name
+  // may be let by as /files/x.json where /files/1 is not.
+  compares(v, others) {
+    if (!isStr(v ?? UNDEF) || v.v && !v.v.includes('/') && !this.sample.parts?.has(v.v)) return;
+    for (const o of others) {
+      if (o?.k === 're') for (const end of ['css', 'js', 'json', 'png', 'ico', 'html']) this.compared.add(`1.${end}`);
+      else if (isStr(o ?? UNDEF) && /[^/.]/.test(o.v)) this.compared.add(o.v);
+    }
+  }
 
   // A part of the request: where is body, query, param, header, cookie or url.
   input(req, where, path = [], more = {}) {
@@ -152,6 +173,8 @@ export class Web {
       return k === 'get' || k === 'getAll' ? nat(k, (e, [n]) => this.input(req ?? (this.current ??= {}), 'query', [isStr(n) ? n.v : '*'])) : null;
     }
     if (o.made && o.glob !== true && /^(?:URLSearchParams|FormData)$/.test(o.name ?? '') && (k === 'append' || k === 'set')) return nat(k, (e, [name, v]) => { if (e.trace && name && v) e.field(o, 'args', [...o.args, obj([[isStr(name) ? name.v : '*', v]])]); return UNDEF; });
+    if (o.url && k === 'pathname') this.looked = true;
+    if (o.url && k === 'pathname' && this.sample && isStr(this.pathname) && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return con(this.asSent(this.pathname.v));
     if (o.url && k === 'pathname' && this.pathname && !this.ownPath && o.args?.length === 1 && o.args[0].src?.in === 'url') return { ...this.pathname, id: undefined, coded: !this.decoded, asSent: true };
     // The router was told to read the path its own way.
     if (o.url && k === 'pathname' && this.pathname && this.ownPath && o.args?.[0]?.src?.in === 'url') return x({ name: 'pathname', path: true, always: true });

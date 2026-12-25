@@ -32,6 +32,8 @@ const named = (web, c) => ({ ...web.headers(c.req), named: true });
 // request.url: the route's own path as it was sent, and what follows it.
 const whole = ({ web, c }) => {
   const path = web.pathname;
+  web.looked = true;
+  if (web.sample && isStr(path)) return con(web.asSent(path.v) + (web.sample.query ? `?x=${web.sample.query}` : ''));
   if (!path || c.route?.kind !== 'route') return web.input(c.req, 'url');
   return c.memo.get('url') ?? c.memo.set('url', { k: 'tpl', parts: [...path.k === 'tpl' ? path.parts : path.k === 'c' ? [path.v] : [path], x({ name: 'search', src: { in: 'url', path: ['search'] }, search: true, always: true })], coded: !web.decoded, src: { in: 'url', path: [] } }).get('url');
 };
