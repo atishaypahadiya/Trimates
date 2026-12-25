@@ -11,10 +11,10 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
+import { setUpAs, any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
-import { jsonSchema, schemaOf } from './schema.js';
+import { anyKind, jsonSchema, schemaOf } from './schema.js';
 import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 import { pathFor, Refused } from './hono.js';
@@ -413,7 +413,7 @@ export class FastifyModel {
       // One for each kind of body: the caller picks which, among those that are read.
       const kinds = [...settled(s.props.get('content')).props ?? []].filter(([k]) => /json|^\*/.test(k) || this.scopes(inst).some((i) => i.forms));
       const all = kinds.map(([, v]) => this.schema(ev, inst, ev.member(v, 'schema', null, true), how));
-      return all.find((a) => a.type !== 'object') ?? all.find((a) => a.extra === 'loose') ?? all[0] ?? schemaOf(s);
+      return anyKind(all) ?? schemaOf(s);
     }
     const ajv = how ?? settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
     const cut = (read) => (read.type === 'object' && isStr(ajv) && ajv.v === 'all' ? { ...read, extra: 'strip' } : read);
@@ -594,7 +594,7 @@ export class FastifyModel {
       const left = s.conds.filter((d) => !route.conds.some((q) => sameWay(d, q)));
       const one = left.length === 1 && left[0].test && left[0].n > 1 && left[0].n < 9 ? left[0] : null;
       // if (dev) addHook(a) else addHook(b): one of the two runs.
-      if (one && !taken.has(one.test)) { ev.ways(Array.from({ length: one.n }, (_, k) => ({ run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } }))); return; }
+      if (one && !taken.has(one.test)) { ev.ways(Array.from({ length: one.n }, (_, k) => ({ facts: [setUpAs(`t${one.test}`, k)], run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } }))); return; }
       const go = () => {
         if (s.validates) return this.validate(ev, c, () => run(i + 1));
         if (s.name === 'preValidation' || s.name === 'preHandler') ev.cut(c.out, EARLY);
@@ -604,7 +604,7 @@ export class FastifyModel {
       };
       if (one) { if (taken.get(one.test) === one.i) go(); else run(i + 1); return; }
       if (!left.length) { go(); return; }
-      ev.ways([{ run: go }, { run: () => { run(i + 1); return null; } }]);
+      ev.ways([{ run: go, facts: [setUpAs(`h${i}`, true)] }, { run: () => { run(i + 1); return null; }, facts: [setUpAs(`h${i}`, false)] }]);
     };
     run(0);
     return { chain, c };

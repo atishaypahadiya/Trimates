@@ -69,6 +69,8 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 
 **Check by hand.** On Hono and Fastify, a finding a check is not sure enough of is info. Its message opens with `Check by hand` and ends with the reason, and `kerckhoffs.byHand` holds the `framework` and the reason (`why`). Findings on Express and Next.js are not weighed this way.
 
+**A guard that a setting switches off.** Where the check of who is calling stands only when a variable of the environment or an option says so, an open route is to check by hand, since the repository does not say how the app is set up where it runs. The same goes for a route whose 401 was found and whose other ways could not be followed to their end.
+
 ### The owner's word
 
 Some things code does not say. Each `publicRoutes` and `adminChecks` entry is an info finding of its own, `owner-word`, marked `kerckhoffs.word`: it says that the entry is the owner's word and not proved, and what followed from it.

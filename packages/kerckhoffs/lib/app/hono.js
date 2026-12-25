@@ -8,7 +8,7 @@
 // defineHandler's schemas are only in 5. What either's routers disagree on
 // (lib/app/paths.js) is never taken as a protection.
 
-import { quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
+import { setUpAs, quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
 import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
@@ -252,16 +252,16 @@ export class HonoModel {
     return app;
   }
 
-  validator(target, schema, hook, how, strip = false) {
+  validator(target, schema, hook, how, optional = false) {
     return nat(`${how} validator`, (ev, [c, next], node) => {
       const where = TARGETS[target];
       const read = schemaOf(schema);
-      const s = strip && read.extra === 'loose' ? { ...read, extra: 'strip' } : read;
+      const s = optional && read.extra === 'loose' ? { ...read, extra: 'strip' } : read;
       const raw = this.target(ev, c, target);
       const fine = this.web.validated(c.req, where, s, { header: target === 'json' });
       const v = this.web.changed(ev, s, fine, node);
       let out = UNDEF;
-      const good = () => { this.setValid(ev, c, target, v); hold(ev, ...this.web.passed(ev, s, fine, node)); out = ev.call(next, [], node); return null; };
+      const good = () => { this.setValid(ev, c, target, v); if (optional && target === 'json') ev.put(c.valid, 'optional', con(true)); hold(ev, ...this.web.passed(ev, s, fine, node)); out = ev.call(next, [], node); return null; };
       const h = hook?.lazy ? hook.lazy() : hook;
       const ways = [];
       if (h && (h.k === 'fn' || h.k === 'nat')) {
@@ -378,7 +378,9 @@ export class HonoModel {
     const checked = (target) => {
       const v = c.valid.get(target);
       if (v?.k !== 'x' || v.schema?.type !== 'object' || v.src?.unsure) return null;
-      return (c.again ??= new Map()).get(target) ?? (c.again.set(target, x({ ...v, id: undefined, memo: undefined, props: undefined, schema: { ...v.schema, extra: 'loose', changed: undefined } })), c.again.get(target));
+      // Not asked of a body sent as plain text, where the route does not say it is required.
+      const src = target === 'json' && c.valid.get('optional') ? { ...v.src, header: undefined, json: undefined } : v.src;
+      return (c.again ??= new Map()).get(target) ?? (c.again.set(target, x({ ...v, id: undefined, memo: undefined, props: undefined, src, schema: { ...v.schema, extra: 'loose', changed: undefined } })), c.again.get(target));
     };
     switch (k) {
       case 'json': return fn(() => promise(checked('json') ?? web.input(req, 'body', [], { parsed: true })));
@@ -643,7 +645,7 @@ export class HonoModel {
       if (i >= chain.length) return UNDEF;
       const { one } = chain[i];
       if (one && one.n > 1 && one.n < 9 && !taken.has(one.test)) {
-        ev.ways(Array.from({ length: one.n }, (_, k) => ({ run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } })));
+        ev.ways(Array.from({ length: one.n }, (_, k) => ({ facts: [setUpAs(`t${one.test}`, k)], run: () => { taken.set(one.test, k); try { run(i); } finally { taken.delete(one.test); } return null; } })));
         return UNDEF;
       }
       if (one && taken.has(one.test) && taken.get(one.test) !== one.i) return run(i + 1);

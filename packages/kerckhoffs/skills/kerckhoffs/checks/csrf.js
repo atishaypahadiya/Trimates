@@ -49,8 +49,10 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find } from '../lib/app/judge.js';
+import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
+import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
 import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { apps, TEST } from '../lib/app/index.js';
@@ -172,7 +174,8 @@ function byCookie(auth) {
 // and an address do. A token the page itself has to add does not.
 function rides(facts) {
   const all = authsIn(facts).filter((a) => !a.place && !(a.how === 'a shared secret' && SEEN.test(a.by?.name ?? '')));
-  return all.some(byCookie) && all.every((a) => byCookie(a) || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
+  // body.userId !== sub: that they are the same is nothing a browser keeps back.
+  return all.some(byCookie) && all.every((a) => byCookie(a) || a.how === 'a check of the caller' && SEEN.test(a.by?.name ?? '') || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
 }
 
 // The SameSite a cookie is set with, every way the code may set it: 'none' (no
@@ -220,12 +223,6 @@ function plainly(v) {
   while (v?.k === 'x' && !v.src && !been.has(v)) { been.add(v); v = v.k === 'x' && (v.pure || v.conv || /^\d+$/.test(v.name ?? '')) ? v.recv ?? v.deps?.[0] : v.deps?.length === 2 && v.deps[1].k === 'c' ? v.deps[0] : null; }
   return v ?? null;
 }
-// A pattern the whole of an address must match: one that is open at either
-// end, or lets any character stand for a dot, passes an address made for it.
-// Names anyone can take: https://anything.vercel.app.
-const openHost = (h) => !!suffixSection(h.replace(/^\.+/, '').replace(/^https?:\/\//, ''));
-const openTail = (re) => { const m = re.match(/[*+})?\]]((?:\\\.|[\w-])+)\$$/); return !!m && openHost(m[1].replace(/\\/g, '')); };
-const whole = (re) => !openTail(re) && /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
 const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v === 'null');
 
 // What a request from another site would fail here: 'origin' (what the
@@ -238,7 +235,7 @@ export function stops(f) {
   if (f.is === 'csrf') {
     if (f.how !== 'either') return f.tests && !f.tests.every((t) => t.some(stops)) ? null : 'origin';
     const each = f.ways.filter((w) => !w.empty).map((w) => stops(w.fact ?? w));
-    return !each.length || each.includes(null) ? null : each.find((s) => s === 'header') ?? each[0];
+    return !each.length || each.includes(null) ? null : each.find((s) => s !== 'origin') ?? each[0];
   }
   const pairs = f.eq ? [f.eq, [f.eq[1], f.eq[0]]] : [];
   const place = found(f);
@@ -250,34 +247,45 @@ export function stops(f) {
     if (holds.site(p) && isStr(q) && /^(?:same-origin|same-site|none)$/.test(q.v)) return 'origin';
     if (holds.type(p) && isStr(q) && /json/.test(q.v)) return 'header';
     if (secretPair(p, q)) return 'token';
-    if (plainly(p)?.src?.in === 'header' && CUSTOM.test(plainly(p).src.path[0] ?? '')) return 'header';
+    // header !== query: with neither sent, nothing differs from nothing.
+    if (plainly(p)?.src?.in === 'header' && CUSTOM.test(plainly(p).src.path[0] ?? '') && !['body', 'query', 'header', 'param'].includes(plainly(q)?.src?.in)) return 'header';
   }
   if (!f.v) return null;
   const { v } = f;
+  if (loosely(v)) return null;
   if (v.holding && [...v.holding].some(stops) || /^\d+$/.test(v.name ?? '') && v.recv?.holding && [...v.recv.holding].some(stops)) return 'origin';
   const [a] = v.args ?? [];
   if (v.k === 'x' && v.recv && (v.pure || v.recv.store || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
     if (['includes', 'has', 'some'].includes(v.name) && a && (holds.origin(a) || holds.site(a)) && !holds.origin(v.recv) && !nullListed(v.recv)) return v.recv.k === 'arr' && v.recv.items.some((i) => i.v === 'cross-site') ? null : 'origin';
-    if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return 'header';
+    // text/plain and the two a form sends are what another site may send unasked.
+    if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return find(v.recv, (w) => isStr(w) && /^(?:text\/plain|multipart\/form-data|application\/x-www-form-urlencoded)/i.test(w.v)) ? null : 'header';
     if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
     if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) && !(a.v[0] === '.' && openHost(a.v)) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
+    // `.${domain}`, whatever the domain is: only names under it end so.
+    if (a?.k === 'tpl' && v.name === 'endsWith' && holds.origin(v.recv) && typeof a.parts[0] === 'string' && /^(?:\.|https?:\/\/)/.test(a.parts[0])) return 'origin';
     if (isStr(a) && holds.type(v.recv)) return v.name === 'startsWith' && /json/.test(a.v) ? 'header' : null;
   }
   if (v.k === 'x' && v.call && !v.pure) {
     const args = [...(v.args ?? []), ...(v.recv && !v.recv.ext ? [v.recv] : [])].flatMap((q) => (q.k === 'arr' ? q.items : q.k === 'obj' ? [...q.props.values()] : [q]));
     if (args.some((p) => args.some((q) => p !== q && secretPair(p, q)))) return 'token';
-    if (args.some(holds.origin) || args.some((q) => saysCsrf(q) && field(q)) || /csrf|xsrf/i.test(v.name ?? '') && args.some((q) => q.cred || q.k === 'ctx' || q.k === 'hreq')) return 'origin';
+    if (args.some(holds.origin)) return 'origin';
+    if (args.some((q) => saysCsrf(q) && field(q)) || /csrf|xsrf/i.test(v.name ?? '') && args.some((q) => q.cred || q.k === 'ctx' || q.k === 'hreq')) return 'token';
   }
   const bare = plainly(v);
   if (bare?.src?.in === 'header' && (v === bare || v.pure || v.conv) && CUSTOM.test(bare.src.path[0] ?? '')) return 'header';
   return null;
 }
-const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
+const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-|vercel|cloud|amz|b3-|envoy|azure|trace|correlation|original|scheme|country|nf-|render|railway|fly)/;
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // Type your username to confirm: anyone can read it.
-const SEEN = /^(?:user_?name|name|slug|title|email|handle|id|domain)$/i;
+const SEEN = /^(?:user_?name|name|slug|title|email|handle|u?id|sub|domain|(?:user|org(?:ani[sz]ation)?|account|team|tenant|owner|member|author|customer|workspace|profile)_?id)$/i;
+// note.version, read from a table: a count or a date is no secret, and nothing
+// but what the column is called says that it is one.
+const TOKEN = /csrf|xsrf|token|nonce|secret/i;
+const ofRow = (q) => { let at = q; while (at?.k === 'x' && !(at.call && dataOp(at)) && (at.recv || at.deps?.length)) at = at.recv ?? at.deps[0]; return at?.k === 'x' && !!at.call && !!dataOp(at); };
+const plainRow = (q) => { const named = q.conv || q.pure ? settled(q.recv ?? q.args?.[0] ?? q.deps?.[0] ?? q) : q; return ofRow(q) && !TOKEN.test(named.name ?? ''); };
 // A field the page sent, equal to something another site cannot read.
-const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q) && !SEEN.test(q.name ?? '');
+const secretPair = (p, q) => p.k !== 'c' && q.k !== 'c' && ['body', 'query', 'header'].includes(plainly(p)?.src?.in) && !holds.origin(p) && !holds.type(p) && plainly(q) !== plainly(p) && unguessed(q) && !plainRow(q) && !SEEN.test(q.name ?? '');
 // A browser that sends no Origin is an old one, but a page can ask that no
 // Referer be sent: the way of a request
 // without it is no hole beside a check of the header.
@@ -289,20 +297,24 @@ const absent = (f) => {
 keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null), true);
 // The origin that asks, written back by hand with credentials allowed.
 const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && e.name?.v?.toLowerCase?.() === name);
-const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && holds.origin(v) && v !== plainly(v)) || f.eq?.some(holds.origin)) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && [...a.facts].every((f) => f.v === v); }));
+const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some(namesSite) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && ![...a.facts].some(namesSite); }));
 const letsAny = (facts, trace) => facts.some((f) => f.is === 'cors' && f.reflects) || echoes(trace);
+// The fact or the event that shows it, or null.
 function refusesOthers(facts, trace) {
-  // An app that answers any site's preflight lets it add what header it likes.
+  // An app that answers any site's preflight lets it add what header it likes,
+  // and with credentials allowed, read the token it is to send back.
   const open = letsAny(facts, trace);
-  if (facts.some((f) => { const s = stops(f); return s && !(s === 'header' && open); })) return true;
+  const held = facts.find((f) => { const s = stops(f); return s && !(open && (s !== 'origin' || f.how === 'csrfProtection')); });
+  if (held) return held;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
-  if (!open && trace.events.some((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)))) return true;
+  const read = !open && trace.events.find((e) => find(e.v, (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
+  if (read) return read;
   // Fastify reads JSON and plain text unless it is given another parser, and
   // plain text has no fields: what another site sends leaves each one unset.
   const field = (v) => !!find(v, (w) => w.src?.in === 'body' && w.src.json && w.src.path.length, (w) => w.k === 'any' && w.alts.some((a) => a.v.k === 'c' && a.v.v !== undefined));
   const writes = ownWrites(trace);
-  return !open && (facts.some((f) => f.t && f.v && field(f.v)) || writes.length > 0 && writes.every(({ e }) => field(e.v)));
+  return !open && (facts.some((f) => f.t && f.v && field(f.v)) || writes.length > 0 && writes.every(({ e }) => field(e.v))) ? { type: 'json' } : null;
 }
 // Kept for the sign-in itself, whichever route it happens on; and the GETs
 // that OAuth itself sends the browser to.
@@ -326,14 +338,15 @@ const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && oper
 // Read off the handler itself, since a change made in memory leaves no event.
 function stub(r) {
   const f = r.entry?.handler?.node;
-  if (!f?.params || r.trace.opaque) return false;
+  if (!f?.params || r.trace.opaque || ownWrites(r.trace).length) return false;
   const given = new Set(f.params.map((p) => p.name));
   const still = (n) => {
     if (!n || typeof n.type !== 'string') return true;
     if (/^(?:AssignmentExpression|UpdateExpression|NewExpression|TaggedTemplateExpression|YieldExpression)$/.test(n.type) || n.type === 'UnaryExpression' && n.operator === 'delete') return false;
     if (/CallExpression$/.test(n.type)) {
       let at = n.callee;
-      while (at?.object || at?.callee) at = at.object ?? at.callee;
+      // c.env.DB.prepare(sql).run() begins at c as well, and is no answer.
+      while (at?.object || at?.callee) { if (at.property?.name === 'env') return false; at = at.object ?? at.callee; }
       if (!given.has(at?.name) && n.callee.property?.name !== 'getSession') return false;
     }
     return Object.entries(n).every(([k, v]) => k === 'loc' || (Array.isArray(v) ? v.every((w) => typeof w !== 'object' || still(w)) : !v || typeof v !== 'object' || still(v)));
@@ -341,6 +354,20 @@ function stub(r) {
   return still(f.body);
 }
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
+
+const shownIn = (trace, fact) => (restsOn(fact) ? fact : refusals(trace).find((q) => [400, 403, 415].includes(q.status))?.e);
+const REASONS = quiet(CHECK, {
+  'changes-nothing': { says: 'it changes nothing, whoever sends it', nothing: true },
+  'nobody-known': { says: 'it asks nobody who they are, so there is no visitor to act for: whether it should is for unauthenticated-write', nothing: true },
+  'no-cookie': { says: 'the caller is known by something a browser does not send along', unbroken: 'a caller known by a header is not known by a cookie, and there is no guard to take away' },
+  'only-noted': { says: 'it only notes a time or a count, or keeps an answer for a while', unbroken: 'what it writes is the reason' },
+  'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
+  'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
+  'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
+  'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
+  'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
+});
 
 export function run(root) {
   const findings = [];
@@ -459,6 +486,7 @@ export function run(root) {
   const sure = new Set();
   const set = new Map();
   for (const { trace } of apps(root).routes) for (const e of trace.events) if (e.type === 'cookie' && !e.gone) { const name = e.name && isStr(settled(e.name)) ? settled(e.name).v : null; set.set(name, [...(set.get(name) ?? []), ...sitesOf(e)]); }
+  const strictly = (facts) => { const names = namesOf(facts); return apps(root).routes.flatMap(({ trace }) => trace.events).find((e) => e.type === 'cookie' && !e.gone && names.includes(isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null)); };
   const wide = new Set();
   // A header written by hand sets a cookie with no call to read SameSite from.
   let byHand = false;
@@ -484,40 +512,60 @@ export function run(root) {
     });
     return all.length && all.every((w) => w === all[0]) ? all[0] : null;
   };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown) => {
+  findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown, on) => {
     const { trace } = r;
-    if (r.method === 'GET' && !PROTOCOL.test(r.path)) for (const { e, i, op } of ownWrites(trace)) {
-      if (BOOKKEEPING.test(op.table ?? '') && !lessons(op) || cached(op) || touch(op)) continue;
-      const auth = authAt(trace, e.facts, i);
-      if (!auth.ok || !rides(e.facts) || trace.socket && refusesOthers(e.facts, trace)) continue;
-      reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
-      return true;
+    const known = (auth) => (!auth.ok ? on.safe('nobody-known', r) : on.safe('no-cookie', shownBy(trace, auth)));
+    if (r.method === 'GET') {
+      const writes = ownWrites(trace);
+      for (const { e, i, op } of on.each(writes)) {
+        const auth = authAt(trace, e.facts, i);
+        if (auth.maybe) { on.unsure(auth.maybe); continue; }
+        if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
+        if (cached(op) || touch(op)) { on.safe('only-noted', e); continue; }
+        const refused = trace.socket && refusesOthers(e.facts, trace);
+        if (refused) { on.safe('refuses-others', shownIn(trace, refused)); continue; }
+        if (PROTOCOL.test(r.path) || BOOKKEEPING.test(op.table ?? '') && !lessons(op)) {
+          if (signsIn(trace.events)) on.safe('signs-in', e); else on.unsure(`it changes ${op.table ?? 'something'} on a GET (${e.file}:${e.line}): whether that is a part of signing in could not be told`);
+          continue;
+        }
+        on.hit(e);
+        reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
+        return true;
+      }
+      if (!writes.length) on.safe('changes-nothing', r);
+      return false;
     }
-    if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) return false;
-    for (const e of answers(trace)) {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) { on.safe('changes-nothing', r); return false; }
+    if (looksOnly(trace) || stub(r)) { on.safe('changes-nothing', r); return false; }
+    const all = answers(trace);
+    // if (session) await change(): what is changed for a visitor who is known, whatever is answered.
+    for (const e of on.each([...all, ...ownWrites(trace).map((w) => w.e)])) {
       // better-auth and Auth.js check the origin, or a token, themselves.
       // Asked from the server, without the request, better-auth checks none.
       // Its answer read as text and sent on is its answer still.
-      const theirs = (v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api');
+      // Supabase and Firebase are databases as well, and those ask no one's origin.
+      const theirs = (v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api') && !(/^(?:@supabase\/|firebase|@firebase\/)/.test(specOf(v)) && !chain(v).some((l) => l.name === 'auth'));
       const read = (v) => /^(?:text|json|body|arrayBuffer|blob)$/.test(v.name ?? '') && !!v.recv && theirs(v.recv);
-      if (theirs(e.v) || !!e.v.body && alts(e.v.body).every((a) => read(a.v) || a.v.k === 'c' && !a.v.v) && alts(e.v.body).some((a) => read(a.v)) && !ownWrites(trace).length) continue;
-      if (looksOnly(trace) || stub(r)) continue;
+      if (theirs(e.v) || !!e.v.body && alts(e.v.body).every((a) => read(a.v) || a.v.k === 'c' && !a.v.v) && alts(e.v.body).some((a) => read(a.v)) && !ownWrites(trace).length) { on.safe('answered-by-the-library', e); continue; }
       const auth = authAt(trace, e.facts);
-      if (auth.maybe) { unknown(auth.maybe); continue; }
-      if (!auth.ok || !rides(e.facts) || refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace)) continue;
+      if (auth.maybe) { on.unsure(auth.maybe); continue; }
+      if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
       // A browser asks first before it sends one of these from another site.
-      if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) continue;
+      if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
+      const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace);
+      if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
       const site = siteOf(r, e.facts);
-      if (site === 'strict') { if (!oneSite(e.facts)) continue; strict.add(r); }
+      if (site === 'strict') { if (!oneSite(e.facts)) { on.safe('strict-cookie', strictly(e.facts)); continue; } strict.add(r); }
       if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
-      return true;
+      return !!on.hit(r);
     }
+    if (!all.length) { if (ownWrites(trace).length) on.unsure('it changes something, and no answer of it was found in the code'); else on.safe('changes-nothing', r); }
     return false;
-  }));
+  }, null, REASONS));
   // One middleware on the app guards them all, wherever they are written.
   for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
-  return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
+  return { findings, run: { cookieProjects: cookieProjects.size, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

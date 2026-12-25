@@ -9,6 +9,7 @@ import { within } from '../env.js';
 import { reaches, con, UNDEF, x, nat, obj, arr, promise, quick, settled, alts, any, NONE, isStr, isTrue, union, fact, within as partsOf } from './values.js';
 import { authFact, hold, httpError, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
+import { namesSite, openList } from './origin.js';
 
 const none = (v) => !v || v.k === 'c' && (v.v === undefined || v.v === null);
 const opt = (ev, o, k) => (o && o.k !== 'c' ? settled(ev.member(o, k, null, true)) : UNDEF);
@@ -247,12 +248,12 @@ const cors = plugin(({ ev, model, web, inst, options, node }) => {
     const origin = opt(e, options, 'origin');
     const sent = web.input(c.req, 'header', ['origin']);
     const allowed = isTrue(opt(e, options, 'credentials'));
-    let back = allowed && isTrue(origin);
+    let back = allowed && (isTrue(origin) || origin.k !== 'fn' && openList(origin));
     if (allowed && origin.k === 'fn') {
       const told = nat('callback', (q, [, v]) => { ways.push({ v: settled(v ?? UNDEF), facts: q.facts }); return UNDEF; });
       const r = settled(e.awaited(e.call(origin, [sent, told], node)));
       if (r.k !== 'c') ways.push({ v: r, facts: NONE });
-      back = ways.some((w) => (isTrue(w.v) || w.v === sent) && ![...w.facts].some((f) => (f.eq ?? [f.v]).some((q) => q && q !== sent && e.has(q, (z) => z === sent))));
+      back = ways.some((w) => (isTrue(w.v) || w.v === sent) && ![...w.facts].some(namesSite));
     }
     return [fact({ is: 'cors', how: `cors:${node?.start}`, options, node, ...(back ? { reflects: true } : {}) })];
   }), node);

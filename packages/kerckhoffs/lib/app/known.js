@@ -11,6 +11,7 @@
 import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 import { saidAdmin } from '../word.js';
+import { namesSite } from './origin.js';
 
 // A container builds a class from what its constructor's parameters are typed
 // as, and each of those the same way.
@@ -121,13 +122,6 @@ const emitting = (ev, c, [handlers]) => obj(['emit', 'emitAsync'].map((k) => [k,
   return promise(UNDEF);
 })]));
 const httpAnswer = (ev, node) => ev.fw.response('text', con('Too many requests'), { status: con(429), node, ev });
-// origin.endsWith('acme.com') takes evilacme.com, origin.includes('acme.com')
-// takes acme.com.evil.com.
-const looselyNamed = (f, sent) => {
-  const said = isStr(f.v?.args?.[0]) ? f.v.args[0].v : null;
-  if (!f.t || f.v.recv !== sent || said === null) return false;
-  return f.v.name === 'includes' || f.v.name === 'endsWith' && !/^(?:\.|https?:\/\/)/.test(said) || f.v.name === 'startsWith' && !/[/:]$/.test(said.replace(/^https?:\/\//, ''));
-};
 const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) => {
   before?.(ev, c, node);
   const was = ev.facts;
@@ -352,7 +346,7 @@ export const PACKAGES = {
     const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
     // The origin that asks is given back to it, whichever it is.
     const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
-    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && [...a.facts].every((f) => f.v === sent || looselyNamed(f, sent))) ? { reflects: true } : {}) })];
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && ![...a.facts].some(namesSite)) ? { reflects: true } : {}) })];
   }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },
@@ -367,8 +361,8 @@ export const PACKAGES = {
     'hono/logger': 'logger', 'hono/compress': 'compress', 'hono/etag': 'etag', 'hono/cache': 'cache', 'hono/pretty-json': 'prettyJSON', 'hono/powered-by': 'poweredBy', 'hono/request-id': 'requestId',
     'hono/timing': 'timing', 'hono/timeout': 'timeout', 'hono/context-storage': 'contextStorage', 'hono/jsx-renderer': 'jsxRenderer', 'hono/language': 'languageDetector', 'hono/method-not-allowed': 'methodNotAllowed',
   }).map(([k, v]) => [k, { ...passes(v), '*': null }])),
-  // A form may name the method in a field: a POST from any page becomes a DELETE.
-  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) && isConst(opt(ev, o, 'query'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
+  // A form may name the method in a field, or in the address it is sent to: a POST from any page becomes a DELETE.
+  'hono/method-override': { methodOverride: ([o]) => guard('methodOverride', (ev, c, node) => (isConst(opt(ev, o, 'header'), undefined) ? [fact({ is: 'override', how: 'methodOverride()', node })] : [])), '*': null },
   'hono/request-id': { ...leaves('requestId', 'requestId', sentId), '*': null },
   'hono/language': { ...leaves('languageDetector', 'language', () => x({ name: 'language', always: true })), '*': null },
   'hono/trailing-slash': passes('trimTrailingSlash', 'appendTrailingSlash'),

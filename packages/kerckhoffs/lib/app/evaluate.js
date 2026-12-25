@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
-import { standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
+import { setUpAs, standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
 import { specOf, WORKS_OUT } from './known.js';
 
@@ -852,7 +852,7 @@ export class Evaluator {
     if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
-    if (v.list) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
+    if (v.list?.k) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
     // body.contacts.slice(0, 500), gone through: a list and not a text.
     if (v.name === 'slice' && v.pure && v.recv?.src) return this.element(v.recv);
     return this.member(v, con('[]'));
@@ -919,7 +919,7 @@ export class Evaluator {
     const eqs = s.cases.map((c) => (c.test ? this.equal(v, this.expr(c.test, e)) : null));
     const run = (from) => () => { for (let i = from; i < s.cases.length; i++) { const r = this.block(s.cases[i].consequent, e); if (r) return r; } return null; };
     const hit = eqs.findIndex((q) => q && q.T && !q.F);
-    const none = (upto) => eqs.slice(0, upto).filter((q) => q?.F).flatMap((q) => q.F);
+    const none = (upto) => eqs.slice(0, upto).filter((q) => q?.F).flatMap((q) => [...q.F]);
     const list = [];
     s.cases.forEach((c, i) => { if (eqs[i] ? eqs[i].T && (hit < 0 || i <= hit) : hit < 0) list.push({ facts: eqs[i] ? [...eqs[i].T, ...none(i)] : none(eqs.length), run: run(i) }); });
     if (hit < 0 && !s.cases.some((c) => !c.test)) list.push({ facts: none(eqs.length), run: null });
@@ -1116,7 +1116,9 @@ export class Evaluator {
         return v.k === 'any' && isStr(key) ? this.keyed(key, v, n, env) : this.holds(this.isIn(key, v), n, env);
       }
     }
-    return this.holds(this.expr(n, env), n, env);
+    const t = this.holds(this.expr(n, env), n, env);
+    for (const f of [...t.T ?? [], ...t.F ?? []]) f.asked ??= n;
+    return t;
   }
 
   keyed(key, v, n, env) { return this.sorted(v, (w) => hasKey(w, key.v), (w, t) => fact({ v: this.isIn(key, w), t }), n.right, env); }
@@ -1177,6 +1179,8 @@ export class Evaluator {
         let facts = meetAll(can.map((a) => union(a.facts, truth(a.v) === null ? this.implied(a.v, want) : NONE)));
         // (path ?? '/').startsWith('/'): the way that is written in the code
         // holds by itself, and the test is still what was asked of the other.
+        // Worked out as the app starts: AUTH_ENABLED, true or false, and nothing says of what.
+        if (this.trace && v.alts.every((a) => a.v.k === 'c' && !a.facts.length)) facts = union(facts, [setUpAs(idOf(v), want)]);
         if (can.some((a) => a.v.k === 'c') && can.some((a) => a.v.k !== 'c')) facts = union(facts, [fact({ v, t: want })]);
         const n = node && bare(node);
         const to = n?.type === 'AssignmentExpression' ? bare(n.left) : n;
@@ -1215,6 +1219,14 @@ export class Evaluator {
       const left = v.alts.filter((a) => ![...a.facts].some((f) => (f.v || f.eq) && this.facts.has?.(opposite(f))));
       if (left.length && left.length < v.alts.length) this.put(map, k, any(left));
     }
+  }
+
+  // const { error, value } = schema.validate(body): past a test of the error,
+  // the value is the one that passed.
+  passedOnly(v) {
+    if (v?.k !== 'any' || !v.alts.some((a) => a.facts.some((f) => f.handed))) return v;
+    const left = v.alts.filter((a) => !a.facts.some((f) => f.handed && this.facts.has?.(f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`))));
+    return left.length && left.length < v.alts.length ? any(left) : v;
   }
 
   // What a value being truthy or falsy says. A comparison kept as a value
@@ -1301,7 +1313,7 @@ export class Evaluator {
       case 'BigIntLiteral': return con(Number(n.value));
       case 'RegExpLiteral': return born({ k: 're', v: n.pattern, flags: n.flags });
       case 'TemplateLiteral': return text(n.quasis.flatMap((q, i) => [q.value.cooked ?? q.value.raw, ...(n.expressions[i] ? [this.expr(n.expressions[i], env)] : [])]));
-      case 'Identifier': return this.name(n.name, env);
+      case 'Identifier': return this.passedOnly(this.name(n.name, env));
       case 'ThisExpression': return this.name('this', env);
       case 'Super': return this.name('super', env);
       case 'ArrowFunctionExpression': case 'FunctionExpression': return this.fn(n, env, null, name);
@@ -1330,7 +1342,7 @@ export class Evaluator {
       case 'LogicalExpression': return this.logical(n, env);
       case 'ConditionalExpression': return this.choice(this.test(n.test, env), () => this.expr(n.consequent, env, name), () => this.expr(n.alternate, env, name), n.test);
       case 'AssignmentExpression': return this.assignment(n, env);
-      case 'MemberExpression': case 'OptionalMemberExpression': return this.reach(n, env).v;
+      case 'MemberExpression': case 'OptionalMemberExpression': return this.passedOnly(this.reach(n, env).v);
       case 'CallExpression': case 'OptionalCallExpression': return this.callNode(n, env);
       case 'NewExpression': return this.construct(this.expr(n.callee, env), this.args(n.arguments, env), n);
       case 'TaggedTemplateExpression': {
@@ -1403,6 +1415,7 @@ export class Evaluator {
 
   object(n, env) {
     const o = obj();
+    o.wrote = n;
     this.begun(o.props);
     for (const p of n.properties) {
       if (p.type === 'SpreadElement') { this.spreadInto(o, this.expr(p.argument, env)); continue; }

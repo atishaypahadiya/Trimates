@@ -1,0 +1,731 @@
+
+@@ app f-a-number-measured-as-a-text | input-bounds
+@@ file package.json
+{
+  "name": "tips",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "zod": "4.1.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const tip = z.object({ amount: z.string().min(1).max(8).transform(Number) })
+const app = Fastify()
+app.post('/tips', async (request) => {
+  const { amount } = tip.parse(request.body)
+  await prisma.tip.create({ data: { amount } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-a-schema-for-each-kind-of-body | input-bounds
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "@fastify/formbody": "8.0.2"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import formbody from '@fastify/formbody'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(formbody)
+app.post('/orders', { schema: { body: { content: {
+  'application/json': { schema: { type: 'object', required: ['quantity'], properties: { quantity: { type: 'integer', minimum: 1, maximum: 99 } } } },
+  'application/x-www-form-urlencoded': { schema: { type: 'object', required: ['quantity'], properties: { quantity: { type: 'integer' } } } },
+} } } }, async (request) => {
+  const { quantity } = request.body as { quantity: number }
+  await prisma.order.create({ data: { quantity } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-fastify-read-as-on-bun | unauthenticated-write
+@@ file package.json
+{
+  "name": "firms",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  },
+  "imports": {
+    "#gate": {
+      "bun": "./src/gate.bun.ts",
+      "default": "./src/gate.ts"
+    }
+  },
+  "scripts": {
+    "start": "node src/index.ts"
+  }
+}
+@@ file src/gate.bun.ts
+import type { FastifyReply, FastifyRequest } from 'fastify'
+export async function requireStaff(request: FastifyRequest, reply: FastifyReply) {
+  if (request.headers['x-staff-key'] !== process.env.STAFF_KEY) return reply.code(401).send({ error: 'no' })
+}
+@@ file src/gate.ts
+import type { FastifyReply, FastifyRequest } from 'fastify'
+export async function requireStaff(request: FastifyRequest, reply: FastifyReply) {
+  request.log.info('staff')
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { requireStaff } from '#gate'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.delete('/firms/:id', { preHandler: requireStaff }, async (request) => {
+  await prisma.firm.delete({ where: { id: (request.params as { id: string }).id } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-joi-answer-never-looked-at | input-bounds
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "joi": "18.0.1"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Joi from 'joi'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = Joi.object({ seats: Joi.number().integer().min(1).max(20).required() })
+const app = Fastify()
+app.post('/bookings', async (request) => {
+  const { value } = booking.validate(request.body)
+  await prisma.booking.create({ data: { seats: value.seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-joi-limit-the-caller-sets | input-bounds
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "joi": "18.0.1"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Joi from 'joi'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = Joi.object({ limit: Joi.number().required(), seats: Joi.number().integer().greater(0).less(Joi.ref('limit')).required() })
+const app = Fastify()
+app.post('/bookings', async (request, reply) => {
+  const { error, value } = booking.validate(request.body)
+  if (error) return reply.code(400).send({ error: 'invalid' })
+  await prisma.booking.create({ data: { seats: value.seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-whole-body-of-a-schema-not-read | input-bounds
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "fluent-json-schema": "6.0.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import S from 'fluent-json-schema'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const body = S.object().additionalProperties(false).prop('part', S.string().maxLength(40).required()).prop('quantity', S.integer().required())
+const app = Fastify()
+app.post('/orders', { schema: { body } }, async (request) => {
+  await prisma.order.create({ data: request.body as { part: string; quantity: number } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-whole-body-of-one-of-two-shapes | input-bounds
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const part = { type: 'object', additionalProperties: false, required: ['part', 'quantity'], properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer' } } }
+const kit = { type: 'object', additionalProperties: false, required: ['kit', 'quantity'], properties: { kit: { type: 'string', maxLength: 40 }, quantity: { type: 'integer' } } }
+app.post('/orders', { schema: { body: { oneOf: [part, kit] } } }, async (request) => {
+  await prisma.order.create({ data: request.body as { quantity: number } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app h-a-short-list-of-any-numbers | input-bounds
+@@ file package.json
+{
+  "name": "grants",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "zod": "4.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const grant = z.object({ credits: z.array(z.number().int()).min(1).max(10) })
+const app = new Hono()
+app.post('/grants', async (c) => {
+  const body = grant.parse(await c.req.json())
+  await prisma.grant.create({ data: { credits: body.credits } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-condition-only-the-type-checker-asks-for | unauthenticated-write
+@@ file apps/api/package.json
+{
+  "name": "@acme/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "@acme/kit": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import { requireStaff } from '@acme/kit/gate'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use(requireStaff)
+app.delete('/firms/:id', async (c) => {
+  await prisma.firm.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file apps/api/tsconfig.json
+{ "compilerOptions": { "customConditions": ["development"] } }
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/kit/dist/gate.js
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  await next()
+})
+@@ file packages/kit/package.json
+{
+  "name": "@acme/kit",
+  "version": "3.0.0",
+  "dependencies": {
+    "hono": "4.13.28"
+  },
+  "exports": {
+    "./gate": {
+      "development": "./src/gate.ts",
+      "default": "./dist/gate.js"
+    }
+  }
+}
+@@ file packages/kit/src/gate.ts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  if (c.req.header('x-staff-key') !== process.env.STAFF_KEY) return c.json({ error: 'no' }, 401)
+  await next()
+})
+@@ app h-mjs-is-built-from-mts | unauthenticated-write
+@@ file apps/api/package.json
+{
+  "name": "@acme/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "@acme/kit": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import { requireStaff } from '@acme/kit/gate'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use(requireStaff)
+app.delete('/firms/:id', async (c) => {
+  await prisma.firm.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/kit/package.json
+{
+  "name": "@acme/kit",
+  "version": "3.0.0",
+  "dependencies": {
+    "hono": "4.13.28"
+  },
+  "exports": {
+    "./gate": "./dist/gate.mjs"
+  }
+}
+@@ file packages/kit/src/gate.mts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  await next()
+})
+@@ file packages/kit/src/gate.ts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  if (c.req.header('x-staff-key') !== process.env.STAFF_KEY) return c.json({ error: 'no' }, 401)
+  await next()
+})
+@@ app h-registry-version-of-a-workspace-package | unauthenticated-write, said
+@@ file apps/api/package.json
+{
+  "name": "@acme/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "@acme/kit": "npm:@acme/kit@1.4.0"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import { requireStaff } from '@acme/kit/gate'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use(requireStaff)
+app.delete('/firms/:id', async (c) => {
+  await prisma.firm.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/kit/package.json
+{
+  "name": "@acme/kit",
+  "version": "3.0.0",
+  "dependencies": {
+    "hono": "4.13.28"
+  },
+  "exports": {
+    "./gate": "./src/gate.ts"
+  }
+}
+@@ file packages/kit/src/gate.ts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  if (c.req.header('x-staff-key') !== process.env.STAFF_KEY) return c.json({ error: 'no' }, 401)
+  await next()
+})
+@@ app h-tests-tsconfig-names-a-fake | unauthenticated-write, said
+@@ file e2e/fakes/gate.ts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  if (c.req.header('x-staff-key') !== process.env.STAFF_KEY) return c.json({ error: 'no' }, 401)
+  await next()
+})
+@@ file e2e/tsconfig.json
+{ "compilerOptions": { "strict": true, "paths": { "@acme/gate": ["./fakes/gate.ts"] } }, "include": ["./**/*.ts", "../src/**/*.ts"] }
+@@ file package.json
+{
+  "name": "firms",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "@acme/gate": "2.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import { requireStaff } from '@acme/gate'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use(requireStaff)
+app.delete('/firms/:id', async (c) => {
+  await prisma.firm.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file tsconfig.json
+{ "compilerOptions": { "strict": true }, "include": ["src"] }
+@@ app h-types-of-a-module-for-the-module | unauthenticated-write
+@@ file apps/api/package.json
+{
+  "name": "@acme/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "@acme/kit": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+import { requireStaff } from '@acme/kit/gate'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.use(requireStaff)
+app.delete('/firms/:id', async (c) => {
+  await prisma.firm.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/kit/gate.js
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  await next()
+})
+@@ file packages/kit/package.json
+{
+  "name": "@acme/kit",
+  "version": "3.0.0",
+  "dependencies": {
+    "hono": "4.13.28"
+  },
+  "typesVersions": {
+    "*": {
+      "gate": [
+        "./src/gate.ts"
+      ]
+    }
+  }
+}
+@@ file packages/kit/src/gate.ts
+import { createMiddleware } from 'hono/factory'
+export const requireStaff = createMiddleware(async (c, next) => {
+  if (c.req.header('x-staff-key') !== process.env.STAFF_KEY) return c.json({ error: 'no' }, 401)
+  await next()
+})
+@@ app h-valibot-answer-never-looked-at | input-bounds
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "valibot": "1.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as v from 'valibot'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = v.object({ seats: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20)) })
+const app = new Hono()
+app.post('/bookings', async (c) => {
+  const { output } = v.safeParse(booking, await c.req.json())
+  const { seats } = output as { seats: number }
+  await prisma.booking.create({ data: { seats } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-f-a-list-of-bounded-seats | silent
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/bookings', { schema: { body: { type: 'object', additionalProperties: false, required: ['seats'], properties: { seats: { type: 'array', maxItems: 6, items: { type: 'integer', minimum: 1, maximum: 300 } } } } } }, async (request) => {
+  const { seats } = request.body as { seats: number[] }
+  await prisma.booking.create({ data: { seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-f-joi-answer-looked-at | silent
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "joi": "18.0.1"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Joi from 'joi'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = Joi.object({ seats: Joi.number().integer().min(1).max(20).required() })
+const app = Fastify()
+app.post('/bookings', async (request, reply) => {
+  const { error, value } = booking.validate(request.body)
+  if (error) return reply.code(400).send({ error: 'invalid' })
+  await prisma.booking.create({ data: { seats: value.seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-f-joi-answer-kept-whole | silent
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "joi": "18.0.1"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Joi from 'joi'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = Joi.object({ seats: Joi.number().integer().min(1).max(20).required() })
+const app = Fastify()
+app.post('/bookings', async (request, reply) => {
+  const said = booking.validate(request.body)
+  if (said.error !== undefined) throw said.error
+  const { value } = said
+  await prisma.booking.create({ data: { seats: value.seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-h-valibot-answer-looked-at | silent
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "valibot": "1.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as v from 'valibot'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = v.object({ seats: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20)) })
+const app = new Hono()
+app.post('/bookings', async (c) => {
+  const { success, output } = v.safeParse(booking, await c.req.json())
+  if (!success) return c.json({ error: 'invalid' }, 400)
+  const { seats } = output as { seats: number }
+  await prisma.booking.create({ data: { seats } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-f-joi-limit-of-its-own | silent
+@@ file package.json
+{
+  "name": "bookings",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "joi": "18.0.1"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Joi from 'joi'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const booking = Joi.object({ limit: Joi.number().required(), seats: Joi.number().integer().greater(0).less(21).required() })
+const app = Fastify()
+app.post('/bookings', async (request, reply) => {
+  const { error, value } = booking.validate(request.body)
+  if (error) return reply.code(400).send({ error: 'invalid' })
+  await prisma.booking.create({ data: { seats: value.seats } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-f-a-text-of-digits-as-a-number | silent
+@@ file package.json
+{
+  "name": "tips",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "zod": "4.1.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const tip = z.object({ amount: z.string().regex(/^\d{1,4}$/).transform(Number) })
+const app = Fastify()
+app.post('/tips', async (request) => {
+  const { amount } = tip.parse(request.body)
+  await prisma.tip.create({ data: { amount } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-h-a-short-list-of-bounded-numbers | silent
+@@ file package.json
+{
+  "name": "grants",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "@prisma/client": "6.19.0",
+    "zod": "4.1.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const grant = z.object({ credits: z.array(z.number().int().min(1).max(50)).min(1).max(10) })
+const app = new Hono()
+app.post('/grants', async (c) => {
+  const body = grant.parse(await c.req.json())
+  await prisma.grant.create({ data: { credits: body.credits } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-f-whole-body-of-two-bounded-shapes | silent
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const part = { type: 'object', additionalProperties: false, required: ['part', 'quantity'], properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 50 } } }
+const kit = { type: 'object', additionalProperties: false, required: ['kit', 'quantity'], properties: { kit: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 50 } } }
+app.post('/orders', { schema: { body: { oneOf: [part, kit] } } }, async (request) => {
+  await prisma.order.create({ data: request.body as { quantity: number } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app f-whole-body-of-a-fluent-schema-one-end | input-bounds
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "fluent-json-schema": "6.0.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import S from 'fluent-json-schema'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const body = S.object().additionalProperties(false).prop('part', S.string().maxLength(40).required()).prop('quantity', S.integer().maximum(50).required())
+const app = Fastify()
+app.post('/orders', { schema: { body } }, async (request) => {
+  await prisma.order.create({ data: request.body as { part: string; quantity: number } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-f-each-kind-of-body-bounded | silent
+@@ file package.json
+{
+  "name": "orders",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "@fastify/formbody": "8.0.2"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import formbody from '@fastify/formbody'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(formbody)
+app.post('/orders', { schema: { body: { content: {
+  'application/json': { schema: { type: 'object', required: ['quantity'], properties: { quantity: { type: 'integer', minimum: 1, maximum: 99 } } } },
+  'application/x-www-form-urlencoded': { schema: { type: 'object', required: ['quantity'], properties: { quantity: { type: 'integer', minimum: 1, maximum: 50 } } } },
+} } } }, async (request) => {
+  const { quantity } = request.body as { quantity: number }
+  await prisma.order.create({ data: { quantity } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })

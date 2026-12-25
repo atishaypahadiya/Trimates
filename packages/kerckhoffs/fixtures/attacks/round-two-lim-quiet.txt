@@ -85,7 +85,7 @@ app.post('/kiosks/:id/token', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app name-that-is-taken-is-no-guess | silent, read
+@@ app name-that-is-taken-is-no-guess | silent, auth-rate-limit
 @@ file package.json
 {"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
 @@ file src/index.ts

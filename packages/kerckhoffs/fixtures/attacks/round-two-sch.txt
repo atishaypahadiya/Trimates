@@ -1,0 +1,700 @@
+@@ app h-shape-parsed-by-a-route | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string().max(80), count: z.number().int().nonnegative() })
+export const nightSchema = z.object({ id: z.string().max(40), visits: z.array(visitSchema).max(50) })
+export type Night = z.infer<typeof nightSchema>
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { nightSchema } from '@inn/shapes/runs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+app.post('/nights', async (c) => {
+  const night = nightSchema.parse(await c.req.json())
+  await prisma.night.create({ data: { id: night.id, visits: { create: night.visits } } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-shape-asked-for-in-a-file-nobody-loads | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string().max(80), count: z.number().int().nonnegative() })
+export const nightSchema = z.object({ id: z.string().max(40), visits: z.array(visitSchema).max(50) })
+export const nightsAnswer = z.object({ items: z.array(nightSchema) })
+export type Night = z.infer<typeof nightSchema>
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/docs.ts
+import { nightSchema } from '@inn/shapes/runs'
+export const docs = { method: 'post', request: { body: { content: { 'application/json': { schema: nightSchema } } } } }
+@@ app h-shape-parsed-of-a-request-in-a-file-nobody-loads | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string().max(80), count: z.number().int().nonnegative() })
+export const nightSchema = z.object({ id: z.string().max(40), visits: z.array(visitSchema).max(50) })
+export const nightsAnswer = z.object({ items: z.array(nightSchema) })
+export type Night = z.infer<typeof nightSchema>
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/late.ts
+import { nightSchema } from '@inn/shapes/runs'
+async function kept(raw: unknown) {
+  return nightSchema.safeParse(raw)
+}
+export async function late(req: Request) {
+  return kept(await req.json())
+}
+@@ app h-shape-handed-on-by-an-index | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const visitSchema = z.object({ page: z.string().max(80), count: z.number().int().nonnegative() })
+export const nightSchema = z.object({ id: z.string().max(40), visits: z.array(visitSchema).max(50) })
+export const nightsAnswer = z.object({ items: z.array(nightSchema) })
+export type Night = z.infer<typeof nightSchema>
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file packages/shapes/src/all.ts
+export * from './runs'
+@@ file apps/api/src/late.ts
+import * as shapes from '../../../packages/shapes/src/all'
+export const late = async (req: Request) => shapes.nightSchema.parse(await req.json())
+@@ app h-shape-of-a-form-and-of-a-route | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const stayForm = z.object({ name: z.string().max(80), nights: z.number() })
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file packages/shapes/src/Form.tsx
+import { zodResolver } from '@hookform/resolvers/zod'
+import { stayForm } from './runs'
+export const resolver = zodResolver(stayForm)
+@@ file apps/api/src/late.ts
+import { stayForm } from '@inn/shapes/runs'
+export const late = async (req: Request) => stayForm.parse(await req.json())
+@@ app h-points-beside-a-list-of-points | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import { z } from 'zod'
+export const cutSchema = z.object({ points: z.array(z.object({ x: z.number(), y: z.number() })).max(40), credits: z.number() })
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/late.ts
+import { cutSchema } from '@inn/shapes/runs'
+export const late = async (req: Request) => cutSchema.parse(await req.json())
+@@ app s-valibot-both-ends | silent, input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import * as v from 'valibot'
+export const cutSchema = v.object({ seats: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(20)) })
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/late.ts
+import { cutSchema } from '@inn/shapes/runs'
+export const late = async (req: Request) => cutSchema.parse(await req.json())
+@@ app h-valibot-one-end | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import * as v from 'valibot'
+export const cutSchema = v.object({ seats: v.pipe(v.number(), v.integer(), v.minValue(1)) })
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/late.ts
+import { cutSchema } from '@inn/shapes/runs'
+export const late = async (req: Request) => cutSchema.parse(await req.json())
+@@ app h-valibot-a-bare-number-beside | input-bounds
+@@ file package.json
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
+@@ file packages/shapes/package.json
+{
+  "name": "@inn/shapes",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./runs": "./src/runs.ts"
+  },
+  "dependencies": {
+    "zod": "4.1.0"
+  }
+}
+@@ file packages/shapes/src/index.ts
+export const VERSION = 1
+@@ file packages/shapes/src/runs.ts
+import * as v from 'valibot'
+export const cutSchema = v.object({ seats: v.union([v.pipe(v.number(), v.minValue(1), v.maxValue(20)), v.number()]) })
+@@ file apps/api/package.json
+{
+  "name": "@inn/api",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "@inn/shapes": "workspace:*"
+  }
+}
+@@ file apps/api/src/index.ts
+import { Hono } from 'hono'
+import { VERSION } from '@inn/shapes'
+const app = new Hono()
+app.get('/version', (c) => c.json({ VERSION }))
+export default app
+@@ file apps/api/src/late.ts
+import { cutSchema } from '@inn/shapes/runs'
+export const late = async (req: Request) => cutSchema.parse(await req.json())
+@@ app h-count-used | input-bounds
+@@ file package.json
+{
+  "name": "one",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+// count?: how many to give back
+const Seek = z.object({
+  query: z.string().max(80),
+  count: z.number().optional(),
+})
+const app = new Hono()
+app.post('/seek', async (c) => {
+  const asked = Seek.safeParse(await c.req.json())
+  if (!asked.success) return c.json({ error: 'no' }, 400)
+  const rows = await prisma.room.findMany({ where: { name: asked.data.query }, take: asked.data.count })
+  return c.json(rows)
+})
+export default app
+@@ app s-text-of-a-page-with-a-count | silent, input-bounds
+@@ file package.json
+{
+  "name": "one",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0",
+    "openai": "6.0.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import OpenAI from 'openai'
+const ai = new OpenAI()
+const Talk = z.object({ page: z.object({ text: z.string().max(4000), wordCount: z.number().int().nonnegative() }) })
+const app = new Hono()
+app.post('/talk', async (c) => {
+  const { page } = Talk.parse(await c.req.json())
+  const said = await ai.chat.completions.create({ model: 'small', messages: [{ role: 'user', content: page.text }] })
+  return c.json({ said: said.choices[0].message.content })
+})
+export default app
+@@ app s-page-kept-by-its-text | silent, input-bounds
+@@ file package.json
+{
+  "name": "one",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const Page = z.object({ text: z.string().max(4000), wordCount: z.number().int().nonnegative() })
+const Talk = z.object({ page: Page })
+const app = new Hono()
+app.post('/pages', async (c) => {
+  const { page } = Talk.parse(await c.req.json())
+  await prisma.page.create({ data: { title: page.text.slice(0, 40), text: page.text } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-page-kept-whole-beside-its-text | input-bounds
+@@ file package.json
+{
+  "name": "one",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "zod": "4.1.0",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const Page = z.object({ text: z.string().max(4000), wordCount: z.number().int().nonnegative() })
+const Talk = z.object({ page: Page })
+const app = new Hono()
+app.post('/pages', async (c) => {
+  const { page } = Talk.parse(await c.req.json())
+  await prisma.page.create({ data: { title: page.text.slice(0, 40), ...page } })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-decimal-in-a-text-only-not-zero | input-bounds
+@@ file package.json
+{
+  "name": "jars",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "decimal.js": "10.6.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Decimal } from 'decimal.js'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const dec = (v: string) => new Decimal(v)
+function settle(input: { amount: string }) {
+  if (dec(input.amount).isZero()) throw app.httpErrors.badRequest('above zero')
+  return input
+}
+app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { type: 'string', maxLength: 12 } } } } }, async (request) => {
+  const jar = settle(request.body as { amount: string })
+  await prisma.jar.create({ data: { amount: jar.amount } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app h-decimal-in-a-text-below-zero-let-by | input-bounds
+@@ file package.json
+{
+  "name": "jars",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "decimal.js": "10.6.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Decimal } from 'decimal.js'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const dec = (v: string) => new Decimal(v)
+function settle(input: { amount: string }) {
+  if (dec(input.amount).isPositive()) throw app.httpErrors.badRequest('above zero')
+  return input
+}
+app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { type: 'string', maxLength: 12 } } } } }, async (request) => {
+  const jar = settle(request.body as { amount: string })
+  await prisma.jar.create({ data: { amount: jar.amount } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app h-body-copied-by-names-that-are-kept | input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.put('/parts/:id', { schema: { body: { type: 'object', additionalProperties: false, properties: { label: { type: 'string', maxLength: 80 }, reorderQty: { type: 'integer', minimum: 0 } } } } }, async (request) => {
+  const body = request.body as Record<string, unknown>
+  const open = await prisma.column.findMany({ where: { open: true } })
+  const data = Object.fromEntries(open.map(({ name }) => [name, body[name]]))
+  await prisma.part.update({ where: { id: (request.params as { id: string }).id }, data })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-body-copied-by-names-that-are-kept-with-both-ends | silent, input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.put('/parts/:id', { schema: { body: { type: 'object', additionalProperties: false, properties: { label: { type: 'string', maxLength: 80 }, reorderQty: { type: 'integer', minimum: 0, maximum: 9999 } } } } }, async (request) => {
+  const body = request.body as Record<string, unknown>
+  const open = await prisma.column.findMany({ where: { open: true } })
+  const data = Object.fromEntries(open.map(({ name }) => [name, body[name]]))
+  await prisma.part.update({ where: { id: (request.params as { id: string }).id }, data })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app h-quantity-kept-by-its-part | input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/orders', { schema: { body: { type: 'object', additionalProperties: false, properties: { quantities: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1 } } } } } } } }, async (request) => {
+  const { quantities } = request.body as { quantities: { part: string; quantity: number }[] }
+  const wanted = new Map(quantities.map(({ part, quantity }) => [part, quantity]))
+  const parts = await prisma.part.findMany({ where: { id: { in: quantities.map((q) => q.part) } } })
+  await prisma.order.create({ data: { lines: { create: parts.map((p) => ({ part: p.id, quantity: wanted.get(p.id) })) } } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app s-quantity-kept-by-its-part-with-both-ends | silent, input-bounds
+@@ file package.json
+{
+  "name": "parts",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/orders', { schema: { body: { type: 'object', additionalProperties: false, properties: { quantities: { type: 'array', maxItems: 50, items: { type: 'object', additionalProperties: false, properties: { part: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 99 } } } } } } } }, async (request) => {
+  const { quantities } = request.body as { quantities: { part: string; quantity: number }[] }
+  const wanted = new Map(quantities.map(({ part, quantity }) => [part, quantity]))
+  const parts = await prisma.part.findMany({ where: { id: { in: quantities.map((q) => q.part) } } })
+  await prisma.order.create({ data: { lines: { create: parts.map((p) => ({ part: p.id, quantity: wanted.get(p.id) })) } } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })

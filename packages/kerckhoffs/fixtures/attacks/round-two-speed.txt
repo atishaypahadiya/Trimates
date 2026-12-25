@@ -451,7 +451,7 @@ app.put('/admin/chores', c => {
   return c.text('ok')
 })
 export default app
-@@ app cond-guard-only-where-asked | unauthenticated-write, deny-by-default, problem
+@@ app cond-guard-only-where-asked | unauthenticated-write, problem
 @@ file package.json = sp2
 @@ file index.js
 import { Hono } from 'hono'
@@ -469,7 +469,7 @@ app.delete('/jobs', async c => {
   return c.text('ok')
 })
 export default app
-@@ app cond-guard-beside-an-early-return | unauthenticated-write, deny-by-default, problem
+@@ app cond-guard-beside-an-early-return | unauthenticated-write, problem
 @@ file package.json = sp2
 @@ file index.js
 import { Hono } from 'hono'
@@ -493,7 +493,7 @@ app.delete('/jobs', async c => {
   return c.text('ok')
 })
 export default app
-@@ app cond-guard-beside-a-loop-that-throws | unauthenticated-write, deny-by-default, problem
+@@ app cond-guard-beside-a-loop-that-throws | unauthenticated-write, problem
 @@ file package.json = sp2
 @@ file index.js
 import { Hono } from 'hono'
@@ -1160,7 +1160,7 @@ app.register(async (api) => {
   api.delete('/', async () => { await db.note.deleteMany({}); return { ok: true } })
 }, { prefix: '/api' })
 app.listen({ port: 3000 })
-@@ app open-where-only-the-log-reads-the-path | silent, read
+@@ app open-where-only-the-log-reads-the-path | silent
 @@ file package.json
 { "name": "people-api", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0" } }
 @@ file src/index.ts

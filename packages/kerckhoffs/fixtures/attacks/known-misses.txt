@@ -1028,6 +1028,60 @@ app.post('/2fa/disable', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app s-key-refused-before-an-answer-that-waits | silent, unauthenticated-write
+@@ file package.json
+{
+  "name": "firms",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.addHook('onSend', async (request, reply, payload) => payload)
+app.register(async (office) => {
+  office.addHook('preHandler', async (request, reply) => {
+    if (request.headers['x-office-key'] !== process.env.OFFICE_KEY) return reply.code(401).send({ error: 'no' })
+  })
+  office.delete('/firms/:id', async (request) => {
+    await prisma.firm.delete({ where: { id: (request.params as { id: string }).id } })
+    return { ok: true }
+  })
+})
+app.listen({ port: 3000 })
+@@ app s-amount-above-zero-as-a-text-or-a-number | silent, input-bounds
+@@ file package.json
+{
+  "name": "jars",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "6.19.0",
+    "decimal.js": "10.6.0"
+  }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { Decimal } from 'decimal.js'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+const dec = (v: string | number) => (typeof v === 'number' ? new Decimal(v.toFixed(2)) : new Decimal(v))
+function settle(input: { amount: string }) {
+  if (!dec(input.amount).isPositive() || dec(input.amount).isZero()) throw new Error('above zero')
+  return input
+}
+app.post('/jars', { schema: { body: { type: 'object', properties: { amount: { type: 'string', maxLength: 12 } } } } }, async (request) => {
+  const jar = settle(request.body as { amount: string })
+  await prisma.jar.create({ data: { amount: jar.amount } })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
 @@ app quiet-axios-error-wrapped | error-detail, problem
 @@ file package.json
 { "name": "06-axios-error-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
