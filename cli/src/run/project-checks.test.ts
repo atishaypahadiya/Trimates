@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -74,6 +74,17 @@ describe("the project's own checks", () => {
     const { checks, left } = projectChecks(repo({ '.github/workflows/ci.yml': outside, '.github/workflows/nightly.yml': 'on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n  n:\n    steps:\n      - run: npm run nightly\n' }));
     expect(checks.map((c) => c.name)).toEqual(['step 3 of ci.yml', 'step 6 of ci.yml']);
     expect(left).toEqual(['step 5 of ci.yml (Trimates could not read where or what it runs)']);
+  });
+
+  // From a security review: a workflow or a package.json that is there but not read is said, never taken for none.
+  it('says a workflow with an odd name by its place, and each file there but not read', () => {
+    const root = repo({ '.github/workflows/odd name!.yml': 'on: [push]\njobs:\n  t:\n    steps:\n      - run: npm run lint\n', 'big/x': '' });
+    symlinkSync('/etc/hosts', join(root, 'package.json'));
+    const { checks, left } = projectChecks(root);
+    expect(checks).toEqual([{ name: 'step 1 of workflow file 1', dir: '', run: 'npm run lint' }]);
+    expect(left).toEqual(['the test script (package.json could not be read)']);
+    const many = repo(Object.fromEntries(Array.from({ length: 22 }, (_, i) => [`.github/workflows/w${String(i).padStart(2, '0')}.yml`, 'on: [push]\n'])));
+    expect(projectChecks(many).left).toEqual(['2 more workflow files (past the 20 Trimates reads)']);
   });
 
   it('breaks a fix when a check that passed before fails after it, and says each that told nothing', () => {

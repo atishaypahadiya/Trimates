@@ -26,6 +26,15 @@ const NEVER = [
   /\bcurl\b[^|\n]*\|\s*(?:ba|z)?sh\b/,
 ];
 
+const exists = (file: string) => {
+  try {
+    lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 function readSmall(file: string): string | undefined {
   try {
     const st = lstatSync(file);
@@ -114,21 +123,27 @@ export function projectChecks(root: string): { checks: ProjectCheck[]; left: str
   };
   const manager = managerOf(root);
   try {
-    const pkg = JSON.parse(readSmall(join(root, 'package.json')) ?? '{}') as { scripts?: Record<string, unknown> };
+    // One that is there but not read, as a link or past the size, is said: only one that is not there is none.
+    const text = readSmall(join(root, 'package.json'));
+    if (text === undefined && exists(join(root, 'package.json'))) throw new Error('not read');
+    const pkg = JSON.parse(text ?? '{}') as { scripts?: Record<string, unknown> };
     const test = pkg.scripts?.test;
     if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test`, dir: '', run: `${manager} test` });
   } catch {
     left.push('the test script (package.json could not be read)');
   }
   const flows = join(root, '.github', 'workflows');
-  let files: string[] = [];
+  let all: string[] = [];
   try {
-    files = readdirSync(flows).filter((f) => /^[A-Za-z0-9._-]{1,80}\.ya?ml$/.test(f)).sort().slice(0, 20);
+    all = readdirSync(flows).filter((f) => /\.ya?ml$/i.test(f)).sort();
   } catch {
-    files = [];
+    all = [];
   }
-  for (const f of files) {
-    const text = readSmall(join(flows, f));
+  if (all.length > 20) left.push(`${all.length - 20} more workflow files (past the 20 Trimates reads)`);
+  // A file's name is shown only when it is plain; another is named by its place.
+  for (const [m, file] of all.slice(0, 20).entries()) {
+    const f = /^[A-Za-z0-9._-]{1,80}\.ya?ml$/i.test(file) ? file : `workflow file ${m + 1}`;
+    const text = readSmall(join(flows, file));
     if (text === undefined) {
       left.push(`${f} (it could not be read)`);
       continue;
