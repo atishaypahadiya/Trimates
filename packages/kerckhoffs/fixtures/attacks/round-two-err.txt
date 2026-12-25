@@ -4198,3 +4198,79 @@ export async function kites(c: Context) {
   }
 }
 export default app
+@@ app s-unmounted-message-of-listed-texts | silent
+@@ file package.json
+{ "name": "s-unmounted-message-of-listed-texts", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'It failed'
+    if (message === 'kite gone' || message === 'kite kept') return c.json({ message }, 404)
+    return c.json({ message: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app h-unmounted-message-of-a-text-or-any-short-one | error-detail, problem
+@@ file package.json
+{ "name": "h-unmounted-message-of-a-text-or-any-short-one", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'It failed'
+    if (message === 'kite gone' || message.length < 200) return c.json({ message }, 404)
+    return c.json({ message: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app h-unmounted-message-of-no-listed-text | error-detail, problem
+@@ file package.json
+{ "name": "h-unmounted-message-of-no-listed-text", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function kites(c: Context) {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'It failed'
+    if (message !== 'kite gone') return c.json({ message }, 404)
+    return c.json({ message: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ app s-own-text-beside-names-put-in-order | silent
+@@ file package.json
+{ "name": "s-own-text-beside-names-put-in-order", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const inOrder = (names: string[]) => {
+  if (names.length > 20) throw new Error('Twenty names at most')
+  return names.sort((a, b) => a.localeCompare(b)).map((n) => n.normalize().codePointAt(0))
+}
+app.post('/names', async (c) => {
+  const { names } = await c.req.json()
+  try {
+    return c.json({ names: inOrder(names) })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 400)
+  }
+})
+export default app

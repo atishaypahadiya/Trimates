@@ -44,7 +44,7 @@ import { dataOp, hasInput, judgeApps, opposite, place, find } from '../lib/app/j
 import { alts, settled, isStr, keepEither } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
-import { aliasesIn, alone, askedOf, caughtNames, failing, FOR_ALL, given, homeOf, itsOwn, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SCHEMAS, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
+import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SCHEMAS, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
@@ -659,8 +659,6 @@ const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.valu
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-// code === 'STALE' ? code : 'DENIED': the text written there and no other.
-const oneOf = (args, k) => isPunct(args[k + 1], '===') || isPunct(args[k + 1], '!==') || isPunct(args[k - 1], '?') && args[k - 2]?.type === 'str' && isPunct(args[k - 3], '===') && isName(args[k - 4], args[k].value);
 function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null) {
   let left = null;
   const names = errorNames(tokens);
@@ -693,7 +691,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const leak = leakIn(args, names, !!quiet);
     if (leak && packed?.(t)) { left ??= t; continue; }
     if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak) }); continue; }
-    const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !oneOf(args, k) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
+    const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
   }
   // A server action's return value goes back to the browser: a return in

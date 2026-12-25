@@ -183,7 +183,7 @@ const SCHEMA = /^(?:zod(?:\/.*)?|valibot)$/;
 // What runs a function it is given, or gives back one that does.
 const RUNS = /^(?:retry|try\w*|attempt\w*|memo\w*|once|debounce|throttle|parallel|defer|guard|partial\w*|flow\w*|pipe\w*|compose\w*|promisify|callbackify|start(?:Active)?Span\w*|with\w*|wrap\w*|bind|run)$/;
 // Methods of texts, lists, dates and numbers, which throw nothing worth hiding.
-const PLAIN = new Set(['trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'split', 'join', 'slice', 'substring', 'replace', 'replaceAll', 'padStart', 'padEnd', 'match', 'matchAll', 'test', 'startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'charAt', 'charCodeAt', 'codePointAt', 'at', 'map', 'filter', 'reduce', 'forEach', 'some', 'every', 'flat', 'flatMap', 'concat', 'reverse', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'keys', 'values', 'entries', 'getTime', 'toISOString', 'toFixed', 'getFullYear', 'getMonth', 'getDate', 'getHours', 'toString']);
+const PLAIN = new Set(['localeCompare', 'normalize', 'repeat', 'toSorted', 'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'split', 'join', 'slice', 'substring', 'replace', 'replaceAll', 'padStart', 'padEnd', 'match', 'matchAll', 'test', 'startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'charAt', 'charCodeAt', 'codePointAt', 'at', 'map', 'filter', 'reduce', 'forEach', 'some', 'every', 'flat', 'flatMap', 'concat', 'reverse', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'keys', 'values', 'entries', 'getTime', 'toISOString', 'toFixed', 'getFullYear', 'getMonth', 'getDate', 'getHours', 'toString']);
 const TOTAL = /^(?:Object|Array|Number|String|Boolean|Math|Date|Map|Set|WeakMap|WeakSet|Symbol|console|parseInt|parseFloat|isNaN|isFinite|encodeURIComponent|structuredClone|setTimeout|clearTimeout|setInterval|clearInterval|crypto|TextEncoder|Error|RangeError|Buffer|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array|ArrayBuffer|DataView|btoa|performance|queueMicrotask|setImmediate|clearImmediate)$/;
 // Their errors quote what they were given to read, and nothing of the server.
 const PARSES = /^(?:JSON|RegExp|URL|URLSearchParams|BigInt|decodeURIComponent|decodeURI|atob|TextDecoder)$/;
@@ -942,6 +942,22 @@ export function aliasesIn(program) {
     return false;
   });
   return out;
+}
+// if (message === 'gone' || message === 'kept') send({ message }): one of the
+// texts written there and no other.
+export function isListed(program, at, name) {
+  const path = pathTo(program, at);
+  const one = (n, yes) => {
+    const q = bare(n);
+    if (q?.type === 'UnaryExpression' && q.operator === '!') return one(q.argument, !yes);
+    if (q?.type === 'LogicalExpression') return (q.operator === '&&') === yes ? one(q.left, yes) || one(q.right, yes) : one(q.left, yes) && one(q.right, yes);
+    return q?.type === 'BinaryExpression' && /^[!=]==?$/.test(q.operator) && (q.operator[0] === '=') === yes && [[q.left, q.right], [q.right, q.left]].some(([a, b]) => bare(a).name === name && bare(b).type === 'StringLiteral');
+  };
+  for (let i = path.length - 2; i >= 0 && !isFn(path[i]); i--) {
+    const [n, next] = [path[i], path[i + 1]];
+    if (['IfStatement', 'ConditionalExpression'].includes(n.type) && (next === n.test ? n.test.type === 'BinaryExpression' : one(n.test, next === n.consequent))) return true;
+  }
+  return false;
 }
 // The try whose catch clause names what is said at an offset, if one does.
 export function tryAround(program, at, name) {
