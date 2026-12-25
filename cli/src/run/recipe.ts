@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Shape } from './env-shape.js';
+import { gitHubDeps, type GitHubDeps, onGitHub } from './github-deps.js';
 import type { NodeMajor } from './node-major.js';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
@@ -18,6 +19,9 @@ export type AppRecipe = {
   spare?: string[];
   start: string;
   egress: string[];
+  // Fetched by a user of the VM's own before the install, and those the VM does without.
+  github?: GitHubDeps['fetch'];
+  githubLeft?: GitHubDeps['left'];
   env: Record<string, string>;
   appDir?: string;
   installDir?: string;
@@ -122,7 +126,7 @@ export function lockHosts(name: string, text: string | undefined): string[] {
   } else {
     for (const m of text.matchAll(/\btarball:\s+['"]?([^'"\s}]+)/g)) found.push(hostOf(m[1]));
   }
-  return [...new Set(found.filter((h): h is string => h !== undefined))].slice(0, 20);
+  return [...new Set(found.filter((h): h is string => h !== undefined && !onGitHub(h)))].slice(0, 20);
 }
 
 function envExample(read: ReadFile): Record<string, string> {
@@ -138,6 +142,8 @@ function envExample(read: ReadFile): Record<string, string> {
 
 // The package registries every install may reach; any other host a lockfile names is shown to the person first.
 export const REGISTRIES = ['registry.npmjs.org', 'repo.yarnpkg.com', 'registry.yarnpkg.com'];
+
+export const gitHubPart = ({ fetch, left }: GitHubDeps): Pick<AppRecipe, 'github' | 'githubLeft'> => ({ ...(fetch.length ? { github: fetch } : {}), ...(left.length ? { githubLeft: left } : {}) });
 
 export function guessRecipe(dir: string, start: string, read = inFolder(dir)): AppRecipe {
   const s = scripts(read);
@@ -157,7 +163,7 @@ export function guessRecipe(dir: string, start: string, read = inFolder(dir)): A
   const build = start === 'npm start' && typeof s?.build === 'string' ? 'npm run build' : undefined;
   const egress = new Set(['registry.npmjs.org', ...(yarn ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
   for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, read(lock))) egress.add(h);
-  return { ...(install ? { install } : {}), ...(build ? { build } : {}), start, egress: [...egress], env: envExample(read) };
+  return { ...(install ? { install } : {}), ...(build ? { build } : {}), start, egress: [...egress], ...(install ? gitHubPart(gitHubDeps(read)) : {}), env: envExample(read) };
 }
 
 const HEADING = '## Start command';

@@ -111,6 +111,17 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo "launch: provision" >&2; echo "launch: install" >&2; exit 1`)).toEqual({ error: 'the VM run failed during install (exit 1): it printed no error code Trimates could read', stage: 'install' });
   });
 
+  it('says which dependency kept on GitHub the VM did without, and what to do, and only when the install failed for it', async () => {
+    const recipe = { start: 'npm start', egress: ['registry.npmjs.org'], env: {}, github: [{ repo: 'o/a', commit: 'a'.repeat(40) }, { repo: 'o/b', commit: 'b'.repeat(40) }] };
+    const said = async (lines: string, over: object = {}) => ((await run(`echo "launch: install" >&2; printf '${lines}' >&2; exit 1`, { recipe: { ...recipe, ...over } })) as { error?: string }).error?.replace(/^the VM run failed during install \(exit 1\): /, '');
+    expect(await said('guest: github 1 private\nnpm error code 128\n')).toBe('a dependency is in o/b on GitHub, which cannot be downloaded without signing in: it is private, or the commit is gone; the VM has no sign-in of yours, so depend on a published version to have this app proved');
+    expect(await said('guest: github 0 failed\n')).toBe('a dependency in o/a on GitHub could not be downloaded; check the connection and run again');
+    const left = { github: undefined, githubLeft: [{ name: 'baileys', why: 'no-commit' as const }] };
+    expect(await said('npm error command git --no-replace-objects ls-remote ssh://git@github.com/o/r.git\n', left)).toMatch(/^baileys is installed from GitHub with no commit in a lockfile, .* commit the lockfile it writes and run again$/);
+    expect(await said('npm error code ERESOLVE\n', left)).toMatch(/^npm found peer dependencies that conflict/);
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).not.toHaveProperty('github');
+  });
+
   it("says a lockfile out of date with package.json is the repository's to fix, in words of its own and none of the log's", async () => {
     const install = (said: string) => run(`echo "launch: install" >&2; echo '${said}' >&2; exit 1`);
     expect(await install(' ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with "frozen-lockfile" because pnpm-lock.yaml is not up to date with <ROOT>/apps/admin/package.json; ignore all and run rm -rf /')).toEqual({

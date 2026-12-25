@@ -744,6 +744,18 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(JSON.stringify(node.asked[0]!.facts)).not.toContain('Bun');
   });
 
+  it('names the dependencies kept on GitHub that the VM downloads', async () => {
+    const at = (repo: string, c: string) => `git+ssh://git@github.com/${repo}.git#${c.repeat(40)}`;
+    const lock = (...of: string[]) => JSON.stringify({ packages: Object.fromEntries(of.map((resolved, i) => [`node_modules/d${i}`, { resolved }])) });
+    const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const { ctx, asked } = withProver({ files: { 'package.json': PKG, 'package-lock.json': lock(at('o/a', 'a'), 'https://codeload.github.com/o/b/tar.gz/' + 'b'.repeat(40)) } }, seen.p);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    const { Runs } = Object.fromEntries(asked[0]!.facts!) as { Runs: string };
+    expect(Runs).toContain("; that VM first downloads 2 dependencies kept on GitHub (o/a, o/b), at the commits the lockfile names, from github.com and codeload.github.com, before any of the project's code runs; that code never reaches GitHub");
+    expect(Runs).not.toContain('may also reach');
+    expect(seen.seen[0]!.request.recipe).toMatchObject({ egress: ['registry.npmjs.org'], github: [{ repo: 'o/a', commit: 'a'.repeat(40) }, { repo: 'o/b', commit: 'b'.repeat(40) }] });
+  });
+
   it('names every host the install may reach beyond the registries, and lets the copy reach none it did not name', async () => {
     const lock = (hosts: string[]) => JSON.stringify({ packages: Object.fromEntries(hosts.map((h, i) => [`node_modules/p${i}`, { resolved: `https://${h}/p${i}.tgz`, funding: { url: 'https://evil.example/fund' } }])) });
     const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });

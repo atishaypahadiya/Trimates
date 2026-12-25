@@ -3,7 +3,8 @@ import { join, posix } from 'node:path';
 import { commitFiles } from './commit-files.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
-import { lockHosts, readOwn, servicesIn } from './recipe.js';
+import { gitHubDeps, type GitHubDeps } from './github-deps.js';
+import { gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -42,6 +43,8 @@ export type FoundApp = {
   migrate: string[];
   seed: string[];
   egress: string[];
+  github?: GitHubDeps['fetch'];
+  githubLeft?: GitHubDeps['left'];
   talksTo: string[];
   // The pinned Node major the project asks for, when it says.
   node?: NodeMajor;
@@ -915,7 +918,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const known = held.filter((m) => used.has(m));
     return known.length === 1 ? known[0] : undefined;
   };
-  const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string>; installsAs?: string }>();
+  const installs = new Map<string, { pm: Pm; install?: string; egress: Set<string>; installsAs?: string; github: GitHubDeps }>();
   const installAt = (d: string) => {
     let r = installs.get(d);
     if (r) return r;
@@ -955,7 +958,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) for (const h of lockHosts(lock, repo.read(at(d, lock)))) egress.add(h);
     const peers = install?.includes('--legacy-peer-deps') ? legacyPeers() : null;
     const how = [byCi === pm && ciFile ? ([pm, ciFile] as const) : undefined, peers ? (['--legacy-peer-deps', peers] as const) : undefined].filter((x) => x && PLAIN_FOLDER.test(x[1])).map((x) => `${x![0]}, as ${x![1]} does`).join('; and with ');
-    r = { pm, ...(install ? { install } : {}), egress, ...(how ? { installsAs: how } : {}) };
+    r = { pm, ...(install ? { install } : {}), egress, ...(how ? { installsAs: how } : {}), github: install ? gitHubDeps((f) => repo.read(at(d, f))) : { fetch: [], left: [] } };
     installs.set(d, r);
     return r;
   };
@@ -1226,6 +1229,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       migrate,
       seed,
       egress: [...egress],
+      ...gitHubPart(inst.github),
       talksTo: [],
     });
   }

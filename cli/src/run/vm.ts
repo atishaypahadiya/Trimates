@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:p
 import { fileURLToPath } from 'node:url';
 import type { ControlInput } from './control.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
+import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
 import type { AppRecipe } from './recipe.js';
 import { readSeen, type Seen } from './started-app.js';
 
@@ -138,12 +139,17 @@ function installSaid(install: string[], node: string): string | undefined {
   return undefined;
 }
 
-function installFailure(lines: string[], node: string): string | undefined {
+function installFailure(lines: string[], recipe: AppRecipe): string | undefined {
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const after = lines.slice(from + 1);
   const end = after.findIndex((l) => /^launch: (run|probe)$/.test(l));
   const install = end < 0 ? after : after.slice(0, end);
-  return installSaid(install, node);
+  const missed = install.flatMap((l) => /^guest: github (\d{1,2}) (private|failed)$/.exec(l)?.slice(1, 3) ?? []);
+  const repo = recipe.github?.[Number(missed[0])]?.repo;
+  if (repo) return missed[1] === 'private' ? gitHubPrivateSaid(repo) : `a dependency in ${repo} on GitHub could not be downloaded; check the connection and run again`;
+  const said = installSaid(install, recipe.node ?? '22');
+  // One the VM did without is the reason when the install says nothing, or stopped at a repository or a site.
+  return !said || /git repository|does not reach/.test(said) ? (gitHubLeftSaid(recipe.githubLeft ?? []) ?? said) : said;
 }
 
 // No install failure is said as an exit code alone. Past the ones Trimates knows, it names only what a strict
@@ -257,6 +263,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       port: r.recipe.port ?? APP_PORT,
       ready: ['/', ...(r.recipe.ready ?? []).filter((p) => p !== '/')].slice(0, 5),
       egress: r.recipe.egress,
+      ...(r.recipe.github?.length ? { github: r.recipe.github } : {}),
       env: r.recipe.env,
       ...(r.recipe.appDir !== undefined ? { appDir: r.recipe.appDir } : {}),
       ...(r.recipe.installDir !== undefined ? { installDir: r.recipe.installDir } : {}),
@@ -339,7 +346,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
         // The install's own output goes to the launcher's log, not to what it says here.
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
         const install = logged.includes('launch: install') ? logged : lines;
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe.node ?? '22') ?? installLast(install, code)) : undefined);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code)) : undefined);
         return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));

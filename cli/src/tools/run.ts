@@ -93,7 +93,7 @@ type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
-type Proving = { prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string };
+type Proving = { prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -124,6 +124,8 @@ function recipeOf(a: FoundApp): AppRecipe {
     ...(a.spare ? { spare: a.spare } : {}),
     start: a.start,
     egress: a.egress,
+    ...(a.github ? { github: a.github } : {}),
+    ...(a.githubLeft ? { githubLeft: a.githubLeft } : {}),
     env: a.runtime === 'worker' ? { ...env, ...Object.fromEntries(a.devVars.map((e) => [e.name, e.value])) } : env,
     appDir: a.dir,
     installDir: a.installDir,
@@ -156,6 +158,7 @@ function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: str
     tool,
     avoid,
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
+    ...(a.github ? { github: a.github } : {}),
     recipe: recipeOf(a),
     app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
@@ -229,8 +232,10 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const onBun = provings.filter((p) => p.recipe?.bun);
   const databases = (['postgres', 'mysql', 'redis'] as const).filter((s) => provings.some((p) => p.recipe?.services?.includes(s))).map((s) => ({ postgres: 'PostgreSQL', mysql: 'MySQL', redis: 'Redis' })[s]);
   const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub, before any of the project's code runs` : '';
+  const repos = [...new Set(provings.flatMap((p) => p.github?.map((g) => g.repo) ?? []))];
+  const mirrored = repos.length ? `; ${several ? 'each such VM' : 'that VM'} first downloads ${repos.length === 1 ? 'a dependency' : `${repos.length} dependencies`} kept on GitHub (${repos.slice(0, 5).join(', ')}${repos.length > 5 ? ` and ${repos.length - 5} more` : ''}), at the commits the lockfile names, from github.com and codeload.github.com, before any of the project's code runs; that code never reaches GitHub` : '';
   const installs = provings.filter((p) => p.app?.installsAs).map((p) => `; ${several ? appName(p.app!.dir) : 'it'} installs with ${p.app!.installsAs}`).join('');
-  const runs = `${before.join(', then ')}${installs}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
+  const runs = `${before.join(', then ')}${installs}${mirrored}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
@@ -400,7 +405,10 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
   const guessed = proving.recipe ?? guessRecipe(folder, proving.start);
-  const recipe = { ...guessed, egress: guessed.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)) };
+  // Only what the question named: a fix can change the lockfile.
+  const { github: named, ...rest } = guessed;
+  const github = named?.filter((d) => proving.github?.some((g) => g.repo === d.repo && g.commit === d.commit));
+  const recipe = { ...rest, egress: guessed.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)), ...(github?.length ? { github } : {}) };
   const began = Date.now();
   // A reproof's probe is the check that the fix holds.
   const onStage = (s: VmStage) => proving.step?.(s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]);
@@ -854,7 +862,10 @@ export const startRun: Tool = {
         const rel = repo.rel;
         const committed = (name: string) => files?.read(rel ? `${rel}/${name}` : name);
         const start = given ?? savedOne ?? (found.none ? undefined : guessStart(target, committed));
-        if (start) provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: guessRecipe(target, start, committed).egress.filter((h) => !REGISTRIES.includes(h)) }];
+        if (start) {
+          const read = guessRecipe(target, start, committed);
+          provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: read.egress.filter((h) => !REGISTRIES.includes(h)), ...(read.github ? { github: read.github } : {}) }];
+        }
         else if (found.none) noProof = `this is ${found.none}, so there is nothing to start`;
         else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
         else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";

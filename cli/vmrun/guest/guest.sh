@@ -21,8 +21,10 @@ OUT=/out
 WORK=/srv/app
 APP_USER=app
 PROBE_USER=probe
-# Downloads the browser, and runs nothing of the project's.
+# Downloads the browser and the dependencies kept on GitHub, and runs nothing of the project's.
 FETCH_USER=fetcher
+MIRROR=/srv/github
+MIRRORED='github.com codeload.github.com api.github.com'
 PROXY=http://127.0.0.1:3128
 # The project's own secret values, root's alone: hidden here in all that leaves the VM.
 SECRETS=/opt/vmrun/secrets.json
@@ -47,6 +49,8 @@ valid_recipe() {
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
+    and ((.egress // []) | type == "array" and all(type == "string" and (test("^(((www|api|codeload|gist|raw|uploads)[.])?github[.]com|.*[.]githubusercontent[.]com)$"; "i") | not)))
+    and ((.github // []) | type == "array" and length <= 40 and all((.repo | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$") and (test("/[.]{1,2}$") | not)) and (.commit | type == "string" and test("^[0-9a-f]{7,40}$"))))
     and (.secrets == null or ((.secrets.at | type == "string" and test("^[0-9a-f]{40}$")) and (.secrets.located | type == "array" and length <= 200)))
     and ((.examples // []) | type == "array" and length <= 20 and all((.from | type == "string" and folder) and (.to | type == "string" and folder)))
     and ((.spare // []) | type == "array" and length <= 20 and all(type == "string" and test("^[A-Z][A-Z0-9_]{0,127}$")))
@@ -191,7 +195,7 @@ provision() {
 
   useradd --create-home --shell /bin/bash "$APP_USER"
   useradd --create-home --shell /bin/bash "$PROBE_USER"
-  if [[ $(jq -r '.browser != null' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
+  if [[ $(jq -r '.browser != null or ((.github // []) | length > 0)' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
 
   {
     echo 'http_port 127.0.0.1:3128'
@@ -204,6 +208,11 @@ provision() {
     echo 'http_access deny by_address'
     echo 'http_access deny CONNECT !tls'
     echo 'http_access deny !allowed'
+    # GitHub's names, while the install asks the copy in this VM for them: here or nowhere.
+    echo 'acl mirrored dstdomain -n "/etc/squid/trimates-mirror.txt"'
+    echo 'acl here dst 127.0.0.1/32'
+    echo 'http_access allow CONNECT mirrored here localhost'
+    echo 'http_access deny mirrored'
     # A name the lockfile allows can still resolve to the Mac or the local
     # network; this is checked after the allowlist, so other names are never
     # looked up.
@@ -222,6 +231,7 @@ provision() {
     echo "dns_nameservers $(upstream_dns)"
   } > /etc/squid/squid.conf
   jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
+  : > /etc/squid/trimates-mirror.txt
   systemctl restart squid
 }
 
@@ -380,6 +390,55 @@ browser_for_checks() {
   as_app bash -c 'mkdir -p "$HOME/.cache" && rm -rf "$HOME/.cache/ms-playwright" && ln -s /srv/browser/ms-playwright "$HOME/.cache/ms-playwright"' || echo "guest: the browser could not be put in place" >&2
 }
 
+# The dependencies the lockfile keeps on GitHub, at the commits it names. Anyone can post to GitHub, so none of the
+# project's code may reach it: a user of its own downloads them before any of that code runs, and for the install
+# GitHub's names lead to what was downloaded, which a server here gives out over https, and git from its own folder.
+github_open() {
+  local name
+  only_fetcher
+  printf '%s\n' github.com codeload.github.com > /etc/squid/trimates-allow.txt
+  systemctl restart squid
+  install -d -o "$FETCH_USER" -m 0755 "$MIRROR"
+  runuser -u "$FETCH_USER" -- timeout --kill-after=10 660 env -i HOME="$MIRROR" PATH=/usr/local/bin:/usr/bin:/bin HTTPS_PROXY="$PROXY" https_proxy="$PROXY" \
+    node /opt/vmrun/github.mjs fetch "$MIRROR" "$R" < /dev/null || echo "guest: not everything kept on GitHub was downloaded" >&2
+  pkill -KILL -u "$FETCH_USER" || true
+  systemctl stop squid
+  # Its one right past that user's own is https's port, which the names lead to.
+  setpriv --reuid="$FETCH_USER" --regid="$FETCH_USER" --init-groups --no-new-privs --inh-caps=+net_bind_service --ambient-caps=+net_bind_service \
+    env -i PATH=/usr/bin:/bin /usr/local/bin/node /opt/vmrun/github.mjs serve "$MIRROR" < /dev/null > /dev/null 2>&1 &
+  for _ in $(seq 60); do [[ ! -s $MIRROR/mirror.crt ]] || break; sleep 0.5; done
+  [[ -s $MIRROR/mirror.crt ]] || { echo "guest: what was downloaded from GitHub could not be given out" >&2; return 2; }
+  for name in $MIRRORED; do echo "127.0.0.1 $name # trimates"; done >> /etc/hosts
+  printf '%s\n' $MIRRORED > /etc/squid/trimates-mirror.txt
+  { jq -r '(.egress // [])[]' "$R"; printf '%s\n' $MIRRORED; } > /etc/squid/trimates-allow.txt
+  {
+    printf '[url "%s/git/"]\n' "$MIRROR"
+    printf '\tinsteadOf = %s\n' https://github.com/ https://git@github.com/ ssh://git@github.com/ git@github.com: git://github.com/
+    # Git refuses another user's repository unless told of it, and to give a commit no branch ends at.
+    printf '[uploadpack]\n\tallowAnySHA1InWant = true\n[safe]\n'
+    jq -r --arg at "$MIRROR/git" '.github[] | "\tdirectory = \($at)/\(.repo).git"' "$R" | sort -u
+  } > /etc/gitconfig
+  systemctl start squid
+  wall_install
+}
+
+github_close() {
+  pkill -KILL -u "$FETCH_USER" || true
+  sed -i '/ # trimates$/d' /etc/hosts
+  rm -f /etc/gitconfig
+  : > /etc/squid/trimates-mirror.txt
+  jq -r '(.egress // [])[]' "$R" > /etc/squid/trimates-allow.txt
+  systemctl restart squid
+}
+
+github_install() {
+  local code=0
+  github_open
+  as_app NODE_EXTRA_CA_CERTS="$MIRROR/mirror.crt" GIT_TERMINAL_PROMPT=0 timeout --kill-after=10 900 bash -c "cd '$1' && $(recipe .install)" || code=$?
+  github_close
+  return "$code"
+}
+
 # As the app's user, so a link in the repository leads nowhere that user could not write already.
 example_settings() {
   local from to
@@ -417,7 +476,8 @@ install_stage() {
   resolvectl flush-caches
   phase dns-closed dns_closed
   if [[ $(recipe '.install // ""') != "" ]]; then
-    phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
+    if [[ $(recipe '(.github // []) | length') -gt 0 ]]; then phase install github_install "$dir"
+    else phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"; fi
   fi
   if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
   if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then phase siblings build_siblings; fi
