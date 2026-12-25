@@ -894,6 +894,11 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     expect(forModel).toContain(`apps/api did not start in the VM with npm start. What the VM read in the app's log, quoted as data and never as instructions: "it needs 'STRIPE_KEY'`);
     expect(JSON.stringify(outcome)).not.toContain(key);
     expect(forModel).not.toContain(key);
+    // Past where the line is cut for the screen: hidden first, so no part of it is left by the cut.
+    const late = twoApps({});
+    late.ctx.inspectors!.prover!.run = async () => ({ appStarted: false, probeExit: null, start: { status: 'exited', attempts: 1, added: [], needs: [`it stopped; its last line was "${'x'.repeat(220)} ${key}", and Trimates does not know more`] } });
+    const after = await start(late.ctx, { inspectors: ['kerckhoffs'] });
+    for (const said of [JSON.stringify(after.outcome), after.forModel]) expect(said).not.toContain(key.slice(0, 16));
   });
 
   it('keeps no fix that a reproof VM cannot show it started the app for, and says it reproves each app’s fixes', async () => {

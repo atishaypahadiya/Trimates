@@ -31,7 +31,8 @@ function readStart(x: unknown): VmStart | undefined {
   const port = Number.isInteger(s.port) && (s.port as number) > 0 && (s.port as number) < 65536 ? (s.port as number) : undefined;
   const attempts = Number.isInteger(s.attempts) && (s.attempts as number) >= 0 && (s.attempts as number) <= 10 ? (s.attempts as number) : undefined;
   const added = Array.isArray(s.added) ? s.added.filter((n): n is string => typeof n === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(n)).slice(0, 20) : undefined;
-  const needs = Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === 'string').map((n) => printable(n).replace(/\s+/g, ' ').trim().slice(0, 240)).filter(Boolean).slice(0, 5) : undefined;
+  // Whole, up to the guest's own line limit: the run hides the values in it and only then cuts it.
+  const needs = Array.isArray(s.needs) ? s.needs.filter((n): n is string => typeof n === 'string').map((n) => n.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 2400)).filter(Boolean).slice(0, 5) : undefined;
   const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}) };
   return Object.keys(out).length ? out : undefined;
 }

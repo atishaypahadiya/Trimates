@@ -84,9 +84,10 @@ describe('what the app needed, from its log', () => {
   });
 
   it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {
-    expect(lastFrom('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe("listening soon 'maybe'");
+    expect(lastFrom('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe('listening soon "maybe"');
     expect(lastFrom('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
-    expect(lastFrom(`${'a'.repeat(300)}\n`)).toHaveLength(160);
+    // Whole, so the Mac can hide a value in it before anything cuts it.
+    expect(lastFrom(`${'a'.repeat(300)}\n`)).toHaveLength(300);
     expect(needFrom('npm error code 1\nnpm error path /srv/app\nnpm error command failed', [])).toBeUndefined();
   });
 

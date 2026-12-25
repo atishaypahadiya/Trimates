@@ -69,6 +69,10 @@ describe('running a copy in the VM', () => {
     const r = await run(`echo '${RUN(started)}' > "$out/run.json"; echo null > "$out/probe.json"`, { recipe, dir: 'apps' });
     expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ dir: 'apps', appDir: 'apps/api', installDir: '', services: ['postgres'], migrate: ['npx prisma migrate deploy'], devVars: true, port: 8787, ready: ['/', '/health'] });
     expect(r).toMatchObject({ appStarted: true, start: { port: 8787, attempts: 2, added: ['SESSION_SECRET'], needs: ['a[31mred line'] } });
+    // An app's line comes back whole: the run hides the values in it before anything cuts it.
+    const long = `${'x'.repeat(230)} sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789`;
+    const whole = await run(`echo '${RUN(`,"start":{"needs":["${long}"]}`)}' > "$out/run.json"; echo null > "$out/probe.json"`);
+    expect(whole).toMatchObject({ start: { needs: [long] } });
   });
 
   it('gives the runner none of the person’s environment, keys included', async () => {

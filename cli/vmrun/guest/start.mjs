@@ -61,10 +61,11 @@ const logLines = (log) => log.split('\n').map((l) => printable(l.replace(ANSI, '
 const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
 const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !WRAPPER.test(l);
 
-// The app's own last line, for when its log says nothing plain: quoted, so the person reads its words.
+// The app's own last line, for when its log says nothing plain, so the person reads its words. Whole: a value
+// in it is hidden on the Mac, which knows the values, and a line cut or rewritten here could hide a part of one
+// from that. The Mac cuts it after.
 export function lastFrom(log) {
-  const last = logLines(log).filter(ownLine).at(-1);
-  return last ? cut(last, 160).replaceAll('"', "'") : undefined;
+  return logLines(log).filter(ownLine).at(-1);
 }
 
 export function needFrom(log, services) {
@@ -83,7 +84,7 @@ export function needFrom(log, services) {
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
-  return err ? cut(err) : undefined;
+  return err;
 }
 
 // The address a listening socket can be asked at, from ss's local address column.
@@ -137,7 +138,7 @@ function steps(recipe, dir, env, needs, kind) {
     const r = asApp(dir, env, command);
     if (r.status !== 0) {
       const said = (r.stderr || r.stdout || '').split('\n').map(printable).filter(Boolean).at(-1) ?? `exit ${r.status}`;
-      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${cut(said, 140)}`);
+      needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${said}`);
     }
   }
 }
