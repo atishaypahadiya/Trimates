@@ -70,8 +70,8 @@ describe("the proving VM's settings", () => {
     expect(corepack).toBeGreaterThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
     expect(corepack).toBeLessThan(provision.indexOf('corepack enable'));
     // Node 26 for Linux does not load without libatomic (twenty, relay 006).
-    expect(provision.indexOf(' libatomic1 >/dev/null')).toBeGreaterThan(-1);
-    expect(provision.indexOf(' libatomic1 >/dev/null')).toBeLessThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
+    expect(provision.indexOf(' libatomic1 make g++ >/dev/null')).toBeGreaterThan(-1);
+    expect(provision.indexOf(' libatomic1 make g++ >/dev/null')).toBeLessThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
   });
 
   it('makes the VM the size the run question says it costs', () => {
