@@ -87,7 +87,11 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     return `${what}${why} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
-  if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) return `not tested: ${printable(f.proof.reason)}`;
+  // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
+  if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
+    const can = whatYouCanDo(printable(f.proof.reason));
+    return `not tested: ${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
+  }
   if (section === 'Ruled out' && f.proof.state === 'not-reproducible' && f.proof.reason) return printable(f.proof.reason);
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.dev) return 'seen only on the dev server, which your live site does not run';
   return undefined;

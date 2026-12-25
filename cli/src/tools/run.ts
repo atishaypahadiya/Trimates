@@ -1119,7 +1119,7 @@ export const startRun: Tool = {
             }
           }
         } else if (reuse && !fixing) results.set('kerckhoffs', reuse.part);
-        else if (noProof) results.set('kerckhoffs', { ...read, findings: read.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: noProof! } })) });
+        else if (noProof) results.set('kerckhoffs', { ...read, unproved: noProof, findings: read.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: noProof! } })) });
       }
       saveWorked();
     } finally {

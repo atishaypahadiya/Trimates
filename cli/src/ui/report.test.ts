@@ -250,6 +250,15 @@ describe("a run's report", () => {
     for (const width of [40, 60]) for (const l of reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, width)) expect([...lineText(l)].length).toBeLessThanOrEqual(width);
   });
 
+  it('says under each app why it was not tried, with the one thing to do when Trimates knows it', () => {
+    const why = 'apps/api did not answer in the VM after npm start: it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
+    const part: PartResult = { inspector: 'kerckhoffs', findings: [k({ rule: 'sql-concat', severity: 'high', file: 'apps/api/a.ts', line: 1, app: 'apps/api', proof: { state: 'couldnt-test', reason: why } }), k({ rule: 'csrf', file: 'apps/web/b.ts', line: 2, app: 'apps/web', proof: { state: 'couldnt-test', reason: 'apps/web did not answer in the VM after npm start: it stopped before it listened on any port and printed nothing, so Trimates does not know why' } })] };
+    const shown = flat(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 120));
+    expect(shown).toContain(`not tested: ${why}. What you can do: Add redis to TRIMATES.md, under ## Services`);
+    expect(shown).toContain('so Trimates does not know why');
+    expect(shown.split('What you can do')).toHaveLength(2);
+  });
+
   it('knows the one thing to do for the reasons the VM gives, and says nothing for the rest', () => {
     expect(whatYouCanDo("Trimates could not tell how to start the app: package.json has no start or dev script")).toBe('Add the command that starts it to TRIMATES.md, under ## Start command');
     expect(whatYouCanDo('apps/api did not answer in the VM after npm start: it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add redis to TRIMATES.md, under ## Services');
