@@ -35,6 +35,7 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
+    and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
@@ -250,7 +251,9 @@ as_app() {
     npm_config_update_notifier=false NEXT_TELEMETRY_DISABLED=1 CI=1 "$@"
 }
 
-app_env() { jq -r '(.env // {}) | to_entries[] | "\(.key)=\(.value)"' "$R"; }
+# The app's env as NAME=value words for env, each whole: a value may hold spaces or a *, as an OIDC scope
+# list does, so none goes through the shell's word splitting.
+app_env() { jq -j '(.env // {}) | to_entries[] | "\(.key)=\(.value)\u0000"' "$R"; }
 
 # As root, from a bundle only root can read: the history holds every .env ever
 # committed, and the app's user gets the tree alone, once both are gone. git
@@ -297,7 +300,9 @@ install_stage() {
     phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"
   fi
   if [[ $(recipe '.build // ""') != "" ]]; then
-    phase build as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$app' && $(recipe .build)"
+    local -a envs=()
+    while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+    phase build as_app timeout --kill-after=10 900 env "${envs[@]}" bash -c "cd '$app' && $(recipe .build)"
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
@@ -310,14 +315,15 @@ install_stage() {
 # the probe reads, the tree the install left.
 shipped_addresses() {
   local app=$1 built="" bdir="" o p
-  local -a made=()
+  local -a made=() envs=()
+  while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
   if [[ $(recipe '.build // ""') != "" ]]; then built=1
   elif [[ $(recipe '.addresses.build // ""') != "" ]]; then
     while IFS= read -r o; do
       p=${o%%/*}; [[ -e $app/$p ]] && p=$o
       [[ -n $o && ! -e $app/$p ]] && made+=("$p")
     done < <(recipe '.addresses.out[]?')
-    as_app timeout --kill-after=10 900 env $(app_env) bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+    as_app timeout --kill-after=10 900 env "${envs[@]}" bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
   fi
   if [[ -n $built ]]; then
     while IFS= read -r o; do

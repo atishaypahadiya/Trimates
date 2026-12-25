@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
@@ -72,6 +74,23 @@ describe("the proving VM's settings", () => {
     // Node 26 for Linux does not load without libatomic (twenty, relay 006).
     expect(provision.indexOf(' libatomic1 make g++ >/dev/null')).toBeGreaterThan(-1);
     expect(provision.indexOf(' libatomic1 make g++ >/dev/null')).toBeLessThan(provision.indexOf('tar -xJf /opt/vmrun/tools/node.tar.xz'));
+  });
+
+  it("hands the build the app's env whole, a value with spaces or a * included, and refuses a value with a NUL", () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).not.toMatch(/env \$\(app_env\)/);
+    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(2);
+    const appEnv = guest.match(/^app_env\(\) \{.*\}$/m)![0];
+    const dir = mkdtempSync(join(tmpdir(), 'trimates-appenv-'));
+    const recipe = join(dir, 'recipe.json');
+    // rackpad's OIDC_SCOPES split into words, and env ran "profile" as the build.
+    writeFileSync(recipe, JSON.stringify({ env: { OIDC_SCOPES: 'openid profile email', GLOB: '*', EQ: 'a=b c' } }));
+    const script = `R=${recipe}; ${appEnv}\nenvs=(); while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)\ncd ${dir} && env -i "\${envs[@]}" /bin/sh -c 'printf "%s\\n" "$OIDC_SCOPES" "$GLOB" "$EQ"'`;
+    const out = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+    expect(out.stdout).toBe('openid profile email\n*\na=b c\n');
+    const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(check).toContain('(test("\\u0000") | not)');
+    expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
   });
 
   it('makes the VM the size the run question says it costs', () => {
