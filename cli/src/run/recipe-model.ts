@@ -51,7 +51,7 @@ const MAX_SOURCE_CHARS = 512 * 1024;
 const ONE_LINE = /^[\x20-\x7e]{1,300}$/;
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 const ENV_EXAMPLES = new Set(['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example', '.env.local.template', '.env.dist', 'env.example', 'template.env', 'example.env', 'sample.env', '.dev.vars.example']);
-const secretSetting = (name: string) => SENSITIVE_VAR.test(name) || saysSecret(name) || /PASS|SALT|DSN/i.test(name);
+export const secretSetting = (name: string) => SENSITIVE_VAR.test(name) || saysSecret(name) || /PASS|SALT|DSN/i.test(name);
 
 const LOCKS = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|prisma)$/;
@@ -630,6 +630,8 @@ export async function nextTries(o: {
   files: ModelFiles;
   rules: TryRecipe;
   failed: Failed;
+  // Other recipes tried before, such as the project's Dockerfile's, each with how it failed.
+  before?: readonly ({ recipe: TryRecipe } & Failed)[];
   ask?: Ask;
   attempt: (recipe: TryRecipe, n: number) => Promise<Attempted>;
   hide: (text: string) => string;
@@ -639,7 +641,7 @@ export async function nextTries(o: {
 }): Promise<Tried> {
   const began = Date.now();
   const tries: Try[] = [];
-  const failed: ({ recipe: TryRecipe } & Failed)[] = [{ recipe: o.rules, ...o.failed }];
+  const failed: ({ recipe: TryRecipe } & Failed)[] = [...(o.before ?? []), { recipe: o.rules, ...o.failed }];
   const result = (more: Pick<Tried, 'started' | 'ended'> = {}): Tried => {
     const known = tries.flatMap((t) => (t.tokens === undefined ? [] : [t.tokens]));
     return { ...more, tries, ...(known.length ? { tokens: known.reduce((a, b) => a + b, 0) } : {}), ms: Date.now() - began };

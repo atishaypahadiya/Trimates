@@ -60,7 +60,8 @@ export type FoundApp = {
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
   installsAs?: string;
   // The project's own Dockerfile that starts it, for when what Trimates found does not.
-  docker?: Followed;
+  // fit: how surely that Dockerfile starts this app and no other (dockerfile.ts).
+  docker?: Followed & { fit: number };
 };
 // unread: git could not give the commit's files, so no app found is not the same as none there.
 // What a repository is when it holds nothing to start, and is no app whose command was not found.
@@ -1246,11 +1247,11 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }),
   );
   const taken = new Set<string>();
-  for (const { app, f } of offers.sort((a, b) => b.fit - a.fit || a.i - b.i)) {
+  for (const { app, f, fit } of offers.sort((a, b) => b.fit - a.fit || a.i - b.i)) {
     if (app.docker || taken.has(f.file)) continue;
     taken.add(f.file);
     const env = Object.entries(f.env).filter(([n, v]) => v !== '' && !/^(?:PORT|HOST|HOSTNAME)$/.test(n));
-    app.docker = { ...f, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' ? v : envVar(n, v, f.file, app.services).value])) };
+    app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' ? v : envVar(n, v, f.file, app.services).value])) };
   }
   // Findings are proved on a server, so a page alone comes after the apps that have one.
   found.apps.sort((a, b) => Number(a.page ?? false) - Number(b.page ?? false));

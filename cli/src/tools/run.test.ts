@@ -523,6 +523,118 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     return made;
   };
 
+  describe('when the first way does not start the app', () => {
+    const DOCKER = 'FROM node:22\nWORKDIR /app\nCOPY . .\nRUN apt-get install -y ffmpeg\nRUN npm ci\nRUN npm run build\nCMD ["node", "dist/main.js"]\n';
+    const FILES = { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'node server.js', build: 'tsc', serve: 'node dist/other.js' } }, null, 2), 'package-lock.json': '{}', Dockerfile: DOCKER };
+    const UP = { appStarted: true, probeExit: 1, report: LIVE };
+    const down = (need: string, log = need) => ({ appStarted: false, probeExit: null, start: { needs: [need] }, log });
+    // Answers each VM in turn, the last for any more.
+    const inTurn = (...results: Awaited<ReturnType<Prover['run']>>[]) => {
+      const { p, seen } = prover(UP);
+      const run = p.run;
+      p.run = async (request) => (await run(request), results[Math.min(seen.length, results.length) - 1]!);
+      return { p, seen };
+    };
+    const talking = (made: ReturnType<typeof setup>, ...replies: unknown[]) => {
+      const brain = new FakeBrain('fake', 'm', { replies: replies.map((r) => [JSON.stringify(r), { usage: { input: 900, output: 100 } }]) });
+      made.ctx.agents = { chosen: () => undefined, path: async () => undefined, runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates'), same: () => ({ kind: 'brain', name: 'Kimi', brain }) };
+      return brain;
+    };
+    const RECIPE = { folder: '', install: { keep: true }, steps: [], start: { run: 'npm run serve', file: 'package.json', line: 6 }, migrate: [], seed: [], services: [], settings: [] };
+
+    it('follows the project’s Dockerfile in a fresh VM, said on the question, and saves that it did', async () => {
+      const { p, seen } = inTurn(down('it needs dist/main.js'), UP);
+      const { ctx, project, asked } = withProver({ files: FILES }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      const facts = Object.fromEntries(asked[0]!.facts!);
+      expect(facts.Runs).toContain("; if it does not start, Trimates tries again following the project's Dockerfile (Dockerfile, line 7), in a fresh VM");
+      expect(facts.Costs).toContain('up to 25 minutes more if it does not start at first');
+      expect(asked[0]!.command).toContain('npm ci; npm run build; node dist/main.js (in another VM, if it did not start)');
+      expect(asked).toHaveLength(1);
+      expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js']);
+      expect(seen[0]!.request.out).not.toBe(seen[1]!.request.out);
+      expect(seen[1]!.request.recipe.steps).toEqual([{ dir: '', run: 'npm run build' }]);
+      expect(outcome.run!.parts[0]!.findings.some((f) => f.proof.state === 'proved')).toBe(true);
+      expect(JSON.stringify(outcome.run!.notes)).toContain('the app did not start with npm start, and did with node dist/main.js');
+      const saved = readFileSync(join(project, 'TRIMATES.md'), 'utf8');
+      expect(saved).toContain('".": {"dockerfile":"Dockerfile"}');
+      expect(saved).not.toContain('## Start command');
+      // The next run starts there, and tries what Trimates reads itself only after it.
+      const again = inTurn(UP);
+      ctx.inspectors!.prover = again.p;
+      await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(again.seen.map((s) => s.request.recipe.start)).toEqual(['node dist/main.js']);
+      expect(Object.fromEntries(asked[1]!.facts!).Runs).toContain("node dist/main.js");
+      expect(Object.fromEntries(asked[1]!.facts!).Runs).toContain("as the project's Dockerfile (Dockerfile, line 7) says");
+    });
+
+    it('gives a line of the Dockerfile it did not run as the first reason, when neither way starts it', async () => {
+      const { ctx } = withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs ffmpeg')).p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(outcome.run!.parts[0]!.unproved).toBe("the app did not answer in the VM after npm start: it needs A. Trimates runs no apt-get install -y ffmpeg (line 4 of Dockerfile), which it may need. Following the project's Dockerfile (Dockerfile, line 7) did not start it either: it needs ffmpeg");
+    });
+
+    it('then runs a recipe the model works out from the project’s own lines, and keeps it whole', async () => {
+      const { p, seen } = inTurn(down('no dist'), down('it needs ffmpeg', 'boom TOKEN=hunter2hunter2'), UP);
+      const made = withProver({ files: FILES }, p);
+      const brain = talking(made, { recipe: RECIPE });
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      const facts = Object.fromEntries(made.asked[0]!.facts!);
+      expect(facts.Runs).toContain('then with up to 3 recipes Kimi works out, each in a fresh VM');
+      expect(facts.Costs).toContain("up to 115 minutes more if it does not start at first, with Kimi's own plan or credits");
+      expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js', 'npm run serve']);
+      expect(seen.every((s) => s.request.log === true)).toBe(true);
+      expect(seen[2]!.request.recipe.egress).toEqual(seen[0]!.request.recipe.egress);
+      expect(brain.sent).toHaveLength(1);
+      expect(brain.sent[0]!.tools).toBeUndefined();
+      expect(JSON.stringify(brain.sent)).not.toContain('hunter2');
+      expect(JSON.stringify(outcome.run!.notes)).toMatch(/did with a recipe Kimi worked out from package\.json:6, in 1 try \(1,000 tokens and 1 min\)/);
+      const saved = readFileSync(join(made.project, 'TRIMATES.md'), 'utf8');
+      expect(saved).toContain('"start":"npm run serve"');
+      const again = inTurn(UP);
+      made.ctx.inspectors!.prover = again.p;
+      await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      expect(again.seen.map((s) => s.request.recipe.start)).toEqual(['npm run serve']);
+      expect(brain.sent).toHaveLength(1);
+      expect(made.asked[1]!.command).toContain('npm ci; npm run serve (in the VM)');
+    });
+
+    it('makes at most three more tries with the model, says in one sentence that it did not find a way, and saves nothing', async () => {
+      const { p, seen } = inTurn(down('no'));
+      const made = withProver({ files: FILES }, p);
+      talking(made, { recipe: RECIPE }, { recipe: { ...RECIPE, start: { run: 'npm run build', file: 'package.json', line: 5 } } }, { recipe: { ...RECIPE, steps: [{ folder: '', run: 'npm run build', file: 'package.json', line: 5 }] } });
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen).toHaveLength(5);
+      expect(outcome.run!.parts[0]!.unproved).toMatch(/Kimi did not find a way in 3 tries \(3,000 tokens and 1 min\)/);
+      expect(existsSync(join(made.project, 'TRIMATES.md'))).toBe(false);
+    });
+
+    it('tries nothing else when the Mac was busy, the wall did not hold, or the person gave the command', async () => {
+      for (const stage of ['machine', 'wall', 'stopped'] as const) {
+        const { p, seen } = inTurn({ error: 'x', stage });
+        const made = withProver({ files: FILES }, p);
+        const brain = talking(made);
+        await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect([stage, seen.length, brain.sent.length]).toEqual([stage, 1, 0]);
+      }
+      const { p, seen } = inTurn(down('no'));
+      const made = withProver({ files: FILES }, p);
+      talking(made);
+      await start(made.ctx, { inspectors: ['kerckhoffs'], start: 'node mine.js' });
+      expect(seen.map((s) => s.request.recipe.start)).toEqual(['node mine.js']);
+      expect(Object.fromEntries(made.asked[0]!.facts!).Runs).not.toContain('tries again');
+    });
+
+    it('goes on after a failed install, and stops when a later VM could not be made', async () => {
+      const { p, seen } = inTurn({ error: 'the VM run failed during install (exit 1)', stage: 'install', log: 'npm error' }, { error: 'busy', stage: 'machine' });
+      const made = withProver({ files: FILES }, p);
+      const brain = talking(made);
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      expect([seen.length, brain.sent.length]).toEqual([2, 0]);
+      expect(outcome.run!.parts[0]!.unproved).toContain('failed during install');
+    });
+  });
+
   // GPT review of 097691c6, finding 6: a place inside the scanned folder was looked up at the repository's top.
   it('gives the VM the place of each secret from the top of the repository, when a folder of it is scanned', async () => {
     const secret = { check: 'secret-in-repo', severity: 'error' as const, file: 'server.js', line: 2, message: 'A secret in the code.', kerckhoffs: { secret: { length: 27 } } };

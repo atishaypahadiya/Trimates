@@ -224,7 +224,7 @@ export function saveStartCommand(dir: string, command: string): string | undefin
   return writeOwn(join(dir, 'TRIMATES.md'), (before) => withStartCommand(before, command));
 }
 
-function writeOwn(path: string, change: (before: string | undefined) => string): string | undefined {
+export function writeOwn(path: string, change: (before: string | undefined) => string): string | undefined {
   const before = readOwn(path);
   let fd: number;
   try {

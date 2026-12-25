@@ -171,7 +171,7 @@ describe("the proving VM's settings", () => {
   });
 
   // GPT review of e36bf4f6, finding 2.
-  it("hides the project's secrets inside the VM in all it sends back as text, and sends no log of the app's", () => {
+  it("hides the project's secrets inside the VM in all it sends back as text, and the app's log only when it did not start and a model will read it", () => {
     const guest = read('guest/guest.sh');
     // Collected while the env files and the history are still there, before any project code runs.
     const clone = guest.match(/^clone\(\) \{\n(?:.*\n)*?\}$/m)![0];
@@ -179,7 +179,10 @@ describe("the proving VM's settings", () => {
     expect(clone.indexOf('hide.mjs collect')).toBeLessThan(clone.indexOf('.env-removed'));
     expect(guest).toMatch(/^ {2}install\) install_stage 2>&1 \| hidden_lines ;;\n {2}run\) run_stage 2>&1 \| hidden_lines ;;$/m);
     expect(guest).toContain('hidden_json /srv/probe/report.json "$OUT/probe.json"');
-    expect(guest).not.toMatch(/cp \/srv\/probe\/report\.json|appLog|app_log/);
+    expect(guest).not.toMatch(/cp \/srv\/probe\/report\.json/);
+    const logs = guest.split('\n').filter((l) => l.includes('journalctl'));
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^ {2}if \[\[ \$ready != true && \$\(recipe '\.log == true'\) == true \]\]; then journalctl [^|]*\| tail -c 65536 \| hidden_lines \| tail -c 32768 \| iconv -c -f utf-8 -t utf-8 > "\$OUT\/\.applog" \|\| : > "\$OUT\/\.applog"; else : > "\$OUT\/\.applog"; fi$/);
     expect(guest).toContain('hide.mjs listener "$SECRETS"');
     expect(guest).toContain('start.mjs "$R" "$OUT/.start" "$SECRETS"');
     expect(read('guest/start.mjs')).not.toMatch(/\blog:/);

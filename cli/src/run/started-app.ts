@@ -437,7 +437,9 @@ export function appScope(folder: string, start: string, seen: Seen | undefined, 
 // The same, for an app Trimates started in its own folder: appDir, within the run's folder, with start run there.
 // It is that app only when the VM saw it answer and the command reads as starting it, so a verdict is never taken
 // from another app's server.
-export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string): AppScope {
+// from: the folder start runs in when it is not the app's own. start is undefined when the project's own file has
+// already said which app it starts, and what the VM saw answer decides.
+export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string | undefined, from = appDir): AppScope {
   const ctx = context(folder);
   const { ownerOf } = ctx;
   if (!ctx.listed) return { started: { why: UNLISTED }, ownerOf };
@@ -448,7 +450,8 @@ export function appScopeFor(folder: string, appDir: string, seen: Seen | undefin
   if ('why' in vm) return { started: vm, ownerOf };
   if (vm.app !== want) return { started: { why: `the VM saw ${appName(vm.app)} answer, not ${appName(want)}` }, ownerOf };
   // The command is the repository's or the person's, and these reasons reach the model: it is not quoted in them.
-  const read = startedBy(start, clean(appDir), ctx, 0);
+  if (start === undefined) return { started: want, ownerOf };
+  const read = startedBy(start, clean(from), ctx, 0);
   if ('why' in read) return { started: { why: `the VM saw ${appName(vm.app)} answer, but its start command ${read.why}` }, ownerOf };
   return read.app === want ? { started: want, ownerOf } : { started: { why: `the VM saw ${appName(vm.app)} answer, but its start command reads as starting ${appName(read.app)}` }, ownerOf };
 }

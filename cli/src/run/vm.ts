@@ -26,7 +26,7 @@ export type VmMade = { name: string; gone: boolean };
 export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[] };
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[] };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -40,7 +40,7 @@ function readStart(x: unknown): VmStart | undefined {
   const out: VmStart = { ...(port ? { port } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
-export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade };
+export type VmFailure = { error: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade; log?: string };
 
 const printable = (s: string) => s.replace(/[^\x20-\x7e]/g, '').slice(0, 400);
 // macOS takes a socket path of 103 bytes at most, and Lima puts one in each VM's folder, named after the
@@ -241,6 +241,8 @@ export type VmStage = 'vm' | 'install' | 'start' | 'probe';
 const STAGE_SAID: Record<string, VmStage> = { provision: 'vm', install: 'install', run: 'start', probe: 'probe' };
 
 export type VmRequest = {
+  // Send back the end of the app's log when it does not start, its secrets hidden: a model works out the next recipe from it.
+  log?: true;
   bundle: string;
   sha: string;
   dir: string;
@@ -306,6 +308,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.node ? { node: r.recipe.node } : {}),
       ...(r.recipe.bun ? { bun: true } : {}),
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
+      ...(r.log ? { log: true } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
@@ -379,7 +382,9 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
         const install = logged.includes('launch: install') ? logged : lines;
         const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code, r.recipe)) : undefined);
-        return done({ error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
+        // What the install printed, its secrets hidden in the VM, for the next recipe to be worked out from.
+        const log = logged.slice(logged.findLastIndex((l) => l === 'launch: install') + 1).filter((l) => !/^time="/.test(l)).join('\n').slice(-32 * 1024);
+        return done({ ...(log ? { log } : {}), error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });
       }
       const run = readOut(join(r.out, 'run.json'));
       let parsed: Record<string, unknown>;
@@ -398,7 +403,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const seen = readSeen(parsed.listener);
       const start = readStart(parsed.start);
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
-      done({ ...(checks ? { checks } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
+      const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
+      done({ ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

@@ -730,6 +730,9 @@ run_stage() {
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
   fi
+  # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
+  # as every report is.
+  if [[ $ready != true && $(recipe '.log == true') == true ]]; then journalctl -u trimates-app --no-pager -n 300 -o cat 2>/dev/null | tail -c 65536 | hidden_lines | tail -c 32768 | iconv -c -f utf-8 -t utf-8 > "$OUT/.applog" || : > "$OUT/.applog"; else : > "$OUT/.applog"; fi
   systemctl stop trimates-app 2>/dev/null || true
   if [[ $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
@@ -739,7 +742,7 @@ run_stage() {
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
-    --rawfile envRemoved "$OUT/.env-removed" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
+    --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
@@ -751,10 +754,11 @@ run_stage() {
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs } | with_entries(select(.value != null))),
       listener: $listener,
+      appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog
   chmod -R a+rX "$OUT"
 }
 

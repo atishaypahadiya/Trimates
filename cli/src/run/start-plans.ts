@@ -1,0 +1,40 @@
+import { type FoundApp, followingDocker } from './apps.js';
+import type { AppRecipe } from './recipe.js';
+import { recipeKey, type TryRecipe } from './recipe-model.js';
+import { fromSaved, type SavedRecipe } from './recipe-saved.js';
+
+// The ways a run starts one app, in order: what TRIMATES.md says worked, what Trimates reads for itself, and the
+// project's own Dockerfile. Each is a fresh VM, and the next is tried only when the one before did not start it.
+export type StartPlan = {
+  how: 'saved' | 'rules' | 'docker';
+  recipe: TryRecipe;
+  // Where it is written, for the question: "package.json's start script", or the Dockerfile and its line.
+  from: string;
+  // What the command runs in turn, for reading the server it starts.
+  runs?: string;
+  // Its own file says it starts this app and no other, so its command is not read again for that.
+  sure?: boolean;
+  docker?: NonNullable<FoundApp['docker']>;
+  saved?: SavedRecipe;
+};
+
+const dockerPlan = (a: FoundApp, rules: AppRecipe): StartPlan | undefined => {
+  const recipe = followingDocker(rules, a);
+  const d = a.docker;
+  if (!recipe || !d) return undefined;
+  return { how: 'docker', recipe, from: `the project's Dockerfile (${d.file}, line ${d.line}${d.namedBy ? `, which ${d.namedBy} names` : ''})`, runs: d.starts, sure: d.fit >= 4 || a.dir === '', docker: d, saved: { dockerfile: d.file } };
+};
+
+export function plansFor(a: FoundApp, rules: AppRecipe, saved: SavedRecipe | undefined): StartPlan[] {
+  const own: StartPlan = { how: 'rules', recipe: rules, from: a.from, ...(a.runs !== undefined ? { runs: a.runs } : {}) };
+  // The person's own command is run as they gave it, and nothing else in its place.
+  if (a.from === 'you') return [own];
+  const docker = dockerPlan(a, rules);
+  const first: StartPlan[] = !saved ? [] : 'recipe' in saved ? [{ how: 'saved', recipe: fromSaved(saved.recipe, rules), from: 'TRIMATES.md', saved }] : docker?.docker?.file === saved.dockerfile ? [docker] : [];
+  const seen = new Set<string>();
+  return [...first, own, ...(docker ? [docker] : [])].filter((p) => {
+    const { globals = [], folders = [] } = p.recipe;
+    const key = JSON.stringify([recipeKey(p.recipe), globals, folders]);
+    return !seen.has(key) && seen.add(key);
+  });
+}
