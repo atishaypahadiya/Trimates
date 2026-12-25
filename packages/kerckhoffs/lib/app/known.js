@@ -212,7 +212,7 @@ export const combine = {
     let out = UNDEF;
     // The next is asked only where the one before it threw, or said false:
     // one that answers 401 has answered.
-    const last = mws.findIndex((m) => !fails(m, () => ev.short.add(`${ev.at(m.node).file}:${m.node.loc.start.line}: whether this middleware can refuse was not followed to its end, so what some() lets by may not be known`)));
+    const last = mws.findIndex((m) => !fails(m, () => ev.cutAt(m.node, 'whether a middleware can refuse was not followed to its end, so what some() lets by may not be known')));
     const ways = (last < 0 ? mws : mws.slice(0, last + 1)).map((m) => ({ run: () => { out = e.awaited(boolean(e, e.call(m, [c, next], node), () => e.call(next, [], node), node)); return null; } }));
     if (ways.length) e.ways(ways, `some() at line ${node?.loc?.start.line}`);
     return out;

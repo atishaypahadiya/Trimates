@@ -121,6 +121,8 @@ function judge(r, unknown, root) {
   }
   for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) unknown(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
   if (trace.opaque) unknown(trace.opaque);
+  // DELETE /merge, whose loop was not followed to its end: what it changes there was not seen.
+  if (trace.cut && trace.events.some((e, i) => (e.own || e.mine) && e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && ((a) => !a.ok && !a.maybe)(authAt(trace, e.facts, i)))) unknown(trace.cut);
   return { judged: done.length > 0 };
 }
 
