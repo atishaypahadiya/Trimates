@@ -17,7 +17,7 @@ import { baseOf, sameWay, textOf } from './bases.js';
 import { anyKind, jsonSchema, schemaOf } from './schema.js';
 import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
-import { pathOf, Refused } from './hono.js';
+import { pathFor, Refused } from './hono.js';
 import { APP_MEMBERS, pluginOf, REPLY_MEMBERS, REQUEST_MEMBERS } from './fastify-plugins.js';
 
 const METHODS = ['get', 'head', 'post', 'put', 'delete', 'options', 'patch', 'trace', 'search', 'propfind', 'copy', 'move', 'lock', 'unlock', 'all'];
@@ -575,7 +575,7 @@ export class FastifyModel {
     web.current = req;
     this.now = c;
     web.coversRoute = (p) => covers(p, route.path);
-    web.pathname = pathOf(route.path, (n) => this.param(c, n));
+    web.pathname = pathFor(web, route.path, (n) => this.param(c, n));
     web.ownPath = false;
     ev.facts = start;
     const steps = this.steps(ev, route);

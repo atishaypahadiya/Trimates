@@ -193,8 +193,10 @@ export function run(root) {
     const hit = judge(r, unknown, root);
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
+    const way = apps(root).spelled(r, (trace) => !!judge({ ...r, trace }, () => {}, root)?.e);
+    if (way === null) { unknown(`what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets to the write at ${hit.e.file}:${hit.e.line} could not be told`); return false; }
     const route = { file: r.file, line: r.line };
-    const raw = r.trace.coded;
+    const raw = way && !way.coded ? null : r.trace.coded ?? way?.trace.coded;
     const how = raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';

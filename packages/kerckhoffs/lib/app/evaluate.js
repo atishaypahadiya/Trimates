@@ -1203,6 +1203,7 @@ export class Evaluator {
   }
 
   same(a, b, nodes, env, strict) {
+    if (this.fw?.sample) { this.fw.compares(a, [b]); this.fw.compares(b, [a]); }
     if (a.k === 'c' && b.k === 'c') { if (a.v === b.v && (a.coded || b.coded)) { this.encoded(); return { T: NONE, F: NONE }; } return (strict ? a.v === b.v : a.v == b.v) ? { T: NONE, F: null } : { T: null, F: NONE }; }
     if (a.k === 'tpl' && isStr(b) && !could(a, b.v) || b.k === 'tpl' && isStr(a) && !could(b, a.v)) return { T: null, F: NONE };
     if (b.k === 'any' || a.k === 'any') {
