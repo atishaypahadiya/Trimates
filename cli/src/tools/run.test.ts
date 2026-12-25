@@ -1051,7 +1051,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
   // What the control in the VM records of the home page, and how a fix changes it: one that blanks it breaks it.
   const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [] });
   // ownTest: the project has a test script, and whether it passes before the fix and after it in the VM.
-  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string }[]; ownTest?: { before: boolean; after: boolean } } = {}) {
+  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string; path: string[] }[]; ownTest?: { before: boolean; after: boolean } } = {}) {
     const pkg = s.ownTest ? JSON.stringify({ ...(JSON.parse(PKG) as object), scripts: { ...((JSON.parse(PKG) as { scripts?: object }).scripts ?? {}), test: 'node test.js' } }) : PKG;
     const made = setup({ files: { 'package.json': pkg, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' }, kerckhoffs: { report: STATIC, exit: 1 }, ...s });
     if (s.identity !== false) {
@@ -1170,7 +1170,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
   });
 
   it('leaves a policy fix to check, not fixed, when it blocks an address the app ships whose use Trimates could not tell', async () => {
-    const shipped = [{ kind: 'any', url: 'https://js.stripe.com/v3' }];
+    const shipped = [{ kind: 'any', url: 'https://js.stripe.com/', path: ['0123456789abcdef'] }];
     const { ctx, home, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { shipped });
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     const check = { hosts: ['js.stripe.com'], unread: [] };

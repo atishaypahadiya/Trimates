@@ -437,7 +437,7 @@ run_stage() {
   # With the tag a script written as markup carries, as the comparison after the fix has it, and what the code
   # does that a policy forbids with no address.
   if [[ $(recipe '.control.mode // ""') == baseline && $(recipe '.control.loads // null') == null ]] && jq -e '.format == "trimates-addresses/1"' "$OUT/addresses.json" >/dev/null 2>&1; then
-    jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url } + (if .tag == true then { tag: true } else {} end))) | .control.uses = (($a[0].uses // []) | map({ what }))' "$live" > "$live.x" && mv "$live.x" "$live"
+    jq --slurpfile a "$OUT/addresses.json" '.control.loads = ($a[0].addresses | map({ kind, url, path } + (if .tag == true then { tag: true } else {} end))) | .control.uses = (($a[0].uses // []) | map({ what }))' "$live" > "$live.x" && mv "$live.x" "$live"
   fi
   chmod 0644 "$live"
   # Before the probe, which might make the app start or stop servers of its own.

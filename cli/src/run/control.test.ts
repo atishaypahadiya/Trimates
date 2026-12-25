@@ -54,7 +54,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 // Deadlines shorter than the VM's, so a test of them takes a second, not minutes.
 type Deadlines = { request?: number; pass?: number };
 const deadlineEnv = (d: Deadlines) => ({ ...process.env, ...(d.request ? { TRIMATES_CONTROL_REQUEST_MS: String(d.request) } : {}), ...(d.pass ? { TRIMATES_CONTROL_PASS_MS: String(d.pass) } : {}) });
-type CodeLoad = { kind: string; url?: string; tag?: true };
+type CodeLoad = { kind: string; url?: string; path?: string[]; tag?: true };
 // What the code does with no address, given to the control as guest.sh and the Mac give it, while a test sets it.
 let codeUses: { what: string }[] | undefined;
 function recipeFor(mode: 'baseline' | 'compare', requests: { method: string; path: string; body?: unknown }[], baseline?: unknown, loads?: CodeLoad[]) {
@@ -183,6 +183,20 @@ describe("what the app's own code loads from other origins", () => {
   // Run 5's policy for Grosher, as its branch wrote it in apps/web/public/_headers.
   const RUN5_POLICY = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com";
   const GROSHER_FIX = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:";
+  // GPT review of e36bf4f6, findings 12 and 13: what the reader sends, no path among it, still tells a policy that
+  // allows one path of an origin from one that allows another.
+  it('checks a policy that names a path against every address the reader found, by digests alone', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trimates-paths-'));
+    writeFileSync(join(dir, 'index.html'), `${[1, 2, 3, 4, 5].map((i) => `<img src="https://cdn.example.com/a/${i}.png">`).join('')}<img src="https://cdn.example.com/z.png">`);
+    const read = JSON.parse((await run(process.execPath, [new URL('../../vmrun/guest/addresses.mjs', import.meta.url).pathname, dir, '-'])).stdout) as { addresses: CodeLoad[] };
+    rmSync(dir, { recursive: true, force: true });
+    const stopped = async (policy: string) => ((await loadsAfter(policy, read.addresses)) as { loads?: { index: number }[] }).loads?.map((l) => l.index) ?? [];
+    expect(read.addresses).toHaveLength(6);
+    expect(await stopped('img-src https://cdn.example.com/a/')).toEqual([5]);
+    expect(await stopped('img-src https://cdn.example.com/a/ https://cdn.example.com/z.png')).toEqual([]);
+    expect(await stopped('img-src https://cdn.example.com/a/1.png https://cdn.example.com/Z.png')).toEqual([1, 2, 3, 4, 5]);
+    expect(await stopped('img-src https://cdn.example.com')).toEqual([]);
+  });
   const loadsAfter = async (policy: string, loads: CodeLoad[], was?: string) => (await before(html(PAGE, was), html(PAGE, policy), '/project/', {}, loads)).answer;
 
   it('blocks a script the code adds under a new policy that leaves its origin out, though the page never names it', async () => {

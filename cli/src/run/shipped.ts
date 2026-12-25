@@ -10,7 +10,9 @@ export type Shipped = { loads: Load[]; uses: Use[]; from: 'build' | 'source' | '
 const USE_FILE = /^(?!.*(?:^|\/)\.\.(?:\/|$))[\w@.+-][\w@./+-]{0,299}$/;
 
 const KINDS = new Set<Load['kind']>(['script', 'style', 'worker', 'frame', 'connect', 'img', 'font', 'any'] satisfies (LoadKind | 'any')[]);
-const OUTSIDE = /^(?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\x21-\x7e]{0,300})?$/;
+// An origin alone: a path is only ever its digests, so one sent as text is not read at all.
+const OUTSIDE = /^(?:https?|wss?):\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/$/;
+const PATH = (x: unknown): x is string[] => Array.isArray(x) && x.length > 0 && x.length <= 31 && x.every((d) => typeof d === 'string' && /^[0-9a-f]{16}$/.test(d));
 // The reader's own reasons, in its words; anything else is put in Trimates' words.
 const REASON = /^(?:more than \d{1,6} (?:files|MB in all|addresses)|a file over \d{1,4} MB|a (?:file|folder) could not be read|a package it depends on is not installed|the reader did not finish)$/;
 const NOT_READ = 'Trimates could not read what the VM said the app ships';
@@ -27,8 +29,8 @@ export function readShipped(json: string | undefined): Shipped {
   if (r.addresses.length > MAX_LOADS) return none(NOT_READ);
   const loads: Load[] = [];
   for (const a of r.addresses as Record<string, unknown>[]) {
-    if (!a || typeof a.url !== 'string' || !OUTSIDE.test(a.url) || !KINDS.has(a.kind as Load['kind'])) return none(NOT_READ);
-    loads.push({ kind: a.kind as Load['kind'], url: a.url, ...(a.kind === 'any' && a.text === true ? { text: true as const } : {}), ...(a.kind === 'script' && a.tag === true ? { tag: true as const } : {}) });
+    if (!a || typeof a.url !== 'string' || !OUTSIDE.test(a.url) || !PATH(a.path) || !KINDS.has(a.kind as Load['kind'])) return none(NOT_READ);
+    loads.push({ kind: a.kind as Load['kind'], url: a.url, path: a.path, ...(a.kind === 'any' && a.text === true ? { text: true as const } : {}), ...(a.kind === 'script' && a.tag === true ? { tag: true as const } : {}) });
   }
   const unread = [...new Set((r.unchecked as unknown[]).slice(0, 10).map((u) => (typeof u === 'string' && REASON.test(u) ? u : 'something the reader could not read')))];
   // What the code does that a policy forbids without an address: one entry Trimates cannot read and none is used,

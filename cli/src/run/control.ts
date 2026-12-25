@@ -14,7 +14,7 @@ import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } fro
 export type ControlRequest = { method: string; path: string; body?: Record<string, unknown> };
 // What the app's code loads from other origins, as the VM checks each page's policy against it: by position, so
 // the VM never sends back the address or the file.
-type VmLoad = { kind: Load['kind']; url?: string; tag?: true };
+type VmLoad = { kind: Load['kind']; url?: string; path?: string[]; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
@@ -117,7 +117,7 @@ export const ownAnswers = (findings: Finding[]) => new Set(findings.filter((f) =
 
 // The proving VM's control: /, the routes the findings name, then every other route the code shows, each with
 // an ordinary request, sent twice before the probe; and the routes left out, with why.
-const forVm = (loads: Load[]): VmLoad[] => loads.slice(0, MAX_LOADS).map(({ kind, url, tag }) => ({ kind, ...(url ? { url } : {}), ...(tag && kind === 'script' ? { tag } : {}) }));
+const forVm = (loads: Load[]): VmLoad[] => loads.slice(0, MAX_LOADS).map(({ kind, url, path, tag }) => ({ kind, ...(url ? { url } : {}), ...(path ? { path } : {}), ...(tag && kind === 'script' ? { tag } : {}) }));
 
 export function provingControl(findings: Finding[], routes: string[], examples: Map<string, Record<string, unknown>>, salt: string, loads: Load[] = []): { input: ControlInput; left: Left[] } {
   const skip = ownAnswers(findings);
@@ -390,7 +390,7 @@ function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): stri
   if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
   if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
   const blocked = loadsOn(c, loads, true);
-  if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} ${b.load.file === undefined ? 'the app' : `that ${fileAt(b.load)}`} loads from ${originOf(b.load.url!)} (${b.directive})`).join(', and ')}`;
+  if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${[...new Set(blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} ${b.load.file === undefined ? 'the app' : `that ${fileAt(b.load)}`} loads from ${originOf(b.load.url!)} (${b.directive})`))].join(', and ')}`;
   if (c.files?.length) return `${t} loads ${c.files.map((f) => `${an(f.kind)} of its own that ${f.status === 0 ? 'no longer answers' : f.status !== 200 ? `now answers ${f.status}` : `is now sent with a type that is not ${f.kind === 'script' ? "a script's" : "a stylesheet's"}`}`).join(', and ')}`;
   return undefined;
 }

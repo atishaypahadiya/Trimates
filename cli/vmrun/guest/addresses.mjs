@@ -9,9 +9,11 @@
 // load: XML namespaces, source map and licence comments, comment lines, the href of a plain link, and the
 // app's build configuration. A file too big, past a limit or unreadable makes the answer not checked.
 //
-// What leaves the VM: each address cut to its scheme, host, port and a path of plain characters, how it is
-// used when that is known, and fixed words for why something was not read.
+// What leaves the VM: each address's scheme, host and port, how it is used when that is known, and fixed words for
+// why something was not read. Its path can hold a secret, as a webhook's does, so only digests of it leave, of the
+// whole and of each folder on the way: enough to tell whether a policy that names a path covers it.
 
+import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { join, dirname, relative, resolve } from 'node:path';
 
@@ -23,8 +25,8 @@ const shorter = (name, max) => {
 const MAX_FILE = shorter('TRIMATES_ADDRESSES_MAX_FILE', 16 * 1024 * 1024);
 const MAX_FILES = shorter('TRIMATES_ADDRESSES_MAX_FILES', 20_000);
 const MAX_TOTAL = 256 * 1024 * 1024;
-const MAX_ADDRESSES = 300;
-const MAX_PER_ORIGIN = 5;
+const MAX_ADDRESSES = shorter('TRIMATES_ADDRESSES_MAX', 2000);
+const MAX_FOLDERS = 30;
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.output', '.next', '.nuxt', '.svelte-kit', '.vercel', '.wrangler', '.netlify', '.turbo', 'coverage', 'test', 'tests', '__tests__', '__mocks__', 'e2e', 'cypress', 'playwright']);
 const SKIP_TOP = new Set(['scripts']);
@@ -128,7 +130,7 @@ function addressesIn(text, html, packaged) {
     let url;
     try { url = new URL(raw); } catch { continue; }
     if (!url.hostname.includes('.') && url.hostname !== 'localhost') continue;
-    const plain = `${url.protocol}//${url.host}${url.pathname.replace(/[^\x21-\x7e]/g, '')}`.slice(0, 300);
+    const plain = `${url.protocol}//${url.host}${url.pathname.replace(/[^\x21-\x7e]/g, '')}`;
     const lower = plain.toLowerCase();
     if (NAMESPACES.has(lower) || NAMESPACES.has(lower.replace(/\/$/, ''))) continue;
     const use = packaged ? null : useOf(t.slice(Math.max(0, m.index - 200), m.index));
@@ -217,20 +219,23 @@ for (const f of packaged) {
     usesIn(text, nameOf(f, root), false);
   } catch { unchecked.add('a file could not be read'); }
 }
-// Each origin a few times at most for each use, its paths in order: a policy can name a path, so one path is not
-// all, and it allows an origin for one use and not another, so five images never hide its script.
-const byOrigin = new Map();
+// The same digest control.mjs makes of a policy's path. A path past the folders counted matches no folder deeper, so
+// it is said to be blocked, never let through.
+const pathDigest = (host, path) => createHash('sha256').update(`${host}${path}`).digest('hex').slice(0, 16);
+function pathOf(u) {
+  const ends = [...u.pathname.matchAll(/\//g)].map((m) => m.index + 1).slice(0, MAX_FOLDERS);
+  return [...new Set([...ends.map((n) => u.pathname.slice(0, n)), u.pathname])].map((p) => pathDigest(u.host, p));
+}
+// Every address, since a policy can allow one path of an origin and not another; past the limit, said.
 const addresses = [];
 for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
   // Seen as words in one place and used in another, it is the use that counts. A script written as a tag is
   // marked: 'strict-dynamic' lets a script that code adds through, never one in the page's markup.
   const tag = a.uses.has('script-tag');
   const used = [...new Set([...a.uses].filter((u) => u !== 'text').map((u) => (u === 'script-tag' ? 'script' : u)))];
-  const one = used.length ? { url: a.url, kind: used.includes('any') || used.length > 1 ? 'any' : used[0], ...(tag && used.length === 1 && used[0] === 'script' ? { tag: true } : {}) } : { url: a.url, kind: 'any', text: true };
-  const key = `${new URL(a.url).origin} ${one.kind}${one.text ? ' text' : ''}`;
-  const n = byOrigin.get(key) ?? 0;
-  if (n >= MAX_PER_ORIGIN) continue;
-  byOrigin.set(key, n + 1);
+  const u = new URL(a.url);
+  const where = { url: `${u.protocol}//${u.host}/`, path: pathOf(u) };
+  const one = used.length ? { ...where, kind: used.includes('any') || used.length > 1 ? 'any' : used[0], ...(tag && used.length === 1 && used[0] === 'script' ? { tag: true } : {}) } : { ...where, kind: 'any', text: true };
   if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
   addresses.push(one);
 }

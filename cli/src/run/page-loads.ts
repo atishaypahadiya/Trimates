@@ -9,7 +9,8 @@ export type LoadKind = 'script' | 'style' | 'worker' | 'frame' | 'connect' | 'im
 // (part of a longer string, a page's text, JSON-LD). url is absent for one whose address the code builds; file
 // and line, where the address was read on this Mac.
 // tag: a script written as a <script src> tag, which 'strict-dynamic' does not let through without a nonce.
-export type Load = { kind: LoadKind | 'any'; url?: string; file?: string; line?: number; text?: true; tag?: true };
+// path: digests of its path, for one the VM read: url is then its origin alone, since a path can hold a secret.
+export type Load = { kind: LoadKind | 'any'; url?: string; path?: string[]; file?: string; line?: number; text?: true; tag?: true };
 
 // What a policy forbids that has no address, by what a shipped file does: code built from strings (eval,
 // Function, a timer given a string), an inline handler, a javascript: link, a style attribute, a worker made from
@@ -20,7 +21,7 @@ export const USE_KINDS: readonly UseKind[] = ['eval', 'function', 'string-timer'
 export const MAX_USES = 100;
 
 // Kept with the VM's reader (control.mjs and addresses.mjs), which number the loads the same way.
-export const MAX_LOADS = 300;
+export const MAX_LOADS = 2000;
 const MAX_PAGES = 40;
 const MAX_ENTRIES = 20_000;
 const PAGE_PATH = /^\/[\x21-\x7e]{0,200}$/;

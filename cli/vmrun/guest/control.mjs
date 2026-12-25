@@ -186,14 +186,19 @@ const SCRIPT_KINDS = new Set(['inline script', 'script', 'event handler']);
 const hashes = (text) => ['sha256', 'sha384', 'sha512'].map((alg) => `'${alg}-${createHash(alg).update(text, 'utf8').digest('base64')}'`);
 
 const DEFAULT_PORT = { 'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443' };
-function urlMatches(source, url, page) {
+// path: for an address the reader gave without its path, the path's digests, of each folder on the way and, last, of
+// the whole (addresses.mjs).
+const pathDigest = (host, path) => createHash('sha256').update(`${host}${path}`).digest('hex').slice(0, 16);
+function urlMatches(source, url, page, path) {
   const s = source.toLowerCase();
   if (s === "'self'") return url.origin === page.origin || (page.protocol === 'http:' && url.protocol === 'https:' && url.host === page.host);
   if (s === '*') return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) || url.protocol === page.protocol;
   if (/^[a-z][a-z0-9+.-]*:$/.test(s)) return url.protocol === s || (s === 'http:' && url.protocol === 'https:');
   const m = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*|(?:\*\.)?[a-z0-9.-]+)(?::(\*|\d+))?(\/[^?#]*)?$/.exec(s);
   if (!m) return false;
-  const [, scheme, host, srcPort, path] = m;
+  const [, scheme, host, srcPort] = m;
+  // A path's case counts, unlike the rest.
+  const named = m[4] && source.slice(-m[4].length);
   if (scheme ? !(url.protocol === `${scheme}:` || (scheme === 'http' && url.protocol === 'https:')) : !(url.protocol === page.protocol || (page.protocol === 'http:' && url.protocol === 'https:'))) return false;
   const hn = url.hostname.toLowerCase();
   if (host === '*') {
@@ -203,7 +208,8 @@ function urlMatches(source, url, page) {
   } else if (hn !== host) return false;
   const wanted = srcPort ?? DEFAULT_PORT[scheme ? `${scheme}:` : url.protocol];
   if (wanted !== '*' && (url.port || DEFAULT_PORT[url.protocol]) !== wanted) return false;
-  if (path) return path.endsWith('/') ? url.pathname.startsWith(path) : url.pathname === path;
+  if (named && path) return named.endsWith('/') ? path.includes(pathDigest(url.host, named)) : path.at(-1) === pathDigest(url.host, named);
+  if (named) return named.endsWith('/') ? url.pathname.startsWith(named) : url.pathname === named;
   return true;
 }
 
@@ -251,7 +257,7 @@ const CODE_FALLBACK = {
   img: ['img-src', 'default-src'],
   font: ['font-src', 'default-src'],
 };
-const MAX_LOADS = 300;
+const MAX_LOADS = 2000;
 // By position, kept even when unreadable, so an index means the same load on the Mac and here.
 const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, MAX_LOADS).map((l) => {
   const kind = Object.hasOwn(CODE_FALLBACK, l?.kind) || l?.kind === 'any' ? l.kind : null;
@@ -259,7 +265,8 @@ const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, M
   if (typeof l?.url !== 'string') return { kind, ...tag };
   try {
     const url = new URL(l.url);
-    return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) ? { kind, url, ...tag } : { kind: null };
+    const path = Array.isArray(l.path) && l.path.length && l.path.every((d) => typeof d === 'string') ? { path: l.path } : {};
+    return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) ? { kind, url, ...path, ...tag } : { kind: null };
   } catch {
     return { kind: null };
   }
@@ -287,7 +294,7 @@ function loadBlockedBy(policy, load, page) {
   // hash, which Trimates cannot see from the code: so a tag is said to be blocked, for the person to check.
   if (load.kind === 'script' && lower.includes("'strict-dynamic'")) return load.tag ? directive : null;
   if (!load.url) return lower.includes('*') || lower.includes('https:') ? null : directive;
-  return sources.some((s) => urlMatches(s, load.url, page)) ? null : directive;
+  return sources.some((s) => urlMatches(s, load.url, page, load.path)) ? null : directive;
 }
 
 // What the code does that a policy forbids with no address, by position as the Mac numbers them.
