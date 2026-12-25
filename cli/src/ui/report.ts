@@ -28,8 +28,18 @@ type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'R
 const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
-// said under it; and, opened, the findings in it whole.
-type Row = { severity?: Severity; title: string; place?: string; placeIsPath: boolean; detail?: string; findings: ProvedFinding[] };
+// said under it; and, opened, the findings in it whole. test: every finding in it is in a test or fixture file.
+type Row = { severity?: Severity; title: string; place?: string; placeIsPath: boolean; detail?: string; findings: ProvedFinding[]; test?: boolean };
+
+// Code that does not ship: a secret or a missing header there is not the first thing a person should read.
+const TEST_FILE = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|tests?|spec|fixtures?|e2e)\/|\.(?:test|spec|e2e)\.[cm]?[jt]sx?$|_test\.go$/;
+// A section longer than this shows its most serious rows and folds the rest into one, which Ctrl+O opens.
+const FOLD_AT = 8;
+// Past this many files, or this many characters, a row says how many, and where they share a folder, in place of
+// naming each: one long place would put every row's place under its title.
+const NAMED_FILES = 3;
+const NAMED_WIDTH = 60;
+const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const listed = (items: string[]) => (items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
@@ -77,21 +87,70 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean): string
 // What a finding's place is: its file and line, or the route or resource it is on.
 const placeOf = (f: ProvedFinding) => printable(f.file);
 
+const commonDir = (files: string[]) => {
+  const dirs = files.map((f) => f.split('/').slice(0, -1));
+  const first = dirs[0] ?? [];
+  let n = 0;
+  while (n < first.length && dirs.every((d) => d[n] === first[n])) n++;
+  return first.slice(0, n).join('/');
+};
+
+// One row for each kind of finding in a section, whatever file it is in; those in test files after the rest.
 function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean): Row[] {
   const rows: Row[] = [];
   for (const f of bySeverity(findings) as ProvedFinding[]) {
-    const title = titleOf(f.rule);
+    const test = TEST_FILE.test(f.file);
+    const title = `${titleOf(f.rule)}${test ? ', in test files' : ''}`;
     const detail = detailOf(f, section, unproved);
-    const same = rows.find((r) => r.title === title && r.severity === f.severity && r.findings[0]!.file === f.file && r.detail === detail);
+    const same = rows.find((r) => r.title === title && r.severity === f.severity && r.detail === detail);
     if (same) same.findings.push(f);
-    else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f] });
+    else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f], ...(test ? { test } : {}) });
   }
   for (const r of rows) {
-    const lines = r.findings.flatMap((f) => (f.line ? [f.line] : [])).sort((a, b) => a - b);
-    r.place = `${placeOf(r.findings[0]!)}${lines.length ? `:${lines.join(', ')}` : ''}`;
+    const files = [...new Set(r.findings.map((f) => f.file))];
+    const named = files
+      .map((file) => {
+        const lines = r.findings.flatMap((f) => (f.file === file && f.line ? [f.line] : [])).sort((a, b) => a - b);
+        return `${printable(file)}${lines.length ? `:${lines.join(', ')}` : ''}`;
+      })
+      .join('; ');
+    if (files.length === 1 || (files.length <= NAMED_FILES && stringWidth(named) <= NAMED_WIDTH)) r.place = named;
+    else {
+      const dir = commonDir(files);
+      r.place = `${s(r.findings.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
+      r.placeIsPath = false;
+    }
   }
-  return rows;
+  // Most serious first, and of one severity the kind found in the most places.
+  const order = (a: Row, b: Row) => RANK[a.severity!] - RANK[b.severity!] || b.findings.length - a.findings.length;
+  return [...rows.filter((r) => !r.test).sort(order), ...rows.filter((r) => r.test).sort(order)];
 }
+
+// Collapsed, a long section keeps its most serious rows in code that ships, and at least FOLD_AT - 1 rows, and says
+// how many more kinds and places there are; every one of them is a Ctrl+O away.
+function folded(rows: Row[], expanded: boolean): Row[] {
+  if (expanded || rows.length <= FOLD_AT) return rows;
+  const keep = rows.filter((r, i) => i < FOLD_AT - 1 || (!r.test && (r.severity === 'critical' || r.severity === 'high')));
+  const rest = rows.filter((r) => !keep.includes(r));
+  if (rest.length < 2) return rows;
+  const places = rest.reduce((n, r) => n + r.findings.length, 0);
+  // A reason all the folded rows share is said under the fold, as it would have been under the last of them.
+  const shared = rest.every((r) => r.detail === rest[0]!.detail) ? rest[0]!.detail : undefined;
+  return [...keep, { title: `${s(rest.length, 'more kind')}, in ${s(places, 'place')}`, place: 'Ctrl+O shows them', placeIsPath: false, findings: [], ...(shared ? { detail: shared } : {}) }];
+}
+
+// The one thing a person can do about why the app did not start, where Trimates knows it; otherwise nothing is said.
+export function whatYouCanDo(why: string): string | undefined {
+  if (/could not tell how to start the app/.test(why)) return 'Add the command that starts it to TRIMATES.md, under ## Start command';
+  const service = /it needs (Postgres|Redis), and nothing in the repository said so/.exec(why)?.[1];
+  if (service) return `Add ${service.toLowerCase()} to TRIMATES.md, under ## Services`;
+  if (/its start command runs [\w.-]+, which is not installed in the VM/.test(why)) return 'Put a start command that runs on Node in TRIMATES.md, under ## Start command';
+  if (/entry-point file at .{0,80}(?:dist|build|out)\/.{0,80} was not found|a module could not be found \((?:\.\/)?(?:dist|build|out)\//.test(why)) return 'Put its build before the start command in TRIMATES.md, under ## Start command';
+  const setting = /\b([A-Z][A-Z0-9_]{2,63})\b["'`]? (?:must be|must start with|is required|is not set|is missing|is not defined)/.exec(why)?.[1];
+  if (setting) return `Set ${setting} in .env.example to a value of the form it needs`;
+  return undefined;
+}
+const DID_NOT_START = /did not answer in the VM|could not tell how to start the app|started none of the|did not start /;
 
 const appOf = (file: string) => {
   const dir = file.split('/').slice(0, -1).join('/');
@@ -126,7 +185,10 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   const tint = color && !stopped ? { color } : {};
   const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
   const n = (sec: Section) => sections.get(sec)?.length ?? 0;
-  if (part.unproved && !stopped) return [dot, { text: name, bold: true, ...tint }, { text: ` couldn’t test: ${printable(part.unproved)}` }];
+  if (part.unproved && !stopped) {
+    const read = n('To review');
+    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${s(read, 'problem')} found by reading the code, none tried on the running app` : ' found no problems by reading the code' }];
+  }
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
   const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : ' found no problems';
@@ -163,7 +225,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const whole = app === undefined;
     for (const sec of ORDER) {
       const these = findings.filter((f) => sectionOf(f) === sec);
-      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : rowsOf(these, sec, Boolean(part.unproved));
+      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved)), expanded);
       if (rows.length) bySection.set(sec, rows);
     }
     return { app, bySection };
@@ -182,7 +244,8 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   for (const { app, bySection } of grouped) {
     for (const [sec, secRows] of bySection) {
       if (app !== undefined && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: app ? printable(app) : 'the top folder', bold: true, color: PATH }]);
-      out.push([], [{ text: '  ', chrome: true }, { text: sec, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
+      const said = sec === 'To review' && part.unproved && !report.stopped ? 'Found in the code' : sec;
+      out.push([], [{ text: '  ', chrome: true }, { text: said, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
       secRows.forEach((r, i) => {
         const lead = r.severity ? titleAt : INDENT;
         const first: Seg[] = r.severity
@@ -198,10 +261,12 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
           // A path breaks anywhere rather than be cut off; a reason breaks between words.
           if (r.place) out.push(...(r.placeIsPath ? hardWrap([place], Math.max(1, width - lead)) : wrap([place], Math.max(1, width - lead))).map((l) => [under, ...l]));
         }
+        const manyFiles = new Set(r.findings.map((f) => f.file)).size > 1;
         if (expanded)
           for (const f of r.findings) {
-            // The row already says where; a rule names its line only when several share the row.
-            const said = [`${f.rule}${r.findings.length > 1 && f.line ? ` at line ${f.line}` : ''}`, printable(f.message), evidenceOf(f, name)].filter((x): x is string => Boolean(x));
+            // The row already says where when it is one file; a rule names its line only when several share the row.
+            const at = manyFiles ? ` in ${printable(f.file)}${f.line ? `:${f.line}` : ''}` : r.findings.length > 1 && f.line ? ` at line ${f.line}` : '';
+            const said = [`${f.rule}${at}`, printable(f.message), evidenceOf(f, name)].filter((x): x is string => Boolean(x));
             for (const para of said) out.push(...wrap([{ text: para, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
           }
         // A reason neighbours share is said once, under the last of them.
@@ -209,6 +274,26 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
         if (r.detail && next?.detail !== r.detail) out.push(...wrap([{ text: r.detail, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
       });
     }
+  }
+  if (part.unproved && !report.stopped) out.push(...whyLines(part.unproved, width));
+  return out;
+}
+
+// Why none of the findings was tried, and the one thing to do about it when Trimates knows one: after them, as
+// the findings are what a person came for.
+function whyLines(unproved: string, width: number): Line[] {
+  const why = printable(unproved);
+  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : 'Why none was tried', why]];
+  const can = whatYouCanDo(why);
+  if (can) pairs.push(['What you can do', can]);
+  const at = 2 + Math.max(...pairs.map(([label]) => stringWidth(label))) + GAP;
+  const out: Line[] = [[]];
+  for (const [label, text] of pairs) {
+    // Beside its label when there is room for the words; under it otherwise.
+    if (width - at >= 30) {
+      const lines = wrap([{ text }], width - at);
+      out.push([{ text: '  ', chrome: true }, { text: label, bold: true }, { text: ' '.repeat(at - 2 - stringWidth(label)) }, ...lines[0]!], ...lines.slice(1).map((l): Line => [{ text: ' '.repeat(at), chrome: true }, ...l]));
+    } else out.push([{ text: '  ', chrome: true }, { text: label, bold: true }], ...wrap([{ text }], Math.max(1, width - INDENT)).map((l): Line => [{ text: ' '.repeat(INDENT), chrome: true }, ...l]));
   }
   return out;
 }

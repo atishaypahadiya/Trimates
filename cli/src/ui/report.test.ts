@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ComparedSummary } from '../run/control.js';
 import type { PartResult, ProvedFinding, RunPlan } from '../run/types.js';
 import { type Line, lineText } from './lines.js';
-import { progressLine, reportLines } from './report.js';
+import { progressLine, reportLines, whatYouCanDo } from './report.js';
 import { AMBER, ERROR, SUCCESS } from './theme.js';
 
 const text = (lines: Line[]) => lines.map((l) => lineText(l).trimEnd());
@@ -172,11 +172,78 @@ describe("a run's report", () => {
   });
 
   it('says when the copy of the app could not be tried, once, and still lists what is left to review', () => {
-    const part: PartResult = { inspector: 'kerckhoffs', unproved: 'the app didn’t start', findings: [k({ rule: 'sql-concat', severity: 'high', file: 'src/a.ts', line: 1, proof: { state: 'couldnt-test', reason: 'the app did not answer in the VM after npm start' } })] };
+    const part: PartResult = { inspector: 'kerckhoffs', unproved: 'the copy in the VM could not be tried: Lima is not installed', findings: [k({ rule: 'sql-concat', severity: 'high', file: 'src/a.ts', line: 1, proof: { state: 'couldnt-test', reason: 'x' } })] };
     const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102));
-    expect(shown[0]).toBe('● Kerckhoffs couldn’t test: the app didn’t start');
-    expect(shown).toContain('  To review');
-    expect(shown.join('\n')).not.toContain('not tested:');
+    expect(shown[0]).toBe('● Kerckhoffs · 1 problem found by reading the code, none tried on the running app');
+    expect(shown).toContain('  Found in the code');
+    expect(shown).toContain('  Why none was tried   the copy in the VM could not be tried: Lima is not installed');
+    expect(shown.join('\n')).not.toMatch(/not tested:|What you can do/);
+  });
+
+  // lurker as it was read: many kinds of finding over many files, one secret in a test file, and an app that
+  // did not start for a setting.
+  const LURKER: PartResult = {
+    inspector: 'kerckhoffs',
+    unproved: 'the top-level package did not answer in the VM after npm start: [lurker] fatal: LURKER_APNS_KEY must be a value starting with -----BEGIN',
+    findings: [
+      ...Array.from({ length: 23 }, (_, i) => k({ rule: 'sql-concat', severity: 'high', file: `server/db/t${i % 6}.ts`, line: 10 + i })),
+      ...Array.from({ length: 20 }, (_, i) => k({ rule: 'csrf', severity: 'high', file: `server/routes/r${i}.ts`, line: 5 })),
+      k({ rule: 'auth-rate-limit', severity: 'high', file: 'server/routes/node.ts', line: 170 }),
+      k({ rule: 'auth-rate-limit', severity: 'high', file: 'server/routes/oauth.ts', line: 245 }),
+      k({ rule: 'secret-in-repo', severity: 'high', file: 'server/utils/clientCert.test.ts', line: 162 }),
+      ...['error-detail', 'csp-missing', 'referrer-policy', 'stack-headers', 'nosniff', 'frame-ancestors', 'secret-in-log', 'cookie-flags'].map((rule, i) => k({ rule, file: `server/m${i}.ts`, line: 1 })),
+    ].map((f) => ({ ...f, proof: { state: 'couldnt-test' as const, reason: 'x' } })),
+  };
+
+  it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
+    const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
+    expect(shown[0]).toBe('● Kerckhoffs · 54 problems found by reading the code, none tried on the running app');
+    const rows = shown.slice(shown.indexOf('  Found in the code') + 1, shown.indexOf(''  , shown.indexOf('  Found in the code')));
+    expect(rows.map((l) => l.trim().replace(/\s{2,}/g, ' | '))).toEqual([
+      'high | SQL built from the request | 23 places in 6 files in server/db',
+      'high | No cross-site request protection | 20 places in 20 files in server/routes',
+      'high | No limit on sign-in attempts | server/routes/node.ts:170; server/routes/oauth.ts:245',
+      'medium | Errors show internal details | server/m0.ts:1',
+      'medium | No Content-Security-Policy | server/m1.ts:1',
+      'medium | No Referrer-Policy header | server/m2.ts:1',
+      'medium | Headers name the server’s software | server/m3.ts:1',
+      '5 more kinds, in 5 places | Ctrl+O shows them',
+    ]);
+    // The rows' places add up to the headline's count.
+    expect(23 + 20 + 2 + 4 + 5).toBe(54);
+    // A row's files are named only while they fit; past that, how many and where.
+    const long = k({ rule: 'html-sink', severity: 'high', file: 'apps/landing/main.js', line: 198 });
+    const wide = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [long, { ...long, file: 'apps/web/src/viewer/markdown-view.tsx', line: 144 }, { ...long, file: 'apps/web/src/settings/a-long-file-name.tsx', line: 7 }] }], plan: { ...PLAN, fix: false } }, 110));
+    expect(wide).toContain('    high  Unsanitised HTML put into the page   3 places in 3 files in apps');
+    // Every row is a Ctrl+O away, the secret in a test file last, and each finding with its own file and line.
+    const opened = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140, true));
+    const titles = opened.filter((l) => /^ {4}(high|medium)/.test(l)).map((l) => l.trim().split(/\s{2,}/)[1]);
+    expect(titles).toHaveLength(12);
+    expect(titles.at(-1)).toBe('Secret in the repository, in test files');
+    expect(flat(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140, true))).toContain('sql-concat in server/db/t0.ts:10');
+  });
+
+  it('ends a part whose app did not start with why, and the one thing to do only when Trimates knows it', () => {
+    const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
+    expect(shown.slice(-6, -2)).toEqual([
+      '',
+      '  Why it didn’t start   the top-level package did not answer in the VM after npm start: [lurker] fatal: LURKER_APNS_KEY must be a value',
+      '                        starting with -----BEGIN',
+      '  What you can do       Set LURKER_APNS_KEY in .env.example to a value of the form it needs',
+    ]);
+    const bun = text(reportLines({ parts: [{ ...LURKER, unproved: 'Trimates started none of the 6 apps it found: each installs with Bun, which Trimates does not run in the VM yet' }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(bun).toContain('Why it didn’t start   Trimates started none of the 6 apps it found');
+    expect(bun).not.toMatch(/What you can do|nothing (?:today|yet)/);
+    for (const width of [40, 60]) for (const l of reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, width)) expect([...lineText(l)].length).toBeLessThanOrEqual(width);
+  });
+
+  it('knows the one thing to do for the reasons the VM gives, and says nothing for the rest', () => {
+    expect(whatYouCanDo("Trimates could not tell how to start the app: package.json has no start or dev script")).toBe('Add the command that starts it to TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('apps/api did not answer in the VM after npm start: it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add redis to TRIMATES.md, under ## Services');
+    expect(whatYouCanDo('the top-level package did not answer in the VM after pnpm dev: it stopped before it listened on any port; its last line was "[ERROR] The entry-point file at \'dist/app.mjs\' was not found.", and Trimates does not know more')).toBe('Put its build before the start command in TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('x: its start command runs bun, which is not installed in the VM: give a start command that runs on Node')).toBe('Put a start command that runs on Node in TRIMATES.md, under ## Start command');
+    expect(whatYouCanDo('x: it stopped before it listened on any port and printed nothing, so Trimates does not know why')).toBeUndefined();
+    expect(whatYouCanDo('x: it needs MongoDB, which Trimates does not run in the VM')).toBeUndefined();
   });
 
   it('opens with Ctrl+O to each finding’s full message, its rule, and what was sent and seen', () => {
