@@ -200,6 +200,7 @@ const both = pairs((a, b) => {
   for (const f of b.since(up)) if (!had.has(f.key)) at = new Facts(at, f);
   return at;
 });
+const other = (f, g) => (f.is === 'setup' ? g.is === 'setup' && g.on === f.on && g.t !== f.t : !f.is && f.key !== g.key && f.key.replace(/:(?:true|false)$/, '') === g.key.replace(/:(?:true|false)$/, ''));
 const common = pairs((a, b) => {
   const up = shared(a, b);
   if (up === a || up === b) return up;
@@ -213,6 +214,8 @@ const common = pairs((a, b) => {
     // later may have been written to.
     const [p, q] = [mine, theirs].map((l) => ((all) => all.find((s) => !s.weak) ?? all[0])(l.map((f) => shows(f)).filter(Boolean)));
     const none = !!p?.empty && !!q?.empty;
+    // Two settings that have nothing to do with each other are no one switch.
+    if (p?.weak && q?.weak && !mine.some((f) => theirs.some((g) => other(f, g)))) continue;
     if (p && q && (!none || shows.voids) && !both.some((f) => { const s = shows(f); return s && !s.empty && !s.weak; })) both = both.plus([fact({ is: kind, how: 'either', key: [p, q].map((w) => w.key).join('/'), ways: [p, q], ...(none ? { empty: true } : {}) })]);
   }
   return both;

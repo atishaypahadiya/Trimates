@@ -23,7 +23,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { shownBy, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
+import { shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { kept, quiet } from '../lib/app/quiet.js';
@@ -61,6 +61,14 @@ const STATE = /^_?(?:up|heartbeat|health(?:z|-?checks?)?|livez|readyz|ready|live
 // These say how somebody signs in only beside a word for signing in.
 const METHOD = /^(?:google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|refresh|token)$/i;
 const ENTRY = /^(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth2?|sso|saml|oidc|callback|otp|magic-?link|forgot-?password|reset-?password|verify[\w-]*|refresh|token|contact|waitlist|newsletter|subscribe|unsubscribe|google|github|gitlab|discord|apple|microsoft|facebook|twitter|email|password|start|authorize)$/i;
+// select id, name, price from products. One column that is not on this list,
+// or a star, and a person is asked. A name alone may be a patient's.
+const ON_SHOW = /^(?:id|name|title|slug|sku|description|summary|image(?:_?url)?|categor(?:y|ies)|currency|(?:unit_?)?price(?:_?cents)?|published_?at)$/i;
+const FOR_ALL = /price|slug|sku|published/i;
+const catalogue = (op) => {
+  const names = /\b(?:join|union)\b|\bfrom\b[^;]*,/i.test(op.sql ?? '') ? null : op.sql?.match(/^\s*select\s+([\w\s,.]+?)\s+from\s/i)?.[1].split(',').map((n) => n.trim().split('.').at(-1));
+  return !!names && !PEOPLE.test(op.table ?? '') && names.every((n) => ON_SHOW.test(n)) && names.some((n) => FOR_ALL.test(n));
+};
 const isPublic = (path, method = 'GET', data = false, changes = false) => {
   const all = path.split('/').filter(Boolean);
   const fixed = all.filter((p) => !/^[:{*]/.test(p));
@@ -105,7 +113,10 @@ const asksPeople = (trace) => trace.events.some((e) => e.own && !!e.v?.call && !
 // does it where the path itself says public.
 // What a middleware writes on every request says nothing of the route behind
 // it; one mounted on a path of its own is a part of what stands there.
-const itsWrites = (trace) => writes(trace).filter(({ e }) => e.own || e.mine || !/^\/?\*$/.test(e.on ?? ''));
+// Nor does a try that it counts, before it has asked or after it refused.
+const fromCaller = (w) => ['body', 'param', 'query', 'form'].includes(w.src?.in);
+const counts = ({ e, op }) => /^(?:put|set|setex|incr|incrby|expire)$/i.test(op?.verb ?? e.v?.name ?? '') && !(e.v.args ?? []).some((a) => find(a, fromCaller));
+const itsWrites = (trace) => writes(trace).filter((w) => w.e.own || (w.e.mine || !/^\/?\*$/.test(w.e.on ?? '')) && !counts(w));
 const grave = ({ method, path, trace }) => { const all = accesses(trace); return !(['GET', 'POST'].includes(method) && /\/public\//i.test(`${path}/`) && !/admin|private|internal/i.test(path)) && (itsWrites(trace).length > 0 || method !== 'GET' && !all.length || asksPeople(trace) || all.some(({ e, op }) => (e.own || e.mine) && PEOPLE.test(op.table ?? ''))); };
 // stream(c, async (s) => { await s.write(doc.body) }): the answer itself is
 // bare, and what it carries is written to it later.
@@ -122,7 +133,9 @@ const telling = (trace) => { const all = answers(trace); const rest = [...all.fi
 const REASONS = quiet(CHECK, {
   'under-a-guard': { says: 'a guard on a group of paths turns away whoever is not signed in', breaks: ['narrow'] },
   'asks-by-itself': { says: 'the route itself turns away whoever is not signed in', breaks: ['drop', 'from-request'] },
-  'no-guard-for-more-than-one': { says: 'the app has no guard for a group of paths, so there is no default to turn round: unauthenticated-write judges each route', unbroken: 'it rests on the whole app, and is not given where something mounted for a group of paths was not read', leaves: 'unauthenticated-write' },
+  'a-change-and-no-guard': { says: 'the app has no guard that this route was left out of, and what it changes is judged by unauthenticated-write', unbroken: 'there is no guard to take away', leaves: 'unauthenticated-write' },
+  'a-catalogue': { says: 'all it reads is named column by column, and is what a thing on sale or a page is shown with', breaks: ['one-more'] },
+  'no-guard-for-more-than-one': { says: 'the app has no guard that this route was left out of, and it neither reads nor changes a record', unbroken: 'there is no guard to take away', idle: true },
   'gives-nothing-away': { says: 'it changes nothing and answers what is written in the code', nothing: true },
   'ordinary-account': { says: 'it makes an ordinary account, and nothing more', unbroken: 'what it writes is the reason, and signUp() reads every column of it' },
   'said-public': { says: 'kerckhoffs.config.json says it is public', unbroken: 'it is the word of the owner' },
@@ -226,7 +239,18 @@ export function run(root) {
     // use('/api/*', requireUser), whose code is not here: it may be the guard this route stands outside of.
     const unread = app.gates.size ? null : app.list.map(({ at: a }) => a.maybe?.match(/^(.*) runs before it and is not known$/)?.[1]).find(Boolean);
     if (unread) { on.unsure(`${unread} stands before other routes of the app and is not known: whether this one was left out of a guard could not be told`); return false; }
-    if (!app.gates.size) { on.safe('no-guard-for-more-than-one', r); return false; }
+    // A change is judged by unauthenticated-write; what is only read, by nobody else.
+    if (!app.gates.size) {
+      if (ownWrites(r.trace).length) { on.safe('a-change-and-no-guard', r); return false; }
+      const reads = accesses(r.trace).filter(({ e, op }) => (e.own || e.mine) && !op.write);
+      const read = !saidPublic(r.method, r.path, CHECK) && reads[0];
+      if (read && reads.every(({ op }) => catalogue(op))) { on.safe('a-catalogue', read.e); return false; }
+      const wayIn = isPublic(r.path, r.method, data(r.trace), false);
+      if (read && !wayIn) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, the app has no guard, and whether that is for everyone could not be told`);
+      else if (read && r.method === 'POST' && PEOPLE.test(read.op.table ?? '')) on.unsure(`its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`);
+      else on.safe('no-guard-for-more-than-one', r);
+      return false;
+    }
     if (!r.trace.onlyPasses && !answers(r.trace).length && !r.trace.raised?.length) { on.unsure('no answer of it was found in the code'); return false; }
     // Its answer is fixed, and that is not all it does: a loop not followed to its end, or a request it sends on.
     if (!r.trace.onlyPasses && empty(r.trace)) {
@@ -242,12 +266,16 @@ export function run(root) {
       if (session && authAt(r.trace, session.facts).ok) on.safe('signs-in', session); else on.unsure('its path says anyone may come here, and nothing in the code says so');
       return false;
     }
-    if (app.closed) { on.safe('closed-unless-listed', app.closed); return false; }
+    if (app.closed) {
+      // app.get(...) above app.use('*', guard): the guard never saw it.
+      if ([...app.gates.keys()].some((g) => r.trace.gates.has(g))) { on.safe('closed-unless-listed', app.closed); return false; }
+      on.unsure('it is added above the guard, which never sees it, and whether that is meant could not be told'); return false;
+    }
     return !!on.hit(r);
   }, null, REASONS));
   for (const { gates, open, closed, kinds } of cores.values()) {
-    if (!open.length || closed) continue;
     const [first] = gates.keys();
+    if (!open.length || closed) continue;
     const paths = [...new Set([...gates.keys()].map((e) => plainPath(e.path) ?? e.shown))];
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
     const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));

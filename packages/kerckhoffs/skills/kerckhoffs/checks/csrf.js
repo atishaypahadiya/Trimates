@@ -173,7 +173,8 @@ function byCookie(auth) {
 // and an address do. A token the page itself has to add does not.
 function rides(facts) {
   const all = authsIn(facts).filter((a) => !a.place && !(a.how === 'a shared secret' && SEEN.test(a.by?.name ?? '')));
-  return all.some(byCookie) && all.every((a) => byCookie(a) || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
+  // body.userId !== sub: that they are the same is nothing a browser keeps back.
+  return all.some(byCookie) && all.every((a) => byCookie(a) || a.how === 'a check of the caller' && SEEN.test(a.by?.name ?? '') || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
 }
 
 // The SameSite a cookie is set with, every way the code may set it: 'none' (no
@@ -259,7 +260,8 @@ export function stops(f) {
   const [a] = v.args ?? [];
   if (v.k === 'x' && v.recv && (v.pure || v.recv.store || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
     if (['includes', 'has', 'some'].includes(v.name) && a && (holds.origin(a) || holds.site(a)) && !holds.origin(v.recv) && !nullListed(v.recv)) return v.recv.k === 'arr' && v.recv.items.some((i) => i.v === 'cross-site') ? null : 'origin';
-    if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return 'header';
+    // text/plain and the two a form sends are what another site may send unasked.
+    if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return find(v.recv, (w) => isStr(w) && /^(?:text\/plain|multipart\/form-data|application\/x-www-form-urlencoded)/i.test(w.v)) ? null : 'header';
     if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
     if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) && !(a.v[0] === '.' && openHost(a.v)) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
     if (isStr(a) && holds.type(v.recv)) return v.name === 'startsWith' && /json/.test(a.v) ? 'header' : null;
@@ -276,7 +278,7 @@ export function stops(f) {
 const CUSTOM = /csrf|xsrf|^authorization$|^hx-|^turbo-frame$|^x-(?!forwarded|real-ip|client-ip|request-id|vercel|cloud)/;
 const saysCsrf = reaches((w) => /csrf|xsrf/i.test(w.name ?? ''));
 // Type your username to confirm: anyone can read it.
-const SEEN = /^(?:user_?name|name|slug|title|email|handle|id|domain)$/i;
+const SEEN = /^(?:user_?name|name|slug|title|email|handle|u?id|sub|domain|(?:user|org(?:ani[sz]ation)?|account|team|tenant|owner|member|author|customer|workspace|profile)_?id)$/i;
 // note.version, read from a table: a count or a date is no secret, and nothing
 // but what the column is called says that it is one.
 const TOKEN = /csrf|xsrf|token|nonce|secret/i;
@@ -540,7 +542,8 @@ export function run(root) {
       // better-auth and Auth.js check the origin, or a token, themselves.
       // Asked from the server, without the request, better-auth checks none.
       // Its answer read as text and sent on is its answer still.
-      const theirs = (v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api');
+      // Supabase and Firebase are databases as well, and those ask no one's origin.
+      const theirs = (v) => SIGN_IN.test(specOf(v) ?? '') && !chain(v).some((l) => l.name === 'api') && !(/^(?:@supabase\/|firebase|@firebase\/)/.test(specOf(v)) && !chain(v).some((l) => l.name === 'auth'));
       const read = (v) => /^(?:text|json|body|arrayBuffer|blob)$/.test(v.name ?? '') && !!v.recv && theirs(v.recv);
       if (theirs(e.v) || !!e.v.body && alts(e.v.body).every((a) => read(a.v) || a.v.k === 'c' && !a.v.v) && alts(e.v.body).some((a) => read(a.v)) && !ownWrites(trace).length) { on.safe('answered-by-the-library', e); continue; }
       const auth = authAt(trace, e.facts);

@@ -28,6 +28,7 @@ export function restsOn(e, depth = 0) {
 //                  where every call of the route was understood (left.js)
 //   unbroken: why  there is nothing to take away, and why that is so
 // and leaves: the check that judges the route instead, where this one has no say.
+// idle: the route neither reads nor changes anything a guard would keep.
 // past(r, e, i): which calls of a route the check need not mind. A reason given
 // over one of those is kept as excused. asks: calls that only ask count too.
 export function quiet(check, reasons, past = () => false, { asks = false } = {}) {

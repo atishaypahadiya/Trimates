@@ -170,7 +170,8 @@ function zod(v, depth) {
       case 'union': case 'discriminatedUnion': case 'xor': { const list = args.find((a) => a?.k === 'arr'); return list && !list.open ? { type: 'union', of: list.items } : unknown(); }
       case 'intersection': return { type: 'all', of: args };
       case 'lazy': return unknown();
-      case 'optional': case 'nullable': case 'nullish': case 'readonly': return schemaOf(args[0], depth + 1);
+      case 'optional': case 'nullish': return { ...schemaOf(args[0], depth + 1), optional: true };
+      case 'nullable': case 'readonly': return schemaOf(args[0], depth + 1);
       case 'preprocess': return schemaOf(args[1], depth + 1);
       case 'file': case 'instanceof': return { type: 'file', max: null };
       default: return Object.hasOwn(FORMAT, name) ? { ...formatOf(name), ...(args[0]?.k === 'obj' && settled(args[0].props.get('hostname') ?? { k: 'c' }).k === 're' ? { hostname: settled(args[0].props.get('hostname')) } : {}) } : unknown();
@@ -231,7 +232,9 @@ function valibot(v, depth) {
     case 'any': case 'unknown': return { type: 'any' };
     case 'union': case 'variant': { const list = args.find((a) => a?.k === 'arr'); return list && !list.open ? { type: 'union', of: list.items } : unknown(); }
     case 'intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
-    case 'optional': case 'nullable': case 'nullish': case 'partial': case 'required': case 'exactOptional': return schemaOf(args[0], depth + 1);
+    case 'optional': case 'nullish': case 'exactOptional': return { ...schemaOf(args[0], depth + 1), optional: true };
+    case 'partial': return { ...schemaOf(args[0], depth + 1), partial: true };
+    case 'nullable': case 'required': return schemaOf(args[0], depth + 1);
     case 'pipe': {
       let s = { ...schemaOf(args[0], depth + 1) };
       for (const a of args.slice(1)) {
@@ -286,7 +289,7 @@ function typebox(v, depth) {
     case 'Union': return args[0]?.k === 'arr' ? { type: 'union', of: args[0].items } : unknown();
     case 'Intersect': return args[0]?.k === 'arr' ? { type: 'all', of: args[0].items } : unknown();
     case 'Compile': case 'Optional': case 'Readonly': case 'Partial': case 'Required': {
-      const inner = schemaOf(args[0], depth + 1);
+      const inner = { ...schemaOf(args[0], depth + 1), ...(name === 'Optional' ? { optional: true } : name === 'Partial' ? { partial: true } : {}) };
       const extra = o(args[1]).get('additionalProperties');
       return inner.type === 'object' && extra?.k === 'c' && typeof extra.v === 'boolean' ? { ...inner, extra: extra.v ? 'loose' : 'strict' } : inner;
     }

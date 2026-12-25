@@ -22,3 +22,5 @@ input-bounds h-chain-old-mail | POST /contact/message | the second route of that
 input-bounds h-chain-twice | POST /contact/message | the second route of that path is never reached, so what is put in it never runs
 input-bounds speed-list-shared-by-two-routes | DELETE /admin/chores | the call was put in the PUT beside it, which only fills the list
 input-bounds speed-list-shared-by-two-routes | DELETE /chores | the call was put in the PUT beside it, which only fills the list
+deny-by-default h-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
+deny-by-default s-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known

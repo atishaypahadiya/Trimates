@@ -34,7 +34,7 @@ import { kept, quiet } from '../lib/app/quiet.js';
 
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
-  'only-reads': { says: 'its method changes nothing', unbroken: 'the method is the whole of it, and csrf judges a GET that changes something' },
+  'only-reads': { says: 'it is a GET, and no change was seen in it', unbroken: 'there is no guard to take away, and a GET that is seen to change something is judged' },
   'changes-nothing': { says: 'it was followed to its end, and changes nothing', nothing: true },
   'caller-known': { says: 'a caller nobody knows is refused before the change', breaks: ['drop', 'from-request'] },
   'signs-in': { says: 'the change is part of signing in: the route goes on to make the session', breaks: ['drop'] },
@@ -99,7 +99,6 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
     const made = signUpOf(r, []);
     if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, judged: true }); }
   }
-  if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) { on.safe('only-reads', r); return null; }
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
   // What the whole app does with a session before any handler (a cookie that
@@ -112,7 +111,10 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
-  const wayIn = r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path);
+  // GET /notes/:id/delete: a link that changes something is a change.
+  const link = !['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method);
+  if (link && !done.length) { on.safe('only-reads', r); return null; }
+  const wayIn = (r.method === 'POST' || link) && ENTRY.test(r.path) && !OF_ONE.test(r.path);
   const makes = r.method === 'POST' && !!done.length && signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary';
   for (const { e, i, op } of on.each(done)) {
     const auth = authAt(trace, e.facts, i);
@@ -130,9 +132,13 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
     if (makes) { on.safe('ordinary-account', e); continue; }
     if (op && /^(?:delete|update|remove|destroy|findOneAnd)/i.test(op.verb) && holdsOwnSecret(op)) { on.unsure(`the change at ${e.file}:${e.line} is found by something the caller sends that is named like a secret: whether it is one could not be told`); continue; }
     // Open when it is set up so: said of the route, and left to whoever knows how it is.
-    if (auth.setUp) return on.hit({ e, doubt: auth.maybe, judged: true });
+    if (auth.setUp && !wayIn) return on.hit({ e, doubt: auth.maybe, judged: true });
     if (auth.maybe) { on.unsure(auth.maybe); continue; }
     if (wayIn) { on.unsure(`its path says callers nobody knows yet come here, and what the change at ${e.file}:${e.line} is for could not be told`); continue; }
+    if (link) {
+      if (/^(?:delete|remove|destroy|truncate|update)/i.test(op?.verb ?? '') && filters(op).some((v) => find(v, (w) => ['param', 'query'].includes(w.src?.in), (w) => !!w.call && !w.conv && !w.pure))) return on.hit({ e, link: true, doubt: 'it is a GET, and whether the change is one that only its owner should make could not be told', judged: true });
+      on.unsure(`it is a GET that changes something at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue;
+    }
     if (r.method === 'POST' && !reads) { on.unsure(`anyone may add with it, at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue; }
     // A guest's order, a like, a link shortened: something added, with the
     // session read for whoever has one and nobody refused for having none.
@@ -221,7 +227,7 @@ export function run(root) {
     const raw = way && !way.coded || same ? null : r.trace.coded ?? way?.trace.coded;
     const asked = (r.trace.spent || r.trace.cut || plain?.spent) && refusals(r.trace).find((q) => q.status === 401 && !q.e.own && !q.e.mine);
     if (asked && (!raw || left || plain?.spent)) hit.doubt ??= `the check at ${asked.e.file}:${asked.e.line} answers 401, and the way past it is too long to follow to its end`;
-    const how = hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
+    const how = hit.link ? 'nothing on the route authenticates the caller' : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
     report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt);

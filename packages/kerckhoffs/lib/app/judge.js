@@ -48,7 +48,12 @@ const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) ==
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
 const OPENED = /^(?:parse|atob|from|toString|decode\w*|decodeURIComponent)$/;
 const fromCookie = reaches((w) => w.src?.in === 'cookie' && !w.verified && !w.signed, (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
-const saidId = (w) => w.k === 'x' && !w.call && /^(?:id|uid|sub|user_?id|user_?name|email|role|is_?admin)$/i.test(w.name ?? '') && !!w.recv && w.recv.k === 'x' && fromCookie(w.recv) && !w.verified;
+const SAID = /^(?:id|uid|sub|user_?id|user_?name|email|role|is_?admin)$/i;
+const saidId = (w) => w.k === 'x' && !w.call && SAID.test(w.name ?? '') && !!w.recv && w.recv.k === 'x' && fromCookie(w.recv) && !w.verified;
+// The same of a token in a header: letter.userId === JSON.parse(claims).sub
+// is a name compared with a name, and no secret.
+const parsedClaims = reaches((w) => w.k === 'x' && /(?:^|\.)parse$/.test(w.name ?? '') && !w.verified && [...w.args ?? [], ...w.deps ?? []].some((a) => showsCredential(a)), (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
+const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && SAID.test(w.name ?? '') && !!w.recv && parsedClaims(w.recv);
 const hasCredential = reaches(credential, (w) => unchecked(w) || saidId(w));
 const showsCredential = reaches(credential, (v) => outside(v));
 // Bytes compared one by one are a signature or a key, however they were
@@ -260,7 +265,7 @@ const OPEN_ENV = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|VUE_APP_|NUXT_P
 const envSecret = reaches((v) => !OPEN_ENV.test(v.name ?? '') && (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
-  if (fromRequest(q)) return false;
+  if (fromRequest(q) || namesWho(p)) return false;
   return showsCredential(p) && !(isEnv(q) && (NOT_SECRET.test(q.name ?? '') || OPEN_ENV.test(q.name ?? '') || /user(?:_?name)?$|_?email$|_?login$/i.test(q.name ?? ''))) || showsInput(p) && envSecret(q);
 }
 const TYPEOF = reaches((v) => !!v.typeOf);
@@ -339,7 +344,9 @@ keepEither('auth', (f) => { const a = authFrom(f) ?? (nobodyYet(f) ? { how: 'no 
 // if (!AUTH_ENABLED) return, if (options.auth === null): how the app is set up,
 // which no caller chooses. A key that is not set, where the check compares with
 // that key, is a hole of its own: sameKey().
-const ofEnv = (v) => { let at = v; while (at?.k === 'x' && !at.env && (at.recv || at.op && at.deps?.length)) at = at.recv ?? at.deps[0]; return !!at?.env; };
+// What is read from a store the environment names (env.DB, env.COUNTS.get(key)) is no setting.
+const ofEnv = (v) => { let at = v; while (at?.k === 'x' && !at.env && (at.recv || at.op && at.deps?.length)) { if (at.call && !TIDIES.test(at.name ?? '')) return false; at = at.recv ?? at.deps[0]; } return !!at?.env; };
+const TIDIES = /^(?:trim|toLowerCase|toUpperCase|toString|split|includes|startsWith|endsWith|replace|filter|map|parse|safeParse)$/;
 const sameKey = (set, shown) => (set.eq ?? [set.v]).some((v) => v?.k === 'x' && (shown.eq ?? [shown.v]).some((s) => s && !!find(s, (w) => w === v || !!w.name && w.name === v.name && (ofEnv(w) || w.recv === v.recv))));
 const setUp = (f) => {
   const sides = (f.eq ?? (f.v ? [f.v] : [])).filter((v) => v && v.k !== 'c');
@@ -480,6 +487,9 @@ function decide(trace, facts, before) {
     if (e.facts.every((f) => facts.has?.(f.key) ?? true)) return { maybe: `whether ${e.v.name ?? 'a call'}() at ${e.file}:${e.line} refuses a caller it does not know could not be told` };
   }
   if (trace.opaque) return { maybe: trace.opaque };
+  // A header that has to be what the environment holds, and a 401 where it is
+  // not: only its name fails to say that it is a secret.
+  for (const f of facts) if (f.eq && f.t && f.eq.some((v) => v?.src && isInput(v)) && refusals(trace).some((q) => q.status === 401 && q.i < before && q.e.facts.has(opposite(f.key)))) { const kept = f.eq.find((v) => v?.k === 'x' && !hasInput(v) && ofEnv(v)); if (kept) return { maybe: `whether ${kept.name ?? 'what the caller has to send'}, which the caller has to send, is a secret could not be told` }; }
   // The way where the check is not there, gone on its own, before the other or after it.
   for (const f of facts) if (f.is === 'setup' && refusals(trace).some((q) => [401, 403].includes(q.status) && [...q.e.facts].some((g) => g.is === 'setup' && g.on === f.on && g.t !== f.t))) return { maybe: f.why, setUp: true };
   return { none: true, decoded: !!decoded };

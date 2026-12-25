@@ -29,7 +29,7 @@ import { schemaOf, writtenAs } from '../lib/app/schema.js';
 import { specOf } from '../lib/app/known.js';
 import { oneServer } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
-import { alts, settled, unfold } from '../lib/app/values.js';
+import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
 
@@ -306,6 +306,9 @@ function looseIn(value, given, unknown, shown = () => {}) {
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])], !!find(value, (q) => q.op === '*' && (q.deps ?? []).some((d) => settled(d) === w), opaque));
     // Of a text, min and max are how long it is.
     const long = s?.type === 'string' && (madeNumber(s) || counting(value, w));
+    // /^(?:[1-9]|1[0-9]|20)$/ holds the number itself.
+    const inPattern = () => { try { const re = new RegExp(s.pattern); return !re.test('-1') && !re.test('99999999'); } catch { return false; } };
+    if (s?.type === 'string' && !(s.pattern && inPattern()) && !long && !ends.lower && !ends.upper && !clamps.length && typeof s.min === 'number' && (typeof s.max === 'number' || s.max?.v)) { unknown(`${field} is a text, and only how long it is was held: what number it says could not be told`); return false; }
     const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
@@ -337,6 +340,16 @@ const reckoned = (value) => {
   }, opaque);
   return out;
 };
+// UPDATE purses SET held = held - ?: the sum is done by the database.
+const reckonedInSql = (op) => {
+  let n = 0;
+  return [...(op?.sql ?? '').matchAll(/\$\{\}|\?|\$(\d+)/g)].flatMap((m) => {
+    const at = m[1] ? m[1] - 1 : n++;
+    if (!/[-+*/]\s*\(?\s*$/.test(op.sql.slice(0, m.index))) return [];
+    const q = settled(op.rows[at] ?? UNDEF);
+    return q.k === 'x' && ['body', 'query'].includes(q.src?.in) && q.src.path.length && !q.src.dropped && !counted(q.src.path.at(-1)) ? [q] : [];
+  });
+};
 const REASONS = quiet(CHECK, {
   bounded: { says: 'the number is held at both ends before it is used', breaks: ['unbound'] },
   'one-of-a-few': { says: 'only a few values are let through, or a few digits', breaks: ['unbound'] },
@@ -344,7 +357,9 @@ const REASONS = quiet(CHECK, {
   'no-number': { says: 'nothing written is a number of the request\'s, as far as its name or what is done with it says', nothing: true },
   'writes-nothing': { says: 'it writes nothing and charges nobody', nothing: true },
   // A payment service is the one a sum is sent to.
-}, (r, e) => oneServer(e) && specOf(e.v) !== 'stripe');
+// and a queue hands it to whoever charges it.
+// What another service is told to change is no number of this app's.
+}, (r, e) => e.v?.name === 'fetch' && !e.v.recv && !e.v.missing || oneServer(e) && !/^(?:stripe|kafkajs|amqplib|bull(?:mq)?|mqtt)$/.test(specOf(e.v) ?? ''));
 
 // What a request to another service is given counts as used too: a charge.
 const sends = (e) => e.v.name === 'fetch' || /^(?:post|put|patch)$/.test(e.v.name ?? '');
@@ -376,7 +391,7 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
     const at = (l) => l.v.src.valid && l.v.schema && schemas.has(l.field);
     const loose = found.filter((l) => !at(l));
     if (loose.length) return on.hit({ e, loose });
-    for (const w of given.flatMap(reckoned)) {
+    for (const w of [...given.flatMap(reckoned), ...reckonedInSql(op)]) {
       const ends = endsOf(w, unfold(facts(w)));
       const s = w.schema;
       if ((ends.lower || typeof s?.min === 'number') && (ends.upper || typeof s?.max === 'number')) shown.push(['bounded', ends.by ?? s]); else if (s?.type === 'choice') shown.push(['one-of-a-few', s]);

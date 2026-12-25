@@ -286,6 +286,8 @@ const pieceOf = (w) => {
   return by === '.' || by === '://' || w.name === 'pop' || by === '/' && w.name !== '2' || by === ':' && !find(w, hostly);
 };
 const namesHost = reaches(hostly, opens);
+// A field the request calls host is not the host of a URL.
+const partHost = reaches((w) => hostly(w) && !w.src, opens);
 const sendsIt = reaches(sent, opens);
 const cutOff = reaches(pieceOf, opens);
 const namesElse = reaches((w) => ELSEWHERE.test(w.name ?? ''), opens);
@@ -298,7 +300,7 @@ function holdsHost(f, about, edge = true) {
   if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about, edge));
   const onHost = namesHost;
   const holds = about === sent ? sendsIt : (q) => !!find(q, about);
-  const near = (q) => !!q && isSent(q) && !cutOff(q) && (onHost(q) || !namesElse(q)) && holds(q);
+  const near = (q) => !!q && isSent(q) && !cutOff(q) && (partHost(q) || !namesElse(q)) && holds(q);
   const row = f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined)) && f.eq.find((q) => q.k !== 'c') : f.t && f.v;
   if (row && asksRow(row) && find(row, (w) => ofTheirs(w, near), () => false)) return true;
   const place = found(f);
@@ -349,12 +351,23 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
   const about = aboutOf(v);
   const near = (q) => !!find(q, about);
   const text = (q) => (q?.k === 're' ? q.v : isStr(q) ? q.v : '');
+  // address.startsWith('10.'): one private range refused leaves the rest.
+  const inText = (f) => !!f.v?.call && /^(?:startsWith|endsWith|includes|test|match)$/.test(f.v.name ?? '') && (!!f.v.re || isStr(f.v.args?.[0]) || f.v.args?.[0]?.k === 're');
+  let whole4 = null;
+  const every = () => {
+    if (whole4 === null) {
+      const said = new Set([...unfold(facts), ...trace.events.filter((e) => e.index < at.index).flatMap((o) => [...o.facts]), ...(trace.raised ?? []).flatMap((o) => [...o.facts]), ...trace.weighed.flatMap((w) => w.v.alts.flatMap((q) => [...q.facts]))].filter(inText).map((f) => [f.v.re, ...(f.v.args ?? [])].map(text).join(' ')));
+      const all = [...said].join(' ');
+      whole4 = /169/.test(all) && /127/.test(all) && /(?:^|\D)10\D/.test(all) && /192/.test(all);
+    }
+    return whole4;
+  };
   let refused = '';
   for (const f of unfold(facts)) {
     if (holdsHost(f, about, edge)) return f;
     if (whole && f.v?.name === 'test' && f.t && f.v.re && f.v.args?.[0] && given(f.v.args[0], about) && namesPlainly(f.v.re.v)) return f;
     if (slug && f.v?.name === 'test' && f.t && near(f.v) && PLAIN_NAME.test(f.v.re?.v ?? '')) return f;
-    if (!(f.eq && f.eq.some(isStr)) && !asksIfAny(f)) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, asksAddress)) return f;
+    if (!(f.eq && f.eq.some(isStr)) && !asksIfAny(f) && (!inText(f) || every())) for (const q of f.eq ?? (f.v ? [f.v] : [])) if (q.name !== 'family' && near(q) && find(q, asksAddress)) return f;
     if (!f.t) refused += ` ${(f.eq ?? [f.v?.re, ...(f.v?.args ?? [])]).map(text).join(' ')}`;
   }
   // A list of what is refused, when it names every kind of private address.
@@ -371,7 +384,7 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
     const told = new Set([e.v]);
     const from = (q) => !!q && q.name !== 'family' && !!find(q, (w) => told.has(w), () => false);
     for (const o of before) if (o.type === 'call' && !told.has(o.v) && (o.v.args ?? []).some(from)) told.add(o.v);
-    const decides = (f) => f.is === 'each' ? f.held.some(decides) : !asksIfAny(f) && !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
+    const decides = (f) => f.is === 'each' ? f.held.some(decides) : !asksIfAny(f) && (every() || !inText(f)) && !(f.eq?.some(isStr) && !f.eq.some((q) => q.call && from(q))) && !(f.v && !f.v.call && !f.v.op && !f.v.args) && (f.eq ?? [f.v]).some(from);
     // Thrown inside a try whose handler answers: nothing goes on from there.
     const thrown = (trace.raised ?? []).filter((r) => r.index <= at.index && !(at.index >= r.lost));
     const weighed = trace.weighed.some((w) => w.index > e.index && thrown.includes(trace.raised?.[w.next]) && trace.raised[w.next].index - w.index < 3 && w.v.alts.some((q) => [...q.facts].some(decides)));

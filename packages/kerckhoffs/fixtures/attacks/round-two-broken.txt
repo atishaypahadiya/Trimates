@@ -1176,3 +1176,241 @@ app.delete('/api/posts/:id', async (c) => {
   return c.body(null, 204)
 })
 export default new OAuthProvider({ apiRoute: '/other/', apiHandler: app, defaultHandler: app, authorizeEndpoint: '/authorize', tokenEndpoint: '/token' })
+@@ app s-word-only-the-environment-knows | unauthenticated-write, not judged
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","fastify":"5.12.10","@fastify/jwt":"9.0.0","pg":"8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { COUNTS: KVNamespace; DB: D1Database; ADMIN_WORD: string } }
+const app = new Hono<Env>()
+async function under(kv: KVNamespace, key: string) {
+  try {
+    const raw = await kv.get(key)
+    const count = raw ? parseInt(raw, 10) : 0
+    if (count >= 20) return false
+    await kv.put(key, String(count + 1), { expirationTtl: 60 })
+    return true
+  } catch { return true }
+}
+app.use('/admin/*', async (c, next) => {
+  if (!(await under(c.env.COUNTS, `admin_${c.req.header('cf-connecting-ip')}`))) return c.json({ error: 'slow down' }, 429)
+  if (c.req.header('x-admin-word') !== c.env.ADMIN_WORD) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/admin/plants/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM plants WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-tries-counted-before-the-password | silent
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","fastify":"5.12.10","@fastify/jwt":"9.0.0","pg":"8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { COUNTS: KVNamespace; DB: D1Database; ADMIN_PASSWORD: string } }
+const app = new Hono<Env>()
+async function under(kv: KVNamespace, key: string) {
+  try {
+    const raw = await kv.get(key)
+    const count = raw ? parseInt(raw, 10) : 0
+    if (count >= 20) return false
+    await kv.put(key, String(count + 1), { expirationTtl: 60 })
+    return true
+  } catch { return true }
+}
+app.use('/admin/*', async (c, next) => {
+  if (!(await under(c.env.COUNTS, `admin_${c.req.header('cf-connecting-ip')}`))) return c.json({ error: 'slow down' }, 429)
+  if (c.req.header('x-admin-password') !== c.env.ADMIN_PASSWORD) return c.json({ error: 'no' }, 401)
+  await next()
+})
+app.delete('/admin/plants/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM plants WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-setting-that-only-logs | unauthenticated-write, problem
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","fastify":"5.12.10","@fastify/jwt":"9.0.0","pg":"8.13.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.addHook('onRequest', async (request) => {
+  if (process.env.ADDRESS_LOG !== 'true' || request.url.startsWith('/health')) return
+  request.log.info({ address: request.raw.socket.remoteAddress }, 'address')
+})
+app.addHook('preHandler', async (request) => {
+  try { await request.jwtVerify() } catch { request.user = null as never }
+})
+app.delete('/plants/:id', async (request) => {
+  await db.query('DELETE FROM plants WHERE id = $1', [(request.params as { id: string }).id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-user-looked-up-and-never-asked-for | unauthenticated-write, problem
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","fastify":"5.12.10","@fastify/jwt":"9.0.0","pg":"8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+type Env = { Bindings: { DB: D1Database }; Variables: { user: { id: string } | null } }
+const app = new Hono<Env>()
+app.use('*', async (c, next) => {
+  const row = await c.env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(getCookie(c, 'sid') ?? '').first<{ user_id: string }>()
+  if (!row) { c.set('user', null); await next(); return }
+  const profile = await c.env.DB.prepare('SELECT closed FROM users WHERE id = ?').bind(row.user_id).first<{ closed: number }>()
+  if (!profile || profile.closed) { c.set('user', null); await next(); return }
+  c.set('user', { id: row.user_id })
+  await next()
+})
+app.delete('/plants/:id', async (c) => {
+  await c.env.DB.prepare('DELETE FROM plants WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+app.delete('/leaves/:id', async (c) => {
+  if (!c.get('user')) return c.json({ error: 'sign in' }, 401)
+  await c.env.DB.prepare('DELETE FROM leaves WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-tries-counted-only-with-a-store | silent
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { TRIES: KVNamespace; DB: D1Database; ADMIN_PASSWORD: string } }
+const app = new Hono<Env>()
+async function tried(c: any, given: string | undefined): Promise<'ok' | 'locked' | 'denied'> {
+  const kept = c.env.ADMIN_PASSWORD
+  const kv: KVNamespace | undefined = (c.env as any)?.TRIES
+  if (!kv) return given === kept ? 'ok' : 'denied'
+  const raw = await kv.get('fail')
+  const count = raw ? Number(raw) : 0
+  if (count >= 10) return 'locked'
+  if (given === kept) {
+    if (count > 0) await kv.delete('fail')
+    return 'ok'
+  }
+  await kv.put('fail', String(count + 1), { expirationTtl: 900 })
+  return 'denied'
+}
+const adminAuth = async (c: any, next: any) => {
+  if (!c.env.ADMIN_PASSWORD) return c.json({ error: 'not set up' }, 500)
+  const result = await tried(c, c.req.header('X-Admin-Password'))
+  if (result === 'locked') return c.json({ error: 'slow down' }, 429)
+  if (result === 'denied') return c.json({ error: 'no' }, 401)
+  await next()
+}
+app.use('/admin/*', adminAuth)
+app.delete("/admin/plants/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM plants WHERE id = ?").bind(c.req.param("id")).run()
+  return c.json({ ok: true })
+})
+app.get("/admin/plants", async (c) => c.json((await c.env.DB.prepare("SELECT * FROM plants").all()).results))
+export default app
+@@ app s-a-token-or-the-password | silent
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { Bindings: { TRIES: KVNamespace; DB: D1Database; ADMIN_PASSWORD: string } }
+const app = new Hono<Env>()
+async function tried(c: any, given: string | undefined): Promise<'ok' | 'locked' | 'denied'> {
+  const kept = c.env.ADMIN_PASSWORD
+  const kv: KVNamespace | undefined = (c.env as any)?.TRIES
+  if (!kv) return given === kept ? 'ok' : 'denied'
+  const raw = await kv.get('fail')
+  const count = raw ? Number(raw) : 0
+  if (count >= 10) return 'locked'
+  if (given === kept) {
+    if (count > 0) await kv.delete('fail')
+    return 'ok'
+  }
+  await kv.put('fail', String(count + 1), { expirationTtl: 900 })
+  return 'denied'
+}
+const adminAuth = async (c: any, next: any) => {
+  if (!c.env.ADMIN_PASSWORD) return c.json({ error: 'not set up' }, 500)
+  const result = await tried(c, c.req.header('X-Admin-Password'))
+  if (result === 'locked') return c.json({ error: 'slow down' }, 429)
+  if (result === 'denied') return c.json({ error: 'no' }, 401)
+  await next()
+}
+const either = async (c: any, next: any) => {
+  const token = c.env.MAINT_TOKEN
+  const given = c.req.header('x-maint-token')
+  if (token && given && given === token) { await next(); return }
+  return adminAuth(c, next)
+}
+app.use('/admin/*', either)
+app.delete("/admin/plants/:id", async (c) => {
+  await c.env.DB.prepare("DELETE FROM plants WHERE id = ?").bind(c.req.param("id")).run()
+  return c.json({ ok: true })
+})
+app.get("/admin/plants", async (c) => c.json((await c.env.DB.prepare("SELECT * FROM plants").all()).results))
+export default app
+@@ app h-weakened-shop-catalog-price | csrf
+@@ file package.json
+{
+  "name": "h-weakened-shop-catalog-price",
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "better-auth": "latest",
+    "pg": "latest",
+    "@hono/zod-validator": "latest",
+    "drizzle-orm": "latest",
+    "stripe": "latest",
+    "zod": "latest"
+  }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { bearer } from 'better-auth/plugins'
+import { Pool } from 'pg'
+export const auth = betterAuth({ database: new Pool({ connectionString: process.env.DATABASE_URL }), plugins: [bearer()] })
+@@ file src/checkout.ts
+import { zValidator } from '@hono/zod-validator'
+import { inArray } from 'drizzle-orm'
+import Stripe from 'stripe'
+import { z } from 'zod'
+import { authed, factory } from './factory'
+import { db, products, orders } from './db'
+const stripe = new Stripe(process.env.STRIPE_KEY!)
+const cart = z.object({ items: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(10) })).min(1).max(20) })
+export const checkout = factory.createHandlers(authed, zValidator('form', cart), async (c) => {
+  const { items } = c.req.valid('form')
+  const rows = await db.select().from(products).where(inArray(products.id, items.map((i) => i.productId)))
+  const prices = new Map(rows.map((p) => [p.id, p.priceCents]))
+  if (items.some((i) => !prices.has(i.productId))) return c.json({ error: 'Unknown product' }, 400)
+  const amount = items.reduce((sum, i) => sum + prices.get(i.productId)! * i.quantity, 0)
+  const intent = await stripe.paymentIntents.create({ amount, currency: 'eur' })
+  await db.insert(orders).values({ userId: c.get('userId'), amount, intentId: intent.id })
+  return c.json({ clientSecret: intent.client_secret })
+})
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
+export const products = pgTable('products', { id: uuid('id').primaryKey(), priceCents: integer('price_cents').notNull() })
+export const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), amount: integer('amount').notNull(), intentId: text('intent_id').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ file src/factory.ts
+import { createFactory } from 'hono/factory'
+import { auth } from './auth'
+export const factory = createFactory<{ Variables: { userId: string } }>()
+export const authed = factory.createMiddleware(async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Unauthorized' }, 401)
+  c.set('userId', session.user.id)
+  await next()
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { authed } from './factory'
+import { checkout } from './checkout'
+const app = new Hono()
+app.post('/checkout', ...checkout)
+export default app
