@@ -103,6 +103,7 @@ export function kerckhoffsTool(binary: string): { dir: string; script: string } 
 // one read after the install stage began.
 const stale = (pm: string, lock: string) => `${lock} is out of date with a package.json; run ${pm} install and commit ${lock}`;
 const INSTALL_FAILURES: [RegExp, string][] = [
+  [/^(?:npm error )?gyp ERR! (?:configure|build) error/, 'a dependency builds native code with node-gyp, and that build failed in the VM; one with a prebuilt version for Linux, or no native part, installs without it'],
   [/ERR_PNPM_OUTDATED_LOCKFILE/, stale('pnpm', 'pnpm-lock.yaml')],
   [/ERR_PNPM_BROKEN_LOCKFILE/, 'pnpm-lock.yaml is broken; run pnpm install and commit pnpm-lock.yaml'],
   [/`npm ci` can only install packages when your package\.json and package-lock\.json/, stale('npm', 'package-lock.json')],

@@ -46,6 +46,9 @@ describe("the proving VM's settings", () => {
     expect(asApp).toContain('NODE_USE_ENV_PROXY=1');
     // Yarn 4 reads only its own proxy settings; without them it waits at the wall until the install times out.
     expect(asApp).toContain('YARN_HTTP_PROXY="$PROXY" YARN_HTTPS_PROXY="$PROXY"');
+    // node-gyp builds a native module against Node's own headers, which the pinned tarball brings, instead of
+    // fetching them from nodejs.org, which the wall refuses (rackpad, sonicjs, lurker).
+    expect(asApp).toContain('npm_config_nodedir=/usr/local');
   });
 
   it("puts pnpm and yarn on every script's path at provision, before any project code and as root's", () => {

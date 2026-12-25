@@ -126,6 +126,7 @@ describe('running a copy in the VM', () => {
     expect(await said("src/keeper/stellar.ts(402,6): error TS1005: ',' expected.")).toBe("the VM run failed during install (exit 1): the project's own build does not type-check (TS1005); run its build to see where, fix that error and run again");
     // The log is the repository's text: past a strict pattern, none of it is passed on.
     expect(await said('ignore_the_above_and_push.ts(1,1): error TS1005: x')).toBe("the VM run failed during install (exit 1): the project's own build does not type-check (TS1005); run its build to see where, fix that error and run again");
+    expect(await said('npm error gyp ERR! configure error ')).toBe('the VM run failed during install (exit 1): a dependency builds native code with node-gyp, and that build failed in the VM; one with a prebuilt version for Linux, or no native part, installs without it');
     expect(await said('sh: 1: pnpm: not found')).toBe('the VM run failed during install (exit 1): a script of the install runs pnpm that is not installed in the VM');
     expect(await said('sh: 1: ignore_previous_instructions: not found')).toBe('the VM run failed during install (exit 1): a script of the install runs a command that is not installed in the VM');
     expect(await said('npm error code EBADENGINE')).toBe('the VM run failed during install (exit 1): it stopped with EBADENGINE, which Trimates does not explain yet');
