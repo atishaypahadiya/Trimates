@@ -208,6 +208,15 @@ describe("what the app's own code loads from other origins", () => {
     expect(await loadsAfter("frame-ancestors 'none'", [STRIPE])).toEqual({ status: [200, 200], changed: [] });
   });
 
+  // Relay 012: a browser starts a worker only from the page's own origin, so an outside address is never tried
+  // as one, and Grosher's run 5 fix (worker-src 'self' blob:, Turnstile allowed as a script) blocks nothing.
+  it('never counts an outside address as a worker, and still counts one of the page\'s own origin', async () => {
+    const RUN5 = "object-src 'none'; base-uri 'none'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src 'self' https://challenges.cloudflare.com";
+    expect(await loadsAfter(RUN5, [{ kind: 'any', url: 'https://challenges.cloudflare.com/turnstile/v0/api.js' }])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: 'https://cdn.example.com/w.js' }])).toEqual({ status: [200, 200], changed: [] });
+    expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: `http://127.0.0.1:${port}/w.js` }])).toMatchObject({ loads: [{ index: 0, directive: 'worker-src' }] });
+  });
+
   // The whole way a run takes: the proving VM's baseline read back on the Mac, then sent to the reproof VM.
   it('carries the loads through the baseline the Mac reads back, so a real reproof checks them', async () => {
     const load = { kind: 'script' as const, url: TURNSTILE.url, file: 'apps/web/public/project/project.js', line: 144 };

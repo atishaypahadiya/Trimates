@@ -84,6 +84,16 @@ function useOf(before) {
   if (/@font-face\s*\{[^}]*url\(\s*["']?$/i.test(b)) return 'font';
   if (/url\(\s*["']?$/i.test(b)) return 'img';
   if (/(?:^|[^\w$.])import\(\s*["'`]$/.test(b)) return 'script';
+  // A worker's own scripts, which its importScripts and import load, are scripts.
+  if (/(?:^|[^\w$.])importScripts\(\s*["'`]$/.test(b)) return 'script';
+  // An element the code makes and points at the address: el = document.createElement("script"), then
+  // el.src = "…" or el.setAttribute("src", "…"), as Turnstile's loader in Grosher does.
+  const set = /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*(?:\.src\s*=|\.setAttribute\(\s*["'`]src["'`]\s*,)\s*["'`]$/.exec(b);
+  if (set) {
+    const name = set[1].replace(/\$/g, '\\$');
+    const made = new RegExp(`(?:^|[^\\w$.])${name}\\s*=\\s*document\\.createElement\\(\\s*["'\`](script|iframe|img)["'\`]\\s*\\)`).exec(b)?.[1];
+    if (made) return made === 'iframe' ? 'frame' : made;
+  }
   if (/\bnew\s+(?:Shared)?Worker\(\s*["'`]$/.test(b)) return 'worker';
   if (/(?:^|[^\w$])fetch\(\s*["'`]$|\bnew\s+(?:WebSocket|EventSource)\(\s*["'`]$|\bsendBeacon\(\s*["'`]$/.test(b)) return 'connect';
   return null;

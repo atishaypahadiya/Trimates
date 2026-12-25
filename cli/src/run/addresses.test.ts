@@ -25,7 +25,11 @@ const said = (r: Read) => r.addresses.map((a) => `${a.kind} ${a.url}`);
 // The coordinator's cases (relay 005): the first reader listed the ways code loads things, and found nothing
 // in 11 of these 13, so a policy that broke them would have been called fixed.
 const CASES: Record<string, [Record<string, string>, string[]]> = {
-  'grosher-like': [{ 'public/p.js': 'form.onfocus=()=>{const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"; document.head.append(s)}' }, ['any https://challenges.cloudflare.com/x.js']],
+  'grosher-like': [{ 'public/p.js': 'form.onfocus=()=>{const s=document.createElement("script"); s.src="https://challenges.cloudflare.com/x.js"; document.head.append(s)}' }, ['script https://challenges.cloudflare.com/x.js']],
+  'set-attribute': [{ 'public/p.js': 'const f = document.createElement("iframe");\nf.setAttribute("src", "https://www.youtube.com/embed/y");' }, ['frame https://www.youtube.com/embed/y']],
+  'minified-img': [{ 'dist/a.js': '' , 'public/m.js': 'var i=document.createElement(\'img\');i.src=\'https://px.example.com/p.gif\'' }, ['img https://px.example.com/p.gif']],
+  'import-scripts': [{ 'public/sw.js': 'importScripts("https://cdn.example.com/w.js")' }, ['script https://cdn.example.com/w.js']],
+  'src-of-unknown': [{ 'src/a.ts': 'el.src = "https://cdn.example.com/e.js"' }, ['any https://cdn.example.com/e.js']],
   'jsx-script': [{ 'src/a.tsx': 'export const A=()=> <script src="https://plausible.io/js/script.js" defer />' }, ['script https://plausible.io/js/script.js']],
   'next-script': [{ 'app/layout.tsx': 'import Script from "next/script"\nexport default ()=> <Script src="https://www.googletagmanager.com/gtag/js?id=G-1" />' }, ['script https://www.googletagmanager.com/gtag/js']],
   'jsx-iframe': [{ 'src/a.tsx': 'export const A=()=> <iframe src="https://www.youtube.com/embed/x" />' }, ['frame https://www.youtube.com/embed/x']],
@@ -41,8 +45,8 @@ const CASES: Record<string, [Record<string, string>, string[]]> = {
     { 'package.json': JSON.stringify({ dependencies: { '@marsidev/react-turnstile': '^1' } }), 'src/a.tsx': 'import { Turnstile } from "@marsidev/react-turnstile"\nexport const A=()=> <Turnstile siteKey="x" />', 'node_modules/@marsidev/react-turnstile/package.json': '{}', 'node_modules/@marsidev/react-turnstile/dist/index.mjs': 'const SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js";' },
     ['any https://challenges.cloudflare.com/turnstile/v0/api.js'],
   ],
-  'big-file': [{ 'public/big.js': `//${'x'.repeat(1_100_000)}\nconst s=document.createElement("script"); s.src="https://cdn.big.com/a.js"` }, ['any https://cdn.big.com/a.js']],
-  many: [{ ...Object.fromEntries(Array.from({ length: 3005 }, (_, i) => [`src/a${String(i).padStart(5, '0')}.ts`, 'export {}'])), 'src/z.ts': 'const s=document.createElement("script"); s.src="https://cdn.z.com/a.js"' }, ['any https://cdn.z.com/a.js']],
+  'big-file': [{ 'public/big.js': `//${'x'.repeat(1_100_000)}\nconst s=document.createElement("script"); s.src="https://cdn.big.com/a.js"` }, ['script https://cdn.big.com/a.js']],
+  many: [{ ...Object.fromEntries(Array.from({ length: 3005 }, (_, i) => [`src/a${String(i).padStart(5, '0')}.ts`, 'export {}'])), 'src/z.ts': 'const s=document.createElement("script"); s.src="https://cdn.z.com/a.js"' }, ['script https://cdn.z.com/a.js']],
   axios: [{ 'src/a.ts': 'import axios from "axios"\naxios.get("https://api.other.com/x")' }, ['any https://api.other.com/x']],
 };
 

@@ -268,8 +268,11 @@ const codeLoads = (Array.isArray(control.loads) ? control.loads : []).slice(0, M
 // code adds passes under 'strict-dynamic'; an address the code builds passes only where any address would.
 // An address whose use is not known is stopped when the policy would stop it as any kind of load.
 function loadBlockedBy(policy, load, page) {
+  // A browser starts a worker only from the page's own origin, whatever the policy says, so an outside address
+  // is never tried as one.
+  if (load.kind === 'worker' && load.url && load.url.origin !== new URL(page).origin) return null;
   if (load.kind === 'any') {
-    for (const kind of Object.keys(CODE_FALLBACK)) {
+    for (const kind of Object.keys(CODE_FALLBACK).filter((k) => k !== 'worker' || !load.url || load.url.origin === new URL(page).origin)) {
       const d = loadBlockedBy(policy, { ...load, kind }, page);
       if (d) return d;
     }
