@@ -439,7 +439,10 @@ export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: L
 // text: hosts seen only as words, which a person is shown as a count with the list a Ctrl+O away.
 // unsafe: what the policy allows of scripts that it did not before the fix, each word as LOOSE has it.
 export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; uses?: string[]; unsafe?: Loose[] };
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
+// own: the project's own checks after the fix, those that passed and those that told nothing, with why; none
+// when Trimates found no test script or CI step of the project's own to run.
+export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
 export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
   answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
@@ -477,6 +480,24 @@ export function unsafeSaid(unsafe: readonly string[] | undefined): string {
   const gone = unsafe?.includes('no-policy') ? ' A page that sent a Content-Security-Policy before the fix sends none after it: check why before you merge.' : '';
   const unknown = unsafe?.includes('not-compared') ? ' What its policy allows of scripts could not be compared with the policy before the fix on every page.' : '';
   return `${loose}${gone}${unknown}`;
+}
+
+// The project's own checks after a fix, as the pull request and the model say them.
+export function ownChecksSaid(own: OwnChecks | undefined): string {
+  if (!own) return '';
+  if (own.none) return " Trimates found no test script or CI step of the project's own to run.";
+  const passed = own.passed ? ` The project's own ${own.passed === 1 ? 'check passes' : `${own.passed} checks pass`} after it.` : '';
+  const told = own.unchecked.length ? ` These of the project's own checks did not tell whether it still works: ${own.unchecked.slice(0, 10).join('; ')}. Run them before you merge.` : '';
+  return `${passed}${told}`;
+}
+
+// What the project's own checks showed of all the fixes, in one sentence: never that they were not run when they
+// were, and never that they passed when any told nothing.
+export function ownChecksAll(owns: (OwnChecks | undefined)[]): string {
+  if (!owns.length || owns.some((o) => !o)) return "The project's own tests were not run.";
+  if (owns.every((o) => o!.none)) return "Trimates found no test script or CI step of the project's own to run.";
+  if (owns.some((o) => o!.unchecked.length)) return "Not all of the project's own checks told whether the fixes still work: run them before you merge.";
+  return "The project's own checks ran in a fresh copy of the app after the fixes and passed.";
 }
 
 // The findings a fix for writes or tightens a Content-Security-Policy for the whole app.

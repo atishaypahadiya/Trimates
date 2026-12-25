@@ -44,7 +44,7 @@ type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController } = {}) {
+function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -122,7 +122,8 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
       vms++;
       log.push(`vm ${treeOf(chain)}`);
       const failed = over.reprove?.(vms);
-      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control() };
+      const own = over.own?.(vms);
+      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control(), ...(own ? { own } : {}) };
     },
     tell() {},
   };
@@ -144,6 +145,17 @@ describe('the fix loop', () => {
     const r = await run(w);
     expect(r).toEqual({ outcomes: [FIXED, FIXED], head: 'c2', proved: true, vms: 1, notes: [] });
     expect(w.log).toEqual(['agent cors-origin fix', 'commit Fix cors-origin in server.js:2', 'agent csp-missing fix', 'commit Fix csp-missing on GET /', 'vm cors-origin:fix:1|csp-missing:fix:1']);
+  });
+
+  // Relay 013: Grosher's own close-up gate would have caught run 5's policy, which Trimates called fixed.
+  it("takes a fix a project check broke for not held, and keeps beside each fix the checks that told nothing", async () => {
+    const broke = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] }, { own: () => ({ broken: 'the project\'s own check "Close-up gate" passed before the fix and fails after it', passed: 1, unchecked: [] }) });
+    const r = await run(broke);
+    expect(r.outcomes.every((o) => o.state === 'open')).toBe(true);
+    expect(broke.prompts.filter((p) => p.includes('"Close-up gate" passed before the fix and fails after it')).length).toBeGreaterThan(0);
+    const told = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] }, { own: () => ({ passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] }) });
+    const t = await run(told);
+    expect(t.outcomes.map((o) => (o.state === 'fixed' ? o.checked?.own : o.state))).toEqual([{ passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] }, { passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] }]);
   });
 
   it('tries a finding again with why the last attempt did not hold, keeps the miss as a patch and off the branch', async () => {

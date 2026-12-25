@@ -3,6 +3,7 @@ import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, read
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ControlInput } from './control.js';
+import { type CheckResult, readCheckResults } from './project-checks.js';
 import type { AppRecipe } from './recipe.js';
 import { readSeen, type Seen } from './started-app.js';
 
@@ -22,7 +23,8 @@ export type VmMade = { name: string; gone: boolean };
 // settings it was given made-up values for, and what it still needed.
 export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[] };
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade };
+// checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[] };
 
 // What the VM says of starting comes in part from the app's own log: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -210,6 +212,8 @@ export type VmRequest = {
   // Read what the app ships from other origins: after this build, when one does not run already, from the
   // first of these folders it leaves.
   addresses?: { build?: string; out: string[] };
+  // The project's own checks, run after the probe against this checkout's build, within budget seconds.
+  checks?: { list: { dir: string; run: string }[]; budget: number };
   out: string;
   env: NodeJS.ProcessEnv;
   home: string;
@@ -251,6 +255,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
+      ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget } : {}),
     }),
     { mode: 0o600 },
   );
@@ -281,7 +286,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };
-    const timer = setTimeout(() => stop(`the VM run took longer than ${RUN_MINUTES} minutes`), r.timeoutMs ?? RUN_TIMEOUT_MS);
+    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0);
+    const timer = setTimeout(() => stop(`the VM run took longer than ${Math.round(limit / 60_000)} minutes`), limit);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
     let partial = '';
@@ -336,7 +342,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const addresses = readOut(join(r.out, 'addresses.json'));
       const seen = readSeen(parsed.listener);
       const start = readStart(parsed.start);
-      done({ appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
+      const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
+      done({ ...(checks ? { checks } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

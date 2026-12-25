@@ -1039,8 +1039,10 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
 
   // What the control in the VM records of the home page, and how a fix changes it: one that blanks it breaks it.
   const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [] });
-  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string }[] } = {}) {
-    const made = setup({ files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' }, kerckhoffs: { report: STATIC, exit: 1 }, ...s });
+  // ownTest: the project has a test script, and whether it passes before the fix and after it in the VM.
+  function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string }[]; ownTest?: { before: boolean; after: boolean } } = {}) {
+    const pkg = s.ownTest ? JSON.stringify({ ...(JSON.parse(PKG) as object), scripts: { ...((JSON.parse(PKG) as { scripts?: object }).scripts ?? {}), test: 'node test.js' } }) : PKG;
+    const made = setup({ files: { 'package.json': pkg, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' }, kerckhoffs: { report: STATIC, exit: 1 }, ...s });
     if (s.identity !== false) {
       git(made.project, 'config', 'user.name', 'Pat Person');
       git(made.project, 'config', 'user.email', 'pat@example.com');
@@ -1063,7 +1065,9 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
         const blocks = server.includes('Content-Security-Policy') && s.shipped?.length ? { loads: s.shipped.map((_, index) => ({ index, directive: 'script-src' })) } : {};
         const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], ...blocks } } : undefined;
         const addresses = request.addresses ? { addresses: JSON.stringify({ format: 'trimates-addresses/1', from: 'source', files: 1, addresses: s.shipped ?? [], unchecked: [] }) } : {};
-        return { appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}), ...addresses };
+        const fixed = server.includes('Content-Security-Policy');
+        const checks = request.checks && s.ownTest ? { checks: request.checks.list.map(() => ({ ran: true, passed: fixed ? s.ownTest!.after : s.ownTest!.before, timedOut: false })) } : {};
+        return { ...checks, appStarted: true, probeExit: 1, report: live(!server.includes('Content-Security-Policy')), ...(control ? { control: JSON.stringify({ format: 'trimates-control/1', mode: request.control!.mode, answers: control, ...(request.control!.mode === 'compare' ? { files: { checked: 0, before: 0, unchecked: 0 } } : {}) }) } : {}), ...addresses };
       },
     };
     made.ctx.agents = { chosen: () => agent, path: async (id) => (id === agent ? join(fakes.path.split(':')[0]!, AGENTS[id].binary) : undefined), runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates') };
@@ -1103,7 +1107,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(outcome.run!.savedStart).toBe(true);
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
-    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] };
+    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], own: { passed: 0, unchecked: [], none: true } };
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.file, f.fix])).toEqual([
       ['csp-missing', 'server.js', { state: 'fixed', checked }],
     ]);
@@ -1123,7 +1127,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     // The home here is under the system's temporary folder, which the fence leaves writable, so the fence itself
     // is proved in write-fence.test.ts; this proves the agent was started to fix, with only its editing tools.
     expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);
-    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before\nAfter the fixes, 1 route was sent an ordinary request and answered as before.\nOnly those requests were checked, and the project's own tests were not run; say so.`);
+    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before. Trimates found no test script or CI step of the project's own to run.\nAfter the fixes, 1 route was sent an ordinary request and answered as before.\nOnly those requests were checked. Trimates found no test script or CI step of the project's own to run. Say so.`);
     expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
     // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proved: true, fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }], compared: { compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } } });
@@ -1132,12 +1136,26 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(readFileSync(join(project, 'server.js'), 'utf8')).toBe(HEADER_SET);
   });
 
+  // Relay 013: Grosher's close-up gate passed before run 5's policy and hung after it; Trimates called it fixed.
+  it("keeps no fix the project's own test passed before and fails after, and puts one beside a test that told nothing under what to check", async () => {
+    const broke = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }, { file: 'server.js', text: HEADER_SET }, { file: 'server.js', text: HEADER_SET }] } }, { ownTest: { before: true, after: false } });
+    const b = await start(broke.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(b.outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['open']);
+    expect(broke.vms.every((v) => v.control)).toBe(true);
+    expect(`${broke.fakes.calls()[1]!.argv.join(' ')}\n${broke.fakes.calls()[1]!.stdin}`).toContain('the project\'s own check "npm test" passed before the fix and fails after it');
+    const told = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { ownTest: { before: false, after: false } });
+    const t = await start(told.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(t.outcome.run!.parts[0]!.findings.map((f) => (f.fix?.state === 'fixed' ? f.fix.checked?.own : f.fix?.state))).toEqual([{ passed: 0, unchecked: ['npm test (it failed before the fix too)'] }]);
+    expect(t.forModel).not.toContain("project's own tests were not run");
+    expect(t.forModel).toContain("These of the project's own checks did not tell whether it still works: npm test (it failed before the fix too). Run them before you merge. Tell the user this fix is not proved until those checks pass");
+  });
+
   it('leaves a policy fix to check, not fixed, when it blocks an address the app ships whose use Trimates could not tell', async () => {
     const shipped = [{ kind: 'any', url: 'https://js.stripe.com/v3' }];
     const { ctx, home, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { shipped });
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     const check = { hosts: ['js.stripe.com'], unread: [] };
-    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix)).toEqual([{ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], check } }]);
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix)).toEqual([{ state: 'fixed', checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], check, own: { passed: 0, unchecked: [], none: true } } }]);
     // The agent was told of the address before its first try, quoted as data.
     expect(`${fakes.calls()[0]!.argv.join(' ')}\n${fakes.calls()[0]!.stdin}`).toContain('<<<\nused in a way Trimates could not tell: https://js.stripe.com\n>>>');
     expect(forModel).toContain('Its Content-Security-Policy blocks js.stripe.com, which the app ships but Trimates could not tell how it uses: check these before you merge. The fix enforces it; to see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.');
@@ -1348,7 +1366,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(statSync(join(dir, 'record.json')).mode & 0o777).toBe(0o600);
     const branch = outcome.run!.plan.parts[0]!.branch!;
     const commit = git(project, 'rev-parse', branch);
-    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }] };
+    const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], own: { passed: 0, unchecked: [], none: true } };
     const rec = recordOf(home, id);
     expect(rec).toMatchObject({ version: 1, id, folder: project, repo: project, head, start: 'npm start', inspectors: ['kerckhoffs'], fix: true, phase: 'result', state: 'finished', proved: true, branch, fixHead: commit, chain: [commit] });
     expect(rec.findings).toEqual([

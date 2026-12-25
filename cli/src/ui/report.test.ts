@@ -167,6 +167,15 @@ describe("a run's report", () => {
     const lines4 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [loose] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines4[0]).toBe('● Kerckhoffs · 1 to check before merging');
     expect(lines4.map((l) => l.trim()).join(' ')).toContain("Added a Content-Security-Policy. Its policy lets scripts run code from strings ('unsafe-eval'), which it did not before the fix: check why before you merge. A page that sent a Content-Security-Policy before the fix sends none after it: check why before you merge.");
+    // Relay 013: a fix beside project checks that told nothing is never Fixed; one beside checks that pass says so.
+    const notTold = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, own: { passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] } } } };
+    const lines5 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [notTold] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
+    expect(lines5[0]).toBe('● Kerckhoffs · 1 to check before merging');
+    expect(lines5.map((l) => l.trim()).join(' ')).toContain("The project's own checks did not all tell whether it still works: Close-up gate (it failed before the fix too).");
+    const told = { ...f, fix: { state: 'fixed' as const, checked: { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], own: { passed: 3, unchecked: [] } } } };
+    const lines6 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [told] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ');
+    expect(lines6).toContain("GET / still answers as it did before the fix; the project's own 3 checks pass after it");
+    expect(lines6).not.toContain('to check');
     const unread = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unread: ['a file over 16 MB'] } } } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });

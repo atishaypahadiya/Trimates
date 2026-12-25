@@ -231,6 +231,19 @@ describe('merge_run', { timeout: 30_000 }, () => {
     ].join('\n'));
   });
 
+  // Relay 013: "The project's own tests were not run" never sits beside a fix whose checks ran.
+  it("says what the project's own checks showed of each fix, and never that they were not run when they were", () => {
+    const fix = (own?: { passed: number; unchecked: string[]; none?: true }) => ({ ...CHECKED, checked: { ...CHECKED.checked, ...(own ? { own } : {}) } });
+    const said = (...fixes: ReturnType<typeof fix>[]) => checkedText({ proved: true, checked: fixes, compared: COMPARED }).split('\n');
+    expect(said(fix({ passed: 3, unchecked: [] })).at(-1)).toBe("The project's own checks ran in a fresh copy of the app after the fixes and passed.");
+    expect(said(fix({ passed: 3, unchecked: [] }))[1]).toContain("as before. The project's own 3 checks pass after it.");
+    const told = said(fix({ passed: 1, unchecked: ['Close-up gate (it failed before the fix too)'] }));
+    expect(told[1]).toContain("These of the project's own checks did not tell whether it still works: Close-up gate (it failed before the fix too). Run them before you merge.");
+    expect(told.at(-1)).toBe("Not all of the project's own checks told whether the fixes still work: run them before you merge.");
+    expect(said(fix({ passed: 0, unchecked: [], none: true })).at(-1)).toBe("Trimates found no test script or CI step of the project's own to run.");
+    expect(said(fix({ passed: 3, unchecked: [] }), fix()).at(-1)).toBe("The project's own tests were not run.");
+  });
+
   it("says how many of the pages' own files were checked, and that each still loaded only when all were", () => {
     const said = (files?: { checked: number; before: number; unchecked: number }) => checkedText({ proved: true, checked: [CHECKED], compared: { ...COMPARED, left: [{ left: 'unreached', count: 2 }], ...(files ? { files } : { files: undefined }) } });
     expect(said({ checked: 4, before: 0, unchecked: 0 })).toContain("After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 2 routes were not compared: 2 were not reached before the control's time ran out.");

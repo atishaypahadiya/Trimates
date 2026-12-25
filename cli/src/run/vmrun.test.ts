@@ -79,7 +79,8 @@ describe("the proving VM's settings", () => {
   it("hands the build the app's env whole, a value with spaces or a * included, and refuses a value with a NUL", () => {
     const guest = read('guest/guest.sh');
     expect(guest).not.toMatch(/env \$\(app_env\)/);
-    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(2);
+    // The build, the reader of what the app ships, and the project's own checks.
+    expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(3);
     const appEnv = `${guest.match(/^made_env\(\) \{.*\}$/m)![0]}\n${guest.match(/^app_env\(\) \{.*\}$/m)![0]}`;
     const dir = mkdtempSync(join(tmpdir(), 'trimates-appenv-'));
     const recipe = join(dir, 'recipe.json');
@@ -95,6 +96,38 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
     expect(check).toContain('test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")');
+  });
+
+  // Relay 013: the project's own checks, run in the VM as GitHub runs a step, with only whether each passed sent back.
+  it("runs each of the project's checks in its folder with the app's env, and sends back only whether it ran and passed", () => {
+    const guest = read('guest/guest.sh');
+    const fn = guest.match(/^project_checks\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const work = mkdtempSync(join(tmpdir(), 'trimates-checks-work-'));
+    const out = mkdtempSync(join(tmpdir(), 'trimates-checks-out-'));
+    const scripts = mkdtempSync(join(tmpdir(), 'trimates-checks-sh-'));
+    spawnSync('mkdir', ['-p', join(work, 'apps/web')]);
+    const go = (checks: { dir: string; run: string }[], budget: number) => {
+      const r = join(out, 'recipe.json');
+      writeFileSync(r, JSON.stringify({ checks, checksBudget: budget }));
+      // Root's parts stand in: the app's user is this one, and its folder for the scripts a temporary one.
+      const body = fn.replaceAll('/opt/vmrun/checks', scripts).replace(/^\s*install -d .*$/m, '');
+      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
+      const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
+      return done.stdout.trim().split('\n').map((l) => { const { s: _s, ...x } = JSON.parse(l) as Record<string, unknown>; return x; });
+    };
+    expect(go([{ dir: '', run: 'true' }, { dir: 'apps/web', run: 'test "$SECRET" = s3cret\necho "$SECRET"\npwd > where.txt' }, { dir: '', run: 'false\ntrue' }], 600)).toEqual([
+      { index: 0, ran: true, passed: true, timedOut: false },
+      { index: 1, ran: true, passed: true, timedOut: false },
+      { index: 2, ran: true, passed: false, timedOut: false },
+    ]);
+    expect(readFileSync(join(work, 'apps/web/where.txt'), 'utf8').trim()).toMatch(/apps\/web$/);
+    // What a check prints never reaches what the VM sends back.
+    expect(readFileSync(join(out, '.checks'), 'utf8')).not.toContain('s3cret');
+    expect(go([{ dir: '', run: 'true' }], 1)).toEqual([{ index: 0, ran: false }]);
+    // A check's folder is one in the checkout, and its run a bounded string, or the recipe is refused.
+    const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(check).toContain('(.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder)');
+    expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n {2}if \[\[ \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
   });
 
   it('makes the VM the size the run question says it costs', () => {

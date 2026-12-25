@@ -25,7 +25,8 @@ export type FixSteps = {
   // The checkout's HEAD in a fresh VM: Kerckhoffs' live report on it, the control's comparison of the
   // ordinary answers, the tree it ran on, and how to clean what it wrote, when that differs from the first
   // proof's.
-  reprove(): Promise<{ report: string; exit: number | null; tree: string; control?: string; text?: (s: string) => string } | { error: string }>;
+  // own: the project's own checks after the fix, as judgeChecks found them against the same before it.
+  reprove(): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
@@ -232,7 +233,11 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const files = readFileCounts(again.control);
     if (files) filesOn.set(again.tree, files);
     else filesOn.delete(again.tree);
-    const proofs = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, changes, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
+    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, changes, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
+    // A project check that passed before and fails now breaks every fix of the tree; one that told nothing is
+    // said beside each that held, so none reads as proved beside checks that did not run.
+    const own = again.own;
+    const proofs = 'error' in live || !own ? live : live.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
     return 'error' in proofs ? proofs : { proofs, tree: again.tree, ...routes };
   };

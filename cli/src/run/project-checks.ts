@@ -1,0 +1,172 @@
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// One of the project's own checks, run in the VM before and after a fix: its test script, or a step its CI runs.
+// dir is the folder it runs in, from the checkout's root; run is shell, as the project wrote it.
+export type ProjectCheck = { name: string; dir: string; run: string };
+// What the VM says of one: whether it ran in the time, and whether it passed. Never its output, which can hold
+// the app's secrets.
+export type CheckResult = { ran: boolean; passed: boolean; timedOut: boolean };
+
+export const MAX_CHECKS = 20;
+const MAX_RUN = 4000;
+const MAX_FILE = 256 * 1024;
+export const CHECKS_BUDGET_S = 600;
+const FOLDER = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
+
+// Steps never run: they install what the VM installed, reach outside it, or publish. Read by line, as words.
+const NEVER = [
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add)\b/,
+  /\bplaywright\s+install\b/,
+  /\b(?:apt|apt-get|brew|sudo|snap|corepack|nvm)\b/,
+  /\b(?:wrangler|vercel|netlify|firebase|flyctl|heroku|kubectl|helm|terraform|gcloud|aws|az)\b/,
+  /\b(?:npm|pnpm|yarn)\s+publish\b|\bgh\s|\bgit\s+(?:push|tag|commit)\b|\bdocker\s+(?:push|login)\b|\bssh\b|\bscp\b|\brsync\b/,
+  /\bcurl\b[^|\n]*\|\s*(?:ba|z)?sh\b/,
+];
+
+function readSmall(file: string): string | undefined {
+  try {
+    const st = lstatSync(file);
+    return st.isFile() && st.size <= MAX_FILE ? readFileSync(file, 'utf8') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const managerOf = (root: string) => (existsSync(join(root, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(root, 'yarn.lock')) ? 'yarn' : existsSync(join(root, 'bun.lock')) || existsSync(join(root, 'bun.lockb')) ? 'bun' : 'npm');
+
+// A workflow's steps, as GitHub reads the common forms: each "- " item under steps:, with its name, its
+// run: on one line or as a | or > block, and its working-directory. Anything else in it is not read.
+// github: the step names GitHub's own values (${{ }}) anywhere, its env and if: included.
+type Step = { name?: string; run?: string; dir?: string; uses?: boolean; github?: boolean };
+export function stepsOf(text: string): Step[] {
+  const lines = text.split(/\r?\n/);
+  const out: Step[] = [];
+  let stepsAt = -1;
+  let item = -1;
+  let step: Step | undefined;
+  const indent = (l: string) => l.length - l.trimStart().length;
+  const scalar = (v: string) => v.trim().replace(/^(['"])([\s\S]*)\1$/, '$2');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (!l.trim() || l.trimStart().startsWith('#')) continue;
+    const at = indent(l);
+    if (/^\s*steps:\s*$/.test(l)) {
+      stepsAt = at;
+      item = -1;
+      continue;
+    }
+    if (stepsAt < 0 || at <= stepsAt && !/^\s*-\s/.test(l)) {
+      stepsAt = at <= stepsAt ? -1 : stepsAt;
+      continue;
+    }
+    const dash = /^(\s*)-\s+(.*)$/.exec(l);
+    if (dash && (item < 0 || dash[1]!.length === item)) {
+      item = dash[1]!.length;
+      step = {};
+      out.push(step);
+    }
+    if (!step) continue;
+    if (l.includes('${{')) step.github = true;
+    const body = dash && dash[1]!.length === item ? dash[2]! : l.trim();
+    const key = /^([A-Za-z-]+):\s?(.*)$/.exec(body);
+    if (!key) continue;
+    const keyAt = dash && dash[1]!.length === item ? item + 2 : at;
+    const [, name, value] = key as unknown as [string, string, string];
+    if (name === 'uses') step.uses = true;
+    else if (name === 'name') step.name = scalar(value);
+    else if (name === 'working-directory') step.dir = scalar(value);
+    else if (name === 'run') {
+      if (/^[|>][+-]?\s*$/.test(value)) {
+        const block: string[] = [];
+        let base = -1;
+        while (i + 1 < lines.length && (!lines[i + 1]!.trim() || indent(lines[i + 1]!) > keyAt)) {
+          const next = lines[++i]!;
+          if (next.includes('${{')) step.github = true;
+          if (next.trim() && base < 0) base = indent(next);
+          block.push(next.slice(Math.max(0, base)));
+        }
+        step.run = (value.startsWith('>') ? block.join(' ') : block.join('\n')).trim();
+      } else step.run = scalar(value);
+    }
+  }
+  return out;
+}
+
+// Whether a workflow runs on a push or a pull request, the checks a change must pass.
+const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b|(?:push|pull_request)\b)|^on:\s*$[\s\S]*?^\s+(?:push|pull_request):?/m.test(text);
+
+// The project's own checks, its test script first, then each CI step that runs on a change, in order, and why
+// each step left out was. Read from the checkout as data: the VM runs them as the app's user behind its wall.
+export function projectChecks(root: string): { checks: ProjectCheck[]; left: string[] } {
+  const checks: ProjectCheck[] = [];
+  const left: string[] = [];
+  const seen = new Set<string>();
+  const add = (c: ProjectCheck) => {
+    const key = `${c.dir}\u0000${c.run.replace(/\s+/g, ' ').trim()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (checks.length >= MAX_CHECKS) left.push(`${c.name}: more than ${MAX_CHECKS} checks`);
+    else checks.push(c);
+  };
+  const manager = managerOf(root);
+  try {
+    const pkg = JSON.parse(readSmall(join(root, 'package.json')) ?? '{}') as { scripts?: Record<string, unknown> };
+    const test = pkg.scripts?.test;
+    if (typeof test === 'string' && !/no test specified/.test(test)) add({ name: `${manager} test`, dir: '', run: `${manager} test` });
+  } catch {
+    left.push('package.json could not be read');
+  }
+  const flows = join(root, '.github', 'workflows');
+  let files: string[] = [];
+  try {
+    files = readdirSync(flows).filter((f) => /\.ya?ml$/.test(f)).sort().slice(0, 20);
+  } catch {
+    files = [];
+  }
+  for (const f of files) {
+    const text = readSmall(join(flows, f));
+    if (text === undefined) {
+      left.push(`.github/workflows/${f} could not be read`);
+      continue;
+    }
+    if (!onChanges(text)) continue;
+    for (const s of stepsOf(text)) {
+      if (s.uses || !s.run) continue;
+      const name = (s.name ?? s.run.split('\n')[0]!).replace(/[^\x20-\x7e]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const dir = (s.dir ?? '').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
+      if (s.github) left.push(`${name}: it uses GitHub's own values`);
+      else if (s.run.split('\n').some((l) => NEVER.some((p) => p.test(l)))) continue;
+      else if (!FOLDER.test(dir) || s.run.length > MAX_RUN) left.push(`${name}: Trimates could not read where or what it runs`);
+      else add({ name, dir, run: s.run });
+    }
+  }
+  return { checks, left };
+}
+
+// The checks against the same checks before the fix: broken when one that passed fails, and which told
+// nothing, each with why, so a fix is never called proved beside checks that did not run.
+export function judgeChecks(checks: ProjectCheck[], before: (CheckResult | undefined)[] | undefined, after: (CheckResult | undefined)[] | undefined): { broken?: string; passed: number; unchecked: string[] } {
+  const unchecked: string[] = [];
+  let passed = 0;
+  for (const [i, c] of checks.entries()) {
+    const a = after?.[i];
+    const b = before?.[i];
+    if (!a || !a.ran) unchecked.push(`${c.name} (it did not run in the time after the fix)`);
+    else if (a.passed) passed++;
+    else if (b?.ran && b.passed) return { broken: `the project's own check "${c.name}" passed before the fix and ${a.timedOut ? 'timed out' : 'fails'} after it`, passed, unchecked };
+    else unchecked.push(`${c.name} (${b?.ran ? 'it failed before the fix too' : 'it failed after the fix, and did not run before it'})`);
+  }
+  return { passed, unchecked };
+}
+
+// What the VM sent back of the checks, one for each it was given, or undefined for any it cannot read.
+export function readCheckResults(v: unknown, n: number): (CheckResult | undefined)[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: (CheckResult | undefined)[] = Array.from({ length: Math.min(n, MAX_CHECKS) }, () => undefined);
+  for (const x of v.slice(0, MAX_CHECKS)) {
+    const r = (x ?? {}) as Record<string, unknown>;
+    if (Number.isInteger(r.index) && (r.index as number) >= 0 && (r.index as number) < out.length && typeof r.ran === 'boolean') out[r.index as number] = { ran: r.ran, passed: r.passed === true, timedOut: r.timedOut === true };
+  }
+  return out;
+}

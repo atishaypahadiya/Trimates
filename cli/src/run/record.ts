@@ -5,6 +5,7 @@ import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { type Baselines, type Checked, KEY, type Left, LOOSE, readBaselines, USE_LINE } from './control.js';
+import { MAX_CHECKS } from './project-checks.js';
 import type { SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
@@ -134,7 +135,13 @@ function checkedOf(v: unknown): Checked | undefined {
   const unsafe = LOOSE.filter((x) => Array.isArray(k.unsafe) && k.unsafe.includes(x));
   // A check that does not read back is never dropped: the fix would read as fixed.
   const check = c.check === undefined ? undefined : { hosts, ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(unsafe.length ? { unsafe } : {}), unread: hosts.length || unread.length || text.length || uses.length || unsafe.length ? unread : ['what was left to check could not be read back'] };
-  return { routes: list, answers, ...(check ? { check } : {}) };
+  // The same for the project's own checks: one that does not read back is said to have told nothing.
+  const o = obj(c.own);
+  const passed = Number.isInteger(o.passed) && (o.passed as number) >= 0 && (o.passed as number) <= MAX_CHECKS ? (o.passed as number) : 0;
+  const unchecked = words(o.unchecked, MAX_CHECKS);
+  const none = o.none === true && passed === 0 && !unchecked.length;
+  const own = c.own === undefined ? undefined : { passed, unchecked: unchecked.length || Number.isInteger(o.passed) ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) };
 }
 const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;
 

@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { checkSaid, LOOSE, type PolicyCheck, USE_LINE } from './control.js';
+import { checkSaid, LOOSE, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another.
@@ -80,7 +80,7 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
 export type RecordedFix = { rule: string; where: string; checked: Checked };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
 type Left = (typeof LEFT)[number];
@@ -129,7 +129,11 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const uses = list(k?.uses).filter((u) => USE_LINE.test(u));
   const unsafe = LOOSE.filter((x) => Array.isArray(k?.unsafe) && k.unsafe.includes(x));
   const check = k === undefined ? undefined : list(k.hosts).length || list(k.unread).length || text.length || uses.length || unsafe.length ? { hosts: list(k.hosts), ...(text.length ? { text } : {}), ...(uses.length ? { uses } : {}), ...(unsafe.length ? { unsafe } : {}), unread: list(k.unread) } : { hosts: [], unread: ['what was left to check could not be read back'] };
-  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}) } };
+  // The project's own checks, read back like the check: one that does not read back told nothing.
+  const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
+  const unchecked = list(o?.unchecked).slice(0, 20);
+  const own = o === undefined ? undefined : Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
+  return { rule: f.rule, where: f.where, checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -176,7 +180,7 @@ export function checkedText(state: Pick<BranchState, 'proved' | 'checked' | 'com
     lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of state.checked) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${checkSaid(f.checked.check)}`);
+      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${checkSaid(f.checked.check)}${ownChecksSaid(f.checked.own)}`);
     }
     lines.push(comparedText(c));
     if (c.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
@@ -186,7 +190,7 @@ export function checkedText(state: Pick<BranchState, 'proved' | 'checked' | 'com
     lines.push('Only these requests were checked.');
   }
   if (state.proved === false) lines.push('Each fix was checked on its own, but the branch as a whole was not checked again after the attempts that failed were taken out.');
-  lines.push("The project's own tests were not run.");
+  lines.push(ownChecksAll(state.checked?.map((f) => f.checked.own) ?? []));
   return lines.join('\n');
 }
 

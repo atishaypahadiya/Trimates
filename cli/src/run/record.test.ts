@@ -105,6 +105,13 @@ describe('a run record', () => {
     const loose = temp();
     writeRecord(loose, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], check: { hosts: [], unsafe: ['unsafe-eval', 'nope'] as never, unread: [] } } } }] }), {});
     expect((readRecord(loose, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.check).toEqual({ hosts: [], unsafe: ['unsafe-eval'], unread: [] });
+    // The project's own checks read back; ones that do not read back told nothing.
+    const own = temp();
+    writeRecord(own, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], own: { passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] } } } }] }), {});
+    expect((readRecord(own, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.own).toEqual({ passed: 2, unchecked: ['Close-up gate (it failed before the fix too)'] });
+    const odd = temp();
+    writeRecord(odd, base({ findings: [{ ...f, fix: { state: 'fixed', attempts: 1, checked: { routes: ['GET /'], answers: [], own: { passed: 'all' } as never } } }] }), {});
+    expect((readRecord(odd, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.own).toEqual({ passed: 0, unchecked: ["what the project's own checks said could not be read back"] });
   });
 
   it('says why one cannot be read', () => {

@@ -38,6 +38,8 @@ valid_recipe() {
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
+    and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
+    and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.sha | test("^[0-9a-f]{40}$"))' "$R" >/dev/null || { echo "guest: the recipe is not valid" >&2; exit 2; }
 }
 now_ms() { date +%s%3N; }
@@ -472,12 +474,14 @@ run_stage() {
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
   fi
   systemctl stop trimates-app 2>/dev/null || true
+  if [[ $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
+    --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
     --rawfile envRemoved "$OUT/.env-removed" --arg appLog "$app_log" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
@@ -491,9 +495,41 @@ run_stage() {
       start: ($start[0] | { url, port, status, path, attempts, added, needs } | with_entries(select(.value != null))),
       listener: $listener,
       appLog: (if $ready then null else $appLog end),
+      checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks
   chmod -R a+rX "$OUT"
+}
+
+# The project's own checks, its test script and the steps its CI runs, against this checkout and its build: each
+# in its folder as the app's user, with the app's env, behind the wall, as GitHub runs a step. Steps share what
+# they leave running, as in a job, and all of it is stopped after. Only whether each ran and passed goes back:
+# what it prints stays here, since it can hold the app's secrets. Those the time did not reach are said.
+project_checks() {
+  local n budget until i left code started file
+  n=$(recipe '.checks | length')
+  budget=$(recipe '.checksBudget // 600')
+  until=$(( $(date +%s) + budget ))
+  local -a envs=()
+  while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+  : > "$OUT/.checks"
+  install -d -m 0755 /opt/vmrun/checks
+  for (( i = 0; i < n; i++ )); do
+    left=$(( until - $(date +%s) ))
+    if (( left < 15 )); then
+      jq -n -c --argjson i "$i" '{ index: $i, ran: false }' >> "$OUT/.checks"
+      continue
+    fi
+    file=/opt/vmrun/checks/$i.sh
+    recipe ".checks[$i].run" > "$file"
+    chmod 0644 "$file"
+    code=0
+    started=$(date +%s)
+    as_app timeout --kill-after=10 "$left" env "${envs[@]}" bash -c 'cd -- "$1" && exec bash --noprofile --norc -eo pipefail "$2"' _ "$WORK/$(recipe ".checks[$i].dir")" "$file" >/dev/null 2>&1 </dev/null || code=$?
+    jq -n -c --argjson i "$i" --argjson code "$code" --argjson s "$(( $(date +%s) - started ))" \
+      '{ index: $i, ran: true, passed: ($code == 0), timedOut: ($code == 124 or $code == 137), s: $s }' >> "$OUT/.checks"
+  done
+  pkill -KILL -u "$APP_USER" 2>/dev/null || true
 }
 
 valid_recipe

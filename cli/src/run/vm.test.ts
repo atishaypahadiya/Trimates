@@ -63,6 +63,15 @@ describe('running a copy in the VM', () => {
     expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });
   });
 
+  it("gives the VM the project's own checks with their time, and reads back only whether each ran and passed", async () => {
+    const checks = { list: [{ dir: '', run: 'npm test' }, { dir: 'apps/web', run: 'node scripts/hero-gate.mjs' }], budget: 600 };
+    const r = await run(`echo '${RUN(',"checks":[{"index":0,"ran":true,"passed":true,"timedOut":false,"s":4},{"index":1,"ran":true,"passed":false,"timedOut":true,"log":"x"},{"index":9,"ran":true}]')}' > "$out/run.json"; echo null > "$out/probe.json"`, { checks });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ checks: checks.list, checksBudget: 600 });
+    expect(r).toMatchObject({ checks: [{ ran: true, passed: true, timedOut: false }, { ran: true, passed: false, timedOut: true }] });
+    // None asked: none read, whatever the VM wrote.
+    expect(await run(`echo '${RUN(',"checks":[{"index":0,"ran":true,"passed":true}]')}' > "$out/run.json"; echo null > "$out/probe.json"`)).not.toHaveProperty('checks');
+  });
+
   it("writes an app's own folders, databases, migrations and port, and reads back how starting went as plain text", async () => {
     const recipe = { start: 'npm run dev', egress: [], env: { A: '1' }, appDir: 'apps/api', installDir: '', services: ['postgres' as const], migrate: ['npx prisma migrate deploy'], seed: [], devVars: true, port: 8787, ready: ['/health'] };
     const started = ',"start":{"port":8787,"url":"http://127.0.0.1:8787","attempts":2,"added":["SESSION_SECRET","bad name"],"needs":["a\\u001b[31mred\\u0007 line"]}';

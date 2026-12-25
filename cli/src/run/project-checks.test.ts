@@ -1,0 +1,91 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { judgeChecks, projectChecks, readCheckResults } from './project-checks.js';
+
+function repo(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'trimates-checks-'));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+
+// Grosher's CI as it was when run 5's policy stopped its close-ups, cut to the forms that matter here.
+const CI = `name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: Test
+        run: npm test
+      - name: Install Chromium
+        run: npx --workspace @grosher/web playwright install --with-deps chromium
+      - name: Close-up gate (hero zone ≤ 70 draw calls)
+        working-directory: apps/web
+        run: |
+          curl -sf http://localhost:4173/ > /dev/null || (npx vite preview --port 4173 --strictPort &)
+          node scripts/hero-gate.mjs http://localhost:4173 --json .numbers/closeup.json
+      - name: Docs numbers
+        working-directory: ./apps/web/
+        run: node scripts/docs-numbers.mjs --run
+      - name: Publish
+        run: npx wrangler pages deploy dist
+`;
+const DEPLOY = `name: Deploy check
+on:
+  push:
+    branches: [main]
+jobs:
+  live:
+    steps:
+      - name: The live app reports this commit
+        env:
+          TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: curl -fsS "$APP/version.json"
+`;
+
+describe("the project's own checks", () => {
+  it('reads its test script and each CI step a change runs, leaving out what installs, publishes or uses GitHub', () => {
+    const root = repo({ 'package.json': JSON.stringify({ scripts: { test: 'npm run test --workspaces' } }), '.github/workflows/ci.yml': CI, '.github/workflows/deploy-check.yml': DEPLOY });
+    const { checks, left } = projectChecks(root);
+    expect(checks).toEqual([
+      { name: 'npm test', dir: '', run: 'npm test' },
+      { name: 'Close-up gate (hero zone 70 draw calls)', dir: 'apps/web', run: 'curl -sf http://localhost:4173/ > /dev/null || (npx vite preview --port 4173 --strictPort &)\nnode scripts/hero-gate.mjs http://localhost:4173 --json .numbers/closeup.json' },
+      { name: 'Docs numbers', dir: 'apps/web', run: 'node scripts/docs-numbers.mjs --run' },
+    ]);
+    expect(left).toEqual(["The live app reports this commit: it uses GitHub's own values"]);
+  });
+
+  it('never runs a step outside the checkout, and skips a workflow no change runs', () => {
+    const outside = CI.replace('working-directory: apps/web', 'working-directory: ../elsewhere');
+    const { checks, left } = projectChecks(repo({ '.github/workflows/ci.yml': outside, '.github/workflows/nightly.yml': 'on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n  n:\n    steps:\n      - run: npm run nightly\n' }));
+    expect(checks.map((c) => c.name)).toEqual(['Test', 'Docs numbers']);
+    expect(left).toEqual(['Close-up gate (hero zone 70 draw calls): Trimates could not read where or what it runs']);
+  });
+
+  it('breaks a fix when a check that passed before fails after it, and says each that told nothing', () => {
+    const checks = [{ name: 'npm test', dir: '', run: 'npm test' }, { name: 'Close-up gate', dir: 'apps/web', run: 'node scripts/hero-gate.mjs' }, { name: 'Docs numbers', dir: 'apps/web', run: 'node d.mjs' }];
+    const ok = { ran: true, passed: true, timedOut: false };
+    const failed = { ran: true, passed: false, timedOut: false };
+    expect(judgeChecks(checks, [ok, ok, ok], [ok, { ran: true, passed: false, timedOut: true }, ok])).toEqual({ broken: 'the project\'s own check "Close-up gate" passed before the fix and timed out after it', passed: 1, unchecked: [] });
+    expect(judgeChecks(checks, [ok, failed, undefined], [ok, failed, failed])).toEqual({ passed: 1, unchecked: ['Close-up gate (it failed before the fix too)', 'Docs numbers (it failed after the fix, and did not run before it)'] });
+    expect(judgeChecks(checks, [ok, ok, ok], [ok, { ran: false, passed: false, timedOut: false }, undefined])).toEqual({ passed: 1, unchecked: ['Close-up gate (it did not run in the time after the fix)', 'Docs numbers (it did not run in the time after the fix)'] });
+    expect(judgeChecks(checks, [ok, ok, ok], undefined).unchecked).toHaveLength(3);
+  });
+
+  it('reads what the VM says of each check by its place, and nothing it was not given', () => {
+    expect(readCheckResults([{ index: 1, ran: true, passed: true, timedOut: false, s: 3 }, { index: 5, ran: true, passed: true }, { index: 0, ran: 'yes' }], 2)).toEqual([undefined, { ran: true, passed: true, timedOut: false }]);
+    expect(readCheckResults(null, 2)).toBeUndefined();
+  });
+});
