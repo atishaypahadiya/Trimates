@@ -1180,6 +1180,14 @@ export class Evaluator {
     }
   }
 
+  // const { error, value } = schema.validate(body): past a test of the error,
+  // the value is the one that passed.
+  passedOnly(v) {
+    if (v?.k !== 'any' || !v.alts.some((a) => a.facts.some((f) => f.handed))) return v;
+    const left = v.alts.filter((a) => !a.facts.some((f) => f.handed && this.facts.has?.(f.key.replace(/:(true|false)$/, (_, t) => `:${t === 'false'}`))));
+    return left.length && left.length < v.alts.length ? any(left) : v;
+  }
+
   // What a value being truthy or falsy says. A comparison kept as a value
   // says what the comparison does.
   implied(v, t) {
@@ -1263,7 +1271,7 @@ export class Evaluator {
       case 'BigIntLiteral': return con(Number(n.value));
       case 'RegExpLiteral': return born({ k: 're', v: n.pattern, flags: n.flags });
       case 'TemplateLiteral': return text(n.quasis.flatMap((q, i) => [q.value.cooked ?? q.value.raw, ...(n.expressions[i] ? [this.expr(n.expressions[i], env)] : [])]));
-      case 'Identifier': return this.name(n.name, env);
+      case 'Identifier': return this.passedOnly(this.name(n.name, env));
       case 'ThisExpression': return this.name('this', env);
       case 'Super': return this.name('super', env);
       case 'ArrowFunctionExpression': case 'FunctionExpression': return this.fn(n, env, null, name);
@@ -1292,7 +1300,7 @@ export class Evaluator {
       case 'LogicalExpression': return this.logical(n, env);
       case 'ConditionalExpression': return this.choice(this.test(n.test, env), () => this.expr(n.consequent, env, name), () => this.expr(n.alternate, env, name), n.test);
       case 'AssignmentExpression': return this.assignment(n, env);
-      case 'MemberExpression': case 'OptionalMemberExpression': return this.reach(n, env).v;
+      case 'MemberExpression': case 'OptionalMemberExpression': return this.passedOnly(this.reach(n, env).v);
       case 'CallExpression': case 'OptionalCallExpression': return this.callNode(n, env);
       case 'NewExpression': return this.construct(this.expr(n.callee, env), this.args(n.arguments, env), n);
       case 'TaggedTemplateExpression': {

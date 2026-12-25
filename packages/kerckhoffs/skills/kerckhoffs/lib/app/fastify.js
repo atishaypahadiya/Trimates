@@ -14,7 +14,7 @@ import { projectOf } from '../refs.js';
 import { any, con, UNDEF, x, nat, obj, promise, fact, quick, settled, alts, NONE, isStr, isTrue, shape, union, born, first } from './values.js';
 import { covers, plain } from './paths.js';
 import { baseOf, sameWay, textOf } from './bases.js';
-import { jsonSchema, schemaOf } from './schema.js';
+import { anyKind, jsonSchema, schemaOf } from './schema.js';
 import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { Thrown } from './evaluate.js';
 import { pathOf, Refused } from './hono.js';
@@ -413,7 +413,7 @@ export class FastifyModel {
       // One for each kind of body: the caller picks which, among those that are read.
       const kinds = [...settled(s.props.get('content')).props ?? []].filter(([k]) => /json|^\*/.test(k) || this.scopes(inst).some((i) => i.forms));
       const all = kinds.map(([, v]) => this.schema(ev, inst, ev.member(v, 'schema', null, true), how));
-      return all.find((a) => a.type !== 'object') ?? all.find((a) => a.extra === 'loose') ?? all[0] ?? schemaOf(s);
+      return anyKind(all) ?? schemaOf(s);
     }
     const ajv = how ?? settled(this.option(ev, settled(this.option(ev, settled(this.option(ev, inst.core.options, 'ajv')), 'customOptions')), 'removeAdditional'));
     const cut = (read) => (read.type === 'object' && isStr(ajv) && ajv.v === 'all' ? { ...read, extra: 'strip' } : read);

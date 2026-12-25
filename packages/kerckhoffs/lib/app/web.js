@@ -345,11 +345,15 @@ export class Web {
     const call = ev.unknownCall(f, args, node);
     if (!ajv && !/^safe|^(?:validate|Check|is)$/.test(f.name) || /^yup/.test(spec)) { hold(ev, ...held); return /Async$|^validate/.test(f.name) ? promise(v) : v; }
     const good = x({ name: 'success', recv: call });
-    const ok = held.length ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
+    // Joi and valibot hand the value back whether or not it passed: where
+    // nothing looked, it is still what the caller sent.
+    const always = !/^(?:zod|@zod)/.test(spec);
+    const ok = held.length || always ? x({ ...good, id: undefined, memo: undefined, when: { T: [fact({ v: good, t: true }), ...held], F: [fact({ v: good, t: false })] } }) : good;
     if (ajv || /^(?:Check|is)$/.test(f.name)) return ok;
     const bad = x({ name: 'error', recv: call });
-    const error = held.length ? x({ ...bad, id: undefined, memo: undefined, when: { T: [fact({ v: bad, t: true })], F: [fact({ v: bad, t: false }), ...held] } }) : bad;
-    const r = obj([['success', ok], ['data', v], ['output', v], ...(/^(?:zod|@zod)/.test(spec) ? [] : [['value', v]]), ['typed', ok], ['error', error], ['issues', error]]);
+    const error = held.length || always ? x({ ...bad, id: undefined, memo: undefined, when: { T: [fact({ v: bad, t: true }), fact({ v: good, t: false })], F: [fact({ v: bad, t: false }), fact({ v: good, t: true }), ...held] } }) : bad;
+    const handed = always ? any([true, false].map((t) => ({ v: t ? v : g, facts: union(ev.facts, [fact({ v: good, t, handed: true })]) }))) : v;
+    const r = obj([['success', ok], ['data', v], ['output', handed], ...(always ? [['value', handed]] : []), ['typed', ok], ['error', error], ['issues', error]]);
     return /Async$/.test(f.name) ? promise(r) : r;
   }
 

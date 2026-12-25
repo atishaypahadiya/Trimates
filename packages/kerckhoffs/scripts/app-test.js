@@ -6,7 +6,7 @@
 // Usage: node scripts/app-test.js      exit 0 only when everything passes
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseText } from '../lib/parse.js';
@@ -312,6 +312,14 @@ for (const [name, line] of [
 }
 
 {
+  // The second of two methods of one name silently takes the first's place.
+  for (const f of readdirSync(join(ROOT, 'lib/app')).filter((n) => n.endsWith('.js'))) for (const [, name, body] of readFileSync(join(ROOT, 'lib/app', f), 'utf8').matchAll(/^(?:export )?class (\w+)[^\n]*\{\n([\s\S]*?)^\}/gm)) {
+    const all = [...body.matchAll(/^  (?:async |static |\*)*(\w+)\([^\n]*\) \{/gm)].map((m) => m[1]);
+    ok(`one method of each name: ${f} ${name}`, new Set(all).size === all.length, all.filter((n, q) => all.indexOf(n) !== q).join(', '));
+  }
+}
+
+{
   // A guard in another package of the workspace, by every way a manifest or a
   // tsconfig has of pointing at it. dist/ is never there: nothing was built.
   const guard = "import { createMiddleware } from 'hono/factory'\nimport { verify } from 'hono/jwt'\nexport const guard = createMiddleware(async (c, next) => { await verify(c.req.header('authorization') ?? '', process.env.KEY!, 'HS256'); await next() })\n";
@@ -342,7 +350,10 @@ for (const [name, line] of [
   space('an outDir of its own name', { at: 'packages/kit/code/http.ts', kit: { exports: { './http': './.made/http.js' } }, more: { 'packages/kit/tsconfig.json': '{ "compilerOptions": { "outDir": "./.made", "rootDir": "./code" } }' } });
   space('an output folder that starts with a dot', { at: 'packages/kit/server/guards.ts', kit: { exports: { './http': './.dist/server/guards.js' } } });
   space('typesVersions, where nothing is exported', { at: 'packages/kit/src/server/guards.ts', kit: { typesVersions: { '*': { http: ['./dist/server/guards.d.ts'] } } } });
-  space('a condition a tsconfig asks for', { at: src, kit: { exports: { './http': { '@acme/source': './src/http.ts', default: './other/http.js' } } }, more: { 'packages/kit/other/http.js': 'export const guard = null\n', 'apps/api/tsconfig.json': '{ "compilerOptions": { "customConditions": ["@acme/source"] } }' } });
+  // customConditions are the type checker's: what runs takes the default, where it is there.
+  const asks = { 'apps/api/tsconfig.json': '{ "compilerOptions": { "customConditions": ["@acme/source"] } }' };
+  space('a condition only the type checker asks for', { at: 'packages/kit/other/http.ts', kit: { exports: { './http': { '@acme/source': './src/http.ts', default: './other/http.ts' } } }, more: asks });
+  space('a condition of the source, where no build is there', { at: src, kit: { exports: { './http': { '@acme/source': './src/http.ts', default: './other/http.ts' } } }, more: asks });
   space('a condition only the workspace knows', { at: 'packages/kit/code/http.ts', kit: { exports: { './http': { '@acme/source': './code/http.ts', default: './made/http.js' } } } });
   space('paths of a tsconfig at the root, extended', { at: 'packages/kit/code/http.ts', kit: null, more: { 'tsconfig.base.json': '{ "compilerOptions": { "baseUrl": ".", "paths": { "@acme/kit/*": ["packages/kit/code/*"] } } }', 'apps/api/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }' } });
   space('paths from ${configDir}', { at: 'apps/api/src/own/http.ts', kit: null, spec: '~own/http', more: { 'tsconfig.base.json': '{ "compilerOptions": { "paths": { "~own/*": ["${configDir}/src/own/*"] } } }', 'apps/api/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }' } });
