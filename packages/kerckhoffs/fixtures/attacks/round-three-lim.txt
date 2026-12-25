@@ -1253,3 +1253,71 @@ app.get('/tide', (c) => c.json({ high: 4 }))
 @@ file src/worker.ts
 import { app } from './app'
 export { app as default }
+@@ app berth-shared-by-a-long-link | silent, read
+@@ file package.json
+{"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "better-auth": "*", "@prisma/client": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+import { PrismaClient } from '@prisma/client'
+const db = new PrismaClient()
+const auth = betterAuth({ emailAndPassword: { enabled: true } })
+const app = new Hono<any>()
+app.post('/berths/:token/board', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'no' }, 401)
+  const who = session.user.id
+  const link = await db.link.findUnique({ where: { token: c.req.param('token') } })
+  if (!link) return c.json({ error: 'none' }, 404)
+  const berth = await db.berth.findUnique({ where: { id: link.berthId } })
+  if (berth.owner === who) return c.json({ error: 'yours' }, 400)
+  return c.json(await db.guest.create({ data: { berthId: berth.id, sailor: who } }), 201)
+})
+export default app
+@@ app upload-by-a-signed-link | silent, read
+@@ file package.json
+{"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const app = new Hono<any>()
+app.put('/hold', async (c) => {
+  const [said, mark] = (c.req.query('token') ?? '').split('.')
+  if (!said || !mark) return c.json({ error: 'no' }, 403)
+  const due = createHmac('sha256', process.env.HOLD_KEY!).update(said).digest()
+  const given = Buffer.from(mark, 'base64url')
+  if (due.length !== given.length || !timingSafeEqual(due, given)) return c.json({ error: 'no' }, 403)
+  const load = JSON.parse(Buffer.from(said, 'base64url').toString('utf8'))
+  if ((c.req.header('content-type') ?? '').split(';', 1)[0] !== load.kind) return c.json({ error: 'kind' }, 403)
+  const { rows } = await db.query('select id, sailor_id from holds where id = $1', [load.hold])
+  if (!rows[0] || rows[0].sailor_id !== load.sailor) return c.json({ error: 'no' }, 403)
+  await db.query('update holds set full = true where id = $1', [rows[0].id])
+  return c.body(null, 204)
+})
+export default app
+@@ app shared-box-with-a-password-that-writes-mail | auth-rate-limit, costly-unlimited
+@@ file package.json
+{"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*", "bcryptjs": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import pg from 'pg'
+const db = new pg.Pool()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.post('/boxes/:id/note', async (c) => {
+  const { rows } = await db.query('select id, owner_mail, password_hash from boxes where id = $1', [c.req.param('id')])
+  const box = rows[0]
+  if (!box) return c.json({ error: 'none' }, 404)
+  const password = c.req.query('password')
+  if (box.password_hash) {
+    if (!password) return c.json({ error: 'password' }, 401)
+    if (!(await bcrypt.compare(password, box.password_hash))) return c.json({ error: 'no' }, 403)
+  }
+  await post.emails.send({ from: 'harbour@harbour.example', to: box.owner_mail, subject: 'A note', text: 'Someone left a note' })
+  return c.json({ ok: true })
+})
+export default app

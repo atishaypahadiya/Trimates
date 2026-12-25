@@ -31,11 +31,13 @@ export function leftOver(trace, past = () => false) {
   if (trace.opaque) return trace.opaque;
   const open = (e, i) => (e.own || e.mine) && !past(e, i);
   for (const [i, e] of trace.events.entries()) {
-    if (!open(e, i)) continue;
-    if (e.type === 'kept' && says(e.v)) return `it changes what the server holds in memory for everyone (${e.file}:${e.line}), and what that decides could not be told`;
+    const kept = e.type === 'kept' && says(e.v);
     const why = e.type === 'call' && unread(e);
-    if (why) return why;
+    // Asked last: what a check need not mind can take long to work out.
+    if (!kept && !why || !open(e, i)) continue;
+    if (kept) return `it changes what the server holds in memory for everyone (${e.file}:${e.line}), and what that decides could not be told`;
+    return why;
   }
-  if (trace.cut && trace.events.some((e, i) => e.type === 'respond' && open(e, i) && !(e.v.status?.k === 'c' && e.v.status.v >= 400))) return trace.cut;
+  if (trace.cut && trace.events.some((e, i) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && open(e, i))) return trace.cut;
   return null;
 }

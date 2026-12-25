@@ -257,7 +257,9 @@ const sole = (v) => { const o = settled(v); const some = o.k === 'any' ? o.alts.
 const bareOf = (v) => { let o = sole(v); for (let i = 0; i < 5 && o.k === 'x' && !o.src && (o.conv || o.pure || /^(?:String|Number|parseInt|trim|toString|toUpperCase|toLowerCase)$/.test(o.name ?? '')) && !o.op; i++) o = sole(o.recv ?? o.deps?.[0] ?? o.args?.[0] ?? { k: 'c' }); return o; };
 // Wherever in the request it stands: x-pin, ?pin=, /enter/:pin.
 const SENT = new Set(['body', 'query', 'param', 'header']);
-const typed = (w) => SENT.has(w.src?.in) && GUESSED.test(sentName(w));
+const secretly = (w) => SENT.has(w.src?.in) && GUESSED.test(sentName(w));
+// The token of a link is made to be long: one that is short is found by how it is made.
+const typed = (w) => secretly(w) && (w.src.in === 'body' || !/token$/i.test(sentName(w)));
 const sentName = (w) => { const n = w.src.path.at(-1) ?? ''; return w.src.in === 'header' && typeof n === 'string' ? n.replace(/^x-/i, '').replace(/-/g, '_') : n; };
 const isTyped = reaches(typed);
 const fromBody = reaches((w) => w.src?.in === 'body');
@@ -594,7 +596,11 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   // A new game's session, asked for with nothing in the request: nothing is guessed.
   const bare = (r) => /\/sessions?\/?$/i.test(r.path) && !operations(r.trace).some(({ e }) => (e.v.args ?? []).some((a) => find(a, (w) => ['body', 'header', 'query'].includes(w.src?.in)))) && accesses(r.trace).some(({ op }) => op.write) && !r.trace.opaque;
   const asked = (r) => r.method === 'GET' && factsIn(r.trace).some((f) => f.eq?.some((p) => { const b = bareOf(p); return b.src?.in === 'query' && /^(?:otp|pin|(?:\w+_?)?code)$/i.test(b.src.path.at(-1) ?? ''); }) && f.eq.some((q) => q.k === 'x' && /code|otp|pin/i.test(q.name ?? '') && !!find(q, (w) => /login|otp|verif|magic|code|user|account/i.test(dataOp(w)?.table ?? ''), () => false))) && !authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts))).ok;
-  const isAuth = (r) => !bare(r) && (linked(r) || asked(r) || signsUp(r) || r.method !== 'GET' && unlimitedAuth(r.trace) || ['POST', 'ALL', 'PUT', 'PATCH'].includes(r.method) && (!/^P(?:UT|ATCH)$/.test(r.method) && (named(r) && !ofOne(r) && !opensOther(r) && !things(r) || MORE.test(r.path)) || guesses(r.trace)));
+  const signsIn = (r) => !bare(r) && (linked(r) || asked(r) || signsUp(r) || r.method !== 'GET' && unlimitedAuth(r.trace) || ['POST', 'ALL', 'PUT', 'PATCH'].includes(r.method) && !/^P(?:UT|ATCH)$/.test(r.method) && (named(r) && !ofOne(r) && !opensOther(r) && !things(r) || MORE.test(r.path)));
+  const isAuth = (r) => signsIn(r) || !bare(r) && ['POST', 'ALL', 'PUT', 'PATCH'].includes(r.method) && guesses(r.trace);
+  // ?password= beside a body guards a thing that is shared: what is sent then is
+  // no part of a sign-in, and is judged as well.
+  const sendsMore = (r) => !signsIn(r) && operations(r.trace).some(({ e }) => (e.v.args ?? []).some((a) => !!find(a, (w) => typed(w) && w.src.in !== 'body')));
   // Routes left to a service's own limits, and where it is called.
   const lent = new Map();
   const spoken = new Map();
@@ -602,7 +608,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   const alike = (r) => ['POST', 'ALL', 'PUT', 'PATCH'].includes(r.method) && named(r) && !bare(r);
   // A reset token of six digits is a code, whatever it is called.
   const short = new Set(apps(root).routes.flatMap((r) => accesses(r.trace)).filter(({ op }) => op.write).flatMap(({ op }) => columnsOf(op, true).filter(([, v]) => few(v)).map(([k]) => columnIn(op, k))).filter(Boolean));
-  if (short.size) for (const r of apps(root).routes) if (accesses(r.trace).some(({ op }) => columnsOf(op, false).some(([k, v]) => short.has(columnIn(op, k)) && !!find(v, isTyped, () => false)))) r.trace.guesses = true;
+  if (short.size) for (const r of apps(root).routes) if (accesses(r.trace).some(({ op }) => columnsOf(op, false).some(([k, v]) => short.has(columnIn(op, k)) && !!find(v, secretly, () => false)))) r.trace.guesses = true;
   each('auth-rate-limit', (r, say, on) => {
     const unknown = (why) => { if (!spoken.has(r)) spoken.set(r, why); on.unsure(why); };
     const elsewhere = startsElsewhere(r);
@@ -647,7 +653,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     // Only a caller already known gets here: there is nothing to guess,
     // unless a password or a code is what is asked for now.
     // Knowing the password is what makes the caller known.
-    const before = guesses(r.trace) ? own.find(({ op }) => op)?.e.facts ?? [...facts].filter((f) => f.is) : facts;
+    const before = guesses(r.trace) ? (own.find(({ op }) => op) ?? own.find(({ e }) => (e.v.args ?? []).some((a) => !!find(a, secretly))))?.e.facts ?? [...facts].filter((f) => f.is) : facts;
     const known = authAt(r.trace, before);
     // POST /login behind basicAuth: the password is in the header.
     if (known.ok && !((named(r) || MORE.test(r.path)) && (guesses(r.trace) || all.some(({ e }) => /^(?:compare|compareSync|verify\w*|\w*Verify)$/.test(e.v.name ?? '') && (e.v.args ?? []).some((a) => find(a, (w) => w.src?.in === 'header' && w.src.path[0] === 'authorization')) && (e.v.args ?? []).some((a) => find(a, (w) => !!dataOp(w), () => false)))))) {
@@ -672,7 +678,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       if (c.own && who.ok && !c.unnamed && !byName(e.v)) { on.safe('own-machine', shownBy(r.trace, who)); continue; }
       if (c.own && who.maybe) { on.unsure(who.maybe); continue; }
       // A sign-in is judged as one; another server holds a secret of its own.
-      if (spoken.has(r) && isAuth(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok && !(lent.get(r) > i)) { if (spoken.get(r)) { on.unsure(spoken.get(r)); continue; } if (signIns) return on.hit(true); }
+      if (spoken.has(r) && isAuth(r) && !sendsMore(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok && !(lent.get(r) > i)) { if (spoken.get(r)) { on.unsure(spoken.get(r)); continue; } if (signIns) return on.hit(true); }
       const signed = [...e.facts].find(signedBy);
       if (signed) { on.safe('server-of-its-own', shownBy(r.trace, { from: signed })); continue; }
       if (who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) { on.safe('server-of-its-own', shownBy(r.trace, who)); continue; }
