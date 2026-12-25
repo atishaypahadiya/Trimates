@@ -386,15 +386,21 @@ function mayHold(value, column, depth = 0) {
   if (v.k === 'obj') return v.props.has(column) || (v.spread ?? []).some((q) => mayHold(q, column, depth + 1));
   return !(v.schema?.type === 'object' && v.schema.extra !== 'loose' && !v.schema.fields.has(column));
 }
+// update(stays).set({ state }): the first of the two names the table.
+function rowsIn(op) {
+  const names = op.links.filter((l, i) => /^(?:update|insert)$/.test(l.name ?? '') && l.args?.length === 1 && op.links.slice(i + 1).some((n) => n.args && n.name === (l.name === 'update' ? 'set' : 'values'))).map((l) => settled(l.args[0]));
+  return op.rows.map(settled).filter((row) => row.k === 'obj' || !names.includes(row));
+}
 function moves(op, about = null) {
   if (op.sql) return movesIn(op.sql);
   const out = [];
   // insert(...).onConflictDoUpdate({ set: { state } })
   if (op.links.some((l) => /conflict.*update|duplicate|doUpdateSet/i.test(l.name ?? ''))) return [{ column: null }];
   if (ADDS.test(op.verb ?? '') || GONE.test(op.verb ?? '')) return out;
+  const rows = rowsIn(op);
   // stay: { update: { state } }, or a call that writes in a way of its own.
-  if (!op.rows.length) return [{ column: null }];
-  for (const row of op.rows.map(settled)) {
+  if (!rows.length) return [{ column: null }];
+  for (const row of rows) {
     if (row.k !== 'obj') { if (!about || mayHold(row, about)) out.push({ column: null }); continue; }
     if (about && !row.props.has(about) && mayHold(row, about)) out.push({ column: null });
     for (const [column, value] of row.props) {
@@ -450,14 +456,23 @@ function sentOnce(root, r, e, i) {
     const nested = all.filter(({ op: o }) => singular(o.table) !== table && !o.sql && through(o, table));
     if (nested.length) continue;
     const back = others.filter((w) => !held(w).ok).flatMap(({ op: o }) => moves(o, m.column)).filter((n) => !n.column || bare(n.column) === bare(m.column) && !(n.to === undefined && kept(op.table, m.column)(n.v)));
-    const at = new Set([m.to]);
-    let again = false;
-    for (const state of at) for (const n of back) {
-      if (n.from ? !n.from.includes(state) : n.not !== undefined && n.not === state) continue;
-      if (n.to === undefined || (m.from?.length ? m.from.includes(n.to) : n.to !== m.to)) again = true; else at.add(n.to);
-    }
-    if (again) continue;
-    const made = others.filter(({ op: o }) => ADDS.test(o.verb ?? '') || EITHER.test(o.verb ?? ''));
+    const sends = (state) => (m.from?.length ? m.from.includes(state) : state !== m.to);
+    const leadsBack = (first) => {
+      const at = new Set([first]);
+      for (const state of at) for (const n of back) {
+        if (n.from ? !n.from.includes(state) : n.not !== undefined && n.not === state) continue;
+        if (n.to === undefined || sends(n.to)) return true;
+        at.add(n.to);
+      }
+      return false;
+    };
+    if (leadsBack(m.to)) continue;
+    // A row made in a state that no message is sent from, and that never gets to one.
+    const idle = ({ op: o }) => ADDS.test(o.verb ?? '') && !o.sql && rowsIn(o).length > 0 && rowsIn(o).every((row) => {
+      const as = row.k === 'obj' ? settled([...row.props].find(([k]) => bare(k) === bare(m.column))?.[1] ?? { k: 'x' }) : null;
+      return as?.k === 'c' && !sends(as.v) && !leadsBack(as.v);
+    });
+    const made = others.filter(({ op: o }) => ADDS.test(o.verb ?? '') || EITHER.test(o.verb ?? '')).filter((w) => !idle(w));
     if (!made.length) { maybe ??= `it is sent once for each row of ${op.table}, and what makes one was not found on the routes that were read`; continue; }
     const free = made.map(held).filter((l) => !l.ok);
     if (!free.length && !lost.length && !found.unread.length) return { ok: true };
