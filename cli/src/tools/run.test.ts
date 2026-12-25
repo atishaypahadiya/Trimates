@@ -964,6 +964,17 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     expect(forModel).not.toContain(token);
   });
 
+  // From an independent review: the VM makes each unprintable character a space and folds runs of space, and the
+  // Mac looked for a value only with those characters taken out.
+  it('hides a value with a tab or doubled spaces in the form the VM gives it', async () => {
+    const value = 'first\tsecond  third-part-42';
+    const { ctx } = twoApps({}, { files: { ...FILES, '.env': `ODD_VALUE="${value}"\n` } });
+    ctx.inspectors!.prover!.run = async () => ({ appStarted: false, probeExit: null, start: { status: 'exited', attempts: 1, added: [], needs: ['it printed first second third-part-42 and stopped'] } });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(JSON.stringify(outcome)).toContain('it printed');
+    for (const said of [JSON.stringify(outcome), forModel]) expect(said).not.toContain('first second');
+  });
+
   it('keeps no fix that a reproof VM cannot show it started the app for, and says it reproves each app’s fixes', async () => {
     const { ctx, asked } = twoApps({ fixes: { nosniff: [0, 1, 2].map(() => ({ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` })) } });
     const run = ctx.inspectors!.prover!.run;

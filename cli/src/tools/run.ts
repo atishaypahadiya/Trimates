@@ -349,8 +349,9 @@ function shownAsOnMac(folder: string, located: Located[], report: string, env: N
 // part of one first and leave the rest, no longer whole, to be seen.
 function projectHider(folder: string, located: Located[], report: string): (s: string) => string {
   const values = [...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))];
-  // Text from the VM loses what is not printable before it is hidden, so each value is looked for in that form too.
-  const printable = values.map((v) => v.replace(/[^\x20-\x7e]/g, '')).filter((v, i) => v !== values[i] && v.length >= 8);
+  // Text from the VM loses what is not printable before it is hidden, so each value is looked for in that form too,
+  // and in the form start.mjs gives a need: each such character a space, and runs of space as one.
+  const printable = values.flatMap((v) => [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()].filter((p) => p !== v && p.length >= 8));
   const hide = hiding([...values, ...printable].sort((a, b) => b.length - a.length));
   return (s) => hidingShapes(hide(s));
 }
