@@ -4,12 +4,14 @@
 // in to on this Mac, and each request costs a few model calls.
 //
 //   npm run build -w cli && node cli/scripts/routing-check.mjs [before|after|both] [--out results.json]
+//   node cli/scripts/routing-check.mjs --rescore results.json    marks saved answers again and asks no model
 //
 // "after" is the system prompt as it is; "before" is the same prompt without the line that sends a request for
 // the whole repository to a run with Kerckhoffs, to see what that line changes.
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { inspector, mark, runWith, tally } from './routing-score.mjs';
 
 const dist = new URL('../dist/', import.meta.url);
 const { CHATGPT, ChatGPTSession, chatgptBrain, savedCredential } = await import(new URL('auth/chatgpt.js', dist));
@@ -20,9 +22,6 @@ const { specsFor } = await import(new URL('agent/loop.js', dist));
 
 const WHOLE_REPO_LINE = '- When the user asks for their repository or app as a whole to be checked';
 
-const inspectorsOf = (input) => (Array.isArray(input.inspectors) ? input.inspectors : input.inspector ? [input.inspector] : []);
-const runWith = (want, fix) => (d) => d.tool === 'start_run' && want.every((i) => inspectorsOf(d.input).includes(i)) && (fix === undefined || Boolean(d.input.fix) === fix);
-const inspector = (id) => (d) => (d.tool === 'run_inspector' || d.tool === 'start_run') && inspectorsOf(d.input).includes(id);
 const design = (d) => inspector('itten')(d) || d.tool === 'start_background_shell';
 const either = (...ps) => (d) => ps.some((p) => p(d));
 
@@ -101,6 +100,23 @@ async function decide(brain, system, specs, request) {
 }
 
 const [which = 'both', ...rest] = process.argv.slice(2);
+if (which === '--rescore') {
+  const saved = JSON.parse(readFileSync(rest[0], 'utf8'));
+  const specs = specsFor(chatgptBrain(saved.model, undefined, CHATGPT), () => undefined);
+  let ok = true;
+  for (const [variant, answers] of Object.entries(saved.results)) {
+    const marks = REQUESTS.map(([request, expected]) => {
+      const a = answers.find((x) => x.request === request);
+      const m = mark(specs, a ?? { tool: 'error', input: {}, text: 'it is not in the file' }, expected);
+      if (m.mark !== 'right') console.log(`${variant}  ${m.mark}  ${request}  ->  ${a?.tool} ${m.why ?? ''}`);
+      return m.mark;
+    });
+    const t = tally(marks);
+    ok &&= t.ok;
+    console.log(`${variant}: ${t.said}, with ${saved.model}`);
+  }
+  process.exit(ok ? 0 : 1);
+}
 const out = rest[0] === '--out' ? rest[1] : undefined;
 const keys = new KeychainStore();
 const credential = savedCredential(keys);
@@ -120,8 +136,9 @@ if (!full.includes(WHOLE_REPO_LINE)) {
 const prompts = { before: full.split('\n').filter((l) => !l.startsWith(WHOLE_REPO_LINE)).join('\n'), after: full };
 
 const results = {};
+let complete = true;
 for (const variant of which === 'both' ? ['before', 'after'] : [which]) {
-  let right = 0;
+  const marks = [];
   results[variant] = [];
   for (const [request, expected] of REQUESTS) {
     let decision;
@@ -130,11 +147,14 @@ for (const variant of which === 'both' ? ['before', 'after'] : [which]) {
     } catch (error) {
       decision = { tool: 'error', input: {}, text: String(error?.message ?? error).slice(0, 200) };
     }
-    const ok = expected(decision);
-    right += ok ? 1 : 0;
-    results[variant].push({ request, ok, tool: decision.tool, input: decision.input });
-    console.log(`${variant}  ${ok ? 'right' : 'WRONG'}  ${request}  ->  ${decision.tool} ${JSON.stringify(decision.input).slice(0, 160)}`);
+    const m = mark(specs, decision, expected);
+    marks.push(m.mark);
+    results[variant].push({ request, mark: m.mark, ...(m.why ? { why: m.why } : {}), tool: decision.tool, input: decision.input });
+    console.log(`${variant}  ${m.mark}  ${request}  ->  ${decision.tool} ${JSON.stringify(decision.input).slice(0, 160)}`);
   }
-  console.log(`${variant}: ${right} of ${REQUESTS.length} right, with ${model}`);
+  const t = tally(marks);
+  complete &&= t.ok;
+  console.log(`${variant}: ${t.said}, with ${model}`);
 }
 if (out) writeFileSync(out, `${JSON.stringify({ model, results }, null, 2)}\n`);
+if (!complete) process.exitCode = 1;

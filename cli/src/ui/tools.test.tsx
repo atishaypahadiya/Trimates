@@ -38,6 +38,7 @@ async function say(r: ReturnType<typeof renderAt>, text: string) {
 
 // A tool that runs until the test lets it end, so a slow machine still draws it running: one that ran for a set
 // time could end before the screen showed it. cat ../go reads a pipe, which nothing writes to until then.
+// Given a minute, since a busy runner can take longer than a read-only command's 15 seconds to draw the screen.
 function heldTool() {
   const go = join(home, 'go');
   execFileSync('/usr/bin/mkfifo', [go]);
@@ -51,7 +52,7 @@ function heldTool() {
       () => {},
     );
   };
-  return { call: { tool: 'run_shell', input: { command: 'cat ../go' } }, letGo, done: async () => (await letGo(), rmSync(go, { force: true })) };
+  return { call: { tool: 'run_shell', input: { command: 'cat ../go', timeout_ms: 60_000 } }, letGo, done: async () => (await letGo(), rmSync(go, { force: true })) };
 }
 const RUNNING_CAT = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running cat \.\.\/go · ~\/shop/;
 const CTRL_O = '\x0f';
