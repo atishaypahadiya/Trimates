@@ -133,6 +133,7 @@ export class Evaluator {
     // How many branches, loops and tries the running code stands in.
     this.nest = 0;
     // Loops that were followed for one round only, in words.
+    // What was read in part: a place, and in words what is not known for it.
     this.short = new Set();
     this.steps = 0;
     this.total = 0;
@@ -611,6 +612,8 @@ export class Evaluator {
     return out;
   }
 
+  cutAt(node, words) { const { file, line } = this.at(node); this.short.add(`${file}:${line}\0${words}`); if (this.trace) { this.trace.cut ??= words; this.trace.cuts = (this.trace.cuts ?? 0) + 1; } }
+
   // A condition in words, for a reason: its source, kept short.
   label(node) {
     const mod = this.stack.at(-1)?.mod;
@@ -778,7 +781,7 @@ export class Evaluator {
     if (!this.trace || this.round) return null;
     const left = [...this.written(start)].some(([at, keys]) => at.born <= f.since && [...keys].some(([key, { t, v }]) => key === 'v' && v?.k && v !== t.old && (v.k === 'c' ? typeof v.v === 'boolean' : !!first(v, (w) => !!w.src))));
     if (!left) return null;
-    if (this.steps > STEPS / 3) { this.short.add(`${this.at(s).file}:${this.at(s).line}: this loop was followed for one round only (a route it stands on is long to follow), so what one round leaves to the next may not be known`); return null; }
+    if (this.steps > STEPS / 3) { this.cutAt(s, 'a loop was followed for one round only (a route it stands on is long to follow), so what one round leaves to the next may not be known'); return null; }
     const once = this.facts;
     this.facts = before;
     this.round = true;
@@ -1935,6 +1938,7 @@ export class Evaluator {
     // given what this one had proved.
     this.facts = NONE;
     const { dirty: wasDirty, asks } = this;
+    const { cuts } = this.trace;
     const full = () => {
       for (let i = nEvents; i < events.length; i++) events[i] = { ...events[i], facts: facts.plus(events[i].facts) };
       for (let i = nLost; i < lost.length; i++) lost[i] = { ...lost[i], facts: facts.plus(lost[i].facts) };
@@ -1943,7 +1947,8 @@ export class Evaluator {
     try { v = this.run(f, args, node, self); } catch (e) { if (!(e instanceof Thrown)) { full(); throw e; } threw = e; }
     if (!wasDirty && this.dirty) this.settleIn(mark, at, !threw && args.every((a) => a.k === 'c'));
     const own = this.trail.slice(mark).every((t) => (t.o ?? t.map).born > at);
-    if (own && !this.dirty && this.asks === asks && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.slice(mark).every((t) => t.map === this.births) || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
+    // What was read in part here may be read whole for the next route.
+    if (own && !this.dirty && this.asks === asks && this.trace.cuts === cuts && events.length - nEvents < 200 && (!v || v.k !== 'p' || !v.throws) && (this.trail.slice(mark).every((t) => t.map === this.births) || !v || this.keeps(v))) this.calls.set(key, { v: v && this.settledCopy(v), threw: threw?.v ?? null, p: v?.k === 'p' && v.facts ? [...v.facts] : null, more: [...this.facts], events: events.slice(nEvents).map((e) => ({ e, more: [...e.facts] })), lost: lost.slice(nLost).map((e) => ({ e, more: [...e.facts] })) });
     full();
     if (v?.k === 'p' && v.facts) v = { ...v, facts: facts.plus(v.facts) };
     if (threw) throw threw;

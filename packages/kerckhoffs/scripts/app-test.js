@@ -317,7 +317,7 @@ for (const [name, line] of [
     mkdirSync(join(DIR, n), { recursive: true });
     writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', zod: '3.23.0' } }));
     writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\n${more}const digits = '0123456789'\nconst app = new Hono()\n${body}\nexport default app\n`);
-    const said = (only) => { const { scope, checks } = scan(join(DIR, n), { only }).kerckhoffs; return [...scope.notes, ...Object.values(checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only|read in part|too large to look|to its end/.test(q)).length; };
+    const said = (only) => { const { scope, checks } = scan(join(DIR, n), { only }).kerckhoffs; return [...scope.notes, ...Object.values(checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only|read in part|too large to look|to its end|first eight/.test(q)).length; };
     return [said(['error-detail']), said(['error-detail', 'deny-by-default'])];
   };
   const handler = notesOf('said-handler', `app.onError((e, c) => { ${long(10)}; return c.text(e.stack, 500) })\napp.get('/', () => { throw new Error('no') })`);
@@ -329,6 +329,15 @@ for (const [name, line] of [
   notesOf('said-nowhere', `app.get('/', (c) => c.text('ok'))\napp.notFound((c) => { ${long(10)}; return c.text('missing', 404) })`);
   const nowhere = apps(join(DIR, 'said-nowhere'));
   ok('limits: an answer for no route that was read in part is not judged, and is no route', !nowhere.routes.some((r) => r.path === '/*') && nowhere.unread.some((u) => u.path === '/*'), JSON.stringify(nowhere.unread.map((u) => u.why)));
+  mkdirSync(join(DIR, 'said-once'), { recursive: true });
+  writeFileSync(join(DIR, 'said-once', 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }));
+  writeFileSync(join(DIR, 'said-once', 'index.js'), `import { Hono } from 'hono'\nconst digits = '0123456789'\nconst app = new Hono()\n${[1, 2, 3, 4, 5, 6, 7].map((n) => `app.post('/${n}', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`).join('\n')}\nexport default app\n`);
+  const many = scan(join(DIR, 'said-once'), { only: ['error-detail', 'deny-by-default'] }).kerckhoffs;
+  const loops = [...many.scope.notes, ...Object.values(many.checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only/.test(q));
+  ok('limits: what several places have in common is one note', loops.length === 1 && /and \d+ more/.test(loops[0]), JSON.stringify(loops));
+  ok('limits: how many places were read in part is counted', many.scope.partly === 7, String(many.scope.partly));
+  const pushed = notesOf('said-pushed', "const rows = []\napp.post('/', (c) => { rows.push(1, 2, 3, 4, 5, 6, 7, 8, 9); return c.text('ok') })\napp.get('/', (c) => c.json(rows))");
+  ok('limits: more things put in a list at once than are followed is said', pushed.every((n) => n === 1), JSON.stringify(pushed));
   const loop = notesOf('said-loop', `app.post('/', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`);
   ok('limits: a loop followed for one round only is said', same(loop, [1, 1]), JSON.stringify(loop));
 }

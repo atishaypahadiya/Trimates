@@ -309,3 +309,55 @@ app.post('/badges', async c => {
 })
 
 export default app
+@@ app cut-open-delete-of-a-loop-read-once | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const digits = '0123456789'
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.get('/admin/jobs', c => c.text('ok'))
+app.delete('/merge', async c => {
+  for (const a of 'abc')
+    for (const b of digits)
+      for (const x of digits)
+        for (const y of digits)
+          for (const z of digits) {}
+
+  let previous = null
+  for (const row of await c.req.json()) {
+    if (previous) await db.query('delete from jobs where id = $1', [previous])
+    previous = row.id
+  }
+  return c.text('ok')
+})
+export default app
+@@ app cut-guarded-delete-of-a-loop-read-once | silent
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const digits = '0123456789'
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.get('/admin/jobs', c => c.text('ok'))
+app.delete('/merge', async c => {
+  for (const a of 'abc')
+    for (const b of digits)
+      for (const x of digits)
+        for (const y of digits)
+          for (const z of digits) {}
+
+  let previous = null
+  for (const row of await c.req.json()) {
+    if (previous) await db.query('delete from jobs where id = $1', [previous])
+    previous = row.id
+  }
+  return c.text('ok')
+})
+export default app
