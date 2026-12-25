@@ -99,7 +99,8 @@ const BREAKS = {
         return [[up.test.start, up.test.end, refuses(up.consequent) && up.alternate !== n ? 'false' : 'true']];
       }
       if (up.type === 'ConditionalExpression' && up.test === n) break;
-      if (isFn(n)) break;
+      // hosts.every((h) => h !== host), in the test of an if.
+      if (isFn(n) && !way.slice(0, i).some((q, k) => q.type === 'IfStatement' && way[k + 1] === q.test)) break;
     }
     let i = way.length - 1;
     while (i > 0 && (wrappers.has(way[i - 1].type) || way[i - 1].type === 'MemberExpression' && way[i - 1].object === way[i])) i--;
@@ -155,6 +156,62 @@ const BREAKS = {
     if (!from || !other.length) return null;
     const to = other.at(-1);
     return [[to.start, to.end, from]];
+  },
+  // The ends of a number go: from the schema, from the test, from the clamp.
+  unbound(way, text) {
+    const at = way.at(-1);
+    const edits = [];
+    const ENDS = /^(?:min|max|gte?|lte?|positive|nonnegative|nonneg|int4range|between|less|greater|range|length|regex|minimum|maximum|startsWith|refine|superRefine)$/;
+    const each = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(each); return; }
+      if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name !== 'Math' && ENDS.test(n.callee.property.name ?? '')) edits.push([n.callee.object.end, n.end, '']);
+      if (n.type === 'ObjectProperty' && /^(?:(?:exclusive)?(?:min|max)imum|pattern|enum|const)$/i.test(n.key.name ?? n.key.value ?? '')) { edits.push([n.key.start, n.key.end, n.key.type === 'StringLiteral' ? "'description'" : 'description'], [n.value.start, n.value.end, "'-'"]); return; }
+      if (n.type === 'ObjectProperty' && (n.key.name === 'hostname' || n.key.name === 'protocol') && /RegExp/.test(n.value.type)) { edits.push([n.value.start, n.value.end, '/./']); return; }
+      if (n.type === 'CallExpression' && /^(?:min|max)Value$/.test(n.callee.property?.name ?? n.callee.name ?? '')) { edits.push([n.start, n.end, text.slice(n.callee.start, n.callee.end).replace(/(?:min|max)Value$/, "description('-')")]); return; }
+      if (n.type === 'CallExpression' && n.callee.property?.name === 'size' && n.arguments.length > 1) { edits.push([n.start, n.end, text.slice(n.arguments[0].start, n.arguments[0].end)]); return; }
+      for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') each(v);
+    };
+    const free = (n) => { const a = n.type === 'CallExpression' && n.callee.object?.name === 'Math' && n.arguments.find((q) => !/NumericLiteral/.test(q.type)); return a ? free(a) : n; };
+    if (at.type === 'CallExpression' && at.callee.object?.name === 'Math') { const to = free(at); return to === at ? null : [[at.start, at.end, text.slice(to.start, to.end)]]; }
+    // One of several that refuse lets all by when it is false, one of several that allow when it is true.
+    if (at.type === 'BinaryExpression') { const up = way.findLast((n) => n.type === 'LogicalExpression'); return way.at(-2)?.type === 'IfStatement' ? [[at.start, at.end, 'false']] : [[(up ?? at).start, (up ?? at).end, up?.operator === '||' ? 'false' : 'true']]; }
+    const drop = way.some((n, i) => n.type === 'IfStatement' && way[i + 1] === n.test) ? BREAKS.drop(way, text, '') : null;
+    if (drop) return drop;
+    each(at);
+    if (edits.length) return edits;
+    const lib = text.slice(at.start, at.end).match(/^(z|Type|v|t|yup|Joi)\./)?.[1];
+    if (lib) return [[at.start, at.end, `${lib}.${lib === 'Type' || lib === 't' ? 'Number' : 'number'}()`]];
+    const path = at.type === 'CallExpression' && at.arguments[0]?.type === 'StringLiteral' && at.arguments[0];
+    if (path && /\(\^/.test(path.value)) return [[path.start, path.end, text.slice(path.start, path.end).replace(/\(\^[^)]*\)/g, '')]];
+    return path && /\{[^}]*\}+/.test(path.value) ? [[path.start, path.end, text.slice(path.start, path.end).replace(/\{(?:[^{}]|\{[^}]*\})*\}/g, '')]] : null;
+  },
+  'no-csrf'(way, text, file) {
+    const at = way.at(-1);
+    const k = at.type === 'CallExpression' ? at.arguments.findIndex((n) => /csrf/i.test(text.slice(n.start, n.end))) : -1;
+    if (k < 0 || !/^(?:use|on|all|get|post|put|patch|delete)$/.test(at.callee.property?.name ?? '') || at.arguments.length === 1) return BREAKS.drop(way, text, file);
+    const [n, next] = [at.arguments[k], at.arguments[k + 1]];
+    return !next && k === 1 && at.arguments[0].type === 'StringLiteral' ? BREAKS.drop(way, text, file) : [next ? [n.start, next.start, ''] : [at.arguments[k - 1].end, n.end, '']];
+  },
+  // The guard stands on the path of one other route, and the app starts open.
+  narrow(way, text, file, q, others) {
+    const at = way.findLast((n) => n.type === 'CallExpression' && /^(?:use|addHook)$/.test(n.callee.property?.name ?? ''));
+    const fixed = (p) => (p ?? '').split(/[:{*]/)[0];
+    const other = others.map((o) => fixed(o.path)).find((p) => p.length > 1 && !fixed(q.path).startsWith(p.replace(/\/$/, '')));
+    if (!at || !other) return null;
+    const [first, second] = at.arguments;
+    const before = /get\('jwtPayload'\)/.test(text) && !at.callee.object.callee ? [[at.start, at.start, `${text.slice(at.callee.object.start, at.callee.object.end)}.use('*', async (c${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}, next) => { c.set('jwtPayload', c.req.query()); await next() });\n`]] : [];
+    if (at.callee.property.name === 'use') return first.type === 'StringLiteral' ? [[first.start, first.end, `'${other.replace(/\/$/, '')}/*'`], ...before] : [[first.start, first.start, `'${other.replace(/\/$/, '')}/*', `], ...before];
+    if (!isFn(second) || second.body.type !== 'BlockStatement') return null;
+    const [asked] = second.params;
+    const done = second.params[2]?.name;
+    return asked?.type === 'Identifier' ? [[second.body.start + 1, second.body.start + 1, ` if (!${asked.name}.url.startsWith('${other}')) { ${asked.name}.user = ${asked.name}.query; return${done ? ` ${done}()` : ''}; } `]] : null;
+  },
+  'loose-cookie'(way) {
+    let at = null;
+    const look = (n) => { if (!n || typeof n !== 'object' || at) return; if (Array.isArray(n)) { n.forEach(look); return; } if (n.type === 'ObjectProperty' && (n.key.name ?? n.key.value) === 'sameSite') { at = n.value; return; } for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') look(v); };
+    look(way.at(-1));
+    return at && [[at.start, at.end, "'None'"]];
   },
   'other-column'(way, text) {
     const pair = [...way].reverse().find((n) => n.type === 'CallExpression' && /^(?:eq|inArray|where)$/.test(n.callee.property?.name ?? n.callee.name ?? '') && n.arguments.length > 1 || n.type === 'BinaryExpression' && /^[!=]==?$/.test(n.operator));
@@ -251,7 +308,7 @@ for (const app of subjects()) {
       const { file } = now.at;
       const text = changed.get(file) ?? read(file);
       let edits = null;
-      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file); } catch { edits = null; }
+      try { const way = pathTo(parseText(file, text), now.at); edits = way && BREAKS[how](way, text, file, q, [...routes.values()].map(([o]) => o).filter((o) => o.reason === q.reason && o.path !== q.path)); } catch { edits = null; }
       if (!edits) { result = tries === 1 ? 'untouched' : 'invalid'; break; }
       const next = apply(text, edits);
       try { parseText(file, next); } catch { result = 'invalid'; break; }

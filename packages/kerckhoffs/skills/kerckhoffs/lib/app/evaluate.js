@@ -313,7 +313,7 @@ export class Evaluator {
     if (stays) { this.facts = on[0].facts; this.tidy(mark); } else if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
-    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { const i = done.findIndex((d) => !d.left); this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] })); this.frames.at(-1).pushed++; }
+    if (label && on.length && done.some((d) => d.r?.done && d.r.done !== 'throw')) { const i = done.findIndex((d) => !d.left); this.conds.push(new Cond(this, { text: label, file: this.file, i, n: list.length, test, sig: sigs[i] })); }
     return done;
   }
 
@@ -378,7 +378,7 @@ export class Evaluator {
     try { read = parseFile(this.root, file); } catch (e) { mod.unparsed = describe(e); this.unparsed.set(file, mod.unparsed); mod.done = true; return mod; }
     Object.assign(mod, read);
     const { trace, facts, conds, stack, frames, steps } = this;
-    Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], pushed: 0, mark: this.trail.length }], steps: 0 });
+    Object.assign(this, { trace: null, facts: NONE, conds: [], stack: [{ mod, node: read.program }], frames: [{ returns: [], mark: this.trail.length }], steps: 0 });
     const cjs = { k: 'obj', props: new Map([['exports', obj()], ['parent', con(null)]]), spread: [] };
     mod.cjs = cjs;
     mod.env.vars.set('module', { v: cjs });
@@ -722,7 +722,7 @@ export class Evaluator {
     return x({ name: '...rest', deps: [v] });
   }
 
-  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, pushed: 0, ...extra }; this.nest++; this.frames.push(f); return f; }
+  loopFrame(extra) { const f = { since: now(), loop: true, mark: this.trail.length, depth: this.conds.length, ...extra }; this.nest++; this.frames.push(f); return f; }
 
   // One pass of a loop body, in a scope of its own; break leaves with its
   // state kept, continue ends the pass.
@@ -741,7 +741,7 @@ export class Evaluator {
   endLoop(f, start, r) {
     this.nest--;
     this.frames.pop();
-    while (f.pushed-- > 0) this.conds.pop();
+    this.conds.length = Math.min(this.conds.length, f.depth);
     // break outer; continue outer: it leaves this loop too.
     if (!f.breaks?.length) return r?.done === 'return' || r?.done === 'throw' || r?.label ? r : null;
     const ways = f.breaks.map((b) => ({ writes: b.writes, facts: b.facts }));
@@ -836,7 +836,7 @@ export class Evaluator {
     if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
     if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
-    if (v.list) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
+    if (v.list?.k) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
     // body.contacts.slice(0, 500), gone through: a list and not a text.
     if (v.name === 'slice' && v.pure && v.recv?.src) return this.element(v.recv);
     return this.member(v, con('[]'));
@@ -1098,7 +1098,9 @@ export class Evaluator {
         return v.k === 'any' && isStr(key) ? this.keyed(key, v, n, env) : this.holds(this.isIn(key, v), n, env);
       }
     }
-    return this.holds(this.expr(n, env), n, env);
+    const t = this.holds(this.expr(n, env), n, env);
+    for (const f of [...t.T ?? [], ...t.F ?? []]) f.asked ??= n;
+    return t;
   }
 
   keyed(key, v, n, env) { return this.sorted(v, (w) => hasKey(w, key.v), (w, t) => fact({ v: this.isIn(key, w), t }), n.right, env); }
@@ -1393,6 +1395,7 @@ export class Evaluator {
 
   object(n, env) {
     const o = obj();
+    o.wrote = n;
     this.begun(o.props);
     for (const p of n.properties) {
       if (p.type === 'SpreadElement') { this.spreadInto(o, this.expr(p.argument, env)); continue; }
@@ -2031,7 +2034,7 @@ export class Evaluator {
     this.ran.add(n);
     this.stack.push({ mod: f.mod, node: n, args, env: f.env });
     const { nest } = this;
-    const frame = { fn: f, returns: [], mark: this.trail.length, pushed: 0, nest };
+    const frame = { fn: f, returns: [], mark: this.trail.length, depth: this.conds.length, nest };
     this.frames.push(frame);
     const facts = this.facts;
     let thrown = null;
@@ -2058,7 +2061,7 @@ export class Evaluator {
       this.nest = nest;
       this.stack.pop();
       this.frames.pop();
-      while (frame.pushed-- > 0) this.conds.pop();
+      this.conds.length = Math.min(this.conds.length, frame.depth);
     }
     env.over = true;
     // return Promise.reject(e) is a throw, and what a returned promise proved

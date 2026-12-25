@@ -63,3 +63,41 @@ app.post('/register', async (c) => {
   return c.json({ ok: true }, 201)
 })
 export default app
+
+@@ app h-sometimes-guard-after-a-helper-that-returns-early | unauthenticated-write, problem
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const pick = (a: string) => {
+  if (a === process.env.ONE) {
+    if (a === process.env.TWO) return 1
+    console.log(a)
+  }
+  return 2
+}
+if (process.env.LOCKED === 'yes') {
+  pick(process.env.NAME ?? '')
+  app.use('/notes/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+}
+app.delete('/notes/:id', async (c) => {
+  await db.query('delete from notes where id = $1', [c.req.param('id')])
+  return c.body(null, 204)
+})
+export default app
+@@ app h-every-value-of-a-form-field | unauthenticated-write, problem
+@@ file package.json = broken-hono
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.delete('/notes', async (c) => {
+  const form = await c.req.formData()
+  for (const id of form.getAll('id').map((v) => String(v))) await db.query('delete from notes where id = $1', [id])
+  return c.body(null, 204)
+})
+export default app

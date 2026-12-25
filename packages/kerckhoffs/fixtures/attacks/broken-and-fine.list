@@ -2,3 +2,17 @@
 # nothing wrong in them: CHECK APP | METHOD PATH | why.
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
+unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() given an object back runs neither what follows nor the route, so nothing is deleted
+deny-by-default fs-csrf-form | POST /session | it sets a cookie written in the code
+deny-by-default fs-csrf-field-only-logged | POST /session | it sets a cookie written in the code
+deny-by-default fs-csrf-multer | POST /session | it sets a cookie written in the code
+deny-by-default s-public-raw-url | GET /public/terms | it answers a version written in the code
+deny-by-default s-public-url-exact | GET /public/terms | it answers a version written in the code
+deny-by-default s-public-url-prefix | GET /status | it answers { ok: true }
+deny-by-default s-public-url-split | GET /public/terms | it answers a version written in the code
+deny-by-default h-csrf-token-from-cookie | GET /csrf | it hands out a CSRF token, which has to be open
+deny-by-default s-deny-after-public | GET /api/orders | it answers an empty list written in the code
+deny-by-default s-deny-after-public | GET /api/invoices | it answers an empty list written in the code
+deny-by-default s-then-import | GET /health | it answers what is written in the code
+deny-by-default s-side-effect-order | GET /version | it answers versions written in the code
+deny-by-default cut-guarded-delete-of-a-loop-read-once | GET /admin/jobs | it answers ok

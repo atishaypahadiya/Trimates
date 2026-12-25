@@ -23,9 +23,10 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, writes, PEOPLE } from '../lib/app/judge.js';
+import { judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
+import { kept, quiet } from '../lib/app/quiet.js';
 import { plain as plainPath } from '../lib/app/paths.js';
 import { checked } from '../lib/extension.js';
 import { saidPublic } from '../lib/word.js';
@@ -115,6 +116,17 @@ const thrown = (e) => !e.own && !!e.v.status && ((l) => l.some((a) => a.v.k !== 
 const refuses = (e) => thrown(e) || (e.v.type === 'redirect' ? !hasInput(e.v.to) : e.v.k === 'resp' && e.v.type === 'html' && !e.own && written(e.v.body));
 const telling = (trace) => { const all = answers(trace); const rest = [...all.filter((e) => !refuses(e)), ...itsWrites(trace).map(({ e }) => e)]; return rest.length ? rest : all; };
 
+const REASONS = quiet(CHECK, {
+  'under-a-guard': { says: 'a guard on a group of paths turns away whoever is not signed in', breaks: ['narrow'] },
+  'asks-by-itself': { says: 'the route itself turns away whoever is not signed in', breaks: [] },
+  'no-guard-for-more-than-one': { says: 'the app has no guard for a group of paths, so there is no default to turn round: unauthenticated-write judges each route', breaks: [] },
+  'gives-nothing-away': { says: 'it changes nothing and answers what is written in the code', breaks: [] },
+  'ordinary-account': { says: 'it makes an ordinary account, and nothing more', breaks: [] },
+  'said-public': { says: 'kerckhoffs.config.json says it is public', breaks: [] },
+  'signs-in': { says: 'it makes a session for a caller it has just proved', breaks: [] },
+  'closed-unless-listed': { says: 'a path nobody listed is turned away, so this one was let by on purpose', breaks: ['narrow'] },
+});
+
 export function run(root) {
   const findings = [];
   const notes = [...apps(root).notes];
@@ -173,27 +185,62 @@ export function run(root) {
     report(file, [shape.kind, shape.name ?? shape.prefixes.join(',')], how, open, locations);
   });
   const meta = { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] };
-  const cores = new Map();
-  findings.push(...judgeApps(root, CHECK, meta, 'whether they need a signed-in caller by default', (r, unknown) => {
-    if (!cores.has(r.core)) cores.set(r.core, []);
-    const known = (trace) => authAt(trace, meetAll(telling(trace).map((e) => e.facts)));
+  const known = (trace) => authAt(trace, meetAll(telling(trace).map((e) => e.facts)));
+  const states = new Map();
+  const stateOf = (r) => {
+    if (states.has(r)) return states.get(r);
     let at = known(r.trace);
     if (at.none && apps(root).spelled(r, (trace) => { const q = known(trace); return q.none ? true : q.maybe && !/ for this path /.test(q.maybe) ? undefined : false; }) === null) at = { maybe: 'what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets by could not be told' };
-    cores.get(r.core).push({ r, at });
-    if (at.maybe) unknown(at.maybe);
-  }));
-  for (const [core, list] of cores) {
+    states.set(r, at);
+    return at;
+  };
+  const cores = new Map();
+  // An app as a whole: what guards it, and where a route nobody guards stands.
+  const appOf = (core) => {
+    if (cores.has(core)) return cores.get(core);
+    const list = apps(root).routes.filter((r) => r.core === core).flatMap((r) => [r, ...(r.also ?? [])]).map((r) => ({ r, at: stateOf(r) }));
     const gates = new Map();
     for (const { r } of list) for (const [e, facts] of (r.trace.coded ? apps(root).plainly(r) : r.trace).gates) if ((e.kind === 'use' || e.path?.includes('*')) && authIn(facts)) gates.set(e, facts);
-    if (!gates.size) continue;
+    const app = { gates, open: [], closed: null, list };
+    cores.set(core, app);
+    if (!gates.size) return app;
     const kinds = new Map(list.map(({ r }) => [r, signUp(r, list.map((q) => q.r))]));
-    const open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0) && kinds.get(r) !== 'ordinary' && !saidPublic(r.method, r.path, CHECK)).map(({ r }) => r);
-    if (!open.length) continue;
+    app.kinds = kinds;
+    app.open = list.filter(({ r, at }) => at.none && !r.trace.onlyPasses && !empty(r.trace) && !isPublic(r.path, r.method, data(r.trace), writes(r.trace).length > 0) && kinds.get(r) !== 'ordinary' && !saidPublic(r.method, r.path, CHECK)).map(({ r }) => r);
+    if (!app.open.length) return app;
     // A path nobody wrote: closed, unless the app starts open.
     // use('/api/*', guard) where every route there is stands under /api.
     const under = [...gates.keys()].map((e) => e.path?.match(/^((?:\/[\w.-]+)+)\/\*$/)?.[1]).find((p) => p && list.every(({ r }) => r.path?.startsWith(`${p}/`) || empty(r.trace) && isPublic(r.path, r.method))) ?? null;
-    const methods = [...new Set(open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
-    if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return !t.spent && answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) continue;
+    const methods = [...new Set(app.open.map((r) => (r.method === 'ALL' ? 'POST' : r.method)))];
+    if (methods.every((m) => { const t = apps(root).unlisted(core, m, under); const a = authAt(t, meetAll(telling(t).map((e) => e.facts))); return !t.spent && answers(t).length > 0 && (a.ok || a.maybe || telling(t).length < answers(t).length && authIn(meetAll(telling(t).map((e) => e.facts)))); })) [app.closed] = gates.keys();
+    return app;
+  };
+  findings.push(...judgeApps(root, CHECK, meta, 'whether they need a signed-in caller by default', (r, unknown, on) => {
+    const at = stateOf(r);
+    const app = appOf(r.core);
+    if (at.maybe) { on.unsure(at.maybe); return false; }
+    if (at.ok) { const gate = [...app.gates.keys()].find((e) => [...(r.trace.coded ? apps(root).plainly(r) : r.trace).gates].some(([g]) => g === e)); on.safe(gate ? 'under-a-guard' : 'asks-by-itself', gate ?? r); return false; }
+    if (!app.gates.size) { on.safe('no-guard-for-more-than-one', r); return false; }
+    if (!r.trace.onlyPasses && !answers(r.trace).length && !r.trace.raised?.length) { on.unsure('no answer of it was found in the code'); return false; }
+    // Its answer is fixed, and that is not all it does: a loop not followed to its end, or a request it sends on.
+    if (!r.trace.onlyPasses && empty(r.trace)) {
+      const sent = r.method !== 'GET' && r.trace.events.find((e) => (e.own || e.mine) && e.type === 'call' && e.v.name === 'fetch');
+      const missed = r.trace.opaque || r.trace.cut || sent && `it sends a request on, at ${sent.file}:${sent.line}, for a caller nobody asked about`;
+      if (missed) { on.unsure(missed); return false; }
+    }
+    if (r.trace.onlyPasses || empty(r.trace)) { on.safe('gives-nothing-away', r); return false; }
+    if (app.kinds.get(r) === 'ordinary') { on.safe('ordinary-account', r); return false; }
+    if (saidPublic(r.method, r.path, CHECK)) { on.safe('said-public', r); return false; }
+    if (!app.open.includes(r)) {
+      const session = signsIn(r.trace.events);
+      if (session && authAt(r.trace, session.facts).ok) on.safe('signs-in', session); else on.unsure('its path says anyone may come here, and nothing in the code says so');
+      return false;
+    }
+    if (app.closed) { on.safe('closed-unless-listed', app.closed); return false; }
+    return !!on.hit(r);
+  }, null, REASONS));
+  for (const { gates, open, closed, kinds } of cores.values()) {
+    if (!open.length || closed) continue;
     const [first] = gates.keys();
     const paths = [...new Set([...gates.keys()].map((e) => plainPath(e.path) ?? e.shown))];
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
@@ -202,5 +249,5 @@ export function run(root) {
     report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some((r) => grave(r) && kinds.get(r) !== 'unclear') ? null : open.some((r) => kinds.get(r) === 'unclear') ? 'it looks like a sign-up, and what the new account may do could not be read from the code' : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
-  return { findings, run: { notes }, incomplete: gaps };
+  return { findings, run: { notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

@@ -12,6 +12,7 @@ export const listed = () => all;
 export function restsOn(e, depth = 0) {
   if (!e || depth > 7) return null;
   if (e.loc?.filename) return { file: e.loc.filename, line: e.loc.start.line, column: e.loc.start.column + 1, from: e.start, to: e.end };
+  if (e.wrote) { const at = restsOn(e.wrote, depth + 1); if (at) return at; }
   if (e.node) { const at = restsOn(e.node, depth + 1); if (at) return at; }
   if (e.file && e.line) return { file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) };
   for (const v of [e.from, e.by, e.fact, e.v, ...e.eq ?? [], e.recv, ...e.deps ?? [], ...e.args ?? [], ...e.alts ?? [], ...e.ways ?? [], ...e.others ?? [], e.against, e.refused]) { const at = v && typeof v === 'object' && restsOn(settled(v), depth + 1); if (at) return at; }

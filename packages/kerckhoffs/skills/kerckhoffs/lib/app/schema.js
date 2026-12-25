@@ -39,8 +39,13 @@ export function schemaOf(value, depth = 0) {
   const v = value && settled(value);
   if (!v || depth > 40) return unknown();
   if (!read.has(v)) read.set(v, oneOf(readSchema(v, depth), depth));
-  return read.get(v);
+  const s = read.get(v);
+  if (!wroteAs.has(s)) wroteAs.set(s, v);
+  return s;
 }
+// The value a schema was read from, for whoever rests on it (quiet.js).
+const wroteAs = new WeakMap();
+export const writtenAs = (s) => (s ? wroteAs.get(s) : undefined);
 
 // z.union([z.literal(7), z.literal(14)]): a choice, written another way.
 function oneOf(s, depth) {

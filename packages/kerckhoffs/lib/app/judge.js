@@ -829,6 +829,12 @@ const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSo
 const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
 export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 
+export const SESSION = /sess|token|auth|jwt|user|sid|login/i;
+// Kept by a visitor nobody knows yet, on the way to a sign-in.
+export const NO_SESSION = /csrf|xsrf|state|nonce|challenge|verifier|approved/i;
+// Where a route makes a session.
+export const signsIn = (events) => events.find((e) => (e.own || e.mine) && (e.type === 'cookie' ? !e.gone && SESSION.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '') : e.type === 'call' && (/^sign(?:JWT|Token|Async)?$/i.test(e.v.name ?? '') || /^(?:insert|create|save|put|set)/i.test(dataOp(e.v)?.verb ?? '') && /sessions?$/i.test(dataOp(e.v).table ?? ''))));
+
 // Whether a fact says that what was sent carries a signature made with a
 // secret the app shares with whoever sent it. A digest anyone can make is
 // none, and the token of a signed-in caller signs no payment.
@@ -1418,7 +1424,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
   if (!found.used.length) return [];
   found.judged = true;
   const open = found.unread.map((u) => ({ ...u }));
-  for (const r of found.routes) for (const each of [r, ...(r.also ?? [])]) {
+  for (const r of found.routes) { const quiet = []; let said = false; for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
     // One route that stops the judge leaves the others judged.
@@ -1428,10 +1434,13 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const on = reasons?.on(each, unknown);
     try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
+    if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
-    if (on && !whys.size) for (const k of on.kept) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k });
+    if (on) quiet.push(...on.kept);
     if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
   }
+  // Silent on every app it is mounted in, or not at all.
+  if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }
   more?.(found, open);
   return notJudged(root, check, meta, says, open);
 }

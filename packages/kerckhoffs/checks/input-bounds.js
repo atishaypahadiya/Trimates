@@ -25,7 +25,8 @@ import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
 import { apps, schemaUse } from '../lib/app/index.js';
 import { projectOf } from '../lib/refs.js';
-import { schemaOf } from '../lib/app/schema.js';
+import { schemaOf, writtenAs } from '../lib/app/schema.js';
+import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
@@ -188,6 +189,12 @@ function endsOf(v, facts, raw = false) {
     if (t && f?.name === 'test' && f.re && DIGITS.test(f.re.v) && f.args?.some((a) => same(a) || [...a.deps ?? []].some((d) => same(d)))) got.lower = got.upper = true;
   };
   for (const f of facts) {
+    const had = got.lower && got.upper;
+    note(f);
+    if (!had && got.lower && got.upper) got.by = f.asked ?? f;
+  }
+  return got;
+  function note(f) {
     if (f.is === 'fits' && v.src && v.src.in === f.of.src.in) {
       const own = f.of.src.path;
       let s = own.every((k, i) => k === v.src.path[i]) ? f.schema : null;
@@ -198,7 +205,6 @@ function endsOf(v, facts, raw = false) {
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c' && typeof q.v !== 'boolean')) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
-  return got;
 }
 
 // .transform((n) => Math.min(Math.max(n, 1), 20))
@@ -234,16 +240,17 @@ const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q)
 const partial = (w) => !!w.src?.path.length && w.src.path.at(-1) !== '*' && w.recv?.src?.in === w.src.in && w.recv.src.path.length < w.src.path.length;
 // Values of the request named for a quantity or an amount, in what a write
 // or a payment is given or a sum is made of, with the ends left open.
-function looseIn(value, given, unknown) {
+// shown: told why each value that is not loose is not, and what says so.
+function looseIn(value, given, unknown, shown = () => {}) {
   const facts = unfold(given);
   const out = [];
   const test = (w, field, whole) => {
     const s = listed(whole);
-    if (s?.type === 'object' && !looseInside(s)) return;
-    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) return;
+    if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return; }
+    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
     const ends = endsOf(w, facts);
-    if (madeNumber(s) ? !ends.lower || !ends.upper : !(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w });
+    if (madeNumber(s) ? !ends.lower || !ends.upper : !(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w }); else shown('bounded', ends.by ?? s);
   };
   // A whole body its schema was meant to hold, and { quantity: body.tickets }.
   const fields = (w, s, depth) => {
@@ -277,9 +284,10 @@ function looseIn(value, given, unknown) {
   const each = [];
   // What a schema was given, whose answer is looked at in its place.
   const cleared = new Set();
+  let held = null;
   const walk = (v, clamps) => find(v, (w) => {
     if (w.k === 'any') for (const a of w.alts) if (a.facts.length) each.push(a);
-    if (w.clamp && clamps.length < 4) { for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
+    if (w.clamp && clamps.length < 4) { if (!clamps.length) held = w; for (const a of w.args) walk(a, [...clamps, w.clamp]); return false; }
     const last = w.src?.path.at(-1);
     // Object.entries(body.quantities): each of them is a quantity.
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
@@ -287,17 +295,17 @@ function looseIn(value, given, unknown) {
     if (!field || !counted(field) || cleared.has(w)) return false;
     const s = listed(w.schema);
     if (w.src.valid && s?.type) for (const d of w.deps ?? []) cleared.add(d);
-    if (s?.changed && clamped(s.changed)) return false;
+    if (s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return false; }
     looked?.add(field);
-    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) return false;
+    if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) { shown('one-of-a-few', s); return false; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
-    if (s?.type === 'object' && !looseInside(s)) return false;
+    if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])], !!find(value, (q) => q.op === '*' && (q.deps ?? []).some((d) => settled(d) === w), opaque));
     // Of a text, min and max are how long it is.
     const long = s?.type === 'string' && (madeNumber(s) || counting(value, w));
     const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
-    if (!lower || !upper) out.push({ field, v: w });
+    if (!lower || !upper) out.push({ field, v: w }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
     return false;
   }, (w) => !!w.clamp || partial(w) || opaque(w));
   walk(value, []);
@@ -313,12 +321,49 @@ function madeOften(trace, e) {
   });
 }
 
-function judge(r, unknown, schemas) {
-  for (const { e, op } of operations(r.trace)) {
-    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
-    if (!op?.write && !pays) continue;
-    const loose = [...(op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts, unknown)), ...madeOften(r.trace, e)].filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
-    if (loose.length) return { e, loose };
+// { views: { increment: body.by } }, stock: row.stock - body.n: a number of the
+// request's, whatever it is called.
+const reckoned = (value) => {
+  const out = [];
+  const sent = (w) => w.k === 'x' && ['body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !w.src.dropped && !counted(w.src.path.at(-1));
+  find(value, (w) => {
+    if (w.k === 'x' && ['*', '-', '/'].includes(w.op)) for (const d of w.deps ?? []) { const q = settled(d); if (sent(q)) out.push(q); else if (q.conv && q.args?.length) { const g = settled(q.args[0]); if (sent(g)) out.push(g); } }
+    if (w.k === 'obj') for (const [k, v] of w.props) if (/^\$?(?:increment|decrement|inc|multiply)$/.test(k)) { const q = settled(v); if (sent(q)) out.push(q); else if (q.k === 'obj') for (const v2 of q.props.values()) if (sent(settled(v2))) out.push(settled(v2)); }
+    return false;
+  }, opaque);
+  return out;
+};
+const REASONS = quiet(CHECK, {
+  bounded: { says: 'the number is held at both ends before it is used', breaks: ['unbound'] },
+  'one-of-a-few': { says: 'only a few values are let through, or a few digits', breaks: ['unbound'] },
+  'said-of-its-schema': { says: 'the schema it is read with is reported in its place', breaks: [] },
+  'no-number': { says: 'nothing written is a number of the request\'s, as far as its name or what is done with it says', breaks: [] },
+  'writes-nothing': { says: 'it writes nothing and charges nobody', breaks: [] },
+});
+
+function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
+  const all = operations(r.trace).filter(({ e, op }) => op?.write || !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? ''));
+  if (!all.length) on.safe('writes-nothing', r);
+  for (const { e, op } of on.each(all)) {
+    const doubts = [];
+    const shown = [];
+    const given = op ? op.rows : e.v.args ?? [];
+    const facts = (v) => (r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts);
+    const found = [...given.flatMap((v) => looseIn(v, facts(v), (why) => doubts.push(why), (key, by) => shown.push([key, by]))), ...madeOften(r.trace, e)];
+    const at = (l) => l.v.src.valid && l.v.schema && schemas.has(l.field);
+    const loose = found.filter((l) => !at(l));
+    if (loose.length) return on.hit({ e, loose });
+    for (const w of given.flatMap(reckoned)) {
+      const ends = endsOf(w, unfold(facts(w)));
+      const s = w.schema;
+      if ((ends.lower || typeof s?.min === 'number') && (ends.upper || typeof s?.max === 'number')) shown.push(['bounded', ends.by ?? s]); else if (s?.type === 'choice') shown.push(['one-of-a-few', s]);
+      else doubts.push(`${w.src.path.at(-1)} of the request is reckoned with at ${e.file}:${e.line}, and no lower and upper bound of it was seen`);
+    }
+    for (const why of doubts) on.unsure(why);
+    if (doubts.length) continue;
+    if (found.length) on.safe('said-of-its-schema', e);
+    for (const [key, by] of shown) on.safe(key, [writtenAs(by), by].find((v) => restsOn(v)) ?? r);
+    if (!found.length && !shown.length) on.safe('no-number', e);
   }
   return null;
 }
@@ -412,11 +457,11 @@ export function run(root) {
     }
   });
   const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };
-  findings.push(...judgeApps(root, CHECK, meta, 'whether the numbers read from the request are bounded', (r, unknown) => {
-    const hit = judge(r, unknown, schemas);
+  findings.push(...judgeApps(root, CHECK, meta, 'whether the numbers read from the request are bounded', (r, unknown, on) => {
+    const hit = judge(r, unknown, schemas, on);
     if (hit) report(r, [...new Set(hit.loose.map((l) => l.field))], place(hit.e), [place(hit.e)]);
     return !!hit;
-  }));
+  }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes bound the numbers and sizes they read'));
-  return { findings, run: { notes }, incomplete: gaps };
+  return { findings, run: { notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }
