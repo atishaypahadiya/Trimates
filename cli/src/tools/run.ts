@@ -366,7 +366,7 @@ function projectHider(folder: string, located: Located[], report: string): (s: s
   const values = [...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))];
   // Text from the VM loses what is not printable before it is hidden, so each value is looked for in that form too,
   // and in the form start.mjs gives a need: each such character a space, and runs of space as one.
-  const printable = values.flatMap((v) => [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()].filter((p) => p !== v && p.length >= 8));
+  const printable = values.flatMap((v) => [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()].filter((p) => p !== v && p.length >= 4));
   const hide = hiding([...values, ...printable].sort((a, b) => b.length - a.length));
   return (s) => hidingShapes(hide(s));
 }

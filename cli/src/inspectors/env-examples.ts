@@ -27,14 +27,36 @@ const decoded = (s: string) => {
     return s;
   }
 };
+// A name that says its value is a secret: what is given to it is hidden from 4 characters.
+const SECRET_NAME = /pass(?:word|wd|phrase|code)|pwd|secret|token|credential|(?:^|[^a-z])(?:pass|pin)s?(?:$|[^a-z])|keys?(?:$|[^a-z])/i;
+const saysSecret = (name: string) => SECRET_NAME.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'));
+const SWITCH = /^(?:true|false|null|none|undefined)$/i;
+// What a setting that is no secret commonly holds: hidden everywhere, words like these make a report unreadable.
+const PLAIN = /^(?:development|production|staging|testing|preview|test|local|localhost|enabled|disabled|true|false|verbose|debug|info|warning|postgres|postgresql)$/i;
+const GIVEN = /(?<![\w.-])([A-Za-z_][\w.-]*)["'`]?\s{0,8}[=:]\s{0,8}(?=(?:(["'`])((?:(?!\2).){4,4096})\2|([^\s"'`,;]{4,4096})))/g;
+
+// What a line gives to such a name, wherever on the line it is: in code, in JSON, beside others.
+function givenToSecrets(line: string): string[] {
+  const out: string[] = [];
+  const comment = /^\s*(?:#|\/\/)/.test(line);
+  for (const m of line.matchAll(GIVEN)) {
+    if (!saysSecret(m[1]!)) continue;
+    const value = m[3] ?? m[4] ?? '';
+    // "# token: same as above" is a sentence.
+    if (comment && m[4] && /^[a-z]+$/.test(value) && /^\s+\w/.test(line.slice(m.index + m[0]!.length + value.length))) continue;
+    for (const v of [value, value.replace(/[)\]}]+$/, ''), value.split('&')[0] ?? '']) if (v.length >= 4 && !SWITCH.test(v)) out.push(v);
+  }
+  return out;
+}
+
 // What cannot be told from ordinary text: a plain lowercase word (postgres, password), anything shorter than
 // 8 characters (a port, a flag). Its shape alone never makes text a key: an AWS key ID is all capitals too.
-const ordinary = (s: string) => s.length < 8 || /^[a-z]+$/.test(s);
+const ordinary = (s: string) => s.length < 8 || /^[a-z]+$/.test(s) || PLAIN.test(s);
 
 // The value whole, and the parts of a URL that can carry what is private: its password (from 4 characters),
 // user, host and query values.
-function partsOf(value: string): string[] {
-  const parts = value.length >= 8 ? [value] : [];
+function partsOf(value: string, least = 8): string[] {
+  const parts = value.length >= least ? [value] : [];
   let u: URL;
   try {
     u = new URL(value);
@@ -74,7 +96,8 @@ function trackedPaths(folder: string): IsPath {
 // it. Assignments as Erlang reads them, and as other grammars do (KEY: value, a key with a dot or a dash, an
 // inline comment, a commented-out line). And every other run of 8 or more characters on any line, except what
 // a finding may name: an env file's name, a key the file assigns on a line of its own, not commented out, and
-// a file or folder the repository tracks. A value given to a key is hidden whatever it looks like. From the
+// a file or folder the repository tracks. A value given to a key is hidden
+// whatever it looks like, unless it is a word such as development given to a key that says no secret. From the
 // first quoted value that does not plainly end on its line, no later line names a key: where a value ends is
 // then a guess, and a wrong guess must hide more, never less.
 function secretsIn(text: string, isPath: IsPath = NO_PATHS): string[] {
@@ -83,9 +106,14 @@ function secretsIn(text: string, isPath: IsPath = NO_PATHS): string[] {
   let unsure = false;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    if (line.trim().length >= 8 && !isPath(line.trim())) secrets.push(line.trim());
+    secrets.push(...givenToSecrets(line));
     const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
-    if (!m) continue;
+    const plain = m && !m[1] && !unsure && !saysSecret(m[2]!) && PLAIN.test(m[3]!.replace(/\s+#.*$/, '').trim().replace(/^(["'`])(.*)\1$/, '$2'));
+    if (!plain && line.trim().length >= 8 && !isPath(line.trim())) secrets.push(line.trim());
+    if (!m || plain) {
+      if (plain) keys.add(m[2]!);
+      continue;
+    }
     if (!m[1] && !unsure) keys.add(m[2]!);
     const raw = m[3]!.trim();
     if (/^["'`]/.test(raw) && !closed(raw)) unsure = true;
@@ -222,7 +250,7 @@ export function locatedValues(folder: string, located: Located[]): string[] {
     const line = head(real, MAX_LOCATED_BYTES)?.split(/\r?\n/)[at.line - 1];
     if (line === undefined) continue;
     const span = at.column && at.length ? line.slice(at.column - 1, at.column - 1 + at.length) : undefined;
-    if (span && span.length === at.length && (!at.prefix || span.startsWith(at.prefix))) for (const part of partsOf(span)) values.add(part);
+    if (span && span.length === at.length && (!at.prefix || span.startsWith(at.prefix))) for (const part of partsOf(span, 4)) values.add(part);
     else for (const part of secretsIn(line.slice(0, MAX_LINE_READ), (isPath ??= trackedPaths(folder)))) values.add(part);
   }
   return longestFirst(values);
@@ -251,19 +279,101 @@ const KEY_SHAPES = [
 ];
 // A password runs to the last @ before the next space: one left unencoded can hold an @ or a / of its own, and
 // hiding the host with it is the safe way to be wrong.
-const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)\S*@/gi;
+const URL_LOGIN = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]*:/i;
+const withoutUrlPasswords = (text: string) =>
+  text.replace(/\S+/g, (run) => {
+    const end = run.lastIndexOf('@');
+    const login = end > 0 ? URL_LOGIN.exec(run.slice(0, end)) : null;
+    return login ? `${run.slice(0, login.index)}${login[0]}${HIDDEN}${run.slice(end)}` : run;
+  });
 
-export function hidingShapes(text: string): string {
-  let out = text.replace(URL_PASSWORD, `$1${HIDDEN}@`);
-  for (const shape of KEY_SHAPES) out = out.replace(shape, HIDDEN);
+// What follows Basic is a name and a password in base64, whether or not a file Trimates read holds them.
+const BASIC = /\b(basic(?:\s+|%20))([A-Za-z0-9+/_-]{4,}={0,2})/gi;
+const withoutBasic = (text: string) => text.replace(BASIC, (all, label, value) => (/^[\x20-\x7e]*:[\x20-\x7e]*$/.test(Buffer.from(value, 'base64').toString('latin1')) ? `${label}${HIDDEN}` : all));
+
+// A value as it goes out in another form: in a URL, in JSON, in JSON with its slashes escaped.
+function formsOf(v: string): string[] {
+  const json = JSON.stringify(v).slice(1, -1);
+  const out: string[] = [v, json, json.replace(/\//g, '\\/')];
+  try {
+    for (const u of [encodeURIComponent(v), encodeURIComponent(v).replace(/%2F/g, '/'), encodeURI(v), new URLSearchParams({ v }).toString().slice(2)]) out.push(u, u.replace(/%../g, (h) => h.toLowerCase()));
+  } catch {
+    // Half of a character cut in two has no form in a URL.
+  }
   return out;
 }
 
-export function hiding(values: string[]): (text: string) => string {
-  if (!values.length) return (text) => text;
-  return (text) => {
+// What base64 makes of a value inside a longer text, for each of the three places it can start in a group of three
+// bytes: only the characters it alone decides.
+function base64Of(v: string): string[] {
+  const bytes = Buffer.from(v, 'utf8');
+  return [0, 1, 2].flatMap((before) => {
+    const all = Buffer.concat([Buffer.alloc(before), bytes]);
+    const core = all.toString('base64').slice(Math.ceil((before * 8) / 6), Math.floor((all.length * 8) / 6));
+    return [core, core.replace(/\+/g, '-').replace(/\//g, '_')];
+  });
+}
+
+// The whole run a piece of base64 stands in, since its ends hold part of the value too. A letter right after a
+// backslash is an escape's, and stays, so JSON is still JSON.
+const RUN = /[A-Za-z0-9+/_-]/;
+function withoutRuns(text: string, core: string): string {
+  let out = '';
+  let done = 0;
+  for (let at = text.indexOf(core); at >= 0; at = text.indexOf(core, done)) {
+    let from = at;
+    let to = at + core.length;
+    while (from > done && RUN.test(text[from - 1]!)) from--;
+    if (text[from - 1] === '\\') from = Math.min(at, from + (text[from] === 'u' ? 5 : 1));
+    while (to < text.length && (RUN.test(text[to]!) || text[to] === '=')) to++;
+    out += text.slice(done, from) + HIDDEN;
+    done = to;
+  }
+  return out + text.slice(done);
+}
+
+// A terminal's colour codes, as they are or as JSON writes them, can stand inside a value and keep it from being
+// found. A text they hide nothing in keeps them.
+const COLOUR = /(?:\x1b|(?<!\\)\\u001b)(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z^_])/gi;
+const throughColours = (hide: (text: string) => string): (text: string) => string => (text) => {
+  const plain = hide(text);
+  const bare = plain.replace(COLOUR, '');
+  if (bare === plain) return plain;
+  const out = hide(bare);
+  return out === bare ? plain : out;
+};
+
+const longest = (values: string[]) => [...new Set(values)].sort((a, b) => b.length - a.length);
+const ESCAPED = /%([0-7][0-9a-f])/gi;
+
+function hidingValues(values: string[]): (text: string) => string {
+  // A short password that is only a word is not looked for inside other words or in a path.
+  const words = values.filter((v) => /^[a-z]{4,7}$/.test(v));
+  const word = words.length ? new RegExp(`(?:(?<![A-Za-z0-9/])|(?<=\\\\[nrt]))(?:${words.join('|')})(?![A-Za-z0-9/])`, 'g') : undefined;
+  const plain = longest(values.filter((v) => !words.includes(v)).flatMap(formsOf));
+  const cores = longest(values.flatMap(base64Of));
+  const direct = (text: string) => {
     let out = text;
-    for (const v of values) if (out.includes(v)) out = out.split(v).join(HIDDEN);
-    return out;
+    for (const v of plain) if (out.includes(v)) out = out.split(v).join(HIDDEN);
+    return word ? out.replace(word, HIDDEN) : out;
   };
+  return (text) => {
+    let out = direct(text);
+    for (const core of cores) if (out.includes(core)) out = withoutRuns(out, core);
+    // One encoded only in part, or in a way of its own.
+    return out.replace(/[^\s"'<>\\]+/g, (run) => {
+      const read = run.replace(ESCAPED, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      return read === run || direct(read) === read ? run : HIDDEN;
+    });
+  };
+}
+
+export const hidingShapes = throughColours((text) => {
+  let out = withoutBasic(withoutUrlPasswords(text));
+  for (const shape of KEY_SHAPES) out = out.replace(shape, HIDDEN);
+  return out;
+});
+
+export function hiding(values: string[]): (text: string) => string {
+  return values.length ? throughColours(hidingValues(values)) : (text) => text;
 }

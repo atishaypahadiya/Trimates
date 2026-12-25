@@ -30,10 +30,32 @@ const decoded = (s) => {
     return s;
   }
 };
-const ordinary = (s) => s.length < 8 || /^[a-z]+$/.test(s);
+// A name that says its value is a secret: what is given to it is hidden from 4 characters.
+const SECRET_NAME = /pass(?:word|wd|phrase|code)|pwd|secret|token|credential|(?:^|[^a-z])(?:pass|pin)s?(?:$|[^a-z])|keys?(?:$|[^a-z])/i;
+const saysSecret = (name) => SECRET_NAME.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'));
+const SWITCH = /^(?:true|false|null|none|undefined)$/i;
+// What a setting that is no secret commonly holds: hidden everywhere, words like these make a report unreadable.
+const PLAIN = /^(?:development|production|staging|testing|preview|test|local|localhost|enabled|disabled|true|false|verbose|debug|info|warning|postgres|postgresql)$/i;
+const GIVEN = /(?<![\w.-])([A-Za-z_][\w.-]*)["'`]?\s{0,8}[=:]\s{0,8}(?=(?:(["'`])((?:(?!\2).){4,4096})\2|([^\s"'`,;]{4,4096})))/g;
 
-function partsOf(value) {
-  const parts = value.length >= 8 ? [value] : [];
+// What a line gives to such a name, wherever on the line it is: in code, in JSON, beside others.
+function givenToSecrets(line) {
+  const out = [];
+  const comment = /^\s*(?:#|\/\/)/.test(line);
+  for (const m of line.matchAll(GIVEN)) {
+    if (!saysSecret(m[1])) continue;
+    const value = m[3] ?? m[4] ?? '';
+    // "# token: same as above" is a sentence.
+    if (comment && m[4] && /^[a-z]+$/.test(value) && /^\s+\w/.test(line.slice(m.index + m[0].length + value.length))) continue;
+    for (const v of [value, value.replace(/[)\]}]+$/, ''), value.split('&')[0] ?? '']) if (v.length >= 4 && !SWITCH.test(v)) out.push(v);
+  }
+  return out;
+}
+
+const ordinary = (s) => s.length < 8 || /^[a-z]+$/.test(s) || PLAIN.test(s);
+
+function partsOf(value, least = 8) {
+  const parts = value.length >= least ? [value] : [];
   let u;
   try {
     u = new URL(value);
@@ -55,9 +77,14 @@ function secretsIn(text, isPath) {
   let unsure = false;
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
-    if (line.trim().length >= 8 && !isPath(line.trim())) secrets.push(line.trim());
+    secrets.push(...givenToSecrets(line));
     const m = /^\s*(#?)\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[=:]\s*(.*)$/.exec(line);
-    if (!m) continue;
+    const plain = m && !m[1] && !unsure && !saysSecret(m[2]) && PLAIN.test(m[3].replace(/\s+#.*$/, '').trim().replace(/^(["'`])(.*)\1$/, '$2'));
+    if (!plain && line.trim().length >= 8 && !isPath(line.trim())) secrets.push(line.trim());
+    if (!m || plain) {
+      if (plain) keys.add(m[2]);
+      continue;
+    }
     if (!m[1] && !unsure) keys.add(m[2]);
     const raw = m[3].trim();
     if (/^["'`]/.test(raw) && !closed(raw)) unsure = true;
@@ -147,11 +174,11 @@ export function secretValues(dir, located = [], at = undefined) {
     const line = textOf(l.file)?.split(/\r?\n/)[l.line - 1];
     if (line === undefined) continue;
     const span = l.column && l.length ? line.slice(l.column - 1, l.column - 1 + l.length) : undefined;
-    if (span && span.length === l.length && (!l.prefix || span.startsWith(l.prefix))) for (const part of partsOf(span)) values.add(part);
+    if (span && span.length === l.length && (!l.prefix || span.startsWith(l.prefix))) for (const part of partsOf(span, 4)) values.add(part);
     else for (const part of secretsIn(line.slice(0, MAX_LINE_READ), isPath)) values.add(part);
   }
   // As a log line shows them once made printable, too.
-  for (const v of [...values]) for (const p of [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()]) if (p.length >= 8) values.add(p);
+  for (const v of [...values]) for (const p of [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()]) if (p.length >= 4) values.add(p);
   return [...values].sort((a, b) => b.length - a.length);
 }
 
@@ -168,14 +195,104 @@ const KEY_SHAPES = [
   /\bsbp_[a-f0-9]{40}\b/g,
   /\bre_[A-Za-z0-9_]{16,}/g,
 ];
-const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)\S*@/gi;
+const URL_LOGIN = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]*:/i;
+const withoutUrlPasswords = (text) =>
+  text.replace(/\S+/g, (run) => {
+    const end = run.lastIndexOf('@');
+    const login = end > 0 ? URL_LOGIN.exec(run.slice(0, end)) : null;
+    return login ? `${run.slice(0, login.index)}${login[0]}${HIDDEN}${run.slice(end)}` : run;
+  });
 
-export const hider = (values) => (text) => {
-  let out = text;
-  for (const v of values) if (out.includes(v)) out = out.split(v).join(HIDDEN);
-  out = out.replace(URL_PASSWORD, `$1${HIDDEN}@`);
+// What follows Basic is a name and a password in base64, whether or not a file Trimates read holds them.
+const BASIC = /\b(basic(?:\s+|%20))([A-Za-z0-9+/_-]{4,}={0,2})/gi;
+const withoutBasic = (text) => text.replace(BASIC, (all, label, value) => (/^[\x20-\x7e]*:[\x20-\x7e]*$/.test(Buffer.from(value, 'base64').toString('latin1')) ? `${label}${HIDDEN}` : all));
+
+// A value as it goes out in another form: in a URL, in JSON, in JSON with its slashes escaped.
+function formsOf(v) {
+  const json = JSON.stringify(v).slice(1, -1);
+  const out = [v, json, json.replace(/\//g, '\\/')];
+  try {
+    for (const u of [encodeURIComponent(v), encodeURIComponent(v).replace(/%2F/g, '/'), encodeURI(v), new URLSearchParams({ v }).toString().slice(2)]) out.push(u, u.replace(/%../g, (h) => h.toLowerCase()));
+  } catch {
+    // Half of a character cut in two has no form in a URL.
+  }
+  return out;
+}
+
+// What base64 makes of a value inside a longer text, for each of the three places it can start in a group of three
+// bytes: only the characters it alone decides.
+function base64Of(v) {
+  const bytes = Buffer.from(v, 'utf8');
+  return [0, 1, 2].flatMap((before) => {
+    const all = Buffer.concat([Buffer.alloc(before), bytes]);
+    const core = all.toString('base64').slice(Math.ceil((before * 8) / 6), Math.floor((all.length * 8) / 6));
+    return [core, core.replace(/\+/g, '-').replace(/\//g, '_')];
+  });
+}
+
+// The whole run a piece of base64 stands in, since its ends hold part of the value too. A letter right after a
+// backslash is an escape's, and stays, so JSON is still JSON.
+const RUN = /[A-Za-z0-9+/_-]/;
+function withoutRuns(text, core) {
+  let out = '';
+  let done = 0;
+  for (let at = text.indexOf(core); at >= 0; at = text.indexOf(core, done)) {
+    let from = at;
+    let to = at + core.length;
+    while (from > done && RUN.test(text[from - 1])) from--;
+    if (text[from - 1] === '\\') from = Math.min(at, from + (text[from] === 'u' ? 5 : 1));
+    while (to < text.length && (RUN.test(text[to]) || text[to] === '=')) to++;
+    out += text.slice(done, from) + HIDDEN;
+    done = to;
+  }
+  return out + text.slice(done);
+}
+
+// A terminal's colour codes, as they are or as JSON writes them, can stand inside a value and keep it from being
+// found. A text they hide nothing in keeps them.
+const COLOUR = /(?:\x1b|(?<!\\)\\u001b)(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z^_])/gi;
+const throughColours = (hide) => (text) => {
+  const plain = hide(text);
+  const bare = plain.replace(COLOUR, '');
+  if (bare === plain) return plain;
+  const out = hide(bare);
+  return out === bare ? plain : out;
+};
+
+const longest = (values) => [...new Set(values)].sort((a, b) => b.length - a.length);
+const ESCAPED = /%([0-7][0-9a-f])/gi;
+
+function hidingValues(values) {
+  // A short password that is only a word is not looked for inside other words or in a path.
+  const words = values.filter((v) => /^[a-z]{4,7}$/.test(v));
+  const word = words.length ? new RegExp(`(?:(?<![A-Za-z0-9/])|(?<=\\\\[nrt]))(?:${words.join('|')})(?![A-Za-z0-9/])`, 'g') : undefined;
+  const plain = longest(values.filter((v) => !words.includes(v)).flatMap(formsOf));
+  const cores = longest(values.flatMap(base64Of));
+  const direct = (text) => {
+    let out = text;
+    for (const v of plain) if (out.includes(v)) out = out.split(v).join(HIDDEN);
+    return word ? out.replace(word, HIDDEN) : out;
+  };
+  return (text) => {
+    let out = direct(text);
+    for (const core of cores) if (out.includes(core)) out = withoutRuns(out, core);
+    // One encoded only in part, or in a way of its own.
+    return out.replace(/[^\s"'<>\\]+/g, (run) => {
+      const read = run.replace(ESCAPED, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      return read === run || direct(read) === read ? run : HIDDEN;
+    });
+  };
+}
+
+const hidingShapes = throughColours((text) => {
+  let out = withoutBasic(withoutUrlPasswords(text));
   for (const shape of KEY_SHAPES) out = out.replace(shape, HIDDEN);
   return out;
+});
+
+export const hider = (values) => {
+  const hide = throughColours(hidingValues(values));
+  return (text) => hidingShapes(hide(text));
 };
 
 // One line of the app's own log, sent only so a person can see why it did not start: past the values above, a word

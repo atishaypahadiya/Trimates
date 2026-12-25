@@ -56,10 +56,10 @@ describe('the values Trimates hides', () => {
     expect(r.files.map((f) => f.name)).toEqual(['.env.example', '.env.local.sample']);
     // The line whole first, then the value whole, then its parts.
     expect(r.values.slice(0, 2)).toEqual(['DATABASE_URL="postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789"', 'postgresql://postgres.qwertyuiopasdfghjklz:Xk9-pT2v@db.qwertyuiopasdfghjklz.supabase.co:5432/postgres?sslmode=require&apikey=abcdef0123456789']);
-    for (const v of ['db.qwertyuiopasdfghjklz.supabase.co', '8f2c1e9a7b6d5c4e3f2a1b0c9d8e7f6a', 'postgres.qwertyuiopasdfghjklz', 'correcthorsebattery', 'abcdef0123456789', 'production', 'Xk9-pT2v']) expect(r.values).toContain(v);
+    for (const v of ['db.qwertyuiopasdfghjklz.supabase.co', '8f2c1e9a7b6d5c4e3f2a1b0c9d8e7f6a', 'postgres.qwertyuiopasdfghjklz', 'correcthorsebattery', 'abcdef0123456789', 'Xk9-pT2v']) expect(r.values).toContain(v);
     // What a report may name, and what cannot be told from ordinary text, is left: the keys, the file names,
-    // plain words, a port.
-    for (const v of ['DATABASE_URL', 'SESSION_SECRET', '.env.local', 'password', 'postgres', 'require', '3000', 'never-read-by-this-reader', 'not-at-the-top-level']) expect(r.values).not.toContain(v);
+    // plain words, a port, a setting that only says which kind of place it is.
+    for (const v of ['DATABASE_URL', 'SESSION_SECRET', '.env.local', 'password', 'postgres', 'require', '3000', 'production', 'NODE_ENV=production', 'never-read-by-this-reader', 'not-at-the-top-level']) expect(r.values).not.toContain(v);
     expect([...r.values].sort((a, b) => b.length - a.length)).toEqual(r.values);
   });
 
