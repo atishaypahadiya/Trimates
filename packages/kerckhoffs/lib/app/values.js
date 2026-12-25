@@ -388,6 +388,7 @@ export const touched = (at) => {
   if (at.looked === era && (edits.at(-1) !== at || heeded === edits.length)) { edits.push(at); if (edits.length > 5000) afresh(); }
 };
 const stands = (at, n) => { (about(at).found ??= [])[n] = moves; at.stood = true; if (at.props) at.props.stood = true; };
+const OFTEN = 8;
 export function reaches(f, stop = null) {
   // about() has room for so many; one made for a single record, past them,
   // keeps its own.
@@ -398,11 +399,19 @@ export function reaches(f, stop = null) {
   let of = era;
   let done = 0;
   let since = clean;
+  // One question that begins again voids what every other one kept of the same
+  // values. One that does so often keeps its own under a number, as seeks() does.
+  let again = 0;
+  let mine = 0;
+  const none = (v) => (mine ? about(v).sought?.[n] === mine : !!(answersOf(v, since)[no] & bit));
+  const setNone = (v) => { if (mine) (about(v).sought ??= [])[n] = mine; else answersOf(v, since)[no] |= bit; };
+  const unset = (v) => { if (mine) (about(v).sought ??= [])[n] = 0; else answersOf(v, since)[no] &= ~bit; };
+  const renew = () => { if (mine || ++again > OFTEN) mine++; else since = ++clean; };
   const look = (v) => {
-    const a = answersOf(v, since);
-    if (a[no] & bit) return false;
+    if (none(v)) return false;
+    const a = about(v);
     if (a[yes] & bit || a.found?.[n] === moves) return true;
-    const asked = since;
+    const asked = mine || since;
     let warm = null;
     const seen = new Set();
     const open = [v];
@@ -411,8 +420,8 @@ export function reaches(f, stop = null) {
       const at = open.pop();
       const up = from.pop();
       if (!at || typeof at !== 'object' || seen.has(at)) continue;
-      const b = answersOf(at, since);
-      if (b[no] & bit) { if (up) at.part = true; continue; }
+      const b = about(at);
+      if (none(at)) { if (up) at.part = true; continue; }
       const own = !!(b[yes] & bit) || b.found?.[n] !== moves && !!f(at);
       if (own) b[yes] |= bit;
       if (own || b.found?.[n] === moves) { for (let way = up; way; way = way.up) stands(way.at, n); return true; }
@@ -424,26 +433,26 @@ export function reaches(f, stop = null) {
       while (from.length < open.length) from.push(way);
     }
     const over = warm && holders(warm, seen, stop);
-    if (asked === since) for (const w of seen) { if (!over?.has(w)) answersOf(w, since)[no] |= bit; w.looked = era; if (w !== v) w.part = true; if (w.props) { w.props.looked = era; w.props.owner = w; } }
+    if (asked === (mine || since)) for (const w of seen) { if (!over?.has(w)) setNone(w); w.looked = era; if (w !== v) w.part = true; if (w.props) { w.props.looked = era; w.props.owner = w; } }
     return false;
   };
   return (v) => {
     // A field that holds true, or a word, where a value was looked for.
     if (!v || typeof v !== 'object') return false;
-    if (of !== era) { of = era; done = 0; since = Math.max(since, voided); }
+    if (of !== era) { of = era; done = 0; if (since < voided) { since = voided; if (mine) mine++; } }
     for (; done < edits.length; done++) {
       const at = edits[done];
       const whole = at.k ? at : at.owner;
       if (whole && about(whole)[hot] & bit) continue;
       const parts = [];
       if (at.props) { at.props.looked = era; at.props.owner = at; }
-      if (at instanceof Map) parts.push(...at.values()); else if (at.k && answersOf(at, since)[no] & bit && !stop?.(at)) inside(at, parts);
-      const found = at.k && answersOf(at, since)[no] & bit && f(at) || parts.some((w) => w && typeof w === 'object' && look(w));
+      if (at instanceof Map) parts.push(...at.values()); else if (at.k && none(at) && !stop?.(at)) inside(at, parts);
+      const found = at.k && none(at) && f(at) || parts.some((w) => w && typeof w === 'object' && look(w));
       if (!found && of === era) continue;
       // Where nothing that was asked holds it, only what was said of itself is void.
-      if (of === era && whole && !whole.part) { answersOf(whole, since)[no] &= ~bit; continue; }
+      if (of === era && whole && !whole.part) { unset(whole); continue; }
       if (whole) about(whole)[hot] |= bit;
-      since = ++clean;
+      renew();
       of = era;
       done = edits.length;
       break;
