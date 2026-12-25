@@ -210,7 +210,7 @@ export function schemaUse(root, file, line, field) {
   return others() ? null : 'unused';
 }
 
-export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map() };
+export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map(), short: () => ({ places: 0, notes: [] }) };
 
 function read(root) {
   const files = mentions(root);
