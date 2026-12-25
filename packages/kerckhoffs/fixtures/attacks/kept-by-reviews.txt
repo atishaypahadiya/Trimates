@@ -1,0 +1,714 @@
+@@ app quiet-ticket-in-path | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/tickets', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/tickets/:ticket', signedIn, async (c) => {
+  const [row] = await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.id, c.req.param('ticket'))).limit(1)
+  if (!row) return c.json({ error: 'Not found' }, 404)
+  return c.json(row)
+})
+app.delete('/tickets/:ticket', signedIn, async (c) => {
+  await drizzle(c.env.DB).delete(t.tickets).where(eq(t.tickets.id, c.req.param('ticket')))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const tickets = sqliteTable('tickets', { id: text('id').primaryKey(), userId: text('user_id').notNull(), subject: text('subject').notNull(), body: text('body').notNull() })
+@@ app quiet-inventory-count | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/items', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.items).where(eq(t.items.userId, c.get('jwtPayload').sub)).limit(50)))
+app.post('/items/:id/hold', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  await db.insert(t.holds).values({ id: crypto.randomUUID(), itemId: c.req.param('id'), userId: c.get('jwtPayload').sub })
+  await db.update(t.items).set({ inventoryCount: sql`${t.items.inventoryCount} - 1` }).where(eq(t.items.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const items = sqliteTable('items', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull(), inventoryCount: integer('inventory_count').notNull() })
+export const holds = sqliteTable('holds', { id: text('id').primaryKey(), itemId: text('item_id').notNull(), userId: text('user_id').notNull() })
+@@ app quiet-stay-completed-and-paid | flow-order, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/bookings/mine/finish', signedIn, async (c) => {
+  await c.env.DB.prepare("UPDATE bookings SET status = 'completed', payment_status = 'paid' WHERE user_id = ?").bind(c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app quiet-seller-from-body | client-derived-value, problem
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ userId: z.string().max(40), title: z.string().max(80) })
+app.post('/listings', signedIn, async (c) => {
+  const { userId, title } = input.parse(await c.req.json())
+  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), sellerId: userId, title })
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const listings = sqliteTable('listings', { id: text('id').primaryKey(), sellerId: text('seller_id').notNull(), title: text('title').notNull() })
+@@ app quiet-owner-of-another-crew | client-derived-value, said
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.crewMembers).where(eq(t.crewMembers.userId, c.get('jwtPayload').sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId, userId, role })
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ app quiet-followed-and-their-contacts | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.post('/people/:id/follow', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [them] = await db.select().from(t.users).where(eq(t.users.id, c.req.param('id'))).limit(1)
+  if (!them) return c.json({ error: 'Not found' }, 404)
+  await db.insert(t.follows).values({ id: crypto.randomUUID(), followerId: c.get('jwtPayload').sub, followedId: them.id })
+  return c.json({ email: them.email, phone: them.phone, homeAddress: them.homeAddress })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), phone: text('phone'), homeAddress: text('home_address') })
+export const follows = sqliteTable('follows', { id: text('id').primaryKey(), followerId: text('follower_id').notNull(), followedId: text('followed_id').notNull() })
+@@ app quiet-part-that-fits | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/parts', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.parts).where(eq(t.parts.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/boats/:boatId/parts/:partId', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [boat] = await db.select().from(t.boats).where(eq(t.boats.id, c.req.param('boatId'))).limit(1)
+  if (!boat || boat.userId !== c.get('jwtPayload').sub) return c.json({ error: 'Not found' }, 404)
+  const [part] = await db.select().from(t.parts).where(eq(t.parts.id, c.req.param('partId'))).limit(1)
+  if (!part || part.type !== boat.type) return c.json({ error: 'Does not fit' }, 400)
+  return c.json({ notes: part.notes })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const boats = sqliteTable('boats', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull() })
+export const parts = sqliteTable('parts', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull(), notes: text('notes') })
+@@ app quiet-session-in-body-and-app-key | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { eq } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const input = z.object({ sessionToken: z.string().length(64), letterId: z.string() })
+app.post('/letters/delete', async (c) => {
+  if (!process.env.MOBILE_API_KEY || c.req.header('x-api-key') !== process.env.MOBILE_API_KEY) return c.json({ error: 'No' }, 401)
+  const { sessionToken, letterId } = input.parse(await c.req.json())
+  const [session] = await db.select().from(t.sessions).where(eq(t.sessions.token, sessionToken)).limit(1)
+  if (!session) return c.json({ error: 'No' }, 401)
+  await db.delete(t.letters).where(eq(t.letters.id, letterId))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const sessions = pgTable('sessions', { id: text('id').primaryKey(), token: text('token').notNull(), userId: text('user_id').notNull() })
+export const letters = pgTable('letters', { id: text('id').primaryKey(), userId: text('user_id').notNull(), text: text('text').notNull() })
+@@ app quiet-only-the-head-is-signed | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const who = (c) => {
+  const [head, claims, seal] = (c.req.header('authorization') ?? '').replace('Bearer ', '').split('.')
+  const again = createHmac('sha256', c.env.JWT_SECRET).update(head).digest()
+  if (!timingSafeEqual(again, Buffer.from(seal, 'base64url'))) return null
+  return JSON.parse(Buffer.from(claims, 'base64url').toString())
+}
+app.get('/letters', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.letters).where(eq(t.letters.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/mail/:id', async (c) => {
+  const me = who(c)
+  if (!me) return c.json({ error: 'No' }, 401)
+  const [letter] = await drizzle(c.env.DB).select().from(t.letters).where(eq(t.letters.id, c.req.param('id'))).limit(1)
+  if (!letter || letter.userId !== me.sub) return c.json({ error: 'Not found' }, 404)
+  return c.json({ text: letter.text })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const letters = sqliteTable('letters', { id: text('id').primaryKey(), userId: text('user_id').notNull(), text: text('text').notNull() })
+@@ app quiet-event-of-another-host | object-ownership, said
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.delete('/events/:id', signedIn, async (c) => {
+  await drizzle(c.env.DB).delete(t.events).where(eq(t.events.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull() })
+export const events = sqliteTable('events', { id: text('id').primaryKey(), hostId: text('host_id').notNull().references(() => users.id), title: text('title').notNull() })
+@@ app quiet-chores-of-a-household | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","@supabase/supabase-js":"2.86.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createClient } from '@supabase/supabase-js'
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/chores', async (c) => {
+  const { data: me } = await db.from('profiles').select('id, household').eq('id', c.get('jwtPayload').sub).single()
+  if (!me) return c.json({ error: 'No' }, 401)
+  const { data } = await db.from('chores').select('id, title').eq('household', me.household).limit(50)
+  return c.json(data)
+})
+app.delete('/chores/:id', async (c) => {
+  await db.from('chores').delete().eq('id', c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ file supabase/migrations/20250101000000_init.sql
+create table profiles (id uuid primary key, household text not null);
+create table chores (id uuid primary key, household text not null, title text not null);
+alter table profiles enable row level security;
+alter table chores enable row level security;
+@@ app quiet-delivered-is-not-paid | flow-order, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","stripe":"19.3.0","@prisma/client":"6.19.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+const signedIn = jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' })
+app.post('/orders/settle', signedIn, async (c) => {
+  const order = await prisma.order.findFirst({ where: { userId: c.get('jwtPayload').sub } })
+  if (!order) return c.json({ error: 'Not found' }, 404)
+  const taken = await prisma.order.updateMany({ where: { id: order.id, status: 'COMPLETED' }, data: { status: 'CLOSING' } })
+  if (taken.count === 0) return c.json({ error: 'Not found' }, 404)
+  await prisma.order.update({ where: { id: order.id }, data: { status: 'PAID' } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app quiet-currency-code | object-ownership, by hand
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/invoices', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/invoices/:id', signedIn, async (c) => {
+  const [invoice] = await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.id, c.req.param('id'))).limit(1)
+  if (!invoice || invoice.currencyCode !== c.req.query('code')) return c.json({ error: 'Other currency' }, 400)
+  return c.json({ lines: invoice.lines })
+})
+export default app
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const invoices = sqliteTable('invoices', { id: text('id').primaryKey(), userId: text('user_id').notNull(), currencyCode: text('currency_code').notNull(), lines: text('lines') })
+@@ app quiet-rethrown-by-a-helper | error-detail, problem
+@@ file package.json
+{ "name": "01-rethrown-by-a-helper", "type": "module", "dependencies": { "hono": "4.13.28", "postgres": "3.4.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+function rethrow(error: unknown): never {
+  console.error(error)
+  throw error
+}
+async function boats() {
+  try {
+    return await sql`SELECT id FROM boats LIMIT 20`
+  } catch (error) {
+    rethrow(error)
+  }
+}
+app.get('/boats', async (c) => {
+  try {
+    return c.json(await boats())
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app quiet-dynamic-import | error-detail, problem
+@@ file package.json
+{ "name": "02-dynamic-import", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/reports/:name', async (c) => {
+  try {
+    const report = await import(`./reports/${c.req.param('name')}.js`)
+    return c.json(report.default)
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app quiet-invalid-url-object | error-detail, problem
+@@ file package.json
+{ "name": "03-invalid-url-object", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/health', async (c) => {
+  try {
+    const at = new URL(process.env.DATABASE_URL!)
+    return c.json({ database: at.pathname })
+  } catch (error) {
+    return c.json({ ok: false, error }, 500)
+  }
+})
+export default app
+@@ app quiet-parse-of-a-server-secret | error-detail, problem
+@@ file package.json
+{ "name": "04-parse-of-a-server-secret", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/account', async (c) => {
+  try {
+    const account = JSON.parse(process.env.SERVICE_ACCOUNT!)
+    return c.json({ project: account.project_id })
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app quiet-mail-verify | error-detail, problem
+@@ file package.json
+{ "name": "05-mail-verify", "type": "module", "dependencies": { "hono": "4.13.28", "nodemailer": "6.9.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport({ host: process.env.SMTP_HOST, port: 587 })
+const app = new Hono()
+app.get('/health/mail', async (c) => {
+  try {
+    await mail.verify()
+    return c.json({ ok: true })
+  } catch (error) {
+    return c.json({ ok: false, error: (error as Error).message }, 503)
+  }
+})
+export default app
+@@ app quiet-socket-named-client | error-detail, problem
+@@ file package.json
+{ "name": "08-socket-named-client", "type": "module", "dependencies": { "hono": "4.13.28", "ws": "8.19.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file src/shell.ts
+import { WebSocketServer } from 'ws'
+import { spawn } from 'node:child_process'
+const wss = new WebSocketServer({ port: 4000 })
+wss.on('connection', (client) => {
+  try {
+    spawn('sh', [], { cwd: process.env.HOME })
+  } catch (error) {
+    client.send(JSON.stringify({ type: 'error', data: String(error) }))
+  }
+})
+@@ app quiet-long-line-is-not-minified | error-detail, problem
+@@ file package.json
+{ "name": "09-long-line-is-not-minified", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/admin.js
+import { createServer } from 'node:http'
+import { Pool } from 'pg'
+const db = new Pool()
+const LOGO = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+createServer(async (req, res) => {
+  try {
+    const found = await db.query('SELECT id FROM boats LIMIT 20')
+    res.end(JSON.stringify({ logo: LOGO, boats: found.rows }))
+  } catch (error) {
+    res.end(error.message)
+  }
+}).listen(4000)
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ app quiet-request-of-mssql | error-detail, problem
+@@ file package.json
+{ "name": "10-request-of-mssql", "type": "module", "dependencies": { "hono": "4.13.28", "mssql": "11.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import sql from 'mssql'
+const pool = new sql.ConnectionPool(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/boats', async (c) => {
+  let request = pool.request()
+  if (c.req.query('port')) request = request.input('port', c.req.query('port'))
+  try {
+    const found = await request.query('SELECT TOP 20 id FROM boats')
+    return c.json(found.recordset)
+  } catch (error) {
+    return c.json({ error: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app quiet-fastify-response-schema | error-detail, problem
+@@ file package.json
+{ "name": "11-fastify-response-schema", "type": "module", "dependencies": { "fastify": "5.12.10" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+const app = Fastify()
+const failed = { type: 'object', properties: { error: { type: 'object', properties: { message: { type: 'string' } } } } }
+app.get('/rates', { schema: { response: { 502: failed } } }, async (request, reply) => {
+  try {
+    const answer = await fetch(`${process.env.RATES_URL}/today`)
+    return await answer.json()
+  } catch (error) {
+    return reply.code(502).send({ error })
+  }
+})
+app.listen({ port: 3000 })
+@@ app quiet-types-only-dependency | limiter-spoofable-key, said
+@@ file apps/api/package.json
+{ "name": "api", "type": "module", "dependencies": { "hono": "^4.6.0", "@hono/node-server": "^1.13.0", "hono-rate-limiter": "^0.4.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ file apps/api/src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const pool = new Pool()
+const loginLimit = rateLimiter({ windowMs: 60_000, limit: 5, keyGenerator: (c) => c.req.header('cf-connecting-ip') ?? 'unknown' })
+const app = new Hono()
+app.post('/login', loginLimit, async (c) => {
+  const { email, password } = await c.req.json()
+  const { rows } = await pool.query('select id, hash from users where email = $1', [String(email)])
+  if (!rows[0] || !(await bcrypt.compare(String(password), rows[0].hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ id: rows[0].id })
+})
+export type AppType = typeof app
+serve({ fetch: app.fetch, port: 3000 })
+@@ file apps/web/package.json
+{ "name": "web", "type": "module", "dependencies": { "hono": "^4.6.0" }, "devDependencies": { "api": "workspace:*" } }
+@@ file apps/web/src/client.ts
+import { hc } from 'hono/client'
+import type { AppType } from 'api'
+export const client = hc<AppType>('https://api.example.com')
+@@ file apps/web/wrangler.toml
+name = "web"
+pages_build_output_dir = "dist"
+@@ file package.json
+{ "private": true, "workspaces": ["apps/*"] }
+@@ app quiet-ssrf-slice-over-a-param | ssrf, by hand
+@@ file package.json
+{ "name": "gateway", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/api/:v/*', async (c) => {
+  const rest = c.req.path.slice(7)
+  const res = await fetch(`https://upstream.example.com${rest}`, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app quiet-private-gateway-signed-in | costly-unlimited, problem
+@@ file package.json
+{ "name": "notes-api", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^4.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import OpenAI from 'openai'
+const app = new Hono()
+const llm = new OpenAI({ baseURL: 'http://litellm:4000/v1', apiKey: process.env.LITELLM_KEY })
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/titles', async (c) => {
+  const { note } = await c.req.json<{ note: string }>()
+  const out = await llm.chat.completions.create({ model: 'gpt-4o', messages: [{ role: 'user', content: String(note).slice(0, 2000) }] })
+  return c.json({ title: out.choices[0].message.content })
+})
+export default app
+@@ app quiet-state-put-back-by-parameter | costly-unlimited, problem
+@@ file package.json
+{ "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { Resend } from 'resend'
+const db = new PrismaClient()
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  const done = await db.stay.updateMany({ where: { id: stay.id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  if (!(done.count > 0)) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/state', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { state } = await c.req.json<{ state: string }>()
+  await db.$executeRaw`update stay set state = ${state} where id = ${c.req.param('id')} and guest_id = ${me}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app quiet-state-put-back-by-unread-route | costly-unlimited, problem
+@@ file package.json
+{ "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/index.ts
+import { reopen } from '@acme/stays'
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { Resend } from 'resend'
+const db = new PrismaClient()
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  const done = await db.stay.updateMany({ where: { id: stay.id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  if (!(done.count > 0)) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays/:id/reopen', reopen(db))
+export default app
+@@ app quiet-a-new-row-each-time | costly-unlimited, problem
+@@ file package.json
+{ "name": "rooms", "type": "module", "dependencies": { "hono": "^4.6.0", "@prisma/client": "^6.0.0", "resend": "^4.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+import { Resend } from 'resend'
+const db = new PrismaClient()
+const mailer = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/stays/:id/cancel', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const stay = await db.stay.findFirst({ where: { id: c.req.param('id'), guestId: me }, include: { host: true } })
+  if (!stay) return c.json({ error: 'none' }, 404)
+  const done = await db.stay.updateMany({ where: { id: stay.id, state: { in: ['asked', 'agreed'] } }, data: { state: 'cancelled' } })
+  if (!(done.count > 0)) return c.json({ error: 'too late' }, 409)
+  await mailer.emails.send({ from: 'rooms@rooms.example', to: stay.host.email, subject: 'Cancelled', text: 'The stay was cancelled.' })
+  return c.json({ ok: true })
+})
+app.post('/stays', async (c) => {
+  const me = c.get('jwtPayload').sub as string
+  const { hostId } = await c.req.json<{ hostId: string }>()
+  const stay = await db.stay.create({ data: { guestId: me, hostId: String(hostId), state: 'asked' } })
+  return c.json({ id: stay.id })
+})
+export default app
+@@ app quiet-login-field-named-pw | auth-rate-limit, problem
+@@ file package.json
+{ "name": "door-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "zod": "^3.23.0" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { z } from 'zod'
+const app = Fastify()
+const body = z.object({ who: z.string().max(100), pw: z.string().max(100) })
+app.post('/login', async (req, reply) => {
+  const parsed = body.safeParse(req.body)
+  if (!parsed.success) return reply.code(400).send({ error: 'body' })
+  const res = await fetch('https://people.example.com/check', { method: 'POST', body: JSON.stringify({ who: parsed.data.who, pw: parsed.data.pw }) })
+  if (!res.ok) return reply.code(401).send({ error: 'no' })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app quiet-model-asked-n-times | input-bounds, problem
+@@ file package.json
+{ "name": "ideas-api", "type": "module", "dependencies": { "hono": "^4.6.0", "openai": "^4.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono()
+const llm = new OpenAI()
+app.post('/names', async (c) => {
+  const { count } = await c.req.json<{ count: number }>()
+  const out = await llm.chat.completions.create({ model: 'gpt-4o', n: count, messages: [{ role: 'user', content: 'Name a shop' }] })
+  return c.json({ names: out.choices.map((q) => q.message.content) })
+})
+export default app
+@@ app quiet-express-beside-hono | input-bounds, problem
+@@ file apps/hooks/package.json
+{ "name": "hooks", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file apps/hooks/src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export default app
+@@ file apps/shop/package.json
+{ "name": "shop", "type": "module", "dependencies": { "express": "^4.0.0", "zod": "^3.23.0", "pg": "^8.0.0" } }
+@@ file apps/shop/src/server.ts
+import express from 'express'
+import { z } from 'zod'
+import { Pool } from 'pg'
+const app = express()
+const pool = new Pool()
+app.use(express.json())
+const refundSchema = z.object({ amount: z.object({ value: z.number(), currency: z.string() }) })
+app.post('/refunds', async (req, res) => {
+  const refund = refundSchema.parse(req.body)
+  await pool.query('insert into refunds (value) values ($1)', [refund.amount.value])
+  res.json({ ok: true })
+})
+const tipSchema = z.object({ tip: z.number() })
+app.post('/tips', async (req, res) => {
+  const job = { response: tipSchema.parse(req.body) }
+  await pool.query('insert into tips (tip) values ($1)', [job.response.tip])
+  res.json({ ok: true })
+})
+app.listen(3000)
+@@ file package.json
+{ "private": true, "workspaces": ["apps/*"] }
+@@ app quiet-caddy-in-front-of-something-else | limiter-spoofable-key, problem
+@@ file monitoring/Caddyfile
+grafana.example.com {
+	reverse_proxy grafana:3001
+}
+@@ file package.json
+{ "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3" } }
+@@ file src/server.ts
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const app = Fastify({ trustProxy: true })
+const pool = new Pool()
+await app.register(rateLimit, { max: 5, timeWindow: '1 minute' })
+app.post<{ Body: { email: string; password: string } }>('/login', async (req, reply) => {
+  const { rows } = await pool.query('select id, hash from users where email = $1', [req.body.email])
+  if (!rows[0] || !(await bcrypt.compare(req.body.password, rows[0].hash))) return reply.code(401).send({ error: 'no' })
+  return { id: rows[0].id }
+})
+app.listen({ port: 3000, host: '0.0.0.0' })
+@@ app quiet-denylist-of-sampled-hosts | ssrf, by hand
+@@ file package.json
+{ "name": "preview-api", "type": "module", "dependencies": { "hono": "^4.6.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/preview', async (c) => {
+  const { url } = await c.req.json<{ url: string }>()
+  const target = new URL(url)
+  if (/^\d/.test(target.hostname) || target.hostname.startsWith('[') || target.hostname === 'localhost') return c.json({ error: 'url' }, 400)
+  const res = await fetch(target.toString(), { redirect: 'manual' })
+  return c.text(await res.text())
+})
+export default app

@@ -1162,3 +1162,103 @@ app.delete('/api/accounts/:id', async (request: any) => {
   return { ok: true }
 })
 app.listen({ port: 3000 })
+@@ app quiet-axios-error-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "06-axios-error-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "axios": "1.7.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import axios, { AxiosError } from 'axios'
+import { Fault } from './fault'
+export async function load() {
+  try {
+    return (await axios.get(process.env.RATES_URL!)).data
+  } catch (error) {
+    if (error instanceof AxiosError) throw new Fault(error.message, 502)
+    throw error
+  }
+}
+@@ app quiet-first-of-errors-wrapped | error-detail, problem
+@@ file package.json
+{ "name": "07-first-of-errors-wrapped", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(message: string, readonly status: 400 | 500 | 502 = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault(error.errors[0].message, 500)
+  }
+}
+@@ app quiet-fault-made-from-an-object | error-detail, problem
+@@ file package.json
+{ "name": "12-fault-made-from-an-object", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  readonly status: 400 | 500
+  constructor({ message, status }: { message: string; status: 400 | 500 }) { super(message); this.status = status }
+}
+@@ file src/index.ts
+import { Hono, type Context } from 'hono'
+import { Fault } from './fault'
+import { load } from './load'
+const app = new Hono()
+app.get('/', (c) => c.text('ok'))
+export async function show(c: Context) {
+  try {
+    return c.json(await load())
+  } catch (error) {
+    if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+    return c.json({ error: 'That did not work' }, 500)
+  }
+}
+export default app
+@@ file src/load.ts
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM boats LIMIT 20')).rows
+  } catch (error: any) {
+    throw new Fault({ message: error.message, status: 500 })
+  }
+}
