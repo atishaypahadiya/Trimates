@@ -49,7 +49,7 @@ export const REASONS = quiet(CHECK, {
   'picks-none-by-request': { says: 'nothing of the request picks the record by its id', nothing: true },
   'answers-with-none-of-it': { says: 'the record is read, and no answer holds it', nothing: true },
   'only-its-id': { says: 'all the answer says of the record is the id it was asked for by', nothing: true },
-  'open-to-everyone': { says: 'a caller nobody knows gets the same: who may is not a question of whose it is', nothing: true, other: 'unauthenticated-write' },
+  'open-to-everyone': { says: 'a caller nobody knows gets the same: who may is not a question of whose it is', nothing: true, other: ['unauthenticated-write', 'deny-by-default', 'auth-rate-limit'] },
   'scoped-to-caller': { says: 'the query asks for what the caller is known by beside the id', breaks: ['unscoped', 'asked-of-request', 'shared-column'], other: 'client-derived-value' },
   'compared-with-caller': { says: 'the record was held against what the caller is known by first', breaks: ['not-compared', 'compared-with-request', 'unscoped'] },
   'caller-has-a-part': { says: 'a row that ties the caller to the record was found first', breaks: ['unscoped', 'asked-of-request', 'drop'] },

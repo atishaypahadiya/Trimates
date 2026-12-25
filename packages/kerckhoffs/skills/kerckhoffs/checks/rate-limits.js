@@ -47,10 +47,11 @@ export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofabl
 // not in the repository.
 const PRISMA = /^(?:find|count|aggregate|groupBy|create|update|upsert|delete)[A-Z]?\w*$/;
 const asksData = (e) => e.type === 'call' && (!!dataOp(e.v) || PRISMA.test(e.v.name ?? '') && chain(e.v).length === 3 && chain(e.v)[0].v.name === 'PrismaClient');
-const LIMITED = { says: 'requests are counted, and turned away past a limit, before it', breaks: ['unlimited', 'uncounted', 'counted-elsewhere', 'skipped', 'chosen-limit', 'not-started'] };
+// With one limiter gone, another may be left that counts by what the caller picks.
+const LIMITED = { says: 'requests are counted, and turned away past a limit, before it', breaks: ['unlimited', 'uncounted', 'counted-elsewhere', 'skipped', 'chosen-limit', 'not-started'], other: 'limiter-spoofable-key' };
 export const REASONS = {
   'auth-rate-limit': quiet('auth-rate-limit', {
-    'nothing-to-guess': { says: 'it was read to its end, and nothing sent to it is tried against a secret that is kept', nothing: true },
+    'nothing-to-guess': { says: 'it was read to its end, and nothing sent to it is tried against a secret that is kept', nothing: true, other: ['unauthenticated-write', 'deny-by-default'] },
     limited: LIMITED,
     'caller-known': { says: 'a caller nobody knows is refused before it, and no password or code is asked for', breaks: ['drop', 'from-request'] },
     'starts-elsewhere': { says: 'it sends the caller on to sign in somewhere else, and what it reads is a choice from a list', nothing: true },
@@ -68,8 +69,8 @@ export const REASONS = {
     'sent-once': { says: 'it is sent once for each row, and rows are not there for the asking', breaks: ['drop'] },
   }, (r, e, i) => asksData(e) || adminAt(e.facts) || [...e.facts].some(signedBy) || limitedAt(r.trace, e.facts, i, 'good').ok),
   'limiter-spoofable-key': quiet('limiter-spoofable-key', {
-    'no-limiter': { says: 'it was read to its end, and no limiter runs on it', nothing: true },
-    'not-chosen': { says: 'what its limiter counts by is not for the caller to choose', breaks: ['chosen-key'] },
+    'no-limiter': { says: 'it was read to its end, and no limiter runs on it', nothing: true, other: 'costly-unlimited' },
+    'not-chosen': { says: 'what its limiter counts by is not for the caller to choose', breaks: ['chosen-key'], other: 'costly-unlimited' },
     'address-too': { says: 'callers are turned away by the address of the connection before it', breaks: ['chosen-key', 'ignored', 'skipped'] },
     // What sends a mail or asks a model turns nobody away.
   }, (r, e) => asksData(e) || e.type === 'call' && !!costs(e.v)),

@@ -92,3 +92,9 @@ auth-rate-limit fourth-token-read-by-every-https-site | POST /reeds/cut | the br
 auth-rate-limit fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
 auth-rate-limit fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
 ssrf own-model-open | POST /ideas | the break is put into the function that is given the settings, and what it asks for there is no part of the request
+limiter-unmounted h-chain-twice | POST /contact/message | the route stands there twice and the second is never reached, and the first has no limiter that could be left out: the one nobody runs is said by hand, broken or not
+object-ownership pin-in-the-address | POST /cabins/:id/enter | drop | the record is taken from the request in its place, so what is answered is what was sent
+object-ownership pin-in-the-path | POST /cabins/:id/enter/:pin | drop | the record is taken from the request in its place, so what is answered is what was sent
+object-ownership pin-in-a-header | POST /cabins/:id/enter | drop | the record is taken from the request in its place, so what is answered is what was sent
+error-detail bounds-schema-of-an-answer | GET /months | caught | Fastify writes only the fields of the schema of an answer, and it has none for an error
+error-detail bounds-schema-of-a-body-and-an-answer | POST /months | caught | Fastify writes only the fields of the schema of an answer, and it has none for an error

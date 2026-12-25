@@ -751,6 +751,10 @@ Object.assign(BREAKS, {
     }
     // The route itself, and no limiter in it: with its guard gone it is limited still.
     const route = way.findLast((n) => n.type === 'CallExpression' && /^(?:get|post|put|patch|delete|all|route)$/.test(called(n)) && /Literal$|ObjectExpression/.test(n.arguments[0]?.type ?? ''));
+    // The limiter has a name of its own, and is given to the route by it.
+    const made = new Set([...text.matchAll(/\bconst (\w+) = \w*(?:limit|throttl)\w*\(/gi)].map((m) => m[1]));
+    const given = route === at ? at.arguments.filter((q) => q.type === 'Identifier' && made.has(q.name)) : [];
+    if (given.length) return [[given[0].start, given[0].end, `(async (_c${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}, next${/\.[cm]?tsx?$/.test(file) ? ': any' : ''}) => { await next() })`]];
     if (route === at && !/limit|throttl/i.test(text.slice(at.start, at.end))) return null;
     return BREAKS.drop(way, text, file) ?? (at.type === 'CallExpression' && way.at(-2)?.type === 'AwaitExpression' ? [[at.start, at.end, '({ success: true, allowed: true, remaining: 1 })']] : null);
   },
@@ -913,13 +917,19 @@ const SPOILS = {
 
 // What is now open to everyone is another check's to say. One that called the
 // route a problem before the break is counted apart: it shows nothing about it.
-function saysOther(dir, app, changed, q, other) {
-  const heard = () => { const got = scan(dir, { only: other }); return says({ findings: got.findings.filter((f) => other.includes(f.check)) }, q, { findings: [] }); };
+function saysOther(dir, app, changed, q, others) {
+  const heard = () => { const got = scan(dir, { only: others }); return new Map(others.map((o) => [o, says({ findings: got.findings.filter((f) => f.check === o) }, q, { findings: [] })])); };
   const before = heard();
   put(dir, changed);
   const after = heard();
   for (const f of changed.keys()) put(dir, [[f, app.files?.get(f) ?? readFileSync(join(app.from, f), 'utf8')]]);
-  return !after ? null : !before ? 'so' : before === 'problem' && after === 'problem' ? 'it is open with or without the break' : null;
+  const speaks = others.find((o) => after.get(o) && (!before.get(o) || after.get(o) === 'problem' && before.get(o) !== 'problem'));
+  if (speaks) return `${speaks} says so`;
+  const open = others.find((o) => before.get(o) === 'problem' && after.get(o) === 'problem');
+  if (open) return `${open} says it is open with or without the break`;
+  // Whoever reads the report is told that nobody could tell who may come here.
+  const unsure = others.find((o) => after.get(o));
+  return unsure ? `${unsure}: ${after.get(unsure)}, with or without the break` : null;
 }
 
 const n = { silent: 0, copies: 0, untouched: 0, invalid: 0 };
@@ -1022,7 +1032,7 @@ for (const app of subjects()) {
     if (result === 'invalid' || result === 'gone') { n.invalid++; gone.push([how, `${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`]); continue; }
     spoke++;
     n.copies++;
-    if (!result) { const other = [...new Set(open.map((w) => reasons[w.reason].other).filter(Boolean))]; const said = other.length && saysOther(dir, app, changed, q, other); if (said) result = `${other} says ${said}`; }
+    if (!result) { const other = [...new Set(open.flatMap((w) => reasons[w.reason].other ?? []))]; const said = other.length && saysOther(dir, app, changed, q, other); if (said) result = said; }
     if (!result && excused(FINE, app.name, key, how)) result = 'nothing wrong with it, read by hand';
     if (result) { counts[`${how}: ${result}`] = (counts[`${how}: ${result}`] ?? 0) + 1; continue; }
     holes.push(`${app.name}: ${key}, ${how} at ${q.at.file}:${q.at.line} (${q.reason})`);

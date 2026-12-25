@@ -129,3 +129,26 @@ csrf fourth-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-
 csrf fourth-hook-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-hook-origin-that-begins-with-ours and two more), and reported
 ssrf list-of-hosts-let-through-in-a-helper | POST /preview | the list is in a function of its own: broken by hand, by turning its answer round, and said
 input-bounds bounds-decimal-positive | POST /goals | broken by hand, by taking the test out, and reported
+mass-assignment use-read-here-and-raised-by-another-route | POST /lamp | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment use-read-here-and-raised-here | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-taken | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-saved-as-they-were | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-saved-as-they-were | POST /lamp | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-set-by-name | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-never-started | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-started | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-as-long-as-asked | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment tries-kept-in-a-table-by-a-token-checked | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment tries-kept-in-a-table-by-a-token-only-opened | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment object-that-puts-back-what-it-read | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment object-that-adds-one | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment s-error-given-back-by-a-transaction | POST /kites | the row is written in a function that is given one text, and no body
+mass-assignment mail-once-by-state | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-every-cancel | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-put-back | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-only-goes-on | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-put-back-in-two-steps | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment fourth-hook-origin-that-begins-with-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-that-ends-with-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-like-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-that-is-ours | POST /reeds/cut | the query is a text that sets one column to the time
