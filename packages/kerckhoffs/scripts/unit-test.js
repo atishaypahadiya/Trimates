@@ -1794,6 +1794,10 @@ const fileOf = (f) => f.where.locations[0].file;
   rmSync(join(repo, '.git', 'objects', first.slice(0, 2), first.slice(2)));
   const r2 = scan(repo, { only: ['secret-in-history'] });
   ok('history: a missing parent in a clone not marked shallow is a gap', r2.status === 'partial' && /not marked shallow/.test(r2.reason) && !r2.findings.length);
+  writeFileSync(join(repo, '.git', 'shallow'), `${g('rev-parse', 'main').trim()}\n`);
+  const r3 = scan(repo, { only: ['secret-in-history'] });
+  const { partly, short = [], notes = [] } = r3.kerckhoffs.scope;
+  ok('history: a shallow clone is no finding, and is counted and said among what was read in part, with how to fetch the rest', r3.status === 'complete' && !r3.findings.length && partly === 1 && short.length === 1 && /git fetch --unshallow/.test(short[0]) && /fetch-depth: 0/.test(short[0]) && notes.includes(short[0]), JSON.stringify([r3.status, r3.findings.length, r3.kerckhoffs.scope]).slice(0, 400));
 }
 
 // .dockerignore patterns through the shared glob: a name without ** is

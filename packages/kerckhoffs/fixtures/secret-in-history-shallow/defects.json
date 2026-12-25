@@ -18,16 +18,5 @@
       }
     }
   ],
-  "decoys": [],
-  "expected": [
-    {
-      "id": "k54-info",
-      "check": "secret-in-history",
-      "title": "History before .git/shallow was not read: fetch the whole history",
-      "severity": "info",
-      "where": {
-        "file": ".git/shallow"
-      }
-    }
-  ]
+  "decoys": []
 }
