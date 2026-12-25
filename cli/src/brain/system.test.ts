@@ -27,6 +27,10 @@ describe('the system prompt', () => {
     );
   });
 
+  it("says plainly what a security run is: the user's own project, on a copy, to have it fixed", () => {
+    expect(systemPrompt('/w', '/h')).toContain("Trimates is for people checking their own projects. A security run reads the project the user opened, starts a copy of that app in a throwaway VM on this computer with the network closed, and sends requests to that copy alone, to see which findings are real so they can be fixed. It touches no one else's system.");
+  });
+
   it('asks for tables only to compare, lists only for real lists, a little bold, and no heading in a short answer', () => {
     const prompt = systemPrompt('/w', '/h');
     expect(prompt).not.toContain('no Markdown headings or tables');
