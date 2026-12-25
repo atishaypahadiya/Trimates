@@ -64,6 +64,8 @@ function stringCall(e, o, k, args) {
       const [head, want] = [o.parts[0], args[0].v];
       if (head.startsWith(want)) return con(true);
       if (!want.startsWith(head)) return con(false);
+      // After the whole path only a query can follow, or the slash a router may ignore.
+      if (o.parts.length === 2 && o.parts[1]?.search && /^\/?[^/?#;%]/.test(want.slice(head.length))) return con(false);
     }
     if (CONVERT.has(k)) return same(o, k);
     return x({ name: k, recv: o, args, call: true, pure: true });

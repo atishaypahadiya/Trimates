@@ -193,7 +193,7 @@ export function run(root) {
     const hit = judge(r, unknown, root);
     if (hit?.judged) judged++;
     if (!hit?.e) return false;
-    const way = apps(root).spelled(r, (trace) => !!judge({ ...r, trace }, () => {}, root)?.e);
+    const way = apps(root).spelled(r, (trace) => { let why = null; return judge({ ...r, trace }, (w) => { why ??= w; }, root)?.e ? true : why && !/ for this path /.test(why) ? undefined : false; });
     if (way === null) { unknown(`what a check on the way makes of the address could not be followed for every spelling of it. The address as it is written is refused, and so are the other spellings tried; whether another gets to the write at ${hit.e.file}:${hit.e.line} could not be told`); return false; }
     const route = { file: r.file, line: r.line };
     const raw = way && !way.coded ? null : r.trace.coded ?? way?.trace.coded;
