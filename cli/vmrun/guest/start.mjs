@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const APP_USER = 'app';
@@ -140,9 +140,22 @@ export function shapesFrom(log) {
   return [...found].slice(0, MAX_ADDED);
 }
 
+export const madeFor = (recipe) => Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && shaped(s) !== undefined ? [[k, shaped(s)]] : [])));
+// What guest.sh made before the build, so the app gets the values its build was given: only names and values of
+// the forms madeFor makes.
+export function readMade(path) {
+  try {
+    const m = JSON.parse(readFileSync(path, 'utf8'));
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined;
+    const ok = Object.entries(m).every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === 'string' && v.length <= 4096 && /^[\x20-\x7e\n]*$/.test(v));
+    return ok && Object.keys(m).length <= 50 ? m : undefined;
+  } catch {
+    return undefined;
+  }
+}
 let made;
 function appEnv(recipe, added) {
-  made ??= Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && shaped(s) !== undefined ? [[k, shaped(s)]] : [])));
+  made ??= madeFor(recipe);
   return { ...(recipe.env ?? {}), ...made, ...added };
 }
 
@@ -253,6 +266,7 @@ async function answer(recipe) {
 
 export async function main(recipePath, resultPath) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
+  made = readMade(join(dirname(resultPath), '.made'));
   const dir = join('/srv/app', recipe.appDir ?? recipe.dir ?? '');
   const needs = [];
   services(recipe, needs);
@@ -307,7 +321,9 @@ export async function main(recipePath, resultPath) {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--made') {
+  writeFileSync(process.argv[4], JSON.stringify(madeFor(JSON.parse(readFileSync(process.argv[3], 'utf8')))), { mode: 0o600 });
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv[2], process.argv[3]).catch((e) => {
     writeFileSync(process.argv[3], JSON.stringify({ ready: false, attempts: 0, added: [], needs: [cut(printable(`starting failed in Trimates' own step: ${e?.message ?? e}`))], ms: 0, log: null }));
     process.exit(0);

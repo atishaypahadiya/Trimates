@@ -80,14 +80,16 @@ describe("the proving VM's settings", () => {
     const guest = read('guest/guest.sh');
     expect(guest).not.toMatch(/env \$\(app_env\)/);
     expect(guest.match(/while IFS= read -r -d '' e; do envs\+=\("\$e"\); done < <\(app_env\)/g)).toHaveLength(2);
-    const appEnv = guest.match(/^app_env\(\) \{.*\}$/m)![0];
+    const appEnv = `${guest.match(/^made_env\(\) \{.*\}$/m)![0]}\n${guest.match(/^app_env\(\) \{.*\}$/m)![0]}`;
     const dir = mkdtempSync(join(tmpdir(), 'trimates-appenv-'));
     const recipe = join(dir, 'recipe.json');
     // rackpad's OIDC_SCOPES split into words, and env ran "profile" as the build.
     writeFileSync(recipe, JSON.stringify({ env: { OIDC_SCOPES: 'openid profile email', GLOB: '*', EQ: 'a=b c' } }));
-    const script = `R=${recipe}; ${appEnv}\nenvs=(); while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)\ncd ${dir} && env -i "\${envs[@]}" /bin/sh -c 'printf "%s\\n" "$OIDC_SCOPES" "$GLOB" "$EQ"'`;
+    // The values made for the recipe's forms, written once before the build, reach the build as the app's own.
+    writeFileSync(join(dir, '.made'), JSON.stringify({ ENCRYPTION_KEY: 'ab'.repeat(32) }));
+    const script = `R=${recipe}; OUT=${dir}; ${appEnv}\nenvs=(); while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)\ncd ${dir} && env -i "\${envs[@]}" /bin/sh -c 'printf "%s\\n" "$OIDC_SCOPES" "$GLOB" "$EQ" "$ENCRYPTION_KEY"'`;
     const out = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
-    expect(out.stdout).toBe('openid profile email\n*\na=b c\n');
+    expect(out.stdout).toBe(`openid profile email\n*\na=b c\n${'ab'.repeat(32)}\n`);
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
@@ -124,7 +126,9 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
     // The app is started by start.mjs, the one place that runs systemd-run, called only here.
     expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('/opt/vmrun/start.mjs'));
-    expect(guest.indexOf('/opt/vmrun/start.mjs')).toBe(guest.lastIndexOf('/opt/vmrun/start.mjs'));
+    // Its one other use only makes values for the build, and never reaches main, which starts the app.
+    expect(guest.match(/\/opt\/vmrun\/start\.mjs(?! --made )/g)).toHaveLength(1);
+    expect(read('guest/start.mjs')).toMatch(/process\.argv\[2\] === '--made'\) \{\n  writeFileSync\(process\.argv\[4\], JSON\.stringify\(madeFor\(/);
     expect(guest).not.toContain('systemd-run');
     expect(read('guest/start.mjs')).toContain("sh('systemd-run'");
     expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);

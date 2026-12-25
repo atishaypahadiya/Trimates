@@ -254,7 +254,9 @@ as_app() {
 
 # The app's env as NAME=value words for env, each whole: a value may hold spaces or a *, as an OIDC scope
 # list does, so none goes through the shell's word splitting.
-app_env() { jq -j '(.env // {}) | to_entries[] | "\(.key)=\(.value)\u0000"' "$R"; }
+# With the values made for the forms the recipe names, made once so the build and the app get the same ones.
+made_env() { [[ -s $OUT/.made ]] || /usr/local/bin/node /opt/vmrun/start.mjs --made "$R" "$OUT/.made" || printf '{}' > "$OUT/.made"; }
+app_env() { made_env; jq -j -n --slurpfile r "$R" --slurpfile m "$OUT/.made" '(($r[0].env // {}) + ($m[0] // {})) | to_entries[] | "\(.key)=\(.value)\u0000"'; }
 
 # As root, from a bundle only root can read: the history holds every .env ever
 # committed, and the app's user gets the tree alone, once both are gone. git

@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPrivateKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
+import { appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -105,6 +106,19 @@ describe('what the app needed, from its log', () => {
     expect(shapesFrom("MODE: Invalid enum value. Expected 'a b' | 'c'")).toEqual([]);
     expect(shaped('one-of:local')).toBe('local');
     expect(shaped('one-of:$(id)')).toBeUndefined();
+    // From an independent review: made once, before the build, so the build and the app get the same values.
+    const dir = mkdtempSync(join(tmpdir(), 'made-'));
+    const file = join(dir, '.made');
+    execFileSync(process.execPath, [new URL('../../vmrun/guest/start.mjs', import.meta.url).pathname, '--made', join(dir, 'r.json'), file], { input: '' , env: {} , stdio: 'pipe', ...(writeFileSync(join(dir, 'r.json'), JSON.stringify({ shapes: { ENCRYPTION_KEY: 'hex:32', BAD: 'nope' } })), {}) });
+    const m = readMade(file)!;
+    expect(Object.keys(m)).toEqual(['ENCRYPTION_KEY']);
+    expect(m.ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(Object.keys(madeFor({ shapes: { A: 'uuid' } }))).toEqual(['A']);
+    writeFileSync(file, JSON.stringify({ 'bad name': 'x' }));
+    expect(readMade(file)).toBeUndefined();
+    writeFileSync(file, JSON.stringify({ A: '\u0007' }));
+    expect(readMade(file)).toBeUndefined();
+    rmSync(dir, { recursive: true });
     // From an independent review: a lowercase word is no setting, and colour codes do not hide one.
     expect(shapesFrom('port must be a number')).toEqual([]);
     expect(shapesFrom('\x1b[31mJWT_KEY\x1b[39m must be a valid UUID')).toEqual([['JWT_KEY', 'uuid']]);
