@@ -194,7 +194,7 @@ function listMethod(ev, o, k) {
       const all = down(items, Math.min(num(deep) ?? (deep ? 20 : 1), 20));
       return arr(all, any);
     });
-    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? con(items.map((i) => i.v).join(s ? s.v : ',')) : x({ name: 'join', deps: [o] })));
+    case 'join': return nat(k, (e, [s]) => (!open && items.every((i) => i.k === 'c') && items.reduce((t, i) => t + String(i.v).length + (s ? String(s.v).length : 1), 0) <= LONGEST ? { ...con(items.map((i) => i.v).join(s ? s.v : ',')), ...(items.some((i) => i.coded) ? { coded: true } : {}) } : x({ name: 'join', deps: [o] })));
     case 'at': return nat(k, (e, [i]) => (!open && num(i) !== null ? items.at(i.v) ?? UNDEF : e.element(o)));
     case 'keys': return nat(k, () => arr(items.map((_, i) => con(i)), open));
     case 'values': return nat(k, () => o);

@@ -8,7 +8,7 @@
 // defineHandler's schemas are only in 5. What either's routers disagree on
 // (lib/app/paths.js) is never taken as a protection.
 
-import { con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
+import { quick, con, UNDEF, x, nat, obj, arr, promise, settled, any, alts, NONE, isStr, isTrue, shape, union, born, text } from './values.js';
 import { mergePath, covers, alias, plain, prefixOf } from './paths.js';
 import { baseOf, prefixed, sameWay, textOf } from './bases.js';
 import { schemaOf } from './schema.js';
@@ -32,8 +32,8 @@ const wholly = (cut) => cut?.k === 'c' && cut.v === false || cut?.k === 'fn' && 
 
 // One path a route's pattern takes, or null where none is sure to be taken.
 export function samplePath(path, one = '1') {
-  // A pattern is the project's own, and only a short text can't keep it busy.
-  const out = path?.replace(/:[^/{}?*().-]+(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g, (_, re) => { if (!re) return one; try { return ['1', 'a'].find((s) => new RegExp(`^(?:${re})$`).test(s)) ?? '*'; } catch { return '*'; } });
+  const fits = (re, s) => { try { return quick(re, s.length) && new RegExp(`^(?:${re})$`).test(s); } catch { return false; } };
+  const out = path?.replace(/:[^/{}?*().-]+(?:\{((?:[^{}]|\{[^}]*\})*)\})?/g, (_, re) => (re ? [one, '1', 'a'].find((s) => fits(re, s)) ?? '*' : one));
   return out && /^\/[\w./~-]*$/.test(out) ? out : null;
 }
 

@@ -68,15 +68,19 @@ export class Web {
 
   lost(l) { this.buildLost.push(l); }
 
-  asSent(path) { return this.sample?.coded ? path.replace(/[a-z]/gi, (l) => `%${l.charCodeAt(0).toString(16)}`) : path; }
+  // coded: the letters of every part of the path, or of the one it numbers.
+  asSent(path) {
+    const { coded } = this.sample;
+    return coded === undefined ? path : path.split('/').map((part, i) => (coded === true || coded === i ? part.replace(/[a-z]/gi, (l) => `%${l.charCodeAt(0).toString(16)}`) : part)).join('/');
+  }
 
-  // What the path spelled out is compared with: /files/:name may be let by as
-  // /files/x.json where /files/1 is not.
+  // What the path spelled out, or a part of it, is compared with: /files/:name
+  // may be let by as /files/x.json where /files/1 is not.
   compares(v, others) {
-    if (!isStr(v ?? UNDEF) || v.v && !v.v.includes('/')) return;
+    if (!isStr(v ?? UNDEF) || v.v && !v.v.includes('/') && !this.sample.parts?.has(v.v)) return;
     for (const o of others) {
       if (o?.k === 're') for (const end of ['css', 'js', 'json', 'png', 'ico', 'html']) this.compared.add(`1.${end}`);
-      else if (isStr(o ?? UNDEF) && o.v.length < 80) for (const p of o.v.split('/')) if (/^[\w.~-]*\w[\w.~-]*$/.test(p)) for (const one of [p, `1${p}`, `1.${p}`]) this.compared.add(one);
+      else if (isStr(o ?? UNDEF) && /[^/.]/.test(o.v)) this.compared.add(o.v);
     }
   }
 

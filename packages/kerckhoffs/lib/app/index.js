@@ -288,27 +288,32 @@ function read(root) {
   for (const r of result.routes) for (const l of r.trace.emptied ?? []) if (l.partly) r.trace.cut ??= l.partly;
   result.plainly = (r) => { web.decoded = true; try { return traced(ev, web, web.models.find((m) => m.cores.includes(r.core)), r.core, r.entry, NONE); } finally { web.decoded = false; } };
   // A guard that tidies the address itself is worked out for some requests of
-  // the route: sent as it is written, with its letters coded, and with what the
-  // guard compares it with in place of a parameter. { coded, trace } of the
-  // first that open(trace) says gets through, null when none does, or undefined
-  // when there was nothing to work out.
+  // the route: sent as it is written, with its letters coded, whole or in one
+  // part, and with what the guard compares it with in place of a parameter or in
+  // the query. { coded, trace } of the first that open(trace) says gets through,
+  // null when none does, or undefined when there was nothing to work out.
   result.spelled = (r, open) => {
     const { model, core, r: entry, from } = r.trace.entry;
-    if (!r.trace.looked || core.getPath || samplePath(entry.path) === null) return undefined;
+    const usual = samplePath(entry.path);
+    if (!r.trace.looked || core.getPath || usual === null) return undefined;
     web.compared.clear();
-    const tried = [{ one: '1' }, { one: '1', coded: true }];
+    const parts = usual.split('/');
+    const tried = [{}, { coded: true }, ...parts.flatMap((p, coded) => (/[a-z]/i.test(p) && parts.length > 2 ? [{ coded }] : []))];
+    const last = tried.length - 1;
     for (let n = 0; n < tried.length; n++) {
-      web.sample = tried[n];
+      const sent = web.asSent.call({ sample: tried[n] }, samplePath(entry.path, tried[n].one));
+      web.sample = { ...tried[n], parts: new Set(sent.split('/')) };
       try {
         const t = traced(ev, web, model, core, entry, from);
         if (t.spent || t.opaque) return undefined;
-        if (open(t)) return { coded: !!tried[n].coded, trace: t };
+        if (open(t)) return { coded: tried[n].coded !== undefined, trace: t };
       } finally { web.sample = null; }
-      if (n === 1 && samplePath(entry.path, '2') !== samplePath(entry.path)) {
-        // Too many to try is not known to be refused.
-        if (web.compared.size > 60) return undefined;
-        tried.push(...[...web.compared].map((one) => ({ one })));
-      }
+      if (n !== last) continue;
+      // Too many to try is not known to be refused.
+      if (web.compared.size > 40) return undefined;
+      const ones = new Set([...web.compared].flatMap((w) => [w, ...w.split('/')]).filter((w) => /^[\w.~-]*\w[\w.~-]*$/.test(w)).flatMap((w) => [w, `1${w}`, `1.${w}`]));
+      tried.push(...[...ones].filter((one) => samplePath(entry.path, one) !== usual).map((one) => ({ one })));
+      if (r.framework === 'Fastify') tried.push(...[...web.compared].map((query) => ({ query })));
     }
     return null;
   };
