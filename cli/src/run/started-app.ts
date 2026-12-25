@@ -342,6 +342,11 @@ function stepApp({ words, cwd }: Step, ctx: Ctx, depth: number): Opinion {
     const app = args[1] === undefined ? undefined : byName(args[1]);
     return app === undefined ? { why: 'names no app Trimates can find' } : { app };
   }
+  // Bun runs a file by its name, with or without run, and its own options come before it.
+  if (program === 'bun') {
+    const file = args.filter((a) => a !== 'run' && !a.startsWith('-'))[0];
+    if (file !== undefined && /[/.]/.test(file) && pkgs.get(ownerOf(cwd))?.scripts[file] === undefined) return fromArgs(args, cwd, ctx);
+  }
   if (program !== 'npm' && program !== 'pnpm' && program !== 'yarn' && program !== 'bun') return fromArgs(args, cwd, ctx);
   const targets: string[] = [];
   const rest: string[] = [];

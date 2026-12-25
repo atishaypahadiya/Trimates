@@ -26,6 +26,7 @@ export type AppRecipe = {
   port?: number;
   ready?: string[];
   node?: NodeMajor;
+  bun?: true;
   // Settings the VM gives a throwaway value of a form, in place of the made-up one in env.
   shapes?: Record<string, Shape>;
 };
@@ -109,6 +110,9 @@ export function lockHosts(name: string, text: string | undefined): string[] {
     };
     walk(lock.packages, 0);
     walk(lock.dependencies, 0);
+  } else if (name === 'bun.lock') {
+    // An entry's address, when it is not from the registry: its second value, or its version.
+    for (const m of text.matchAll(/\["[^"\n]{1,300}", "(https:[^"\s]{1,2000})"|\["@?[^"@\n]{1,200}@(https:[^"\s]{1,2000})"/g)) found.push(hostOf(m[1] ?? m[2]));
   } else if (name === 'yarn.lock') {
     for (const m of text.matchAll(/^\s+resolved:?\s+"?([^"\s]+)"?\s*$/gm)) found.push(hostOf(m[1]));
   } else {

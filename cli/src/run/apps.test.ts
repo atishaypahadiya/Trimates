@@ -206,14 +206,17 @@ describe('what Trimates will run', () => {
     expect(only(findApps(linked, '', {}))).toMatchObject({ dir: 'apps/web', installDir: '', install: 'corepack pnpm install' });
     const said = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'yarn@4.18.1' }), 'package-lock.json': '{}', ...web });
     expect(only(findApps(said, '', {}))).toMatchObject({ install: 'corepack yarn install' });
-    const bun = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'bun@1.4.4' }), 'bun.lock': '', ...web });
-    const found = findApps(bun, '', {});
-    expect(found.apps).toEqual([]);
-    expect(found.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
+    const bun = repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'bun@1.4.4' }), 'bun.lock': '{ "packages": { "a": ["a@1.0.0", "https://npm.example.com/a/-/a-1.0.0.tgz", {}, "sha512-x"], "b": ["b@1.0.0", "", {}, "sha512-x"] } }', ...web });
+    const app = only(findApps(bun, '', {}));
+    expect(app).toMatchObject({ bun: true, install: 'bun install --frozen-lockfile', start: 'bun run dev' });
+    expect(app.egress).toEqual(['registry.npmjs.org', 'npm.example.com']);
+    // Installed with npm, and run by Bun.
+    expect(only(findApps(repo({ 'package.json': pkg({ scripts: { dev: 'bun run --hot src/index.ts' }, dependencies: { hono: '^4' } }), 'package-lock.json': '{}' }), '', {}))).toMatchObject({ bun: true, install: 'npm ci', start: 'npm run dev' });
+    expect(only(findApps(linked, '', {})).bun).toBeUndefined();
     // From an independent review: many example folders must not crowd out why the app itself was not started.
     const examples = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`examples/e${String(i).padStart(3, '0')}/package.json`, pkg({ scripts: { start: 'node .' } })]));
-    const crowded = findApps(repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'], packageManager: 'bun@1.4.4' }), 'bun.lock': '', ...web, ...examples }), '', {});
-    expect(crowded.skipped.map((x) => x.why)).toContain('it installs with Bun, which Trimates does not run in the VM yet');
+    const crowded = findApps(repo({ 'package.json': JSON.stringify({ private: true, workspaces: ['apps/*', 'packages/*'] }), ...web, 'apps/web/package.json': pkg({ scripts: { dev: 'vite\nvite' } }), ...examples }), '', {});
+    expect(crowded.skipped.map((x) => x.why)).toContain('its dev script has a line break or control character, which Trimates does not run');
     expect(crowded.skipped.length).toBeLessThanOrEqual(200);
   });
 

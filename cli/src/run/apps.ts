@@ -41,6 +41,8 @@ export type FoundApp = {
   talksTo: string[];
   // The pinned Node major the project asks for, when it says.
   node?: NodeMajor;
+  // It installs with Bun, or its start or build runs it.
+  bun?: true;
 };
 // unread: git could not give the commit's files, so no app found is not the same as none there.
 export type AppsFound = { apps: FoundApp[]; skipped: { dir: string; why: string }[]; question?: string; unread?: true };
@@ -520,8 +522,8 @@ function frameworkPort(text: string, viteConfigPort: number | undefined): number
   return undefined;
 }
 
-const run = (pm: Pm, script: string) => (pm === 'yarn' ? `corepack yarn ${script}` : `${pm === 'npm' ? 'npm' : 'corepack pnpm'} ${script === 'start' ? 'start' : `run ${script}`}`);
-const tool = (pm: Pm, command: string) => (pm === 'npm' ? `npx ${command}` : pm === 'pnpm' ? `corepack pnpm exec ${command}` : `corepack yarn run ${command}`);
+const run = (pm: Pm, script: string) => (pm === 'yarn' ? `corepack yarn ${script}` : pm === 'bun' ? `bun run ${script}` : `${pm === 'npm' ? 'npm' : 'corepack pnpm'} ${script === 'start' ? 'start' : `run ${script}`}`);
+const tool = (pm: Pm, command: string) => (pm === 'npm' ? `npx ${command}` : pm === 'bun' ? `bun run ${command}` : pm === 'pnpm' ? `corepack pnpm exec ${command}` : `corepack yarn run ${command}`);
 const oneLine = (s: string) => s.length > 0 && s.length <= MAX_COMMAND && PRINTABLE.test(s);
 const shellWord = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
 
@@ -607,7 +609,10 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   const dev = framework && DEV_SERVER[framework];
   if (dev) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
   const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
-  if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && repo.tracked.has(at(dir, main))) return { start: `node ${main}`, confidence: 'guess', from: "a guess from package.json's main", text: `node ${main}` };
+  if (main && SERVER_DEPS.some((d) => pkg!.deps.has(d)) && /^[\w./-]{1,200}$/.test(main) && !main.startsWith('..') && repo.tracked.has(at(dir, main))) {
+    const start = `${pm === 'bun' ? 'bun' : 'node'} ${main}`;
+    return { start, confidence: 'guess', from: "a guess from package.json's main", text: start };
+  }
   return undefined;
 }
 
@@ -789,16 +794,18 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
                 ? 'pnpm'
                 : 'npm');
     // Its own lockfile: one of another manager's is no lock for this one.
-    const locked = (pm === 'npm' ? ['package-lock.json', 'npm-shrinkwrap.json'] : pm === 'pnpm' ? ['pnpm-lock.yaml'] : ['yarn.lock']).some(has);
-    const install = !repo.tracked.has(at(d, 'package.json')) || pm === 'bun'
+    const locked = (pm === 'npm' ? ['package-lock.json', 'npm-shrinkwrap.json'] : pm === 'pnpm' ? ['pnpm-lock.yaml'] : pm === 'bun' ? ['bun.lock', 'bun.lockb'] : ['yarn.lock']).some(has);
+    const install = !repo.tracked.has(at(d, 'package.json'))
       ? undefined
+      : pm === 'bun'
+        ? `bun install${locked ? ' --frozen-lockfile' : ''}`
       : pm === 'npm'
         ? `${locked ? 'npm ci' : 'npm install'}${legacyPeers() ? ' --legacy-peer-deps' : ''}`
         : pm === 'pnpm'
           ? locked ? 'corepack pnpm install --frozen-lockfile' : 'corepack pnpm install'
           : locked ? `corepack yarn install ${has('.yarnrc.yml') ? '--immutable' : '--frozen-lockfile'}` : 'corepack yarn install';
     const egress = new Set(['registry.npmjs.org', ...(pm === 'yarn' ? ['repo.yarnpkg.com', 'registry.yarnpkg.com'] : [])]);
-    for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock']) for (const h of lockHosts(lock, repo.read(at(d, lock)))) egress.add(h);
+    for (const lock of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) for (const h of lockHosts(lock, repo.read(at(d, lock)))) egress.add(h);
     r = { pm, ...(install ? { install } : {}), egress };
     installs.set(d, r);
     return r;
@@ -884,10 +891,6 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const framework = worker ? (all.has('hono') ? 'hono' : 'wrangler') : FRAMEWORKS.find(([, test]) => deps.some(test))?.[0];
     const installDir = w !== undefined ? w : hasPkg ? dir : (dirs.filter((d) => inside(dir, d) && repo.tracked.has(at(d, 'package.json'))).pop() ?? dir);
     const inst = installAt(installDir);
-    if (inst.pm === 'bun') {
-      skip(dir, 'it installs with Bun, which Trimates does not run in the VM yet');
-      continue;
-    }
     const installPkg = pkgs.get(installDir);
     const rootPkg = pkgs.get('');
     const hasWrangler = [pkg, installPkg, rootPkg].some((p) => p?.all.has('wrangler'));
@@ -994,6 +997,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const node = nodeMajor(nodeFile, [pkg, installPkg, rootPkg].find((p) => p?.engines)?.engines);
     const sorted = (a: EnvVar, b: EnvVar) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     const siblings = siblingsOf(dir, installDir, inst.pm);
+    const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
     found.apps.push({
       dir,
       name: safeName,
@@ -1002,6 +1006,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       installDir,
       ...(install ? { install } : {}),
       ...(node ? { node } : {}),
+      ...(bun ? { bun: true as const } : {}),
       ...(started.build ? { build: started.build } : {}),
       ...(examples.length ? { examples } : {}),
       ...(siblings.length ? { siblings } : {}),

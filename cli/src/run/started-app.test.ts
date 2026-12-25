@@ -76,6 +76,11 @@ describe('which app a run started, from what the VM saw and what the start comma
     }
   });
 
+  it('takes a file Bun runs for that file’s app, and a script Bun runs for the script’s', () => {
+    const dir = repo({ ...TWO, 'apps/api/package.json': { name: '@two/api', scripts: { start: 'bun --hot server.js' } } });
+    for (const start of ['bun apps/api/server.js', 'bun --hot apps/api/server.js', 'bun run --hot ./apps/api/server.js', 'cd apps/api && bun run start', 'bunx --bun vite apps/api/server.js']) expect([start, readStart(dir, start)]).toEqual([start, { app: 'apps/api' }]);
+  });
+
   // Each start command, and what the guest sees answering on the port when it runs it.
   const five: [string, P[]][] = [
     ['npm run build -w packages/core && node apps/api/server.js', [BASH('…'), [20, 10, '/srv/app', 'node', 'apps/api/server.js']]],

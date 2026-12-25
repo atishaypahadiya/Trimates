@@ -26,6 +26,7 @@ import { appName, appScope, appScopeFor, type Seen } from '../run/started-app.js
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { type FindingTrail, findingKey, RUN_ID, recordedFindings, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
+import { BUN_PINNED } from '../run/node-major.js';
 import { type AppRecipe, guessRecipe, guessStart, REGISTRIES, readStartCommand, readStartCommands, saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
@@ -71,7 +72,7 @@ const NOT_A_BLOCK = /^(?:a library:|it is the workspace root|it is inside a |it 
 const blockers = (skipped: { dir: string; why: string }[]) => (skipped.some((s) => s.why.startsWith('Trimates found no command')) ? [] : skipped.filter((s) => !NOT_A_BLOCK.test(s.why)));
 function noneStarted(skipped: { dir: string; why: string }[]): string {
   const whys = [...new Set(skipped.map((s) => s.why))];
-  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}, as ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ')}`;
+  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}, as ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ').replace(/^its /, "each app's ")}`;
   return `Trimates started none of the apps it found: ${skipped.slice(0, 3).map((s) => `${appName(s.dir)}, as ${s.why}`).join('; ')}${skipped.length > 3 ? `; and ${skipped.length - 3} more` : ''}`;
 }
 
@@ -126,6 +127,7 @@ function recipeOf(a: FoundApp): AppRecipe {
     devVars: a.runtime === 'worker',
     ...(a.port ? { port: a.port } : {}),
     ...(a.node ? { node: a.node } : {}),
+    ...(a.bun ? { bun: true } : {}),
     ...(shapesOf(a).length ? { shapes: Object.fromEntries(shapesOf(a)) } : {}),
   };
 }
@@ -213,7 +215,9 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with the most findings` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
   // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
   const browser = proving?.browser !== undefined ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own site before the app starts, for the project's own checks` : '';
-  const runs = `${before.join(', then ')}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
+  const onBun = provings.filter((p) => p.recipe?.bun);
+  const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub, before any of the project's code runs` : '';
+  const runs = `${before.join(', then ')}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));

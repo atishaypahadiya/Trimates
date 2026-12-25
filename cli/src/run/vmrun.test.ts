@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
-import { NODE_PINNED } from './node-major.js';
+import { BUN_PINNED, NODE_PINNED } from './node-major.js';
 
 const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
 const read = (path: string) => readFileSync(join(VMRUN, path), 'utf8');
@@ -123,6 +123,14 @@ describe("the proving VM's settings", () => {
     const has = (f: string) => readFileSync(join(work, f), 'utf8').trim();
     expect([has('wrangler.toml'), has('have.json'), has('packages/b/dist/index.js'), has('packages/a/dist/index.js')]).toEqual(['name = "g"', 'its own', 'built', 'two words']);
     expect(existsSync('/nowhere/there')).toBe(false);
+  });
+
+  it('takes Bun from its own release, at the version the question names, by its digest, and only for an app that asks', () => {
+    const provision = read('guest/guest.sh').match(/^provision\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const part = provision.match(/^ {2}if \[\[ \$\(jq -r '\.bun == true' "\$R"\) == true \]\]; then\n([\s\S]*?)\n {2}fi$/m)![1]!;
+    expect(part).toContain(`fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_PINNED}/$bun.zip" "$BUN_SHA"`);
+    expect(part.match(/BUN_SHA=[0-9a-f]{64}\b/g)).toHaveLength(2);
+    expect(provision.match(/\bbun\.zip|oven-sh/g)!.length).toBe(part.match(/\bbun\.zip|oven-sh/g)!.length);
   });
 
   // Relay 013: the project's own checks, run in the VM as GitHub runs a step, with only whether each passed sent back.

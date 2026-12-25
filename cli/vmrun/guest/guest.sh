@@ -40,6 +40,7 @@ valid_recipe() {
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
+    and (.bun == null or .bun == true)
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
@@ -161,6 +162,20 @@ provision() {
   # pnpm and yarn as corepack's shims beside node, so a project's own scripts that call them, at install and
   # at start, find them; each fetches its version through the proxy at install, and the run uses that copy.
   /usr/local/bin/corepack enable --install-directory /usr/local/bin pnpm yarn
+  if [[ $(jq -r '.bun == true' "$R") == true ]]; then
+    local bun BUN_SHA
+    # The baseline build on x86_64: the other one stops on a VM whose processor shows no AVX2.
+    case $(uname -m) in
+      aarch64) bun=bun-linux-aarch64; BUN_SHA=24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159 ;;
+      x86_64) bun=bun-linux-x64-baseline; BUN_SHA=95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d ;;
+      *) echo "guest: no pinned Bun for $(uname -m)" >&2; exit 2 ;;
+    esac
+    apt-get install -y -q --no-install-recommends unzip >/dev/null
+    fetch "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/$bun.zip" "$BUN_SHA" /opt/vmrun/tools/bun.zip
+    unzip -q -j /opt/vmrun/tools/bun.zip "$bun/bun" -d /usr/local/bin
+    chmod 0755 /usr/local/bin/bun
+    ln -s bun /usr/local/bin/bunx
+  fi
   chown -R root:root /usr/local
   chmod -R go-w /usr/local
 
