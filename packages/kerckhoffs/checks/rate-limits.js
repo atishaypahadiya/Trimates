@@ -490,11 +490,6 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     // One that answered before the count was read was not counted.
     for (const [i, e] of r.trace.events.entries()) if (['respond', 'throw'].includes(e.type)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.5)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, facts: e.facts }); }
     const anyone = !isAuth(r);
-    // Whoever is no administrator is turned away whatever the count says. A row
-    // that was found may only name a role, and a password for all can be guessed.
-    const ofRole = (f) => adminAt([f]) && (!!f.eq || !!f.is && !f.against || /^(?:has|includes|some)$/.test(f.v?.name ?? '') || f.v?.k === 'x' && !f.v.call && !dataOp(f.v) && ADMIN.test(f.v.name ?? ''));
-    const good = answers(r.trace);
-    if (anyone && !r.trace.opaque && !r.trace.spent && good.length && good.every((e) => [...e.facts].some(ofRole) && ((a) => a.ok && a.kind !== 'secret')(authAt(r.trace, e.facts)))) return false;
     // An address nobody can choose is counted too, and before.
     const paid = r.trace.events.find((e) => e.type === 'call' && !!costs(e.v))?.index ?? Infinity;
     const looks = /[:*]/.test(r.path);

@@ -835,7 +835,7 @@ import { auth } from 'kit'
 const app = new Hono()
 app.route('/', auth)
 serve({ fetch: app.fetch, port: 3000 })
-@@ app key-only-administrators-reach | silent, limiter-spoofable-key
+@@ app key-of-a-route-for-administrators | limiter-spoofable-key
 @@ file package.json
 { "name": "shop-api", "type": "module", "dependencies": { "fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "jsonwebtoken": "^9.0.0", "pg": "^8.0.0" } }
 @@ file src/server.ts
