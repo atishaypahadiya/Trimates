@@ -154,15 +154,19 @@ describe('stopping it', () => {
   });
 
   it('on stop(), or when the turn is stopped, says it was stopped and leaves nothing', async () => {
+    // A busy machine can take longer than any fixed wait to start a program.
+    const begun = async (calls: () => unknown[]) => {
+      for (let i = 0; i < 200 && !calls().length; i++) await new Promise((r) => setTimeout(r, 50));
+    };
     const one = run({ hang: true, child: true }, { adapter: SPAWNS });
-    await new Promise((r) => setTimeout(r, 400));
+    await begun(one.fake.calls);
     expect(one.fake.calls()[0]!.childPid).toBeGreaterThan(0);
     one.inspection.stop();
     expect((await one.inspection.done).error).toMatch(/^Kerckhoffs was stopped after \d+\.\ds, before it finished\.$/);
     for (const p of [one.fake.calls()[0]!.pid, one.fake.calls()[0]!.childPid]) expect(await gone(p)).toBe(true);
     const abort = new AbortController();
     const two = run({ hang: true }, { signal: abort.signal });
-    await new Promise((r) => setTimeout(r, 400));
+    await begun(two.fake.calls);
     abort.abort();
     expect((await two.inspection.done).status).toBe('error');
     expect(await gone(two.fake.calls()[0]!.pid)).toBe(true);
