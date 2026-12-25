@@ -63,3 +63,92 @@ app.post('/register', async (c) => {
   return c.json({ ok: true }, 201)
 })
 export default app
+@@ app h-refund-cancel-and-admin-by-anyone | unauthenticated-write, problem
+@@ file package.json
+{ "name": "provider-change-is-nothing", "private": true, "type": "module", "dependencies": { "hono": "4.13.28", "stripe": "18.0.0", "firebase-admin": "13.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+import { getAuth } from 'firebase-admin/auth'
+const stripe = new Stripe(process.env.STRIPE_KEY!)
+const app = new Hono()
+app.post('/refunds', async (c) => {
+  const { charge } = await c.req.json()
+  await stripe.refunds.create({ charge })
+  return c.json({ ok: true })
+})
+app.delete('/subscriptions/:id', async (c) => {
+  await stripe.subscriptions.cancel(c.req.param('id'))
+  return c.json({ ok: true })
+})
+app.put('/people/:uid/role', async (c) => {
+  const { role } = await c.req.json()
+  await getAuth().setCustomUserClaims(c.req.param('uid'), { role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-flags-kept-in-memory | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "change-kept-in-memory", "private": true, "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+const flags = new Map<string, boolean>([['signups', true]])
+const app = new Hono()
+app.get('/flags', (c) => c.json([...flags]))
+app.put('/flags/:name', async (c) => {
+  const { on } = await c.req.json()
+  flags.set(c.req.param('name'), on)
+  return c.json({ ok: true })
+})
+app.delete('/flags/:name', (c) => {
+  flags.delete(c.req.param('name'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-password-kept-before-the-old-one-is-asked | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "login-changes-before-the-proof", "private": true, "type": "module", "dependencies": { "hono": "4.13.28", "drizzle-orm": "0.44.0", "bcryptjs": "3.0.0" } }
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/libsql'
+import * as schema from './schema'
+export const db = drizzle(process.env.DATABASE_URL!, { schema })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare, hash } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+const app = new Hono()
+app.post('/login', async (c) => {
+  const body = await c.req.json()
+  const user = await db.query.users.findFirst({ where: eq(users.email, body.email) })
+  if (!user) return c.json({ error: 'wrong' }, 401)
+  await db.update(users).set({ passwordHash: await hash(body.password, 12) }).where(eq(users.id, user.id))
+  if (!(await compare(body.password, user.passwordHash))) return c.json({ error: 'wrong' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id })
+  setCookie(c, 'session', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), userId: text('user_id').notNull() })
+export const notes = sqliteTable('notes', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), text: text('text').notNull(), version: integer('version').notNull() })
+@@ app h-credits-added-by-increment | unauthenticated-write, problem
+@@ file package.json
+{ "name": "sequelize-increment", "private": true, "type": "module", "dependencies": { "hono": "4.13.28", "sequelize": "6.37.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { DataTypes, Sequelize } from 'sequelize'
+const sequelize = new Sequelize(process.env.DATABASE_URL!)
+const Wallet = sequelize.define('wallet', { credits: DataTypes.INTEGER })
+const app = new Hono()
+app.patch('/wallets/:id', async (c) => {
+  const { credits } = await c.req.json()
+  await Wallet.increment({ credits }, { where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app

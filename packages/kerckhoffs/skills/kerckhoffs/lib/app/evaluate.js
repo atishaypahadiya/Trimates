@@ -361,6 +361,8 @@ export class Evaluator {
     if (v?.k === 'resp' && v.body) v.body = this.still(v.body, seen);
     this.trace.events.push({ type, index: this.trace.events.length, ...this.at(node), node, facts: this.facts, own: this.trace.own, mine: this.trace.mine, on: this.onPath(), ...(this.caught ? { caught: true } : {}), ...data });
   }
+  // What a request says, put in or taken out of something the whole server shares.
+  shares(o, name, v, node) { if (this.trace && v && !o.fresh && o.born < this.trace.at) this.emit('kept', node, { v: x({ name, args: [v] }) }); }
   // Something that could not be followed, where silence would mislead.
   lost(why, node, more) {
     const l = { why, ...this.at(node), ...more };
@@ -1601,7 +1603,7 @@ export class Evaluator {
     const k = nameOf(key);
     if (this.fw.set?.(o, k, v, this, node)) return;
     if (o.k === 'obj' && o.cls && k !== null) for (let c = o.cls; c; c = c.sup) { const set = c.setters?.get(k); if (set) { this.call({ ...set, self: o }, [v], node, o); return; } }
-    if (o.k === 'obj') { if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
+    if (o.k === 'obj') { this.shares(o, k ?? 'set', v, node); if (k !== null) this.put(o.props, k, v); else o.filled = true, this.field(o, 'spread', [...o.spread, nameless(key)?.ofAll ?? x({ name: '[computed key]', deps: [key, v], computed: true, facts: this.facts })]); return; }
     if (o.k === 'arr') {
       // A table filled in a loop: what is in it matters, not where.
       if (o.items.length > 256) { if (!o.open) this.field(o, 'open', true); return; }

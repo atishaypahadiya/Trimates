@@ -1565,7 +1565,7 @@ export class Order {
   @Column({ unique: true }) stripeSession!: string
   @Column({ default: 'pending' }) status!: string
 }
-@@ app s-20-fly-address | silent, read
+@@ app s-20-fly-address | silent
 @@ file package.json
 {
   "name": "fly-address",

@@ -24,8 +24,8 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf } from '../lib/app/judge.js';
-import { isStr, reaches } from '../lib/app/values.js';
+import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE } from '../lib/app/judge.js';
+import { chain, isStr, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -34,12 +34,13 @@ import { kept, quiet } from '../lib/app/quiet.js';
 
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
-  'only-reads': { says: 'its method changes nothing', breaks: [] },
-  'changes-nothing': { says: 'it was followed to its end, and changes nothing', breaks: [] },
+  'only-reads': { says: 'its method changes nothing', unbroken: 'the method is the whole of it, and csrf judges a GET that changes something' },
+  'changes-nothing': { says: 'it was followed to its end, and changes nothing', nothing: true },
   'caller-known': { says: 'a caller nobody knows is refused before the change', breaks: ['drop', 'from-request'] },
   'signs-in': { says: 'the change is part of signing in: the route goes on to make the session', breaks: ['drop'] },
-  'ordinary-account': { says: 'it makes the caller an account that may do no more than any other', breaks: [] },
-});
+  'ordinary-account': { says: 'it makes the caller an account that may do no more than any other', unbroken: 'what it writes is the reason, and signUp() reads every column of it' },
+  // A call made for a caller already proved is theirs to make.
+}, (r, e, i) => { const auth = authAt(r.trace, e.facts, i); return auth.ok || e.type === 'respond' && !!auth.maybe; });
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge|truncate)\b/i;
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|createMany)$/;
 const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
@@ -70,9 +71,7 @@ const OF_ONE = /\/[:{][^/]+\/(?:.*\/)?(?:token|refresh[\w-]*|verify[\w-]*|webhoo
 const SESSION = /sess|token|auth|jwt|user|sid|login/i;
 // Kept by a visitor nobody knows yet, on the way to a sign-in.
 const NO_SESSION = /csrf|xsrf|state|nonce|challenge|verifier|approved/i;
-const CHANGES = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke|create|set)(?:[A-Z_]|$)/;
 // deletePost(id) of @acme/data, a package whose code is not here.
-const OF_PACKAGE = /^(?:delete|remove|destroy|update|insert|upsert|save|purge|revoke)[A-Z]/;
 const ofCaller = (w) => w.session || (w.src?.in === 'cookie' && SESSION.test(w.src.path[0] ?? 'session') && !NO_SESSION.test(w.src.path[0] ?? '')) || (w.src?.in === 'header' && /^(?:authorization|cookie|x-(?:api|auth|access)[\w-]*)$/.test(w.src.path[0] ?? 'authorization')) || w.cred;
 // What is changed outside of a database: a file, an object in a bucket, a graph.
 const OF_FILE = /^(?:unlink|rm|rmdir|writeFile|appendFile|rename|truncate|copyFile)(?:Sync)?$/;
@@ -82,6 +81,9 @@ const elsewhere = (v) => {
   if (/^(?:node:)?fs(?:\/promises)?$|^fs-extra$/.test(spec)) return OF_FILE.test(v.name ?? '') && sent(v.args);
   const command = v.name === 'send' && v.args?.[0];
   if (command?.k === 'x' && /^@aws-sdk\/client-s3$/.test(specOf(command) ?? '')) return /^(?:Delete|Put|Copy)Object/.test(command.name ?? '') && sent(command.args);
+  const of = chain(v).map((l) => l.name);
+  if (spec === 'stripe') return (['refunds', 'transfers', 'payouts'].some((n) => of.includes(n)) ? /^(?:create|cancel|update|createReversal)$/ : of.includes('subscriptions') ? /^(?:cancel|update|del)$/ : /^del$/).test(v.name ?? '') && sent(v.args);
+  if (/^firebase-admin/.test(spec)) return /^(?:setCustomUserClaims|deleteUsers?|updateUser|revokeRefreshTokens)$/.test(v.name ?? '') && sent(v.args);
   return spec === 'neo4j-driver' && /^(?:run|executeQuery)$/.test(v.name ?? '') && isStr(v.args?.[0]) && /\b(?:DELETE|CREATE|MERGE|SET|REMOVE)\b/i.test(v.args[0].v) && sent(v.args);
 };
 const isKnown = reaches(ofCaller);
@@ -114,8 +116,6 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   // A hook that changes the row the path names, before anyone was asked.
   const early = writes(trace).filter(({ e, op }) => !e.own && !e.mine && /^(?:update|delete|remove)/i.test(op.verb) && !/\b(\w+)\s*=\s*\1\s*[+-]/i.test(op.sql ?? '') && filters(op).some((v) => find(v, (w) => w.src?.in === 'param')));
   const done = [...ownWrites(trace), ...early, ...trace.events.map((e, i) => ({ e, i, op: null })).filter(({ e }) => (e.own || e.mine) && e.type === 'call' && elsewhere(e.v))].sort((a, b) => a.i - b.i);
-  // Named for a change, and its code is not in the project.
-  const hidden = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && (e.v.missing && CHANGES.test(e.v.name ?? '') || OF_PACKAGE.test(e.v.name ?? '') && !!specOf(e.v) && !dataOp(e.v) && (e.v.args ?? []).some((a) => !!find(a, (w) => ['param', 'body', 'query'].includes(w.src?.in)))));
   const wayIn = r.method === 'POST' && ENTRY.test(r.path) && !OF_ONE.test(r.path);
   const makes = r.method === 'POST' && !!done.length && signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary';
   for (const { e, i, op } of on.each(done)) {
@@ -124,6 +124,8 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
     const session = op && (wayIn || ONE_TIME.test(words(op.table ?? ''))) && signsIn(trace.events.slice(i + 1));
     if (session) {
       const by = authAt(trace, session.facts, trace.events.indexOf(session));
+      // A new password kept before the old one is asked for is anyone's to set.
+      if (by.ok && PEOPLE.test(op.table ?? '') && op.rows.some((v) => find(v, (w) => w.src?.in === 'body'))) { on.unsure(`it changes an account at ${e.file}:${e.line} before the one who signs in has proved to be its owner`); continue; }
       if (by.ok) { on.safe('signs-in', shownBy(trace, by)); continue; }
       if (makes) { on.safe('ordinary-account', e); continue; }
       on.unsure(`it goes on to make a session at ${session.file}:${session.line}, and what proves who is signing in could not be told`);
@@ -139,11 +141,7 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
     if (reads && r.method === 'POST' && !auth.decoded && !trace.coded && !/^(?:update|delete|remove|destroy|truncate)/i.test(op?.verb ?? '') && !GRANTS.test(op?.table ?? '') && !refusals(trace).some((q) => [401, 403].includes(q.status))) { on.unsure(`it asks who is calling, and a caller it does not know still gets to the write at ${e.file}:${e.line}: whether that is meant could not be told`); continue; }
     return on.hit({ e, reads, decoded: auth.decoded, judged: true });
   }
-  for (const { e, i } of hidden) if (!authAt(trace, e.facts, i).ok) on.unsure(`what ${e.v.name}() does (${e.file}:${e.line}) could not be followed`);
-  if (trace.opaque) on.unsure(trace.opaque);
-  // DELETE /merge, whose loop was not followed to its end: what it changes there was not seen.
-  if (trace.cut && trace.events.some((e, i) => (e.own || e.mine) && e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && ((a) => !a.ok && !a.maybe)(authAt(trace, e.facts, i)))) on.unsure(trace.cut);
-  if (!done.length) on.safe('changes-nothing', r);
+  if (!done.length) on.safe('changes-nothing', r); else on.rest();
   return { judged: done.length > 0 };
 }
 
