@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { appSockets, askAt, devVars, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
+import { appSockets, askAt, devVars, lastFrom, missingNames, needFrom, placeholder, verdict } from '../../vmrun/guest/start.mjs';
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -78,6 +78,15 @@ describe('what the app needed, from its log', () => {
     expect(needFrom('starting\nready', [])).toBeUndefined();
     // ducktors (relay 006): pnpm's own line about the script it ran was said instead of the app's.
     expect(needFrom('Error: STORAGE_PROVIDER must be set\n ELIFECYCLE  Command failed with exit code 1.', [])).toBe('Error: STORAGE_PROVIDER must be set');
+    // rsshub (relay 009): wrangler's colours hid its plain ERROR line.
+    const wrangler = 'Started trimates-app.service - /usr/bin/bash -c "corepack pnpm exec wrangler dev".\n \u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mThe entry-point file at "dist/app.mjs" was not found.\u001b[0m\n🪵  Logs were written to "/home/app/.config/.wrangler/logs/w.log"\ntrimates-app.service: Main process exited, code=exited, status=1/FAILURE';
+    expect(needFrom(wrangler, [])).toBe('[ERROR] The entry-point file at "dist/app.mjs" was not found.');
+  });
+
+  it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {
+    expect(lastFrom('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe("listening soon 'maybe'");
+    expect(lastFrom('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
+    expect(lastFrom(`${'a'.repeat(300)}\n`)).toHaveLength(160);
     expect(needFrom('npm error code 1\nnpm error path /srv/app\nnpm error command failed', [])).toBeUndefined();
   });
 

@@ -52,8 +52,23 @@ export function missingNames(log) {
 }
 
 // What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
+// A terminal's colour codes, taken out before a line is read: wrangler writes "\x1b[41;97mERROR", and with
+// only the escape made a space, ERROR has no word boundary to be found at.
+const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const logLines = (log) => log.split('\n').map((l) => printable(l.replace(ANSI, ''))).filter((l) => l && l.length <= 2000);
+// systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
+// about the script it ran: the app's line is the one before them.
+const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
+const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !WRAPPER.test(l);
+
+// The app's own last line, for when its log says nothing plain: quoted, so the person reads its words.
+export function lastFrom(log) {
+  const last = logLines(log).filter(ownLine).at(-1);
+  return last ? cut(last, 160).replaceAll('"', "'") : undefined;
+}
+
 export function needFrom(log, services) {
-  const lines = log.split('\n').map(printable).filter((l) => l && l.length <= 2000);
+  const lines = logLines(log);
   const has = (re) => lines.find((l) => re.test(l));
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
@@ -67,10 +82,7 @@ export function needFrom(log, services) {
   if (mod) return `a module could not be found (${cut(mod.match(/['"]([^'"]{1,120})['"]/)[1], 80)}): the install or build may not have made it`;
   const network = has(/\b(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)\b/);
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
-  // systemd's own lines about the unit say only that it stopped, never why.
-  // Nor do a package manager's own lines about the script it ran: the app's line is the one before them.
-  const wrapper = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: /;
-  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && !l.startsWith('trimates-app.service: ') && !wrapper.test(l));
+  const err = [...lines].reverse().find((l) => /\b(?:error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err ? cut(err) : undefined;
 }
 
@@ -234,7 +246,7 @@ export async function main(recipePath, resultPath) {
       result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)
       : result.state === 'silent' ? with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`)
       : result.state === 'not-listening' ? with_(`it ran for ${WAIT_MS / 1000} s without listening on any port`)
-      : (said ?? 'it stopped before it listened on any port, and its log says nothing plain about why');
+      : (said ?? (lastFrom(log) ? `it stopped before it listened on any port; its last line was "${lastFrom(log)}", and Trimates does not know more` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why'));
     needs.unshift(need);
   }
   const up = result.state === 'up';
