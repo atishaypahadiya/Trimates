@@ -114,7 +114,7 @@ describe('what the app needed, from its log', () => {
   it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {
     const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
     const need = `its last line was "${'x'.repeat(225)} ${key}"`;
-    expect(sendable([need, 'y'.repeat(2401), 'short'])).toEqual([need, 'short']);
+    expect(sendable([need, 'y'.repeat(2401), 'short'])).toEqual([need, 'something it needs could not be set up, and what the VM read of it is too long to send', 'short']);
   });
 
   it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {

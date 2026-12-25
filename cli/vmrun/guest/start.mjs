@@ -29,7 +29,8 @@ const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_NEED = 2400;
 // What the VM sends of each need. Never cut: a value cut in two is no longer the one the Mac hides. One too long
 // to send is left out whole.
-export const sendable = (needs) => needs.map((n) => printable(n)).filter((n) => n.length <= MAX_NEED);
+// One too long to send is still said, in Trimates' words, so the Mac never takes the copy for complete.
+export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.length <= MAX_NEED ? n : 'something it needs could not be set up, and what the VM read of it is too long to send'));
 
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {

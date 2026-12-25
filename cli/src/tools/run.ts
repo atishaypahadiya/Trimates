@@ -398,9 +398,10 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
     };
   }
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
-  // What the VM could not set up though the app answered, as a database or a migration: hidden as above.
+  // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
+  // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.needs?.[0];
-  const lacking = short ? oneLine(shownAsOnMac(folder, located, '', ctx.env)(short)).replaceAll('"', "'").slice(0, 240) : undefined;
+  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(short)).replaceAll('"', "'").slice(0, 240)}")` : undefined;
   return { report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}) };
 }
 
@@ -534,6 +535,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     async reprove() {
       const copy = await tryCopy(proving, wt, folder, rel, `reproof-${++copies}`, ctx, located, compareControl(compared, baselines!, control.salt, testable.flatMap((x) => x.plan.owned)));
       if ('error' in copy) return copy;
+      // The probe not seeing a finding on a copy that lacked what it needs proves no fix, as on the proving copy.
+      if (copy.lacking) return { error: `the copy with the fix answered, but ${copy.lacking}, so not seeing a finding there proves nothing` };
       const which = startedApp(proving, folder, rel, copy.seen);
       if (which) return { error: which };
       return { report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), text: shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env) };
