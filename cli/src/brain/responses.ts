@@ -28,6 +28,9 @@ const CODES: Record<string, { kind: BrainError['kind']; advice?: string; stop?: 
   model_not_found: { kind: 'not-found' },
   insufficient_quota: { kind: 'rate' },
   rate_limit_exceeded: { kind: 'rate' },
+  invalid_prompt: { kind: 'refused' },
+  bio_policy: { kind: 'refused' },
+  misalignment_policy_violation: { kind: 'refused' },
 };
 
 // The Responses API, for every provider that is not a local server: OpenAI with a key or a ChatGPT
@@ -89,6 +92,10 @@ export class ResponsesBrain implements Brain {
           case 'response.output_text.delta':
             if (event.delta) yield { type: 'text', text: event.delta };
             break;
+          // What a model says when it declines comes apart from its text.
+          case 'response.refusal.delta':
+            if (event.delta) yield { type: 'text', text: event.delta };
+            break;
           // xAI sends its reasoning as a summary; other models may send the reasoning text itself.
           case 'response.reasoning_summary_text.delta':
           case 'response.reasoning_text.delta':
@@ -110,7 +117,7 @@ export class ResponsesBrain implements Brain {
           case 'response.failed':
             throw fromCode(event.response.error?.code, event.response.error?.message ?? 'The reply failed.');
           case 'response.incomplete':
-            throw new BrainError('other', `The reply stopped before it finished (${event.response.incomplete_details?.reason ?? 'no reason given'}).`);
+            throw new BrainError(event.response.incomplete_details?.reason === 'content_filter' ? 'refused' : 'other', `The reply stopped before it finished (${event.response.incomplete_details?.reason ?? 'no reason given'}).`);
           case 'error':
             throw fromCode(event.code ?? undefined, event.message);
         }

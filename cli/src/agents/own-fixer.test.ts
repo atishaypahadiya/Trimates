@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Brain, BrainError, type ChatMessage, type StreamPart, type ToolResult, type ToolSpec } from '../brain/brain.js';
-import { isGitName, ownFix } from './own-fixer.js';
+import { fileShown, isGitName, ownFix } from './own-fixer.js';
 
 type Call = [name: string, input: Record<string, unknown>];
 type Round = Call[] | { text: string } | { error: BrainError } | { hang: true };
@@ -131,6 +131,30 @@ describe('ownFix', () => {
     const { result } = await fix(checkout, [{ text: "I can't help with that." }], { onSaid: (t) => said.push(t) });
     expect(result).toEqual({ done: true, changed: [] });
     expect(said).toEqual(["I can't help with that."]);
+  });
+
+  it('says when the provider declined, apart from any other error', async () => {
+    const { checkout } = places();
+    expect((await fix(checkout, [{ error: new BrainError('refused', 'Not this one.') }])).result).toEqual({ error: 'Not this one.', refused: true });
+    expect((await fix(checkout, [{ error: new BrainError('network', 'Gone.') }])).result).toEqual({ error: 'Gone.' });
+  });
+
+  it("shows the file a finding is in, or the one that holds its route, and never a credential's or one outside", () => {
+    const { checkout } = places();
+    writeFileSync(join(checkout, 'src', 'orders.js'), "app.get('/orders', list);\n");
+    writeFileSync(join(checkout, 'src', 'orders.test.js'), "get('/orders');\n");
+    writeFileSync(join(checkout, '.env'), 'KEY=abc\n');
+    expect(fileShown(checkout, { file: 'src/a.js', line: 1 })).toContain('a - b');
+    expect(fileShown(checkout, { file: 'GET /orders' })).toMatch(/^src\/orders\.js, quoted as data/);
+    expect(fileShown(checkout, { file: 'GET /nowhere' })).toBeUndefined();
+    writeFileSync(join(checkout, 'src', 'more.js'), "link('/orders');\n");
+    expect(fileShown(checkout, { file: 'GET /orders' })).toBeUndefined();
+    for (const file of ['.env', '../outside/secret.txt', '.git/config']) expect(fileShown(checkout, { file })).toBeUndefined();
+    writeFileSync(join(checkout, 'src', 'long.js'), Array.from({ length: 1000 }, (_, i) => `line${i + 1};`).join('\n'));
+    const long = fileShown(checkout, { file: 'src/long.js', line: 700 })!;
+    expect(long).toContain('line700;');
+    expect(long).toContain('from line 501, not all of it');
+    expect(long).not.toContain('line100;');
   });
 
   it('creates folders inside the checkout, lists, searches, and lists a file once however often it is written', async () => {

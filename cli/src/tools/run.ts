@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'nod
 import { dirname, join, posix, relative } from 'node:path';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
-import { ownFix } from '../agents/own-fixer.js';
+import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
@@ -539,11 +539,14 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (fixing.agent === 'own') {
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
         let said = '';
-        const r = await ownFix({ brain: fixing.brain, prompt, checkout: wt.path, signal, onSaid: (t) => (said = t) });
+        const file = fileShown(wt.path, about.finding);
+        // Whatever one ask throws ends that ask, never the run and the fixes already made.
+        const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout: wt.path, signal, onSaid: (t) => (said = t) }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
         // The model read the project, so its words are hidden in and quoted, as another agent's last ones are.
         if ('done' in r) return { done: true, ...(said ? { said: oneLine(text(said)).replaceAll('"', "'").slice(0, 200) } : {}) };
         if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };
         if (r.stop) return { error: r.stop, stop: true };
+        if (r.refused) return { error: oneLine(text(r.error)).replaceAll('"', "'").slice(0, 200), refused: true };
         return { error: signal.aborted ? `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` : `${fixing.name} stopped with an error: ${oneLine(r.error).slice(0, 200)}` };
       }
       const git = gitFence(folder, ctx.home, ctx.env);

@@ -14,7 +14,8 @@ export type FixOutcome = { state: 'fixed'; checked: Checked } | { state: 'open';
 export type FixSteps = {
   // The coding agent, told to fix one finding in the checkout: about says which, and which attempt this is.
   // stop: no attempt after this one can go otherwise, as when the plan's usage limit is reached.
-  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true; said?: string } | { error: string; stop?: true }>;
+  // refused: the model or its provider declined this one fix. It is not asked for it again, and the rest go on.
+  agent(prompt: string, about: { rule: string; attempt: number; finding: Finding }): Promise<{ done: true; said?: string } | { error: string; stop?: true; refused?: true }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -133,7 +134,10 @@ function policyLines(brief: PolicyBrief): string[] {
   ];
 }
 
-export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief): string {
+// A model that declines says so first. One that says it found nothing to change is asked again, as before.
+const DECLINES = /^\W*(?:(?:i['’]?m |i am )?(?:very |so )?sorry\b|(?:i|we) (?:can['’]?t|cannot|can not|won['’]?t|will not|am unable|must decline|decline)\b|i['’]?m (?:unable|not able)\b)/i;
+
+export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief, routes: string[] = []): string {
   const place = where(f).replace(/^(on|in) /, '');
   return [
     'Fix one security finding in this project, which Kerckhoffs found and proved on a running copy of it.',
@@ -146,6 +150,7 @@ export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief): stri
     `Where: ${ROUTE.test(place) || FILE.test(place) ? place : 'not given'}`,
     fenced(f.message, 600),
     '>>>',
+    ...((sent) => (sent.length ? [`The check that fails: an ordinary request to ${sent.join(', ')} on the running copy still shows this. It passes when the answer no longer does and every route answers as it did before.`] : []))(routes.filter((r) => ROUTE.test(r)).slice(0, 10)),
     ...(brief && POLICY_RULES.has(f.rule) ? policyLines(brief) : []),
     ...(retry ? ['', `An earlier attempt did not hold: ${oneLine(retry, 1200)}. Try another way.`] : []),
     '',
@@ -157,7 +162,7 @@ export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief): stri
 // so only a VM can say whether another fix covered it; held: its commit fixed it; covered: another's did.
 type State = 'open' | 'pending' | 'waiting' | 'held' | 'covered';
 // apart: struck with other attempts for a change none could be told from the rest, so tried next on its own.
-type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked; apart?: boolean; on?: string; blocked?: string; said?: string };
+type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked; apart?: boolean; on?: string; blocked?: string; said?: string; declined?: boolean };
 
 // Proved findings, fixed by the agent one at a time and reproved together, one VM a round. before is the
 // live report that proved them, or what a run's record kept of it; text cleans what the VM wrote, as the proof did; plans[i] is what a fix to
@@ -195,7 +200,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   };
 
   // A model that will not make a fix says so in words, which the person would otherwise never see.
-  const nothingBy = (t: Target) => `the agent changed nothing${t.said ? ` and said: "${t.said}"` : ''}`;
+  const nothingBy = (t: Target) => t.declined ? `the model would not write this fix${t.said ? ` and said: "${t.said}"` : ''}` : `the agent changed nothing${t.said ? ` and said: "${t.said}"` : ''}`;
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
     t.strikes++;
     t.last = reason;
@@ -328,7 +333,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   // Said once, on the attempt it stopped; the findings it left untried stay open as not tried.
   let halted = false;
   for (let round = 1; vms < MAX_VMS && !signal?.aborted && !halted; round++) {
-    const open = inState('open').filter((t) => t.strikes < STRIKES);
+    const open = inState('open').filter((t) => t.strikes < STRIKES && !t.declined);
     if (!open.length) break;
     // An attempt taken out with others for a change none could be told from is tried alone.
     const alone = open.filter((t) => t.apart);
@@ -339,7 +344,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       if (signal?.aborted) break;
       t.apart = false;
       tried.add(t);
-      const ran = await steps.agent(fixPrompt(t.finding, t.retry, brief), { rule: t.finding.rule, attempt: t.strikes + 1 });
+      const ran = await steps.agent(fixPrompt(t.finding, t.retry, brief, plans[targets.indexOf(t)]?.routes), { rule: t.finding.rule, attempt: t.strikes + 1, finding: t.finding });
       if ('stop' in ran && ran.stop) {
         halted = true;
         await giveUp(t, ran.error, RETRY.failed, `${round}`);
@@ -350,8 +355,9 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         }
         break;
       }
-      t.said = 'said' in ran ? ran.said : undefined;
-      const made = 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
+      const refused = 'refused' in ran && ran.refused;
+      t.said = 'said' in ran ? ran.said : refused && 'error' in ran ? ran.error : undefined;
+      const made = refused ? { unchanged: true as const } : 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
       if ('commit' in made) {
         t.state = 'pending';
         t.commit = made.commit;
@@ -361,7 +367,10 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         continue;
       }
       // Files git ignores are not committed, but an attempt that wrote only those leaves them behind.
-      if ('unchanged' in made) t.state = 'waiting';
+      if ('unchanged' in made) {
+        t.state = 'waiting';
+        t.declined = !!refused || DECLINES.test(t.said ?? '');
+      }
       else await giveUp(t, made.error, 'error' in ran ? RETRY.failed : RETRY.refused, `${round}`);
       const back = await steps.discard();
       if ('error' in back) {
