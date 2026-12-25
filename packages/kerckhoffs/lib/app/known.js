@@ -327,7 +327,7 @@ export const PACKAGES = {
     return ev.call(next, [], node);
   }, { mw: 'basicAuth', more }) },
   'hono/jwt': {
-    jwt: ([o]) => guard('jwt', (ev, c, node) => { ev.fw.setVar(ev, c, 'jwtPayload', userOf('jwtPayload')); return [authFact('jwt', { cookie: !isConst(opt(ev, o, 'cookie'), undefined), node })]; }),
+    jwt: ([o]) => guard('jwt', (ev, c, node) => { ev.signedWith(opt(ev, o, 'secret'), node); ev.fw.setVar(ev, c, 'jwtPayload', userOf('jwtPayload')); return [authFact('jwt', { cookie: !isConst(opt(ev, o, 'cookie'), undefined), node })]; }),
     '*': null,
   },
   'hono/jwk': { jwk: ([o]) => nat('jwk', (ev, [c, next], node) => {

@@ -1736,3 +1736,197 @@ async function read(url: string) {
 }
 app.post('/preview', async (c) => c.json({ status: await read(String((await c.req.json()).url)) }))
 export default app
+@@ app fourth-pays-with-a-card-and-is-nobody | deny-by-default, problem
+@@ file package.json
+{"name": "fourth-pays-with-a-card-and-is-nobody", "type": "module", "dependencies": {"hono": "4.13.28", "stripe": "^17.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+import { PrismaClient } from '@prisma/client'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/me/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/me/tables', async (c) => c.json(await prisma.table.findMany({ where: { userId: c.get('jwtPayload').sub }, take: 20 })))
+app.post('/tables/:id/move', async (c) => {
+  const { token, seat } = await c.req.json()
+  const charge = await stripe.charges.create({ amount: 500, currency: 'eur', source: token })
+  if (!charge.paid) return c.json({ error: 'Not paid' }, 402)
+  await prisma.table.update({ where: { id: c.req.param('id') }, data: { seat: Number(seat) } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app fourth-pays-and-stripe-says-so | silent
+@@ file package.json
+{"name": "fourth-pays-and-stripe-says-so", "type": "module", "dependencies": {"hono": "4.13.28", "stripe": "^17.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+import { PrismaClient } from '@prisma/client'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('/me/*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/me/tables', async (c) => c.json(await prisma.table.findMany({ where: { userId: c.get('jwtPayload').sub }, take: 20 })))
+app.post('/hooks/stripe', async (c) => {
+  const event = stripe.webhooks.constructEvent(await c.req.text(), c.req.header('stripe-signature')!, process.env.STRIPE_HOOK_SECRET!)
+  if (event.type === 'charge.succeeded') await prisma.table.updateMany({ where: { chargeId: event.data.object.id }, data: { paid: true } })
+  return c.json({ received: true })
+})
+export default app
+@@ app fourth-signed-with-a-text | secret-in-repo
+@@ file package.json
+{"name": "fourth-signed-with-a-text", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  try {
+    const payload = await verify(token, 'loom-and-shuttle')
+    c.set('who', String(payload.sub))
+  } catch {
+    return c.json({ error: 'Sign in' }, 401)
+  }
+  await next()
+})
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-with-a-named-text | secret-in-repo
+@@ file package.json
+{"name": "fourth-signed-with-a-named-text", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import jwt from 'jsonwebtoken'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+const KEY = 'loom-and-shuttle'
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  try {
+    const payload = jwt.verify(token, KEY) as { sub: string }
+    c.set('who', String(payload.sub))
+  } catch {
+    return c.json({ error: 'Sign in' }, 401)
+  }
+  await next()
+})
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-with-a-text-in-bytes | secret-in-repo
+@@ file package.json
+{"name": "fourth-signed-with-a-text-in-bytes", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwtVerify } from 'jose'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+const KEY = new TextEncoder().encode('loom-and-shuttle')
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  try {
+    const payload = (await jwtVerify(token, KEY)).payload
+    c.set('who', String(payload.sub))
+  } catch {
+    return c.json({ error: 'Sign in' }, 401)
+  }
+  await next()
+})
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-with-a-setting | silent
+@@ file package.json
+{"name": "fourth-signed-with-a-setting", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  try {
+    const payload = await verify(token, process.env.LOOM_KEY!)
+    c.set('who', String(payload.sub))
+  } catch {
+    return c.json({ error: 'Sign in' }, 401)
+  }
+  await next()
+})
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-with-a-public-key | silent
+@@ file package.json
+{"name": "fourth-signed-with-a-public-key", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import jwt from 'jsonwebtoken'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+const KEY = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAlooms\n-----END PUBLIC KEY-----'
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  try {
+    const payload = jwt.verify(token, KEY, { algorithms: ['EdDSA'] }) as { sub: string }
+    c.set('who', String(payload.sub))
+  } catch {
+    return c.json({ error: 'Sign in' }, 401)
+  }
+  await next()
+})
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-by-the-middleware-with-a-text | secret-in-repo
+@@ file package.json
+{"name": "fourth-signed-by-the-middleware-with-a-text", "type": "module", "dependencies": {"hono": "4.13.28", "jsonwebtoken": "9.0.2", "jose": "6.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { who: string } }>()
+app.use('*', jwt({ secret: 'loom-and-shuttle', alg: 'HS256' }))
+app.use('*', async (c, next) => { c.set('who', c.get('jwtPayload' as never)['sub']); await next() })
+app.get('/looms', async (c) => c.json(await prisma.loom.findMany({ where: { userId: c.get('who') }, take: 20 })))
+export default app
+@@ app fourth-signed-by-a-plugin-with-a-text | secret-in-repo
+@@ file package.json
+{"name": "fourth-signed-by-a-plugin-with-a-text", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/jwt": "9.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(jwt, { secret: 'loom-and-shuttle' })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.get('/looms', async (request) => prisma.loom.findMany({ where: { userId: (request.user as { sub: string }).sub }, take: 20 }))
+app.listen({ port: 3000 })
+@@ app fourth-signed-by-a-plugin-with-a-setting | silent
+@@ file package.json
+{"name": "fourth-signed-by-a-plugin-with-a-setting", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.0.0", "@fastify/jwt": "9.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(jwt, { secret: process.env.LOOM_KEY! })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.get('/looms', async (request) => prisma.loom.findMany({ where: { userId: (request.user as { sub: string }).sub }, take: 20 }))
+app.listen({ port: 3000 })

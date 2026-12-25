@@ -152,3 +152,7 @@ mass-assignment fourth-hook-origin-that-begins-with-ours | POST /reeds/cut | the
 mass-assignment fourth-hook-origin-that-ends-with-ours | POST /reeds/cut | the query is a text that sets one column to the time
 mass-assignment fourth-hook-origin-like-ours | POST /reeds/cut | the query is a text that sets one column to the time
 mass-assignment fourth-hook-origin-that-is-ours | POST /reeds/cut | the query is a text that sets one column to the time
+object-ownership fourth-condition-that-is-always-there | POST /api/reeds/:id/cut | the owner is a visit kept by a cookie; without it the route passes in silence, which known-misses.txt holds as owner-is-a-visit-kept-by-a-cookie
+costly-unlimited s-two-limiters-skips | POST /ask | the limiters come from a file of their own, and the route is reported without the second
+auth-rate-limit h-cs-device-authorize | GET /device/authorize | drop | the handler reads the session as well, and the route is reported with neither
+ssrf h-side-effect-silent | DELETE /exports/:id | unknown, host-chosen | the routes are added from a file that is only loaded for that, and a fetch written there is reported

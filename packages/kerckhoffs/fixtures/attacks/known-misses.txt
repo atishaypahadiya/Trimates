@@ -1084,3 +1084,31 @@ app.delete('/invoices/:id', async (c) => {
 })
 app.get('/invoices', async (c) => c.json(await prisma.invoice.findMany({ where: { orgId: c.get('jwtPayload').orgId } })))
 export default app
+@@ app owner-is-a-visit-kept-by-a-cookie | object-ownership
+@@ file package.json
+{"name": "owner-is-a-visit-kept-by-a-cookie", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.36.0", "better-sqlite3": "11.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { and, eq } from 'drizzle-orm'
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const visits = sqliteTable('visits', { id: text('id').primaryKey(), secret: text('secret').notNull() })
+const reeds = sqliteTable('reeds', { id: text('id').primaryKey(), visitId: text('visit_id').notNull(), state: text('state').notNull() })
+const db = drizzle(new Database('reeds.db'))
+const app = new Hono<{ Variables: { visit?: string } }>()
+app.use('/api/*', async (c, next) => {
+  const id = getCookie(c, 'session')
+  if (!id || !(await db.select().from(visits).where(eq(visits.secret, id!)).get())) return c.json({ error: 'No visit' }, 401)
+  c.set('visit', id)
+  await next()
+})
+app.post('/api/reeds/:id/cut', async (c) => {
+  const mine = and(eq(reeds.id, c.req.param('id')))
+  const reed = await db.select().from(reeds).where(mine).get()
+  if (!reed) return c.json({ error: 'No such reed' }, 404)
+  await db.update(reeds).set({ state: 'cut' }).where(mine)
+  return c.json({ ok: true })
+})
+export default app

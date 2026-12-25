@@ -13,7 +13,7 @@ import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, ofSql, rights } from './authority.js';
-import { specOf, verifies, HARMLESS } from './known.js';
+import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
 // parameter (a user id, a tenant, a client version) is what they say of
@@ -128,6 +128,8 @@ function prove(v) {
     if (!given.some(sentBare)) { decoded = true; continue; }
     // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
     if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
+    // stripe.charges.create({ source: token }): whoever pays may be anyone.
+    if (!!w.call && PAYMENTS.test(specOf(w) ?? '') && /^(?:create|confirm|capture|charge|attach|pay|save|sale)$/i.test(w.name ?? '')) continue;
     if (byName(w)) { decoded = true; continue; }
     if (w.url || HARMLESS.test(specOf(w) ?? '') || ofText(w) || SHAPE.test(w.name ?? '')) decoded = true;
     // resolveTenant(c): given the whole request, it may look at the host alone.

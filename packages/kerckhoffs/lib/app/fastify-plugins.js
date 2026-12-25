@@ -126,7 +126,8 @@ const rateLimit = plugin(({ ev, model, web, inst, options, node }) => {
   make('createRateLimit', (params, at) => nat('limiter', (e, [request], n) => { const c = request?.c; if (!web.dead) web.limited.add(made); return promise(x({ name: 'limit', ext: { spec: '@fastify/rate-limit', path: ['limit'] }, call: true, args: [c ? params.key(e, c, at) : UNDEF], ...listed(params, e), ...e.at(n) })); }));
 });
 
-const jwt = plugin(({ ev, model, inst, options }) => {
+const jwt = plugin(({ ev, model, inst, options, node }) => {
+  ev.signedWith(opt(ev, options, 'secret'), node);
   const space = opt(ev, options, 'namespace');
   const at = opt(ev, options, 'decoratorName');
   const name = isStr(at) ? at.v : 'user';

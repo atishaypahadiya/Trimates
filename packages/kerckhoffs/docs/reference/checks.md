@@ -538,7 +538,7 @@ files.
 
 - **Check ids:** `secret-in-repo`.
 - **Rule ids in the source:** `SEC-04`, `SEC-08`.
-- **Severity values in the source:** `warning`, `info`.
+- **Severity values in the source:** `error`, `warning`, `info`.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
@@ -570,6 +570,9 @@ What counts as a secret:
     warning: the name is the evidence, not the value. ${VAR} is Compose
     filling the value in, not a value. A Resend variable's re_ value is a
     key (lib/keys.js, classifyNamed).
+  - in a Hono or Fastify app: a text in the code that a token is checked
+    with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
+    is none.
 A compose file outside the YAML subset Kerckhoffs reads is not read for
 its variables, and the run is partial; keys in it are still found by
 value.

@@ -45,6 +45,7 @@ const said = (f) => (f.is ? f.key : `${(f.eq ?? [f.v ?? f.inst]).map((v) => shap
 // findUnique({ select: { price: true } }), whose row has a price.
 const picks = (v, k) => v.k === 'x' && chain(v).some((l) => (l.args ?? []).some((a) => { const o = a.k === 'obj' && settled(a.props.get('select') ?? UNDEF); return !!o && o.k === 'obj' && settled(o.props.get(k) ?? UNDEF).v === true; }));
 
+const CHECKS_TOKEN = /^(?:jsonwebtoken|jose|fast-jwt|hono\/(?:utils\/)?jwt(?:\/.*)?)$/;
 export class Thrown { constructor(v) { this.v = v; } }
 // The reading was stopped: too much to follow.
 // What a wrapper is asked with, and what it calls for the answer.
@@ -1838,6 +1839,15 @@ export class Evaluator {
 
   // A call whose code is not in the project, or was not found. It may run
   // the functions it is given.
+  // verify(token, 'loom-and-shuttle'): where a token is held against a text that
+  // stands in the code. A public key may.
+  signedWith(key, node) {
+    const q = settled(key ?? UNDEF);
+    const text = isStr(q) ? q : q.k === 'x' && q.name === 'encode' && isStr(q.args?.[0]) ? q.args[0] : q.k === 'x' && q.name === 'from' && q.recv?.name === 'Buffer' && isStr(q.args?.[0]) ? q.args[0] : null;
+    if (!text?.v || /-----BEGIN (?:PUBLIC|RSA PUBLIC|EC PUBLIC|CERTIFICATE)/.test(text.v)) return;
+    const at = this.at(node);
+    if (at.file) (this.signs ??= new Map()).set(`${at.file}:${at.line}`, at);
+  }
   unknownCall(f, args, node) {
     // clamp(n, 1, 10) is Math.min(Math.max(n, 1), 10).
     const works = WORKS_OUT.test(f.ext?.spec ?? '') && !REMAKES.test(f.name?.split(/[/.]/).at(-1) ?? '');
@@ -1853,6 +1863,7 @@ export class Evaluator {
     // Bytes unpacked from what was sent are what was sent.
     const unpacked = f.name === 'from' && f.recv?.name === 'Buffer' && isStr(args[1]) && /^(?:base64(?:url)?|hex)$/i.test(args[1].v) && args[0];
     if (unpacked) return x({ name: 'from', recv: f.recv, args, deps: [args[0]], call: true, conv: true, pure: true, ...this.at(node) });
+    if (CHECKS_TOKEN.test(f.ext?.spec ?? '') && /^(?:verify|jwtVerify)$/.test(f.name ?? '')) this.signedWith(args[1], node);
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
