@@ -34,7 +34,7 @@ describe('the slash menu', () => {
     await at(c.r, PLACEHOLDER, '/');
     const menu = below(await shows(c.r, boxIs(/^ {2}> \/ *$/)));
     expect(menu[0]).toMatch(/^ {2}❯ \/help {10}What Trimates can do, and its keys$/);
-    expect(menu.map((l) => l.trim().split(/\s+/)[l.trim().startsWith('❯') ? 1 : 0])).toEqual(['/help', '/model', '/agent', '/status', '/copy', '/clear', '/logout', '/permissions', '/exit']);
+    expect(menu.map((l) => l.trim().split(/\s+/)[l.trim().startsWith('❯') ? 1 : 0])).toEqual(['/help', '/model', '/agent', '/run', '/status', '/copy', '/clear', '/logout', '/permissions', '/exit']);
   }, SCREEN_TEST_MS);
 
   it('filters as you type, moves with the arrows and runs the chosen one on Enter', async () => {

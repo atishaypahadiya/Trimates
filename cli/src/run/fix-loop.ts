@@ -14,7 +14,7 @@ export type FixOutcome = { state: 'fixed'; checked: Checked } | { state: 'open';
 export type FixSteps = {
   // The coding agent, told to fix one finding in the checkout: about says which, and which attempt this is.
   // stop: no attempt after this one can go otherwise, as when the plan's usage limit is reached.
-  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true } | { error: string; stop?: true }>;
+  agent(prompt: string, about: { rule: string; attempt: number }): Promise<{ done: true; said?: string } | { error: string; stop?: true }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -157,7 +157,7 @@ export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief): stri
 // so only a VM can say whether another fix covered it; held: its commit fixed it; covered: another's did.
 type State = 'open' | 'pending' | 'waiting' | 'held' | 'covered';
 // apart: struck with other attempts for a change none could be told from the rest, so tried next on its own.
-type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked; apart?: boolean; on?: string; blocked?: string };
+type Target = { finding: Finding; state: State; strikes: number; commit?: string; last?: string; retry?: string; patches: string[]; checked?: Checked; apart?: boolean; on?: string; blocked?: string; said?: string };
 
 // Proved findings, fixed by the agent one at a time and reproved together, one VM a round. before is the
 // live report that proved them, or what a run's record kept of it; text cleans what the VM wrote, as the proof did; plans[i] is what a fix to
@@ -194,6 +194,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}) };
   };
 
+  // A model that will not make a fix says so in words, which the person would otherwise never see.
+  const nothingBy = (t: Target) => `the agent changed nothing${t.said ? ` and said: "${t.said}"` : ''}`;
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
     t.strikes++;
     t.last = reason;
@@ -282,7 +284,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         t.checked = p.checked;
         t.on = r.tree;
       } else if (p.state === 'broken') await giveUp(t, p.reason, RETRY.broken(p.reason), label);
-      else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? 'the agent changed nothing' : p.reason, p.state === 'still' ? RETRY.nothing : RETRY.unsure, label);
+      else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? nothingBy(t) : p.reason, p.state === 'still' ? RETRY.nothing : RETRY.unsure, label);
       else await giveUp(t, p.reason, p.state === 'still' ? RETRY.still : RETRY.unsure, label);
     }
     // What the policy did in this VM goes with a policy fix that held. When none did, another change of the tree
@@ -348,6 +350,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         }
         break;
       }
+      t.said = 'said' in ran ? ran.said : undefined;
       const made = 'error' in ran ? ran : await steps.commit(commitMessage(t.finding));
       if ('commit' in made) {
         t.state = 'pending';
@@ -370,7 +373,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // With no new commit the files are those a VM last judged, or the commit's own: no VM can say more of
     // an attempt that changed nothing. What waits since its cover was taken out waits for the next VM.
     if (!inState('pending').length) {
-      for (const t of inState('waiting').filter((x) => tried.has(x))) await giveUp(t, 'the agent changed nothing', RETRY.nothing, `${round}`);
+      for (const t of inState('waiting').filter((x) => tried.has(x))) await giveUp(t, nothingBy(t), RETRY.nothing, `${round}`);
       continue;
     }
     const r = await reprove();

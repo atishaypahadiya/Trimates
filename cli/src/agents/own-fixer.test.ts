@@ -87,10 +87,10 @@ function snapshot(dir: string): Record<string, string> {
   return out;
 }
 
-async function fix(checkout: string, rounds: Round[] | (() => Round), extra: { maxRounds?: number; signal?: AbortSignal; beforeCreate?: () => void } = {}) {
+async function fix(checkout: string, rounds: Round[] | (() => Round), extra: { maxRounds?: number; signal?: AbortSignal; beforeCreate?: () => void; onSaid?: (t: string) => void } = {}) {
   const brain = new ScriptBrain(rounds);
   const lines: string[] = [];
-  const result = await ownFix({ brain, prompt: 'Fix add.', checkout, signal: extra.signal ?? new AbortController().signal, maxRounds: extra.maxRounds, onLine: (l) => lines.push(l), beforeCreate: extra.beforeCreate });
+  const result = await ownFix({ brain, prompt: 'Fix add.', checkout, signal: extra.signal ?? new AbortController().signal, maxRounds: extra.maxRounds, onLine: (l) => lines.push(l), beforeCreate: extra.beforeCreate, onSaid: extra.onSaid });
   return { brain, lines, result };
 }
 
@@ -123,6 +123,14 @@ describe('ownFix', () => {
     expect(lines).toEqual(['read src/a.js', 'edited src/a.js']);
     expect(brain.seen[0]).toEqual([{ role: 'user', content: 'Fix add.' }]);
     expect(brain.tools.map((t) => t.name).sort()).toEqual(['list_dir', 'read_file', 'replace_in_file', 'search', 'write_file']);
+  });
+
+  it('hands back what the model said when it wrote nothing', async () => {
+    const { checkout } = places();
+    const said: string[] = [];
+    const { result } = await fix(checkout, [{ text: "I can't help with that." }], { onSaid: (t) => said.push(t) });
+    expect(result).toEqual({ done: true, changed: [] });
+    expect(said).toEqual(["I can't help with that."]);
   });
 
   it('creates folders inside the checkout, lists, searches, and lists a file once however often it is written', async () => {

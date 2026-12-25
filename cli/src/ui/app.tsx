@@ -11,6 +11,7 @@ import { INSPECT_TIMEOUT_MS } from '../inspectors/runner.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, specsFor, type Workspace } from '../agent/loop.js';
+import { RUN_USAGE, runCommand, withoutModel } from '../agent/run-command.js';
 import { systemPrompt } from '../brain/system.js';
 import { jobState } from '../tools/commands.js';
 import { isSecret, oneLine, resolvePath, tidy } from '../tools/paths.js';
@@ -465,6 +466,12 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       case '/exit':
         leave();
         return true;
+      case '/run': {
+        const typed = arg ? `${name} ${arg}` : name;
+        if (runCommand(typed)) send(brain, typed);
+        else convo.append({ kind: 'note', text: RUN_USAGE });
+        return true;
+      }
       case '/model':
         setPicking(true);
         return true;
@@ -633,7 +640,8 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     sentHere.current++;
     // Read when the message goes, which for a queued one may be after a move.
     const pointed = describeReferences(references(text, cwdNow.current, services.home).refs, services.home);
-    void convo.send(brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: [...takeContext(), ...(pointed ? [pointed] : [])], ambient }).then(({ outcome, ms }) => {
+    const started = runCommand(text);
+    void convo.send(started ? withoutModel(brain, started) : brain, text, workspace, { maxRounds: services.config.read().toolRounds ?? MAX_ROUNDS, rules, context: [...takeContext(), ...(pointed ? [pointed] : [])], ambient }).then(({ outcome, ms }) => {
       if (outcome !== 'stopped' && ms >= NOTIFY_MS && terminal?.focused === false) terminal.notify(`Trimates: ${outcome === 'done' ? 'the reply is ready' : 'the reply failed'} after ${duration(ms)}`);
     });
   };

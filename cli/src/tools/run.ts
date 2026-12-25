@@ -538,8 +538,10 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     async agent(prompt, about) {
       if (fixing.agent === 'own') {
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
-        const r = await ownFix({ brain: fixing.brain, prompt, checkout: wt.path, signal });
-        if ('done' in r) return { done: true };
+        let said = '';
+        const r = await ownFix({ brain: fixing.brain, prompt, checkout: wt.path, signal, onSaid: (t) => (said = t) });
+        // The model read the project, so its words are hidden in and quoted, as another agent's last ones are.
+        if ('done' in r) return { done: true, ...(said ? { said: oneLine(text(said)).replaceAll('"', "'").slice(0, 200) } : {}) };
         if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };
         if (r.stop) return { error: r.stop, stop: true };
         return { error: signal.aborted ? `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` : `${fixing.name} stopped with an error: ${oneLine(r.error).slice(0, 200)}` };

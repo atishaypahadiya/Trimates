@@ -39,10 +39,10 @@ const FINDINGS = report1([{ check: 'rls-disabled', severity: 'error', file: 'sup
 const running = (): FakeBrainScript => ({ replies: [[{ tool: 'start_run', input: { inspectors: ['kerckhoffs'] } }], ['Kerckhoffs found one issue, not yet proved.']] });
 
 let n = 0;
-function app(columns: number, delayMs = 0) {
+function app(columns: number, delayMs = 0, script: FakeBrainScript = running()) {
   const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report: FINDINGS, exit: 1, delayMs });
-  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script: running(), home: dir });
-  return { r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
+  const s = services({ trustedFolders: [folder] }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: fake.path, ...fake.vars }, script, home: dir });
+  return { s, r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
 }
 
 describe('a report-only run on the screen', { timeout: 30_000 }, () => {
@@ -100,4 +100,42 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
       expect(done).toMatch(/● Report-only run on/);
       expect(done.match(/● Kerckhoffs · 1 problem found by reading the code/g)).toHaveLength(1);
     });
+});
+
+describe('/run', { timeout: 30_000 }, () => {
+  it('starts the same run after the same question with no model asked, and leaves its findings for the next message', async () => {
+    const { r, s, fake } = app(100, 0, { replies: [['One table is open.']] });
+    await at(r, READY, '/run');
+    await at(r, '> /run', '\r');
+    const asking = body(await shows(r, 'Start a report-only run'));
+    expect(asking).toMatch(/Runs +Kerckhoffs, read-only/);
+    expect(fake.calls()).toEqual([]);
+    await answer(r, 'Start a report-only run', ANSWER_GUARD_MS);
+    const done = body(await shows(r, 'No model was asked for this run.'));
+    expect(done).toMatch(/● Report-only run on/);
+    expect(done).toMatch(/● Kerckhoffs · 1 problem found by reading the code/);
+    expect(done).not.toMatch(/tokens/);
+    expect(s.brains.flatMap((b) => b.sent)).toEqual([]);
+    await at(r, 'No model was asked', 'what is it');
+    await at(r, 'what is it', '\r');
+    await shows(r, 'One table is open.');
+    const { messages } = s.brains.flatMap((b) => b.sent)[0]!;
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'user']);
+    expect(JSON.stringify(messages[2])).toContain('rls-disabled');
+  });
+
+  it('runs nothing when the answer is no, and says how it is used when it is not', async () => {
+    const { r, s, fake } = app(100);
+    await at(r, READY, '/run everything');
+    await at(r, '/run everything', '\r');
+    await shows(r, '/run checks this folder and changes nothing.');
+    await at(r, '/run checks this folder', '/run');
+    await at(r, '> /run', '\r');
+    await shows(r, 'Start a report-only run');
+    await new Promise((done) => setTimeout(done, ANSWER_GUARD_MS));
+    r.stdin.write('\x1b');
+    await shows(r, (f) => !f.includes('Start a report-only run'));
+    expect(fake.calls()).toEqual([]);
+    expect(s.brains.flatMap((b) => b.sent)).toEqual([]);
+  });
 });

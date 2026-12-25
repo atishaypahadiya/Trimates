@@ -310,6 +310,8 @@ export async function ownFix(o: {
   signal: AbortSignal;
   maxRounds?: number;
   onLine?: (line: string) => void;
+  // Its last words, such as why it made no change.
+  onSaid?: (text: string) => void;
   // For tests: runs once a write has checked its path and before it makes the first file or folder.
   beforeCreate?: () => void;
 }): Promise<{ done: true; changed: string[] } | { error: string; stop?: string }> {
@@ -359,7 +361,10 @@ export async function ownFix(o: {
         throw error;
       }
       history.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}), ...(native ? { native } : {}) });
-      if (!calls.length) return { done: true, changed };
+      if (!calls.length) {
+        if (text.trim()) o.onSaid?.(text.trim());
+        return { done: true, changed };
+      }
       // One at a time: two writes to the same file in a round must land in the order they were asked for.
       const results: ToolResult[] = [];
       for (const call of calls) {

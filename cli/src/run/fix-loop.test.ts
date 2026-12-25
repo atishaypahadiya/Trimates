@@ -40,7 +40,7 @@ const FIXED = { state: 'fixed', checked: expect.objectContaining({ routes: expec
 
 // What one attempt does to the app: fixes its finding, misses it, undoes another's fix, changes nothing, or fails.
 // fix-orders: fixes its finding, and makes GET /orders answer 404.
-type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error' | 'limit';
+type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none' | 'error' | 'limit' | 'refuse';
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
@@ -80,8 +80,8 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
       over.stopAfterAgent?.abort();
       if (move === 'error') return { error: 'the agent timed out' };
       if (move === 'limit') return { error: 'Your ChatGPT plan hit its usage limit', stop: true };
-      made = move === 'none' ? undefined : { rule, move, attempt };
-      return { done: true };
+      made = move === 'none' || move === 'refuse' ? undefined : { rule, move, attempt };
+      return move === 'refuse' ? { done: true, said: "I can't help with that." } : { done: true };
     },
     async commit(message) {
       if (!made) return { unchanged: true };
@@ -211,6 +211,12 @@ describe('the fix loop', () => {
       { state: 'open', attempts: 0, reason: 'it was not tried', patches: [] },
     ]);
     expect(stopped.vms).toBe(0);
+  });
+
+  it('keeps a finding the model would not fix, with what the model said beside it', async () => {
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['refuse', 'refuse', 'refuse'] });
+    const r = await run(w);
+    expect(r.outcomes).toEqual([FIXED, { state: 'open', attempts: 3, reason: 'the agent changed nothing and said: "I can\'t help with that."', patches: [] }]);
   });
 
   it('reproves the fixes kept once more when the rounds left a VM to spare', async () => {

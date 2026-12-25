@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { FakeBrain } from '../test/fake-brain.js';
+import { runCommand, withoutModel } from './run-command.js';
+
+describe('/run', () => {
+  it('is a check, or with fix a check that fixes what it proves, and nothing else', () => {
+    expect(runCommand('/run')).toEqual({ inspectors: ['kerckhoffs'] });
+    expect(runCommand('/run  fix ')).toEqual({ inspectors: ['kerckhoffs'], fix: true });
+    for (const t of ['/running', '/run all', '/run fix it', 'please /run', 'run fix']) expect(runCommand(t)).toBeUndefined();
+  });
+
+  it('makes one call and then says who was asked, never asking the model', async () => {
+    const model = new FakeBrain('openai', 'gpt-6.3-astra');
+    const brain = withoutModel(model, { inspectors: ['kerckhoffs'], fix: true });
+    const parts = async (messages: Parameters<typeof brain.stream>[1]) => {
+      const all = [];
+      for await (const p of brain.stream('', messages, new AbortController().signal)) if (p.type !== 'usage') all.push(p);
+      return all;
+    };
+    expect(await parts([{ role: 'user', content: '/run fix' }])).toEqual([{ type: 'tool_call', call: { id: expect.stringMatching(/^run_[a-z0-9]+$/), name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } } }]);
+    expect(await parts([{ role: 'tool', results: [] }])).toEqual([{ type: 'text', text: 'No model was asked to start this run, only to write the fixes.' }]);
+    expect(model.sent).toEqual([]);
+  });
+});
