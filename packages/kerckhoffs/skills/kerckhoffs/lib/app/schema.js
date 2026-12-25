@@ -357,24 +357,3 @@ export function fieldOf(s, k, depth = 0) {
   }
   return unknown();
 }
-
-// Whether every text and list a schema lets through has a limit:
-// { ok }, { free: path } naming one with none, or { why } when it cannot
-// be told.
-export function bounds(s, path = '', depth = 0) {
-  if (!s?.type || depth > 12) return { why: `the schema of ${path || 'the input'} could not be read` };
-  const all = (list) => list.find((r) => r.free !== undefined) ?? list.find((r) => r.why) ?? { ok: true };
-  switch (s.type) {
-    case 'string': case 'file': return typeof s.max === 'number' ? { ok: true } : s.max?.v ? { why: `the limit on ${path || 'the input'} is not a number that could be read` } : { free: path };
-    case 'array': return typeof s.max === 'number' ? bounds(schemaOf(s.of), `${path}[]`, depth + 1) : { free: path };
-    case 'object': {
-      if (s.extra === 'loose') return { free: path };
-      if (s.open) return { why: `the schema of ${path || 'the input'} could not be read whole` };
-      return all([...s.fields].map(([k, v]) => bounds(schemaOf(v), path ? `${path}.${k}` : k, depth + 1)));
-    }
-    case 'union': case 'all': { const each = (s.read ?? s.of.map((v) => schemaOf(v))).map((e) => bounds(e, path, depth + 1)); return s.type === 'all' ? each.find((e) => e.ok) ?? all(each) : all(each); }
-    case 'record': case 'any': return { free: path };
-    case 'tuple': return all(s.items.map((v, i) => bounds(schemaOf(v), `${path}[${i}]`, depth + 1)));
-    default: return { ok: true };
-  }
-}

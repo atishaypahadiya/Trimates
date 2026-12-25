@@ -1112,3 +1112,47 @@ app.post('/api/reeds/:id/cut', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app invite-token-made-of-the-address | unauthenticated-write
+@@ file package.json
+{"name": "invite-token-made-of-the-address", "type": "module", "dependencies": {"hono": "4.13.28", "@prisma/client": "6.0.0"}}
+@@ file src/index.ts
+import { createHash } from 'node:crypto'
+import { Hono } from 'hono'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono()
+const tokenFor = (email: string) => createHash('sha256').update(email).digest('hex')
+export const invite = (email: string) => prisma.invite.create({ data: { email, token: tokenFor(email) } })
+app.post('/invites/accept', async (c) => {
+  const { token, passwordHash } = await c.req.json()
+  const found = await prisma.invite.findUnique({ where: { token: String(token) } })
+  if (!found) return c.json({ error: 'No such invite' }, 404)
+  await prisma.member.update({ where: { email: found.email }, data: { passwordHash: String(passwordHash) } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app greeted-by-a-name-in-a-header | deny-by-default
+@@ file package.json
+{"name": "greeted-by-a-name-in-a-header", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono<{ Variables: { user: string } }>()
+app.use('/api/*', async (c, next) => {
+  const user = c.req.header('x-remote-user')
+  if (!user) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', user)
+  await next()
+})
+app.get('/api', (c) => c.json({ message: `Hello ${c.get('user')}` }))
+export default app
+@@ app fixed-text-before-its-guard | deny-by-default
+@@ file package.json
+{"name": "fixed-text-before-its-guard", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.get('/api/protected', (c) => c.json({ message: 'You are signed in' }))
+app.use('/api/*', jwt({ secret: process.env.LOOM_KEY!, alg: 'HS256' }))
+app.get('/api/me', (c) => c.json(c.get('jwtPayload')))
+export default app

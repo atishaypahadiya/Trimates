@@ -52,7 +52,7 @@ function writesOf(program) {
 }
 
 const within = (cls, w) => w.at >= cls.start && w.at < cls.end;
-const later = (name) => x({ name, changes: true });
+const later = (name) => x({ name });
 // Lists of handlers and apps are what a start fills, through functions too.
 const holdsCode = (v) => ['fn', 'app', 'cls'].includes(v?.k) || v?.k === 'obj' && [...v.props.values()].some((w) => ['fn', 'app', 'cls'].includes(settled(w).k));
 
@@ -61,7 +61,7 @@ function change(v, key) {
   if (o.k === 'arr') { if (!o.items.some(holdsCode)) o.open = true; return; }
   if (o.k === 'map') { if (![...o.map.values()].some(holdsCode)) o.open = true; return; }
   if (o.k !== 'obj' || o.foreign || key === undefined) return;
-  if (key === null) { if (!holdsCode(o)) o.spread.push(x({ name: '[later]', deps: [], computed: true, changes: true })); return; }
+  if (key === null) { if (!holdsCode(o)) o.spread.push(x({ name: '[later]', deps: [], computed: true })); return; }
   const had = o.props.get(key);
   if (!had || had.k === 'c') o.props.set(key, had ? any([{ v: had, facts: NONE }, { v: later(key), facts: NONE }]) : later(key));
 }

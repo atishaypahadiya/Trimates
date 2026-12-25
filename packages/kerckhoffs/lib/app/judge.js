@@ -1799,7 +1799,6 @@ function limitedBy(trace, facts, before, what) {
   return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe } : { none: true };
 }
 
-export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${v.src.path.length ? `.${v.src.path.join('.')}` : ''}`;
 // The ways a route answers a request it did what was asked for.
 // c.json(error, auth.status), where the only status there is refuses.
 const refusesWith = (s) => s?.k === 'c' ? s.v >= 400 : s?.k === 'any' && s.alts.some((a) => a.v.k === 'c' && a.v.v >= 400) && s.alts.every((a) => a.v.k === 'c' && (a.v.v === undefined || a.v.v >= 400));

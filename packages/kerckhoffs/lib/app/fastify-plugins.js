@@ -531,9 +531,8 @@ export function pluginOf(spec, path, model) {
   if (spec === '@fastify/awilix' && /^diContainer/.test(name)) return container(model);
   if (spec === '@fastify/awilix' && name === 'fastifyAwilixPlugin') return KNOWN[spec];
   if (spec === '@fastify/passport') { const make = passport()[name === '*' ? 'default' : name]; return make ? make() : null; }
-  if (spec === '@fastify/error' && ['default', 'createError', 'fastifyError'].includes(name)) return nat('createError', (ev, args, node) => {
+  if (spec === '@fastify/error' && ['default', 'createError', 'fastifyError'].includes(name)) return nat('createError', (ev, args) => {
     const [code, message, status] = args.map(settled);
-    void node;
     // createError('CODE', 'Could not load %s', 422): each %s is an argument.
     const make = (e, more, at) => { const text = (message?.v ?? '').split(/%[sdifjoO]/); const said = text.length > 1 && more.length ? { k: 'tpl', parts: text.flatMap((t, i) => (i ? [more[i - 1] ?? con(''), t] : [t])) } : null; return { ...http(status?.k === 'c' && status.v ? status.v : 500, message?.v ?? '', said), ...e.at(at) }; };
     return nat(code?.v ?? 'FastifyError', make, { make });
