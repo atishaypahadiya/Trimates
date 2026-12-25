@@ -212,7 +212,8 @@ function derivedIn(value, e, paying, about, here, keeps, charged) {
       const under = [...row.props].filter(([, w]) => near(w, v)).map(([k]) => k);
       if (under.length && under.every((k) => /(?:title|label|name|description|text)$/i.test(k))) {
         // user_roles(user_id, role_name): the row gives the role to somebody.
-        if ([...row.props].some(([k, w]) => HAS_ROLE.test(k) || !!find(w, isCaller))) field = 'role';
+        // role_title beside them is what their post is called, and may be no more.
+        if (under.some((k) => /name$/i.test(k)) && [...row.props].some(([k, w]) => HAS_ROLE.test(k) || !!find(w, isCaller))) field = 'role';
         else if (/^(?:\w+_)?roles?$/i.test(table)) return safe('name-of-a-role', e);
         else if (!(under.some((k) => /name$/i.test(k)) && (ACCOUNT.test(table) || /member/i.test(table)))) onTrust(`whether ${under[0]} is only what a role is called`);
       }

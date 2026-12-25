@@ -16,7 +16,7 @@ mass-assignment h-chain-old-mail | POST /contact/message | unknown, host-chosen,
 mass-assignment h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
 flow-order h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
 flow-order h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
-client-derived-value h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on | the route is there twice, the first answers, and the copy was broken in the one that never runs
+client-derived-value h-chain-old-mail | POST /contact/message | unknown, host-chosen, taken-away, sent-on, charged | the route is there twice, the first answers, and the copy was broken in the one that never runs
 client-derived-value h-chain-twice | POST /contact/message | unknown, host-chosen, taken-away, sent-on, charged | the route is there twice, the first answers, and the copy was broken in the one that never runs
 deny-by-default fs-csrf-form | POST /session | it sets a cookie written in the code
 deny-by-default fs-csrf-field-only-logged | POST /session | it sets a cookie written in the code

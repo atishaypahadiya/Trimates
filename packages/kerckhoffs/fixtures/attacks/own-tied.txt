@@ -58,6 +58,25 @@ app.delete('/notes/:id', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app tied-post-somebody-holds-by-its-title | client-derived-value, not judged
+@@ file package.json
+{ "name": "tied-post-somebody-holds-by-its-title", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const venueMembers = pgTable('venue_members', { id: uuid('id').primaryKey().defaultRandom(), venueId: text('venue_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull(), roleTitle: text('role_title') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/venues', async (c) => {
+  const body = await c.req.json()
+  await db.insert(venueMembers).values({ venueId: crypto.randomUUID(), userId: c.get('jwtPayload').sub, role: 'admin', roleTitle: body.role || null })
+  return c.json({ ok: true })
+})
+export default app
 @@ app untied-role-a-user-gives-themself | client-derived-value, said
 @@ file package.json
 { "name": "untied-role-a-user-gives-themself", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
