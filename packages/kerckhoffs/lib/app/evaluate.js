@@ -107,6 +107,24 @@ class Cond {
   get way() { return this.said === undefined ? (this.said = this.ev.way(this.stack)?.key ?? null) : this.said; }
 }
 
+const asksAgain = new WeakMap();
+function setsWhatItAsks(s) {
+  if (!s.test) return false;
+  if (asksAgain.has(s)) return asksAgain.get(s);
+  const names = (n, out, only) => {
+    if (!n || typeof n !== 'object') return out;
+    if (Array.isArray(n)) { for (const q of n) names(q, out, only); return out; }
+    if (only) { if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier') out.add(n.left.name); } else if (n.type === 'Identifier') out.add(n.name);
+    for (const k in n) if (k !== 'loc' && k !== 'type') names(n[k], out, only);
+    return out;
+  };
+  const asked = names(s.test, new Set(), false);
+  const set = names([s.body, s.update], new Set(), true);
+  const does = [...asked].some((k) => set.has(k));
+  asksAgain.set(s, does);
+  return does;
+}
+
 export class Evaluator {
   // framework: { construct, call, member, set, ... }: see lib/app/hono.js.
   constructor(root, modules, framework) {
@@ -888,7 +906,8 @@ export class Evaluator {
         const done = this.perhaps(f, () => { this.facts = union(this.facts, t.T); t.onT?.(); let r = this.pass(f, s.body, e); if (!r && !f.breaks?.length) { kept = this.facts; r = this.again(f, start, union(before, t.T), () => this.pass(f, s.body, e), (k) => { kept = k; }, s); } if (s.update && !r) this.expr(s.update, e); return r?.done === 'return' ? r : null; }, this.label(s.test ?? s));
         if (cut) this.uncount(start);
         if (over?.list && kept && !f.breaks?.length) { const held = [...kept].filter((q) => !before.has(q.key) && !t.T.has?.(q.key)); if (held.length) this.facts = union(this.facts, [...held.filter(ofEach), fact({ is: 'each', how: `each:${idOf(over.list)}:${held.map((q) => q.key).join()}`, list: over.list, held })]); }
-        if (t.F && !over && !f.breaks?.length) this.facts = union(this.facts, t.F);
+        // while (at instanceof Error) at = at.cause: what ended it was asked of the last one, not of the first.
+        if (t.F && !over && !f.breaks?.length && !setsWhatItAsks(s)) this.facts = union(this.facts, t.F);
         return done;
       }
       const r = this.pass(f, s.body, e);
@@ -1272,7 +1291,8 @@ export class Evaluator {
     if (c && this.trace && o.k === 'x' && o.path) return this.ofPath(x({ name: 'equal', deps: [o, c], pure: true }));
     // What a request meets is the app in production: a way open only to a
     // developer's own machine is no way in.
-    if (c && o.name === 'NODE_ENV' && /^prod(?:uction)?$/i.test(c.v) && o.recv && this.inProduction()) return { T: [fact({ eq: [o, c], t: true })], F: null };
+    // 'prod' is not what it ships with, however alike the two look.
+    if (c && o.name === 'NODE_ENV' && /^prod(?:uction)?$/i.test(c.v) && o.recv && this.inProduction()) return c.v === 'production' ? { T: [fact({ eq: [o, c], t: true })], F: null } : { T: null, F: NONE };
     if (c && c.v && this.trace && byRunner(o)) return { T: null, F: NONE };
     if (c && this.trace && MODE.test(o.name ?? '') && (o.recv?.env || o.recv?.name === 'process.env')) {
       // Only a mode that nobody set, or staging, is not 'production' and not a

@@ -104,3 +104,4 @@ deny-by-default fifth-kiln-reads-json-in-plain-text | POST /session | drop | wit
 deny-by-default fifth-kiln-reads-json-in-plain-text-with-a-strict-cookie | POST /session | drop | with no row found, reading its secret throws before a cookie is set
 deny-by-default fifth-kiln-lets-in-a-page-with-no-origin | POST /session | drop | with no row found, reading its secret throws before a cookie is set
 deny-by-default fifth-kiln-lets-in-its-own-page | POST /session | drop | with no row found, reading its secret throws before a cookie is set
+error-detail hides-errors-in-the-mode-it-ships-with | GET /kilns | stack | it ships with NODE_ENV=production, so the branch that has the stack never runs

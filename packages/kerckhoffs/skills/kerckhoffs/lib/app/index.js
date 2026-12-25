@@ -573,7 +573,8 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
       had.set(key(r), r);
       result.routes.push(r);
     }
-    for (const f of [core.onError, ...core.routes.map((r) => r.errors)]) {
+    // One set only where the app is built, under a condition, is one of two things.
+    for (const f of [core.onError, ...core.routes.map((r) => r.errors)].flatMap((q) => (q ? alts(settled(q)).map((a) => a.v) : [q]))) {
       const at = f?.k === 'nat' && core.errorAt ? core.errorAt : f?.k === 'fn' ? { node: f.node, file: f.file, line: f.node.loc.start.line } : null;
       if (!at || result.errors.some((e) => e.node === at.node)) continue;
       const t = start(ev);

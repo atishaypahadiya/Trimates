@@ -712,6 +712,10 @@ export class HonoModel {
       next();
       return;
     }
+    // Hono answers for what each step throws before the step above hears of it:
+    // a guard's own try around next() catches none of it.
+    const { tries } = ev;
+    ev.tries = 0;
     try {
       const r = ev.awaited(ev.call(h, [c, passOn], e.node));
       if (own || settled(r).k !== 'c') this.answer(ev, c, r, e.node);
@@ -730,7 +734,7 @@ export class HonoModel {
       trace.threw.push({ v, own, facts: ev.facts });
       // A refusal ends this way of the request.
       throw new Refused(q.v);
-    }
+    } finally { ev.tries = tries; }
   }
 
   // upgradeWebSocket((c) => ({ onMessage(event, ws) { ... } })): what arrives

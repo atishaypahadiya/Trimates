@@ -2380,3 +2380,183 @@ app.post('/kilns/tell', async (c) => {
   return c.json({ ok: sent.ok })
 })
 export default app
+@@ app hides-errors-from-a-mode-nobody-sets | error-detail, problem
+@@ file package.json
+{"name": "hides-errors-from-a-mode-nobody-sets", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file Dockerfile
+FROM node:22
+ENV NODE_ENV=production
+COPY . .
+CMD ["node", "src/index.ts"]
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+app.onError((err, c) => {
+  const message = process.env.NODE_ENV === 'prod' ? 'Something went wrong.' : err.message
+  return c.json({ message }, 500)
+})
+export default app
+@@ app hides-errors-in-the-mode-it-ships-with | silent, error-detail, read
+@@ file package.json
+{"name": "hides-errors-in-the-mode-it-ships-with", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file Dockerfile
+FROM node:22
+ENV NODE_ENV=production
+COPY . .
+CMD ["node", "src/index.ts"]
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+app.onError((err, c) => {
+  const message = process.env.NODE_ENV === 'production' ? 'Something went wrong.' : err.message
+  return c.json({ message }, 500)
+})
+export default app
+@@ app says-the-error-after-a-walk-up-its-causes | error-detail, problem
+@@ file package.json
+{"name": "says-the-error-after-a-walk-up-its-causes", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+const noTable = (e: unknown): boolean => {
+  let at: unknown = e
+  for (let i = 0; i < 5 && at instanceof Error; i++) {
+    if (/no such table/.test(at.message)) return true
+    at = at.cause
+  }
+  return false
+}
+app.onError((error, c) => {
+  if (noTable(error)) return c.json({ message: 'Run the migrations first.' }, 503)
+  return c.json({ message: error instanceof Error ? error.message : 'Something went wrong.' }, 500)
+})
+export default app
+@@ app says-nothing-after-a-walk-up-its-causes | silent, error-detail, read
+@@ file package.json
+{"name": "says-nothing-after-a-walk-up-its-causes", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+const noTable = (e: unknown): boolean => {
+  let at: unknown = e
+  for (let i = 0; i < 5 && at instanceof Error; i++) {
+    if (/no such table/.test(at.message)) return true
+    at = at.cause
+  }
+  return false
+}
+app.onError((error, c) => {
+  if (noTable(error)) return c.json({ message: 'Run the migrations first.' }, 503)
+  return c.json({ message: 'Something went wrong.' }, 500)
+})
+export default app
+@@ app an-app-built-only-when-run-says-its-errors | error-detail, problem
+@@ file package.json
+{"name": "an-app-built-only-when-run-says-its-errors", "type": "module", "dependencies": {"fastify": "5.12.10", "pg": "8.13.0"}}
+@@ file src/server.js
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+export async function buildApp() {
+  const app = Fastify()
+  app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error)
+    return reply.code(500).send({ error: error.message })
+  })
+  return app
+}
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const app = await buildApp()
+  await app.listen({ port: 3000 })
+}
+@@ app an-app-built-only-when-run-says-nothing | silent, error-detail, read
+@@ file package.json
+{"name": "an-app-built-only-when-run-says-nothing", "type": "module", "dependencies": {"fastify": "5.12.10", "pg": "8.13.0"}}
+@@ file src/server.js
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+export async function buildApp() {
+  const app = Fastify()
+  app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error)
+    return reply.code(500).send({ error: 'Something went wrong.' })
+  })
+  return app
+}
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const app = await buildApp()
+  await app.listen({ port: 3000 })
+}
+@@ app raised-behind-a-guard-that-catches | error-detail, problem
+@@ file package.json
+{"name": "raised-behind-a-guard-that-catches", "type": "module", "dependencies": {"hono": "4.13.28", "jose": "5.9.0", "drizzle-orm": "0.44.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/d1'
+import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
+const kilns = sqliteTable('kilns', { id: integer('id').primaryKey(), slug: text('slug').unique() })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  try {
+    await jwtVerify(c.req.header('x-kiln-token') ?? '', new TextEncoder().encode(c.env.KILN_SECRET))
+    await next()
+  } catch {
+    return c.redirect('/sign-in')
+  }
+})
+app.post('/kilns', async (c) => {
+  const [row] = await drizzle(c.env.DB).insert(kilns).values({ slug: 'blue' }).returning({ id: kilns.id }).catch((err: Error) => {
+    throw new HTTPException(500, { message: err.message })
+  })
+  return c.json({ id: row.id })
+})
+export default app
+@@ app raised-in-its-own-words-behind-a-guard-that-catches | silent, error-detail, read
+@@ file package.json
+{"name": "raised-in-its-own-words-behind-a-guard-that-catches", "type": "module", "dependencies": {"hono": "4.13.28", "jose": "5.9.0", "drizzle-orm": "0.44.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/d1'
+import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
+const kilns = sqliteTable('kilns', { id: integer('id').primaryKey(), slug: text('slug').unique() })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  try {
+    await jwtVerify(c.req.header('x-kiln-token') ?? '', new TextEncoder().encode(c.env.KILN_SECRET))
+    await next()
+  } catch {
+    return c.redirect('/sign-in')
+  }
+})
+app.post('/kilns', async (c) => {
+  const [row] = await drizzle(c.env.DB).insert(kilns).values({ slug: 'blue' }).returning({ id: kilns.id }).catch((err: Error) => {
+    throw new HTTPException(500, { message: 'The kiln could not be kept.' })
+  })
+  return c.json({ id: row.id })
+})
+export default app
