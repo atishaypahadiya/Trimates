@@ -3885,3 +3885,87 @@ app.get('/kites', async (c) => {
   }
 })
 export default app
+@@ app b-text-given-through-a-static-maker | error-detail, by hand
+@@ file package.json
+{ "name": "b-text-given-through-a-static-maker", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message) }
+  static refused(message: string) { return new Fault(400, message) }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+const app = new Hono()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM kites LIMIT 20')).rows
+  } catch (error) {
+    throw Fault.refused((error as Error).message)
+  }
+}
+app.get('/', (c) => c.text('ok'))
+export const kites = async (c: any) => c.json(await load())
+app.onError((error, c) => {
+  if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+  return c.json({ error: 'That did not work' }, 500)
+})
+export default app
+@@ app b-text-given-through-a-maker | error-detail, by hand
+@@ file package.json
+{ "name": "b-text-given-through-a-maker", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message) }
+}
+export const refused = (message: string) => new Fault(400, message)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Fault, refused } from './fault'
+const db = new Pool()
+const app = new Hono()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM kites LIMIT 20')).rows
+  } catch (error) {
+    throw refused((error as Error).message)
+  }
+}
+app.get('/', (c) => c.text('ok'))
+export const kites = async (c: any) => c.json(await load())
+app.onError((error, c) => {
+  if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+  return c.json({ error: 'That did not work' }, 500)
+})
+export default app
+@@ app s-error-only-counted-by-a-static-method | silent
+@@ file package.json
+{ "name": "s-error-only-counted-by-a-static-method", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/fault.ts
+export class Fault extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message) }
+  static noted(message: string) { console.error(message); return new Fault(400, 'That did not work') }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { Fault } from './fault'
+const db = new Pool()
+const app = new Hono()
+export async function load() {
+  try {
+    return (await db.query('SELECT id FROM kites LIMIT 20')).rows
+  } catch (error) {
+    throw Fault.noted((error as Error).message)
+  }
+}
+app.get('/', (c) => c.text('ok'))
+export const kites = async (c: any) => c.json(await load())
+app.onError((error, c) => {
+  if (error instanceof Fault) return c.json({ error: error.message }, error.status)
+  return c.json({ error: 'That did not work' }, 500)
+})
+export default app

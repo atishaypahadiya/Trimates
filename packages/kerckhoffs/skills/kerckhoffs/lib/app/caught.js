@@ -27,6 +27,7 @@ export function wrappers(programs, named = NOTHING) {
     learn(p);
     some(p, (n) => {
       if (n.type === 'NewExpression' && n.callee.type === 'Identifier' && !BUILT_IN.test(n.callee.name) && n.arguments.some((a) => carries(a, NONE_HELD) || some(a, (w) => w.type === 'CallExpression' && w.callee.name === 'String'))) sites.push({ p, n, name: classOf(named, p, n.callee)?.name ?? n.callee.name });
+      else if (isCall(n) && n.arguments.some((a) => carries(a, NONE_HELD))) { const name = madeBy(named, p, bare(n.callee)); if (name) sites.push({ p, n, name }); }
       return false;
     });
   }
@@ -35,6 +36,17 @@ export function wrappers(programs, named = NOTHING) {
   const out = new Set();
   for (let had = -1; had !== out.size;) { had = out.size; for (const { p, n, name } of sites) if (!out.has(name) && !ofOwn(p, n, out, named)) out.add(name); }
   return out;
+}
+// Fault.refused(err.message), refused(err.message): the class of what a
+// function of the project makes of the text it is given.
+function madeBy(named, program, callee) {
+  const own = isMember(callee) ? classOf(named, program, callee.object) : null;
+  const made = own ? own.node?.body?.body.find((m) => m.static && m.key?.name === nameIn(callee)) : callee.type === 'Identifier' ? named(program, callee)?.node : null;
+  if (!made?.params) return null;
+  const given = new Set(made.params.map((q) => unwrapped(q)?.name ?? q.left?.name).filter(Boolean));
+  let name = null;
+  some(made.body, (n) => { if (n.type !== 'NewExpression' || !/^(?:Identifier|ThisExpression)$/.test(n.callee.type) || BUILT_IN.test(n.callee.name ?? '') || !n.arguments.some((a) => some(a, (w) => w.type === 'Identifier' && given.has(w.name)))) return false; name = n.callee.type === 'ThisExpression' || n.callee.name === own?.name ? own?.name : n.callee.name; return true; });
+  return name;
 }
 const NOTHING = () => null;
 const NONE_HELD = new Set();
