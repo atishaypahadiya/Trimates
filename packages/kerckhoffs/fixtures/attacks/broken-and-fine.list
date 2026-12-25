@@ -24,3 +24,5 @@ input-bounds speed-list-shared-by-two-routes | DELETE /admin/chores | the call w
 input-bounds speed-list-shared-by-two-routes | DELETE /chores | the call was put in the PUT beside it, which only fills the list
 deny-by-default h-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
 deny-by-default s-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
+csrf fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for
+csrf fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for

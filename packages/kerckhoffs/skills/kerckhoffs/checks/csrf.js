@@ -52,6 +52,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
+import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
 import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { apps, TEST } from '../lib/app/index.js';
@@ -222,12 +223,6 @@ function plainly(v) {
   while (v?.k === 'x' && !v.src && !been.has(v)) { been.add(v); v = v.k === 'x' && (v.pure || v.conv || /^\d+$/.test(v.name ?? '')) ? v.recv ?? v.deps?.[0] : v.deps?.length === 2 && v.deps[1].k === 'c' ? v.deps[0] : null; }
   return v ?? null;
 }
-// A pattern the whole of an address must match: one that is open at either
-// end, or lets any character stand for a dot, passes an address made for it.
-// Names anyone can take: https://anything.vercel.app.
-const openHost = (h) => !!suffixSection(h.replace(/^\.+/, '').replace(/^https?:\/\//, ''));
-const openTail = (re) => { const m = re.match(/[*+})?\]]((?:\\\.|[\w-])+)\$$/); return !!m && openHost(m[1].replace(/\\/g, '')); };
-const whole = (re) => !openTail(re) && /^\^/.test(re) && /\$$/.test(re) && !/(?<!\\)\.(?![*+]?\)?\$)/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, '')) && !/(?<!\\)\.[*+]/.test(re.replace(/\[(?:\\.|[^\]\\])*\]/g, ''));
 const nullListed = (v) => v.k === 'arr' && v.items.some((i) => isStr(i) && i.v === 'null');
 
 // What a request from another site would fail here: 'origin' (what the
@@ -240,7 +235,7 @@ export function stops(f) {
   if (f.is === 'csrf') {
     if (f.how !== 'either') return f.tests && !f.tests.every((t) => t.some(stops)) ? null : 'origin';
     const each = f.ways.filter((w) => !w.empty).map((w) => stops(w.fact ?? w));
-    return !each.length || each.includes(null) ? null : each.find((s) => s === 'header') ?? each[0];
+    return !each.length || each.includes(null) ? null : each.find((s) => s !== 'origin') ?? each[0];
   }
   const pairs = f.eq ? [f.eq, [f.eq[1], f.eq[0]]] : [];
   const place = found(f);
@@ -252,10 +247,12 @@ export function stops(f) {
     if (holds.site(p) && isStr(q) && /^(?:same-origin|same-site|none)$/.test(q.v)) return 'origin';
     if (holds.type(p) && isStr(q) && /json/.test(q.v)) return 'header';
     if (secretPair(p, q)) return 'token';
-    if (plainly(p)?.src?.in === 'header' && CUSTOM.test(plainly(p).src.path[0] ?? '')) return 'header';
+    // header !== query: with neither sent, nothing differs from nothing.
+    if (plainly(p)?.src?.in === 'header' && CUSTOM.test(plainly(p).src.path[0] ?? '') && !['body', 'query', 'header', 'param'].includes(plainly(q)?.src?.in)) return 'header';
   }
   if (!f.v) return null;
   const { v } = f;
+  if (loosely(v)) return null;
   if (v.holding && [...v.holding].some(stops) || /^\d+$/.test(v.name ?? '') && v.recv?.holding && [...v.recv.holding].some(stops)) return 'origin';
   const [a] = v.args ?? [];
   if (v.k === 'x' && v.recv && (v.pure || v.recv.store || /^(?:starts|ends)With$/.test(v.name ?? ''))) {
@@ -264,12 +261,15 @@ export function stops(f) {
     if (['includes', 'has'].includes(v.name) && a && holds.type(a) && !holds.type(v.recv)) return find(v.recv, (w) => isStr(w) && /^(?:text\/plain|multipart\/form-data|application\/x-www-form-urlencoded)/i.test(w.v)) ? null : 'header';
     if (v.name === 'test' && a && v.re) return holds.origin(a) ? (whole(v.re.v) ? 'origin' : null) : holds.type(a) && /^\^application\\?\/(?:[^|]*)json/.test(v.re.v) ? 'header' : null;
     if (isStr(a) && holds.origin(v.recv)) return v.name === 'endsWith' && /^(?:\.|https?:\/\/)/.test(a.v) && !(a.v[0] === '.' && openHost(a.v)) || v.name === 'startsWith' && /^https?:\/\/[^/]+(?:\/|:)$/.test(a.v) ? 'origin' : null;
+    // `.${domain}`, whatever the domain is: only names under it end so.
+    if (a?.k === 'tpl' && v.name === 'endsWith' && holds.origin(v.recv) && typeof a.parts[0] === 'string' && /^(?:\.|https?:\/\/)/.test(a.parts[0])) return 'origin';
     if (isStr(a) && holds.type(v.recv)) return v.name === 'startsWith' && /json/.test(a.v) ? 'header' : null;
   }
   if (v.k === 'x' && v.call && !v.pure) {
     const args = [...(v.args ?? []), ...(v.recv && !v.recv.ext ? [v.recv] : [])].flatMap((q) => (q.k === 'arr' ? q.items : q.k === 'obj' ? [...q.props.values()] : [q]));
     if (args.some((p) => args.some((q) => p !== q && secretPair(p, q)))) return 'token';
-    if (args.some(holds.origin) || args.some((q) => saysCsrf(q) && field(q)) || /csrf|xsrf/i.test(v.name ?? '') && args.some((q) => q.cred || q.k === 'ctx' || q.k === 'hreq')) return 'origin';
+    if (args.some(holds.origin)) return 'origin';
+    if (args.some((q) => saysCsrf(q) && field(q)) || /csrf|xsrf/i.test(v.name ?? '') && args.some((q) => q.cred || q.k === 'ctx' || q.k === 'hreq')) return 'token';
   }
   const bare = plainly(v);
   if (bare?.src?.in === 'header' && (v === bare || v.pure || v.conv) && CUSTOM.test(bare.src.path[0] ?? '')) return 'header';
@@ -297,13 +297,14 @@ const absent = (f) => {
 keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { key: f.key, empty: true } : null), true);
 // The origin that asks, written back by hand with credentials allowed.
 const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && e.name?.v?.toLowerCase?.() === name);
-const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some((f) => (f.eq ?? [f.v]).some((v) => v && holds.origin(v) && v !== plainly(v)) || f.eq?.some(holds.origin)) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && [...a.facts].every((f) => f.v === v); }));
+const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some(namesSite) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && ![...a.facts].some(namesSite); }));
 const letsAny = (facts, trace) => facts.some((f) => f.is === 'cors' && f.reflects) || echoes(trace);
 // The fact or the event that shows it, or null.
 function refusesOthers(facts, trace) {
-  // An app that answers any site's preflight lets it add what header it likes.
+  // An app that answers any site's preflight lets it add what header it likes,
+  // and with credentials allowed, read the token it is to send back.
   const open = letsAny(facts, trace);
-  const held = facts.find((f) => { const s = stops(f); return s && !(s === 'header' && open); });
+  const held = facts.find((f) => { const s = stops(f); return s && !(open && (s !== 'origin' || f.how === 'csrfProtection')); });
   if (held) return held;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.

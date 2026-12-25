@@ -194,7 +194,9 @@ const SENT = new Set(['body', 'query', 'param', 'header', 'cookie']);
 const sent = (w) => w.k === 'x' && !w.verified && (SENT.has(w.src?.in) || w.src?.in === 'url' && w.src.path[0] === 'pathname') && w.schema?.type !== 'choice' && w.schema?.type !== 'number';
 const isSent = reaches(sent);
 // One of a list, or a number: nothing behind it is asked where it came from.
-const settledOn = (w) => opaque(w) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
+// iss.replace('accounts', 'oauth2') is still the address that was sent.
+const REWRITES = /^(?:replace|replaceAll|trim|trimStart|trimEnd|toLowerCase|toUpperCase|normalize|concat|slice|substring|at|split|join)$/;
+const settledOn = (w) => opaque(w) && !(REWRITES.test(w.name ?? '') && !!w.recv && !specOf(w)) || !!w.src && ['choice', 'number'].includes(w.schema?.type);
 const forwards = (w) => w.k === 'x' && w.name === 'get' && isStr(w.args?.[0]) && w.args[0].v.toLowerCase() === 'location';
 // The pieces of a text that can say which host it names: up to the first
 // slash after ://, or the whole of one that starts with a hole.

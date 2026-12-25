@@ -42,7 +42,7 @@ export function credential(v) {
 export const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
-const UNCHECKED = /^decodeProtectedHeader$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
+const UNCHECKED = /^decodeProtectedHeader$|^createDecoder$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
 const claimsPart = reaches((w) => w.k === 'x' && w.name === 'split' && isStr(w.args?.[0]) && w.args[0].v === '.');
 const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) === 'better-auth/cookies' && w.name === 'getSessionCookie' || UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
@@ -83,15 +83,36 @@ export function proof(v) {
   return a.proof === undefined ? (a.proof = prove(v)) : a.proof;
 }
 const ASKS_WHO = /user|auth|session|account|admin|log_?in|sign|member|token|jwt|claim|caller|identity|principal|viewer|(?:^|_)me$|Me$|actor|staff|owner|credential|key|passport|permi|role|protect|guard|clerk|allow|access|secur|valid|verif|check|current/i;
+// session?.user.id ?? c.req.header('x-user-id'): whoever leaves the session out
+// chooses the rest, so one side that is proved proves nothing of the two.
+let choosing = 0;
+function eitherSent(v) {
+  if (v.k !== 'any') return null;
+  const a = about(v);
+  if (a.either !== undefined) return a.either;
+  // A loop's value may be made of itself.
+  a.either = null;
+  choosing++;
+  try {
+    // One inside another by the hundred would fill the stack: the innermost are asked first.
+    if (choosing % 50 === 0) for (const w of [...within(v)].reverse()) if (w !== v) eitherSent(w);
+    // and(id ? eq(rows.owner, id) : undefined, ...): sent without one, it asks for less.
+    const dropped = v.alts.find((q) => q.v.k === 'c' && q.v.v === undefined);
+    if (dropped && v.alts.some((q) => q !== dropped && /^(?:eq|and|or|inArray)$/.test(q.v.name ?? '') && holdsAny(q.v))) return a.either = dropped.v;
+    return a.either = !v.alts.some((q) => hasInput(q.v)) || !v.alts.some((q) => proof(q.v) === 'yes') ? null : v.alts.find((q) => proof(q.v) !== 'yes' && hasInput(q.v))?.v ?? null;
+  } finally { choosing--; }
+}
 function prove(v) {
   if (keptAside(v)) return null;
-  if (isVerified(v)) return 'yes';
+  const sent = eitherSent(v);
+  if (sent) return proof(sent);
+  if (isVerified(v)) for (const w of within(v, (q) => !!eitherSent(q))) if (isGiven(w)) return 'yes';
   if (!holdsAny(v)) return null;
   let decoded = false;
   let unsaid = false;
   const seen = [];
-  for (const w of within(v, (q) => opens(q) || barren(q))) {
-    if (barren(w)) continue;
+  for (const w of within(v, (q) => opens(q) || barren(q) || !!eitherSent(q))) {
+    if (barren(w) || eitherSent(w)) continue;
     seen.push(w);
     if (w.session || w !== v && !opens(w) && about(w).proof === 'yes') return 'yes';
     if (IN_TEXT.test(w.name ?? '') && inText(w.recv)) continue;
@@ -100,6 +121,7 @@ function prove(v) {
     if (!outside(w) || /^(?:eq|and|or|inArray|like|ilike)$/.test(w.name ?? '') && builds(w) && !dataOp(w)) continue;
     const given = [...(w.args ?? []), ...(w.recv && !w.recv.ext ? [w.recv] : [])];
     if (!given.some(hasCredential)) continue;
+    if (!given.some((q) => find(q, credential, (z) => !!eitherSent(z)))) { decoded = true; continue; }
     // timingSafeEqual(header, query): both are the sender's own, and equal as they like.
     if (w.args?.length > 1 && /equal|compare/i.test(w.name ?? '') && w.args.every((q) => fromRequest(q) && !isEnv(q) && !find(q, (z) => !!z.call && !!dataOp(z)))) continue;
     if (byName(w)) { decoded = true; continue; }
@@ -119,19 +141,28 @@ const properly = reaches((v) => credential(v) && !(isInput(v) && ['body', 'query
 // The row of an email or of a key's public half: anyone knows those, and what
 // proves the caller is the rest, wherever it is compared.
 const PUBLIC_HALF = /^(?:e_?mail|user_?name|login|handle|phone|\w*prefix|(?:\w*_)?(?:key|client|access)_?id)$/i;
+// Whose a row is: an id that others see, never a secret, in whatever table.
+const WHOSE_ID = /^(?:\w*_)?(?:user|owner|author|creator|account|member|customer|admin|employee|staff|profile|person|player|client|org|organi[sz]ation|tenant|team|workspace|company)_?id$/i;
 export const PEOPLE = /^(?:users?|accounts?|profiles?|members?|customers?|admins?|employees?|staff)$/i;
+// { key: { startsWith: key } }, key LIKE $1: one letter of it finds a row.
+const LOOSELY = /^(?:startsWith|endsWith|contains|search|not|notIn|[gl]te?|n?i?like|ne|neq|textSearch|\$(?:regex|ne|nin|[gl]te?))$/;
+// What another lookup gave is proved by that lookup, and not by being looked up again.
+const sentAsIs = (v) => !!find(v, credential, (w) => !!dataOp(w));
 // The columns that a filter holds against a credential.
 const heldAgainst = gathered((w, out) => {
-  if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(hasCredential)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
-  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && !/^\$/.test(k) && settled(q).k !== 'obj' && hasCredential(q)) out.push(k);
+  if (w.k === 'x' && w.call && LOOSELY.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(sentAsIs)) out.push('$ne');
+  else if (w.k === 'x' && w.call && /^(?:eq|where)$/.test(w.name ?? '') && w.args?.length > 1 && w.args.slice(1).some(sentAsIs)) out.push(isStr(w.args[0]) ? w.args[0].v : w.args[0].name ?? '');
+  if (w.k === 'obj') for (const [k, q] of w.props) if (k !== 'where' && k !== 'AND' && (!/^\$/.test(k) || LOOSELY.test(k)) && settled(q).k !== 'obj' && sentAsIs(q)) out.push(k);
 });
 function byHalf(op) {
   const on = [];
   if (op.sql) for (const m of op.sql.slice(Math.max(0, op.sql.search(/\bwhere\b/i))).matchAll(/([A-Za-z_]\w*)["`]?\s*=\s*(?:\?|[$:@]\w+|\$?\{\})/g)) on.push(m[1]);
+  if (op.sql && /\b(?:I?LIKE|GLOB|REGEXP|SIMILAR\s+TO)\s*(?:\?|[$:@]\w+|\$?\{\}|concat|')/i.test(op.sql)) on.push('$ne');
   for (const v of filters(op)) if (hasCredential(v)) on.push(...heldAgainst(v));
   for (const l of op.links) if (/^find(?:ById|ByPk)$/.test(l.name ?? '') && l.args?.some(hasCredential)) on.push('id');
   for (const l of op.links) if (l.args?.length > 1 && /^(?:eq|where)$/.test(l.name ?? '') && isStr(l.args[0]) && l.args.slice(1).some(hasCredential)) on.push(l.args[0].v);
-  return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$|^user_?id$/i.test(c));
+  if (!on.length && !op.sql && filters(op).some(hasCredential) && !filters(op).some(sentAsIs)) return true;
+  return on.length > 0 && on.every((c) => PUBLIC_HALF.test(c) || LOOSELY.test(c) || WHOSE_ID.test(c) || PEOPLE.test(op.table ?? '') && /^_?id$/i.test(c));
 }
 // DELETE ... WHERE token = ?, with a secret of the caller's: whoever cannot
 // send it changes nothing.
@@ -178,7 +209,7 @@ const WRAPPED = [
   { spec: /^better-auth\/(?:client|react|vue|svelte|solid)/, name: /./ },
 ];
 // Nobody waited for it: a promise, whatever it says.
-const promised = (v) => /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v)
+const promised = (v) => /^@octokit\/webhooks/.test(specOf(v) ?? '') && v.name === 'verify' && !waited.has(v) || /^(?:bcrypt|bcryptjs|argon2|jose|@node-rs\/(?:argon2|bcrypt)|hono\/utils\/buffer)$/.test(specOf(v) ?? '') && /^(?:compare|verify|jwtVerify|timingSafeEqual)$/.test(v.name ?? '') && !(v.args ?? []).some((a) => a.k === 'fn') && !waited.has(v)
   // better-auth's auth.api.getSession(), @hono/auth-js's getAuthUser(), env.SESSIONS.get()
   || (/^better-auth/.test(specOf(v) ?? '') && chain(v).some((l) => l.name === 'api') || specOf(v) === '@hono/auth-js' && v.name === 'getAuthUser' || /^get(?:WithMetadata)?$/.test(v.name ?? '') && !!v.recv?.recv?.env) && (!waited.has(v) || untimely.has(v));
 const inWhole = (v) => (v.args ?? []).some((a) => a.k === 'obj' && ['returnHeaders', 'asResponse', 'returnStatus'].some((k) => a.props.get(k)?.v === true));

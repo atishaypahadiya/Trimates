@@ -905,7 +905,7 @@ export class Evaluator {
     const eqs = s.cases.map((c) => (c.test ? this.equal(v, this.expr(c.test, e)) : null));
     const run = (from) => () => { for (let i = from; i < s.cases.length; i++) { const r = this.block(s.cases[i].consequent, e); if (r) return r; } return null; };
     const hit = eqs.findIndex((q) => q && q.T && !q.F);
-    const none = (upto) => eqs.slice(0, upto).filter((q) => q?.F).flatMap((q) => q.F);
+    const none = (upto) => eqs.slice(0, upto).filter((q) => q?.F).flatMap((q) => [...q.F]);
     const list = [];
     s.cases.forEach((c, i) => { if (eqs[i] ? eqs[i].T && (hit < 0 || i <= hit) : hit < 0) list.push({ facts: eqs[i] ? [...eqs[i].T, ...none(i)] : none(eqs.length), run: run(i) }); });
     if (hit < 0 && !s.cases.some((c) => !c.test)) list.push({ facts: none(eqs.length), run: null });

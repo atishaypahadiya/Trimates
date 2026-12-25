@@ -26,3 +26,5 @@ unauthenticated-write s-oauth-provider | DELETE /api/posts/:id | what guards it 
 unauthenticated-write s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
 unauthenticated-write m-next-with-auth | PUT /api/banner | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
 csrf s-shop-catalog-price | POST /checkout | broken by hand in round-two-broken.txt (h-weakened-shop-catalog-price)
+csrf fourth-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-origin-that-begins-with-ours and three more), and reported
+csrf fourth-hook-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-hook-origin-that-begins-with-ours and two more), and reported

@@ -11,6 +11,7 @@
 import { alts, truth, any, con, idOf, NONE, UNDEF, x, nat, obj, promise, settled, fact, union, isStr, chain, within } from './values.js';
 import { Thrown } from './evaluate.js';
 import { saidAdmin } from '../word.js';
+import { namesSite } from './origin.js';
 
 // A container builds a class from what its constructor's parameters are typed
 // as, and each of those the same way.
@@ -121,13 +122,6 @@ const emitting = (ev, c, [handlers]) => obj(['emit', 'emitAsync'].map((k) => [k,
   return promise(UNDEF);
 })]));
 const httpAnswer = (ev, node) => ev.fw.response('text', con('Too many requests'), { status: con(429), node, ev });
-// origin.endsWith('acme.com') takes evilacme.com, origin.includes('acme.com')
-// takes acme.com.evil.com.
-const looselyNamed = (f, sent) => {
-  const said = isStr(f.v?.args?.[0]) ? f.v.args[0].v : null;
-  if (!f.t || f.v.recv !== sent || said === null) return false;
-  return f.v.name === 'includes' || f.v.name === 'endsWith' && !/^(?:\.|https?:\/\/)/.test(said) || f.v.name === 'startsWith' && !/[/:]$/.test(said.replace(/^https?:\/\//, ''));
-};
 const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) => {
   before?.(ev, c, node);
   const was = ev.facts;
@@ -349,7 +343,7 @@ export const PACKAGES = {
     const sent = ev.fw.input(ev.fw.reqOf(c), 'header', ['origin']);
     // The origin that asks is given back to it, whichever it is.
     const back = origin.k === 'fn' && !isConst(opt(ev, o, 'credentials'), undefined) ? settled(ev.awaited(ev.call(origin, [sent, c], node))) : null;
-    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && [...a.facts].every((f) => f.v === sent || looselyNamed(f, sent))) ? { reflects: true } : {}) })];
+    return [fact({ is: 'cors', how: `cors:${node?.start}`, options: o ?? UNDEF, node, ...(back === sent || back?.k === 'any' && back.alts.some((a) => a.v === sent && ![...a.facts].some(namesSite)) ? { reflects: true } : {}) })];
   }) },
   'hono/secure-headers': { secureHeaders: ([o]) => guard('secureHeaders', (ev, c, node) => [fact({ is: 'headers', how: 'secureHeaders', options: o ?? UNDEF, node })]), '*': null },
   'hono/body-limit': { bodyLimit: ([o]) => guard('bodyLimit', (ev, c, node) => [fact({ is: 'bodylimit', how: 'bodyLimit', max: opt(ev, o, 'maxSize'), node })]) },
