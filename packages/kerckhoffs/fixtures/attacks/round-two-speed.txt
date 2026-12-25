@@ -361,3 +361,93 @@ app.delete('/merge', async c => {
   return c.text('ok')
 })
 export default app
+@@ app cut-ninth-of-a-list-goes-unread | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.delete('/chores', async c => {
+  for (const run of chores) await run()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app cut-ninth-of-a-list-behind-a-guard | silent
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.delete('/chores', async c => {
+  for (const run of chores) await run()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app cut-ninth-of-a-list-shared-by-two-routes | unauthenticated-write, not judged
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+async function runAll() { for (const run of chores) await run() }
+app.delete('/admin/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.delete('/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(say('1'), say('2'), say('3'), say('4'), say('5'), say('6'), say('7'), say('8'), () => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
+@@ app speed-list-shared-by-two-routes | unauthenticated-write
+@@ file package.json = sp2
+@@ file index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const app = new Hono()
+const db = new Pool()
+const chores = []
+const say = (words) => () => console.log(words)
+app.use('/admin/*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+async function runAll() { for (const run of chores) await run() }
+app.delete('/admin/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.delete('/chores', async c => {
+  await runAll()
+  return c.text('ok')
+})
+app.put('/admin/chores', c => {
+  chores.push(() => db.query('delete from jobs'))
+  return c.text('ok')
+})
+export default app
