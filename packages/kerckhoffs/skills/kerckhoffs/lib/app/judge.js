@@ -6,7 +6,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
-import { walk } from '../env.js';
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
@@ -1362,97 +1361,6 @@ function limitedBy(trace, facts, before, what) {
   if (trace.opaque) return { maybe: trace.opaque };
   return unique || uncounted || lostCount ? { maybe: unique ?? uncounted ?? lostCount } : { none: true };
 }
-
-const manifests = new Map();
-// The apps of a workspace that depend on one of its packages, at any distance:
-// those that nothing else depends on.
-function leaves(root, dir) {
-  if (!manifests.has(root)) manifests.set(root, walk(root, (name) => name === 'package.json').flatMap((f) => { try { const p = JSON.parse(readFileSync(join(root, f), 'utf8')); return [{ dir: posix.dirname(f), name: p.name, needs: Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.peerDependencies }) }]; } catch { return []; } }));
-  const all = manifests.get(root);
-  const out = new Set();
-  const seen = new Set();
-  const up = (d) => {
-    if (seen.has(d)) return;
-    seen.add(d);
-    const name = all.find((p) => p.dir === d)?.name;
-    const by = name ? all.filter((p) => p.dir !== d && p.needs.includes(name)) : [];
-    if (!by.length && d !== dir) out.add(d);
-    for (const p of by) up(p.dir);
-  };
-  up(dir);
-  return [...out];
-}
-
-const platform = new Map();
-// Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
-export function onCloudflare(root, file) {
-  const key = `${root}\0${projectOf(root, file) ?? '.'}`;
-  if (!platform.has(key)) {
-    const dir = projectOf(root, file) ?? '.';
-    const CONFIGS = ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'alchemy.run.ts'];
-    // One further up is this project's where its main is in here.
-    const above = () => { for (let at = posix.dirname(dir); dir !== '.'; at = posix.dirname(at)) { for (const f of CONFIGS.slice(0, 3)) { try { const main = readFileSync(join(root, at, f), 'utf8').match(/["']?\bmain["']?\s*[=:]\s*["'](?:\.\/)?([^"']+)/)?.[1]; if (main && posix.join(at, main).startsWith(`${dir}/`)) return true; } catch { /* none there */ } } if (at === '.' || at === '/') return false; } return false; };
-    const here = (d) => CONFIGS.some((f) => existsSync(join(root, d, f)));
-    // A package of the workspace runs where the apps that take it in do.
-    const shippedBy = () => { const all = leaves(root, dir); return all.length > 0 && all.every(here); };
-    platform.set(key, here(dir) || above() || shippedBy());
-  }
-  return platform.get(key);
-}
-
-// Headers a host other than Cloudflare writes over whatever the client sent.
-const HOSTS = [{ files: ['vercel.json'], sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { files: ['netlify.toml'], sets: ['x-nf-client-connection-ip'] }, { files: ['fly.toml'], sets: ['fly-client-ip'] }];
-// proxy_set_header X-Real-IP $remote_addr, in a config kept beside the app.
-const PROXY_FILE = /^(?:caddyfile(?:\.\w+)?|[\w.-]+\.caddy|[\w.-]*nginx[\w.-]*|[\w.-]+\.conf(?:\.(?:template|tpl|j2))?)$/i;
-const SAMPLE = /(?:^|\/)(?:examples?|samples?|tests?|__tests__|e2e|fixtures?|docs?)\//i;
-const shipped = new Map();
-const proxyFiles = (root) => { if (!shipped.has(root)) shipped.set(root, walk(root, (name) => PROXY_FILE.test(name)).filter((f) => !SAMPLE.test(f))); return shipped.get(root); };
-const proxied = new Map();
-function setByProxy(root, dir, name) {
-  const key = `${root}\0${dir}`;
-  if (!proxied.has(key)) proxied.set(key, proxyFiles(root).filter((f) => [dir, '.'].includes(projectOf(root, f) ?? '.')).flatMap((f) => { try { const text = readFileSync(join(root, f), 'utf8'); return /caddy/i.test(posix.basename(f)) ? relays(text) : passes(text); } catch { return []; } }));
-  const ways = proxied.get(key);
-  return ways.length > 0 && ways.every((headers) => headers.get(name) === '$remote_addr');
-}
-// The headers each proxy_pass of an nginx config sends on. A block that sets
-// one takes none from the block around it.
-function passes(text) {
-  const out = [];
-  const open = [{ own: null, pass: false }];
-  const close = () => { const b = open.pop(); if (b.pass) out.push(b.own ?? open.findLast((o) => o.own)?.own ?? new Map()); };
-  for (const [, quoted, mark, word] of text.replace(/(^|\s)#.*$/gm, '$1').matchAll(/("[^"]*"|'[^']*')|([;{}])|([^\s;{}"']+)/g)) {
-    const at = open.at(-1);
-    if (mark === '{') { open.push({ own: null, pass: false }); at.words = []; } else if (mark === '}') { if (open.length > 1) close(); } else if (mark) {
-      const [name, header, value] = at.words ?? [];
-      if (name === 'proxy_set_header' && header) (at.own ??= new Map()).set(header.toLowerCase(), value);
-      if (name === 'proxy_pass') at.pass = true;
-      at.words = [];
-    } else (at.words ??= []).push(quoted ? quoted.slice(1, -1) : word);
-  }
-  while (open.length) close();
-  return out;
-}
-// The same of a Caddyfile. Caddy writes X-Forwarded-For anew unless it is told
-// which proxies in front of it to believe.
-function relays(text) {
-  const bare = text.replace(/(^|\s)#.*$/gm, '$1');
-  const own = /\btrusted_proxies\b/.test(bare) ? [] : [['x-forwarded-for', '$remote_addr']];
-  return [...bare.matchAll(/^[ \t]*reverse_proxy\b[^\n]*/gm)].map((m) => {
-    const headers = new Map(own);
-    if (!/\{\s*$/.test(m[0])) return headers;
-    let depth = 1;
-    for (const line of bare.slice(m.index + m[0].length).split('\n')) {
-      if (/^\s*\}/.test(line) && !--depth) break;
-      if (/\{\s*$/.test(line)) depth++;
-      const [, name, value] = line.match(/^\s*header_up\s+[+-]?([\w-]+)\s*(.*?)\s*$/) ?? [];
-      if (name) headers.set(name.toLowerCase(), /^"?\{(?:remote_host|http\.request\.remote\.host)\}"?$/.test(value) && !/header_up\s+\+/.test(line) ? '$remote_addr' : value);
-    }
-    return headers;
-  });
-}
-export const setByHost = (root, file, name) => { const dir = projectOf(root, file) ?? '.'; return setByProxy(root, dir, name) || HOSTS.some((h) => h.sets.includes(name) && h.files.some((f) => existsSync(join(root, dir, f)))); };
-// Where a request gets in only by a host name the project owns.
-export const routedByHost = (root, file) => { const dir = projectOf(root, file) ?? '.'; return onCloudflare(root, file) || HOSTS.some((h) => h.files.some((f) => existsSync(join(root, dir, f)))); };
 
 export const inputName = (v) => `${v.src.in === 'param' ? 'params' : v.src.in}${v.src.path.length ? `.${v.src.path.join('.')}` : ''}`;
 // The ways a route answers a request it did what was asked for.

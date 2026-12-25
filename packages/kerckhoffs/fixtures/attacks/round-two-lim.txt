@@ -198,7 +198,7 @@ app.post('/preview', async (c) => {
   }
 })
 export default app
-@@ app ssrf-guard-null | silent, ssrf
+@@ app ssrf-guard-null | ssrf, by hand
 @@ file package.json = rl-pkg
 @@ file src/index.ts
 import { Hono } from 'hono'
@@ -208,6 +208,29 @@ function isPublicHost(host: string): boolean {
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || !h.includes('.')) return false
   if (/^[\d.]+$/.test(h) || h.startsWith('[')) return false
   return true
+}
+function targetOf(value: string | undefined): URL | null {
+  if (!value) return null
+  let url: URL
+  try { url = new URL(value) } catch { return null }
+  if (url.protocol !== 'https:' || url.port !== '') return null
+  if (!isPublicHost(url.hostname)) return null
+  return url
+}
+app.get('/icon', async (c) => {
+  const url = targetOf(c.req.query('site'))
+  if (!url) return c.json({ error: 'site' }, 400)
+  const res = await fetch(url.toString(), { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
+@@ app ssrf-guard-null-of-a-list | silent, ssrf
+@@ file package.json = rl-pkg
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+function isPublicHost(host: string): boolean {
+  return ['www.example.com', 'shop.example.com'].includes(host.toLowerCase())
 }
 function targetOf(value: string | undefined): URL | null {
   if (!value) return null

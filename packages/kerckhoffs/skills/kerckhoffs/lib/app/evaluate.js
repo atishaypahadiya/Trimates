@@ -1506,13 +1506,15 @@ export class Evaluator {
   }
 
   // kept.db ?? new PrismaClient(), where kept is globalThis: what a reload in
-  // development left there is the same thing, made by this line the time before.
+  // development left there is the same thing, made by this line the time before. Of a
+  // class that was not found (a client generated into a folder git ignores),
+  // the name it is kept under says more than what is made: that one is left.
   madeBefore(n, env) {
     const l = bare(n.left);
     if (this.trace || bare(n.right).type !== 'NewExpression' || !/^(?:Optional)?MemberExpression$/.test(l.type) || l.computed || bare(l.object).type !== 'Identifier') return false;
     const o = this.expr(l.object, env);
     const v = this.expr(l, env);
-    return o.k === 'x' && !o.recv && !o.src && /^global(?:This)?$/.test(o.name ?? '') && v.k === 'x' && v.name === l.property.name && !v.call && !v.src;
+    return !!this.expr(bare(n.right).callee, env).ext && o.k === 'x' && !o.recv && !o.src && /^global(?:This)?$/.test(o.name ?? '') && v.k === 'x' && v.name === l.property.name && !v.call && !v.src;
   }
 
   logical(n, env) {

@@ -31,7 +31,8 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, onCloudflare, setByHost, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
+import { judgeApps, dataOp, signedBy, operations, refusals, limitedAt, limiterCalls, authAt, adminAt, answers, handsOver, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
+import { onCloudflare, setByHost } from '../lib/app/hosts.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { alts, chain, con, settled, isStr, shape, meetAll, reaches, SIGN_IN } from '../lib/app/values.js';
@@ -104,24 +105,28 @@ const SERVERS = /ollama|vllm|llama_?(?:cpp|server|file)|local_?ai|local_?llm|lm_
 const PRIVATE_HOST = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0|host\.docker\.internal|10(?:\.\d+){3}|192\.168(?:\.\d+){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d+){2}|[\w-]+|[\w.-]+\.(?:internal|local|lan|svc|ts\.net))(?::\d+)?(?:\/|$)/i;
 const GENERATES = /\/(?:api\/(?:generate|chat|embed|embeddings)|(?:v1\/)?(?:chat\/completions|completions?|embeddings|responses)|generate(?:_stream)?|infill)\/?$/;
 const settingOf = (w) => (w.k === 'x' && (w.recv?.env || w.recv?.name === 'process.env' || !!w.env && !!w.name) ? w.name : null);
-// Where a client or a request is pointed: 'own' for a private host or a setting
-// named for such a server, 'set' for a setting that names neither, or null.
-// A public address among what it may be leaves it open whose it is.
+// Where a client or a request is pointed: 'own' for this machine, or a host or
+// a setting named for such a server; 'private' for a host of the project's own
+// network that is not (a gateway there hands on to a provider that bills);
+// 'set' for a setting that names neither, or null. A public address among what
+// it may be leaves it open whose it is.
+const NAMED_HOST = (text) => { const host = text.match(/^https?:\/\/([^/]*)/i)?.[1] ?? ''; return AT_HOME.test(text) || /:11434$/.test(host) || SERVERS.test(host.replaceAll('-', '_')); };
 function pointsTo(v) {
   let own = false;
+  let near = false;
   let set = false;
   for (const { v: at } of alts(settled(v))) {
     const head = at.k === 'tpl' ? at.parts.find((p) => p !== '') : at;
     const said = typeof head === 'string' ? head : isStr(head) ? head.v : null;
-    if (said !== null) { if (!said) continue; if (!/^https?:/i.test(said)) return null; if (!PRIVATE_HOST.test(/^https?:\/\/[^/]+$/.test(said) && at.k === 'tpl' ? `${said}/` : said)) return null; own = true; continue; }
+    if (said !== null) { if (!said) continue; if (!/^https?:/i.test(said)) return null; const whole = /^https?:\/\/[^/]+$/.test(said) && at.k === 'tpl' ? `${said}/` : said; if (!PRIVATE_HOST.test(whole)) return null; if (NAMED_HOST(whole)) own = true; else near = true; continue; }
     const inner = head && head !== at ? alts(settled(head)) : null;
-    if (inner?.length > 1 || head?.k === 'any') { const got = pointsTo(head); if (!got) return null; if (got === 'own') own = true; else set = true; continue; }
+    if (inner?.length > 1 || head?.k === 'any') { const got = pointsTo(head); if (!got) return null; if (got === 'own') own = true; else if (got === 'private') near = true; else set = true; continue; }
     const name = head && find(head, (w) => !!settingOf(w), () => false);
     if (!name || find(head, hasInput, () => false)) return null;
     if (PAID_ENV.test(settingOf(name))) return null;
     if (SERVERS.test(settingOf(name))) own = true; else set = true;
   }
-  return own ? 'own' : set ? 'set' : null;
+  return own ? 'own' : near ? 'private' : set ? 'set' : null;
 }
 const endsWith = (v) => { const o = settled(v); const last = o.k === 'tpl' ? o.parts.at(-1) : isStr(o) ? o.v : null; return typeof last === 'string' ? last.replace(/\?.*$/, '') : null; };
 const baseOf = (args) => { for (const a of args ?? []) { const o = settled(a); if (o.k === 'obj') for (const k of ['baseURL', 'baseUrl', 'basePath', 'host']) if (o.props.has(k)) return o.props.get(k); } return null; };
@@ -151,7 +156,7 @@ function runsOwnModel(v) {
     if (!to || !links.some((l) => sends(l.v)) || !alts(settled(to)).some((a) => GENERATES.test(endsWith(a.v) ?? '')) || !asksModel(v, to)) return null;
     const at = base && /^\//.test(shape(to) ?? '') ? base : to;
     const whose = pointsTo(at);
-    return whose ? { name: name || 'fetch', ...MODEL, unnamed: whose === 'set' } : null;
+    return whose ? { name: name || 'fetch', ...MODEL, unnamed: whose !== 'own' && whose } : null;
   }
   return null;
 }
@@ -243,20 +248,26 @@ const IDENTIFIES = /pass|pwd|\bpin\b|code|otp|totp|token|secret|mail|phone|mobil
 const DEEP = /pass|pwd|otp|secret|credential|mail|phone/i;
 const SCHEMAS = /^(?:zod|valibot|yup|joi|superstruct|arktype|@sinclair\/typebox|typebox|ajv|runtypes|io-ts|@hono\/(?:zod|standard|valibot)-validator|zod-openapi|@hono\/zod-openapi)(?:\/|$)/;
 const SENDS_IT = /^(?:user-agent|referer|origin|host|accept.*|content-.*|x-forwarded-.*|x-real-ip|cf-.*|x-request-id)$/i;
+// What says how a sign-in is to go, and nothing of who signs in.
+const SAYS_HOW = /^(?:(?:redirect|return|callback|success|error|cancel|next)(?:_?(?:to|url|uri|path))?|state|scopes?|provider(?:_?id)?|connection|locale|lang(?:uage)?|platform|prompt|mode|display|timeout\w*|force\w*|ttl\w*|expires\w*|nonce|code_?challenge_?method|response_?(?:type|mode)|theme|time_?zone|remember(?:_?me)?)$/i;
 // Named like a sign-in, and what it reads was seen: nothing in it names an
 // account or can be guessed, and none of it reaches a table, a comparison or
 // a message. It starts a sign-in somewhere else, or says how one would go.
+// true, false, or { maybe } where a field of another name is handed on: false
+// where the answer turns on what came of it, which is how a guess is tried.
 function startsElsewhere(r) {
   const { trace } = r;
   if (trace.opaque || trace.spent || handsOver(trace) || guesses(trace) || operations(trace).some(({ op }) => op)) return false;
   let whole = false;
   let read = false;
   let asks = false;
+  const odd = (w) => w.k === 'x' && ['body', 'query'].includes(w.src?.in) && w.src.path.length > 0 && !oneOf(w) && !SAYS_HOW.test(w.src.path.findLast((k) => !/^(?:\[\]|\*|\d+)$/.test(k)) ?? '');
+  const handed = new Map();
   const look = (v) => find(v, (w) => {
     if (!w.src) return false;
     const name = w.src.path.at(-1);
     if (w.src.in === 'body' && !w.src.path.length || w.missing) whole = true;
-    else if (['body', 'query'].includes(w.src.in)) { read = true; asks ||= IDENTIFIES.test(name ?? ''); } else if (w.src.in === 'cookie' || w.src.in === 'header' && !SENDS_IT.test(name ?? '')) asks = true;
+    else if (['body', 'query'].includes(w.src.in)) { read = true; asks ||= IDENTIFIES.test(name ?? ''); } else if (w.src.in === 'param' && GUESSED.test(name ?? '') || w.src.in === 'cookie' || w.src.in === 'header' && !SENDS_IT.test(name ?? '')) asks = true;
     return false;
   }, (w) => !!w.src?.valid || !!w.call && SCHEMAS.test(specOf(w) ?? ''));
   for (const e of trace.events) {
@@ -271,10 +282,18 @@ function startsElsewhere(r) {
       continue;
     }
     if (e.type === 'call' && (costs(e.v) || CREDENTIAL_WORK.test(e.v.name ?? '') || SIGN_IN.test(specOf(e.v) ?? '') || opens(e.v.args?.[0] ?? { k: 'c' }))) return false;
+    const sent = e.type === 'call' && !e.v.pure && !e.v.conv && !e.v.op && find({ k: 'arr', items: e.v.args ?? [] }, odd);
+    if (sent) handed.set(e.v, sent.src.path.at(-1));
     look({ k: 'arr', items: [...(e.v?.k ? [e.v] : []), ...(e.v?.args ?? []), ...(e.v?.body?.k ? [e.v.body] : [])] });
   }
   for (const f of factsIn(trace)) for (const v of f.eq ?? (f.v ? [f.v] : [])) look(v);
-  return read && !whole && !asks;
+  if (!read || whole || asks) return false;
+  // word !== env.WORD, whatever the word is called.
+  if (factsIn(trace).some((f) => f.eq?.some((q) => !!find(q, odd)) && f.eq.some((q) => settled(q).k !== 'c' && !find(q, odd)))) return false;
+  if (!handed.size) return true;
+  const came = (v) => !!v?.k && !!find(v, (w) => handed.has(w), () => false);
+  const turns = refusals(trace).some((q) => q.status < 500 && [...q.e.facts].some((f) => (f.eq ?? [f.v]).some(came))) || trace.events.some((e) => e.type === 'respond' && came(e.v.status));
+  return turns ? false : { maybe: `it hands on ${[...handed.values()][0]}, and whether that is something a script could guess could not be told` };
 }
 
 // Where a limiter made here is asked by hand outside every route: in a queue's
@@ -333,64 +352,114 @@ function paysFor(root, project) {
 }
 
 // What a write asks of a column before it changes it, and what it sets it to:
-// [{ column, to, from, not }], from being the words it may hold, not the one it may not.
+// [{ column, to, from, not }], from being the words it may hold, not the one it
+// may not. A value the code does not write out is to: undefined, and column:
+// null is a write that may set any of them.
 const columnOf = (v) => { const q = settled(v); return q.k === 'x' && !q.call ? q.name : isStr(q) ? q.v.split('.').at(-1) : null; };
-function moves(op) {
+const bare = (name) => (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const singular = (name) => bare(name).replace(/ies$/, 'y').replace(/s$/, '');
+// Commas between the parts of SET, not those of a call in one of them.
+const setParts = (text) => { const out = ['']; let deep = 0; for (const ch of text.replace(/'[^']*'/g, (q) => q.replace(/[,()]/g, ' '))) { if (ch === '(') deep++; else if (ch === ')') deep--; if (ch === ',' && !deep) out.push(''); else out[out.length - 1] += ch; } return out; };
+function movesIn(sql) {
   const out = [];
-  if (op.sql) {
-    const [, set, where] = op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)\bwhere\b([\s\S]*)$/i) ?? [];
-    for (const [, column, to] of (set ?? '').matchAll(/\b(\w+)["`]?\s*=\s*'([^']*)'/g)) {
-      const [, how, one, list] = where.match(new RegExp(`\\b${column}["\`]?\\s*(=|<>|!=|in)\\s*(?:'([^']*)'|\\(([^)]*)\\))`, 'i')) ?? [];
-      const words = one !== undefined ? [one] : [...(list ?? '').matchAll(/'([^']*)'/g)].map((m) => m[1]);
-      if (how) out.push(/^(?:<>|!=)$/.test(how) ? { column, to, not: words[0] } : { column, to, from: words });
-      else out.push({ column, to });
-    }
-    return out;
+  for (const [, set, where = ''] of sql.matchAll(/\bset\b([\s\S]*?)(?:\bwhere\b([\s\S]*?))?(?=;|\breturning\b|$)/gi)) for (const part of setParts(set)) {
+    const [, column, value] = part.match(/^\s*(?:\w+\.)?["`[]?(\w+)["`\]]?\s*=\s*([\s\S]*?)\s*$/) ?? [];
+    if (!column) { if (part.trim()) out.push({ column: null }); continue; }
+    if (bare(value.replace(/^\w+\./, '')) === bare(column)) continue;
+    const to = value.match(/^'([^']*)'(?:::\w+)?$/)?.[1];
+    const [, how, one, list] = /\bor\b/i.test(where) ? [] : where.match(new RegExp(`(?<!\\bnot\\s+)\\b${column}["\`]?\\s*(=|<>|!=|in)\\s*(?:'([^']*)'|\\(([^)]*)\\))`, 'i')) ?? [];
+    const words = one !== undefined ? [one] : /[$?{:]/.test(list ?? '') ? [] : [...(list ?? '').matchAll(/'([^']*)'/g)].map((m) => m[1]);
+    out.push(!how || !words.length ? { column, to } : /^(?:<>|!=)$/.test(how) ? { column, to, not: words[0] } : { column, to, from: words });
   }
-  if (!/update/i.test(op.verb ?? '')) return out;
-  for (const row of op.rows.map(settled)) if (row.k === 'obj') for (const [column, value] of row.props) {
-    const to = settled(value);
-    if (!['c', 'x', 'any'].includes(to.k)) continue;
-    const move = { column, to: to.k === 'c' ? to.v : undefined, v: to };
-    const words = (v) => { const q = settled(v); return q.k === 'c' ? [q.v] : q.k === 'arr' && !q.open && q.items.every((w) => settled(w).k === 'c') ? q.items.map((w) => settled(w).v) : null; };
-    for (const g of filters(op)) find(g, (w) => {
-      if (w.k === 'obj' && w.props.has(column)) { const q = settled(w.props.get(column)); const from = words(q) ?? (q.k === 'obj' && q.props.has('in') ? words(q.props.get('in')) : null); const not = q.k === 'obj' && q.props.has('not') ? words(q.props.get('not')) : null; if (from) move.from = from; else if (not) [move.not] = not; }
-      if (w.k === 'x' && w.call && /^(?:eq|inArray|ne)$/.test(w.name ?? '') && columnOf(w.args?.[0] ?? { k: 'c' }) === column) { const from = words(w.args[1]); if (from) { if (w.name === 'ne') [move.not] = from; else move.from = from; } }
-      return false;
-    }, () => false);
-    out.push(move);
+  return out;
+}
+const ADDS = /^(?:insert|create|add|bulkcreate|findorcreate)/i;
+const EITHER = /^(?:upsert|save|persist|merge|replace|put|set|findoneandreplace|doupdateset|onconflict)/i;
+const GONE = /^(?:delete|remove|destroy|truncate|softremove)/i;
+// Whether a row, or what is spread into it, may hold a column.
+function mayHold(value, column, depth = 0) {
+  const v = settled(value);
+  if (depth > 4) return true;
+  if (v.k === 'c') return false;
+  if (v.k === 'any') return v.alts.some((a) => mayHold(a.v, column, depth + 1));
+  if (v.k === 'arr') return !!v.open || v.items.some((i) => mayHold(i, column, depth + 1));
+  if (v.k === 'obj') return v.props.has(column) || (v.spread ?? []).some((q) => mayHold(q, column, depth + 1));
+  return !(v.schema?.type === 'object' && v.schema.extra !== 'loose' && !v.schema.fields.has(column));
+}
+function moves(op, about = null) {
+  if (op.sql) return movesIn(op.sql);
+  const out = [];
+  if (ADDS.test(op.verb ?? '') || GONE.test(op.verb ?? '')) return out;
+  // stay: { update: { state } }, or a call that writes in a way of its own.
+  if (!op.rows.length) return [{ column: null }];
+  for (const row of op.rows.map(settled)) {
+    if (row.k !== 'obj') { if (!about || mayHold(row, about)) out.push({ column: null }); continue; }
+    if (about && !row.props.has(about) && mayHold(row, about)) out.push({ column: null });
+    for (const [column, value] of row.props) {
+      const to = settled(value);
+      const move = { column, to: to.k === 'c' ? to.v : undefined, v: to };
+      const words = (v) => { const q = settled(v); return q.k === 'c' ? [q.v] : q.k === 'arr' && !q.open && q.items.every((w) => settled(w).k === 'c') ? q.items.map((w) => settled(w).v) : null; };
+      for (const g of filters(op)) find(g, (w) => {
+        if (w.k === 'obj' && w.props.has(column)) { const q = settled(w.props.get(column)); const from = words(q) ?? (q.k === 'obj' && q.props.has('in') ? words(q.props.get('in')) : null); const not = q.k === 'obj' && q.props.has('not') ? words(q.props.get('not')) : null; if (from) move.from = from; else if (not) [move.not] = not; }
+        if (w.k === 'x' && w.call && /^(?:eq|inArray|ne)$/.test(w.name ?? '') && columnOf(w.args?.[0] ?? { k: 'c' }) === column) { const from = words(w.args[1]); if (from) { if (w.name === 'ne') [move.not] = from; else move.from = from; } }
+        return false;
+      }, () => false);
+      out.push(move);
+    }
   }
   return out;
 }
 const leavesIt = (m) => m.to !== undefined && (m.from ? !m.from.includes(m.to) : m.not !== undefined && m.not === m.to);
-// A message sent as a row goes from one state to the next, which it does once:
-// the write takes only a row still in the first, or the row was looked at.
+// order.create({ data: { stay: { create: { ... } } } }): a table reached through
+// another one's row.
+const through = (op, table) => op.given.some((g) => find(g, (w) => w.k === 'obj' && [...w.props].some(([k, q]) => singular(k) === table && settled(q).k === 'obj' && ['create', 'createMany', 'connectOrCreate', 'update', 'updateMany', 'upsert'].some((how) => settled(q).props.has(how))), () => false));
+// Whether a message that is sent as a row goes from one state to the next is
+// sent once for each caller: the write takes only a row still in the first, or
+// the row was looked at; nothing puts the row back; and new rows are not there
+// for the asking. { ok }, { maybe }, or {} where that is not so, or where a
+// route that writes could not be read: it may be the one that puts it back.
 function sentOnce(root, r, e, i) {
   const holds = (a, b) => [...a].every((f) => b.has?.(f.key) ?? true);
   const once = [];
+  const kept = (table, column) => (q) => q?.k === 'x' && !q.call && bare(q.name) === bare(column) && !!find(q.recv ?? { k: 'c' }, (z) => dataOp(z)?.table === table, () => false);
   for (const { e: w, i: at, op } of operations(r.trace)) {
     if (!op?.write || !op.table) continue;
     for (const m of moves(op)) {
-      if (m.to === undefined) continue;
+      if (m.to === undefined || !m.column) continue;
       const refused = (f) => (f.eq ?? [f.v]).some((q) => !!q && !!find(q, (z) => z === w.v, () => false));
       if (leavesIt(m) && at < i && ([...e.facts].some(refused) || refusals(r.trace).some((q) => q.i > at && q.i < i && [...q.e.facts].some(refused)))) once.push({ op, m });
-      const read = (q) => q.k === 'x' && !q.call && q.name === m.column && !!find(q.recv ?? { k: 'c' }, (z) => dataOp(z)?.table === op.table, () => false);
-      const from = [...e.facts].filter((f) => f.eq?.some(read)).map((f) => ({ t: f.t, word: f.eq.find((q) => q.k === 'c')?.v })).filter((q) => q.word !== undefined);
+      const from = [...e.facts].filter((f) => f.eq?.some(kept(op.table, m.column))).map((f) => ({ t: f.t, word: f.eq.find((q) => q.k === 'c')?.v })).filter((q) => q.word !== undefined);
       if (from.some((q) => (q.t ? q.word !== m.to : q.word === m.to)) && (holds(w.facts, e.facts) || holds(e.facts, w.facts))) once.push({ op, m: { ...m, from: from.filter((q) => q.t).map((q) => q.word), not: m.to } });
     }
   }
-  // Nor may other routes put it back, in one step or in several, or to whatever
-  // the caller says.
-  return once.some(({ op, m }) => {
-    const others = apps(root).routes.flatMap((q) => accesses(q.trace).filter(({ op: o }) => o.write && o.table === op.table && o !== op).flatMap(({ op: o }) => moves(o))).filter((n) => n.column === m.column && !(n.to === undefined && n.v?.k === 'x' && n.v.name === m.column && !n.v.src));
+  if (!once.length) return {};
+  const found = apps(root);
+  const traces = found.routes.flatMap((q) => [q, ...(q.also ?? [])]);
+  const lost = traces.filter((q) => q.trace.opaque || q.trace.spent || handsOver(q.trace));
+  if (lost.some((q) => !/^(?:GET|HEAD|OPTIONS)$/.test(q.method ?? r.method))) return {};
+  const all = traces.flatMap((q) => accesses(q.trace).filter(({ op }) => op.write).map((w) => ({ ...w, trace: q.trace })));
+  let maybe = null;
+  for (const { op, m } of once) {
+    const table = singular(op.table);
+    // One table may have a name in the code and another in the database.
+    const others = all.filter(({ op: o }) => o !== op && (!o.table || singular(o.table) === table || !!o.sql !== !!op.sql && moves(o).some((n) => bare(n.column) === bare(m.column))));
+    const nested = all.filter(({ op: o }) => singular(o.table) !== table && !o.sql && through(o, table));
+    if (nested.length) continue;
+    const back = others.flatMap(({ op: o }) => moves(o, m.column)).filter((n) => !n.column || bare(n.column) === bare(m.column) && !(n.to === undefined && kept(op.table, m.column)(n.v)));
     const at = new Set([m.to]);
-    for (const state of at) for (const n of others) {
-      if (n.from ? !n.from.includes(state) : n.not === state) continue;
-      if (n.to === undefined || (m.from?.length ? m.from.includes(n.to) : n.to !== m.to)) return false;
-      at.add(n.to);
+    let again = false;
+    for (const state of at) for (const n of back) {
+      if (n.from ? !n.from.includes(state) : n.not !== undefined && n.not === state) continue;
+      if (n.to === undefined || (m.from?.length ? m.from.includes(n.to) : n.to !== m.to)) again = true; else at.add(n.to);
     }
-    return true;
-  });
+    if (again) continue;
+    const made = others.filter(({ op: o }) => ADDS.test(o.verb ?? '') || EITHER.test(o.verb ?? ''));
+    if (!made.length) { maybe ??= `it is sent once for each row of ${op.table}, and what makes one was not found on the routes that were read`; continue; }
+    const free = made.filter(({ e: w }) => !adminAt(w.facts) && ![...w.facts].some(signedBy)).map(({ e: w, i: n, trace }) => limitedAt(trace, w.facts, n, 'good')).filter((l) => !l.ok);
+    if (!free.length && !lost.length && !found.unread.length) return { ok: true };
+    if (free.every((l) => l.maybe)) maybe ??= free[0]?.maybe ?? `it is sent once for each row of ${op.table}, and some routes that may put a row back could not be read`;
+  }
+  return { maybe };
 }
 
 function judgeRoutes(root, push, notes, openAuth, unused) {
@@ -422,7 +491,9 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
   // Routes left to a service's own limits, and where it is called.
   const lent = new Map();
   each('auth-rate-limit', (r, unknown) => {
-    if (!isAuth(r) || startsElsewhere(r)) return false;
+    if (!isAuth(r)) return false;
+    const elsewhere = startsElsewhere(r);
+    if (elsewhere === true) return false;
     const all = operations(r.trace);
     // Answered 501, or 410, whatever is sent: nobody signs in here.
     if (!all.length && !r.trace.opaque && !r.trace.spent && !answers(r.trace).length && r.trace.events.some((e) => e.own && e.type === 'respond' && [410, 501].includes(e.v.status?.v))) return false;
@@ -441,6 +512,7 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
     // Two ways in, and only one of them counted.
     const other = limit.ok && own.length && answers(r.trace).find((e) => e.own && !(e.v.status?.k === 'c' && e.v.status.v >= 400) && [...e.facts].some((f) => f.t && isGuess(f)) && ((l) => !l.ok && !l.maybe)(limitedAt(r.trace, e.facts, r.trace.events.indexOf(e), 'bad')));
     if (limit.ok && !other) return false;
+    if (elsewhere.maybe) { unknown(elsewhere.maybe); return false; }
     // generateLink hands the link back: sending it is the app's own doing.
     if (managed && managed.e.v.name !== 'generateLink' && !unlimitedAuth(r.trace) && !guesses(r.trace)) { notes.push(`${r.file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); lent.set(r, managed.i); return false; }
     if (limit.maybe) { unknown(limit.maybe); return false; }
@@ -465,13 +537,16 @@ function judgeRoutes(root, push, notes, openAuth, unused) {
       if (!c || adminAt(e.facts) || toOurselves(e)) continue;
       const who = authAt(r.trace, e.facts);
       // Nobody is billed for it: what counts is that anyone at all can.
-      if (c.own && who.ok) continue;
+      if (c.own && who.ok && !c.unnamed) continue;
       if (c.own && who.maybe) { unknown(who.maybe); continue; }
       // A sign-in is judged as one; another server holds a secret of its own.
       if (isAuth(r) && !who.ok && !limitedAt(r.trace, e.facts, i, 'bad').ok && !(lent.get(r) > i) || [...e.facts].some(signedBy) || who.ok && (who.kind === 'secret' || /^(?:stripe|svix|standardwebhooks|@octokit\/webhooks|twilio)/.test(specOf(who.by ?? {}) ?? ''))) continue;
       const limit = limitedAt(r.trace, e.facts, i, 'good');
-      if (limit.ok || !c.own && who.ok && sentOnce(root, r, e, i)) continue;
-      if (limit.maybe) { unknown(limit.maybe); continue; }
+      if (limit.ok) continue;
+      const once = !c.own && who.ok ? sentOnce(root, r, e, i) : {};
+      if (once.ok) continue;
+      if (limit.maybe ?? once.maybe) { unknown(limit.maybe ?? once.maybe); continue; }
+      if (c.own && who.ok) { unknown(`whether the model ${c.name} asks at ${e.file}:${e.line} is the project's own or one that is paid for could not be told`); continue; }
       push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : costlyMessage(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework);
       return true;
     }
@@ -615,7 +690,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
   let held = [...facts];
   let sure = known;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
-  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && !sets(w.src.path[0] ?? '')
+  const chosen = (w) => w.k === 'x' && !w.verified && !oneOf(w) && !(w.cred && sure) && !asks?.has(sentAs(w)) && (w.src?.in === 'url' && !w.src.path.length || looks && !!w.path || w.src?.in === 'header' && !(COOKIE.test(w.src.path[0] ?? '') && sure) && sets(w.src.path[0] ?? '') !== true
     || w.src?.in === 'cookie' && !sure && !w.signed
     // login:${kioskId}, where the account is found by the email.
     || w.src?.in === 'param' && known === false && !!asks?.size
@@ -674,6 +749,7 @@ function spoofable(key, { cloudflare, sets = () => false, anyone, known = false,
     const name = h.src.path.at(-1) ?? 'the whole of it';
     if (h.src.in === 'header' && PLATFORM.test(h.src.path[0] ?? '')) { why = `its limiter is keyed on ${h.src.path[0]}, which only the host it is named for sets: whether every request comes through it could not be told`; return null; }
     if (h.src.in !== 'header') return { name, field: true };
+    if (sets(h.src.path[0] ?? '') === 'unsure') { why = `its limiter is keyed on ${h.src.path[0]}, which a proxy in this project writes: whether that proxy stands in front of this app could not be told`; return null; }
     if (h.src.path[0] !== 'cf-connecting-ip') return { name: h.src.path.length ? h.src.path[0] : v.name ?? 'any header' };
     if (!cloudflare) why = 'its limiter is keyed on cf-connecting-ip, which only Cloudflare sets: whether every request comes through Cloudflare could not be told';
     return null;
@@ -686,7 +762,7 @@ const HASHES = /md5|sha\d|hash|digest|fingerprint|xxh|murmur/i;
 const toOurselves = (e) => { const to = e.caught && settled(settled(e.v.args?.[0] ?? { k: 'c' }).props?.get('to') ?? { k: 'c' }); return !!to && (isStr(to) || !!to.env || to.k === 'arr' && to.items.length > 0 && to.items.every((q) => isStr(q) || !!q.env)); };
 const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`;
 const ownMessage = (r, { name, unnamed }, at) => (unnamed
-  ? `${r.method} ${r.path} asks a model at an address the deployment sets (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. A script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
+  ? `${r.method} ${r.path} asks a model at ${unnamed === 'set' ? 'an address the deployment sets' : 'a private address'} (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. A script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
   : `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`);
 const OWN_FIX = 'Add a limiter to the route keyed on the client address, and hold how many requests reach the model server at one time to what the machine can do; or ask for a sign-in first and count per account.';
 const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';

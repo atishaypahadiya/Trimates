@@ -24,13 +24,14 @@ import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
+import { dataOp, judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
+import { namedBy, takers } from '../lib/app/hosts.js';
 import { apps, schemaUse } from '../lib/app/index.js';
 import { projectOf } from '../lib/refs.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
-import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
@@ -142,13 +143,19 @@ function onlyDescribes(root, file, tokens, at, met = new Set()) {
       if (!isName(ts[i], name) || isName(ts[i - 1], 'typeof')) continue;
       if (isName(ts[i - 1], 'const') && isPunct(ts[i + 1], '=')) continue;
       if (listed(ts, i)) { if (isName(ts[i + 1], 'as')) return false; continue; }
-      if (answered(ts, i)) continue;
+      if (answered(ts, i) && !readsAnswer(root)) continue;
       const by = heldIn(ts, i);
       if (!by || !(isName(ts[by.from], 'z') || by.from === i) || ts.slice(by.from, by.to).some((t, n) => t.type === 'name' && isPunct(ts[by.from + n + 1], '(') && (READS.test(t.value) || !isPunct(ts[by.from + n - 1], '.')))) return false;
       if (!onlyDescribes(root, other, ts, i, met)) return false;
     }
   }
   return true;
+}
+// const shapes = { response: orderSchema }, and then shapes.response.parse(body).
+const answersRead = new Map();
+function readsAnswer(root) {
+  if (!answersRead.has(root)) answersRead.set(root, jsFiles(root).some((f) => { try { return /\bresponses?\b(?:\s*(?:\??\.\s*\w+|\[[^\]]*\]))?\s*\??\.\s*(?:safe)?(?:parse|decode|validate)\w*\s*\(/i.test(readFileSync(join(root, f), 'utf8')); } catch { return true; } }));
+  return answersRead.get(root);
 }
 // const orderSchema = z.object({ ... }), at the top of its file, around index i.
 function heldIn(tokens, i) {
@@ -173,8 +180,19 @@ function listed(tokens, i) {
   while (k > 0 && (tokens[k].type === 'name' && !['import', 'export'].includes(tokens[k].value) || isPunct(tokens[k], ','))) k--;
   return isPunct(tokens[k], '{') && (isName(tokens[k - 1], 'import') || isName(tokens[k - 1], 'export') || isName(tokens[k - 1], 'type'));
 }
-// response: { 200: z.array(orderSchema) }
+// response: { 200: z.array(orderSchema) }. Under that name { response:
+// orderSchema.parse(body) } and { response: read(orderSchema, body) } are uses:
+// only what makes a schema, or a description of one, may stand around it.
+const DESCRIBES = /^(?:resolver|describe\w*|json(?:Content|Response)\w*|zodToJsonSchema|toJSONSchema|\$?ref)$/;
+const SCHEMA_ROOT = /^(?:z|v|t|s|yup|joi|type)$/i;
 function answered(tokens, i) {
+  for (let k = i + 1; isPunct(tokens[k], '.') && tokens[k + 1]?.type === 'name'; ) {
+    if (!isPunct(tokens[k + 2], '(')) { k += 2; continue; }
+    if (READS.test(tokens[k + 1].value)) return false;
+    const c = closing(tokens, k + 2);
+    if (c < 0) return false;
+    k = c + 1;
+  }
   for (let k = i, deep = 0; k > 0; k--) {
     const t = tokens[k];
     if (isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']')) { deep++; continue; }
@@ -183,6 +201,7 @@ function answered(tokens, i) {
     if (deep || !opens && k !== i) continue;
     let b = k - 1;
     while (tokens[b]?.type === 'name' || isPunct(tokens[b], '.')) b--;
+    if (opens && isPunct(t, '(') && b < k - 1 && (READS.test(tokens[k - 1].value ?? '') || !SCHEMA_ROOT.test(tokens[b + 1].value ?? '') && !DESCRIBES.test(tokens[k - 1].value ?? ''))) return false;
     if (isPunct(tokens[b], ':') && ['response', 'responses'].includes(tokens[b - 1]?.value)) return true;
   }
   return false;
@@ -249,6 +268,8 @@ function endsOf(v, facts, raw = false) {
       if (s?.type === 'number') { got.lower ||= typeof s.min === 'number'; got.upper ||= typeof s.max === 'number' || !!s.max?.v; }
     }
     if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'c' && typeof q.v !== 'boolean')) got.lower = got.upper = true;
+    // count !== saved.items.length, refused: it is what the server counted itself.
+    if (f.eq && f.t && f.eq.some(same) && f.eq.some((q) => q.k === 'x' && !same(q) && (q.name === 'length' || !!find(q, (w) => !!dataOp(w), () => false)) && !find(q, (w) => ['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified, opaque))) got.lower = got.upper = true;
     if (f.v) read(f.v, f.t);
   }
   return got;
@@ -342,14 +363,30 @@ function madeOften(trace, e) {
   });
 }
 
-// chat.completions.create({ messages }): what is read there is text.
+// chat.completions.create({ messages }): what is read there is text. How many
+// answers are asked for, and how long, is paid for as much as any quantity.
+const TEXTS = /^(?:messages|input|prompt|system|instructions|metadata|user)$/;
+const askedOf = (a) => { const o = settled(a); return o.k === 'obj' && [...o.props.keys()].some((k) => TEXTS.test(k)) ? { ...o, id: undefined, props: new Map([...o.props].filter(([k]) => !TEXTS.test(k))) } : a; };
 const asksModel = (v) => v.name === 'create' && ['completions', 'messages', 'responses', 'embeddings'].includes(v.recv?.name ?? v.recv?.prop);
+
+// Whether the routes that were followed are all there is to a file: it is in
+// a package of theirs, or in one that no server of another kind takes in, by
+// its name or by its folder.
+const alone = new Map();
+function followedWhole(root, file) {
+  const { projects, used } = apps(root);
+  const dir = projectOf(root, file) ?? '.';
+  if (!used.length || projects.has(dir)) return used.length > 0;
+  const key = `${root}\0${dir}`;
+  if (!alone.has(key)) alone.set(key, ![dir, ...takers(root, dir)].some((d) => !projects.has(d) && servesOtherwise(root, d)) && !namedBy(root, dir).some((d) => !projects.has(d) && servesOtherwise(root, d)));
+  return alone.get(key);
+}
 
 function judge(r, unknown, schemas) {
   for (const { e, op } of operations(r.trace)) {
-    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '') && !asksModel(e.v);
+    const pays = !op && /^(?:create|update|charge|capture)$/.test(e.v.name ?? '');
     if (!op?.write && !pays) continue;
-    const loose = [...(op ? op.rows : e.v.args ?? []).flatMap((v) => looseIn(v, r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts, unknown)), ...madeOften(r.trace, e)].filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
+    const loose = [...(op ? op.rows : asksModel(e.v) ? e.v.args.map(askedOf) : e.v.args ?? []).flatMap((v) => looseIn(v, r.trace.pushed?.has(v) ? [...e.facts, ...r.trace.pushed.get(v)] : e.facts, unknown)), ...madeOften(r.trace, e)].filter((l) => !(l.v.src.valid && l.v.schema && schemas.has(l.field)));
     if (loose.length) return { e, loose };
   }
   return null;
@@ -391,7 +428,7 @@ export function run(root) {
     const { text, tokens } = read;
     for (const f of schemaFields(tokens)) {
       if (f.lower && f.upper) continue;
-      if (f.nested && apps(root).used.length) continue;
+      if (f.nested && followedWhole(root, file)) continue;
       const use = schemaUse(root, file, tokens[f.at].line, f.name);
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the

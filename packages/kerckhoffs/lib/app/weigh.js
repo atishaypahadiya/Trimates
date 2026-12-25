@@ -43,6 +43,8 @@ function hasOthers(scan, project) {
   }
   return known.get(project);
 }
+// Whether a package has a server that is not followed here.
+export const servesOtherwise = (root, project) => hasOthers(currentScan() ?? { root }, project);
 function unreached(f) {
   const scan = currentScan();
   const file = f.where.locations?.[0]?.file;

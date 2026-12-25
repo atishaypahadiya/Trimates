@@ -327,8 +327,6 @@ export function language(re) {
   const whole = row();
   return whole && i === re.length ? whole.map((p) => ({ s: p.s, open: !!p.open || !p.end })) : null;
 }
-// Whether a text with holes can be one a pattern matches, where that can be
-// told: false or null.
 // A mark no pattern of a project's holds, in place of a whole segment: what
 // [^/]+ takes it for, it takes any other segment for too. Nothing else in the
 // pattern may take it, for one character says nothing of the rest.
@@ -338,6 +336,8 @@ function holdsForAny(v, re, flags) {
   if (!own.includes(SEGMENT) || re.includes(SEGMENT) || !quick(re, 1) || /\[\^|\\[WSDPpBbkux]|\(\?[=!<]|\{|\uE000[?*+]/.test(own) || own.replace(/\\./g, '').includes('.')) return false;
   try { return new RegExp(own.replaceAll(SEGMENT, `(?:${SEGMENT}|[^/${SEGMENT}]+)`), flags.replace(/[gy]/g, '')).test(v.parts.map((p) => (typeof p === 'string' ? p : SEGMENT)).join('')); } catch { return false; }
 }
+// Whether a text with holes can be one a pattern matches, where that can be
+// told: false or null.
 export function matching(v, { v: re, flags = '' }) {
   if (v.k !== 'tpl' || typeof v.parts[0] !== 'string' || /[^giuyd]/.test(flags)) return null;
   const as = flags.includes('i') ? (s) => s.toLowerCase() : (s) => s;

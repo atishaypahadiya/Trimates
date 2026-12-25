@@ -1250,3 +1250,14 @@ export async function load() {
     throw new Fault({ message: error.message, status: 500 })
   }
 }
+@@ app cut-counted-on-the-address-as-sent | ssrf
+@@ file package.json
+{"name": "gate", "type": "module", "dependencies": {"hono": "^4.6.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/chain/*', async (c) => {
+  const res = await fetch(`https://chain.example.com${new URL(c.req.url).pathname.slice(6)}`, { redirect: 'manual' })
+  return c.json({ status: res.status })
+})
+export default app
