@@ -563,7 +563,7 @@ function readOp(v) {
   // auth.admin.createUser and friends are the auth service, not a table.
   if (names.includes('auth') && !sql) return null;
   const verb = sql ? sql.trim().match(/\b(insert|update|delete|upsert|merge|truncate|replace|select)\b/i)[1].toLowerCase() : null;
-  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
+  const writer = calls.find((l) => WRITE.test(l.name ?? '') && !(l.name === 'rpc' && isStr(l.args[0]) && READS.test(l.args[0].v))) ?? (/surrealdb/.test(spec ?? '') ? calls.find((l) => l.name === 'merge') : null) ?? (/^(?:sequelize|typeorm)/.test(spec ?? '') && links.length > 1 ? calls.find((l) => /^(?:increment|decrement|clear|restore)$/.test(l.name ?? '')) : null) ?? (calls.some((l) => l.name === 'doc') || /redis|kv/i.test(spec ?? '') ? calls.find((l) => l.name === 'set') : null) ?? (calls.some((l) => l.name === 'collection') ? calls.find((l) => l.name === 'add') : null) ?? (env ? calls.find((l) => ['put', 'delete'].includes(l.name)) : null);
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns } = tableOf(links, sql);

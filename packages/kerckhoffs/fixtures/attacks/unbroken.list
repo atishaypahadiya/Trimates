@@ -1,0 +1,4 @@
+# Reasons scripts/break-guards.js cannot take away in an app, each looked at by
+# hand: CHECK APP | METHOD PATH | why.
+error-detail s-own-tojson-tells-its-message | GET /tides | the class it is thrown as is what makes it empty, and the place where that is sent is broken beside it
+error-detail s-starter-guarded | PATCH /tasks/:id | the 401 of bearerAuth, whose text is the framework's; the place is a chain of calls that names no app to put anything before

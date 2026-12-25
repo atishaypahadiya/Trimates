@@ -6,3 +6,7 @@ error-detail s-pre-serialization | GET /reports | a preSerialization hook leaves
 error-detail s-response-5xx | GET /reports | the response schema has no detail, and Fastify leaves out what it does not have
 error-detail s-nested-response | GET /me/orders | the response schema has no message, and Fastify leaves out what it does not have
 error-detail s-onsend-scrub | GET /me/orders | an onSend hook sends a fixed text in place of every answer of 500 and over
+unauthenticated-write s-some-boolean-then-bearer | DELETE /banners/:id | some() given an object back runs neither what follows nor the route, so nothing is deleted
+error-detail s-response-schema-nested | GET /stats | the response schema has no error, and the serializer refuses what does not fit it
+error-detail h-then-notfound | POST /preview | what readBody() gives back is the body the handler reads, and is not sent
+error-detail s-bun-sendtext | GET /ws/rates | what upgradeWebSocket() is given back is a set of events, and an answer in its place is not sent

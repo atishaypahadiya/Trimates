@@ -266,8 +266,9 @@ export class HonoModel {
       const ways = [];
       if (h && (h.k === 'fn' || h.k === 'nat')) {
         const answer = (success) => settled(ev.awaited(ev.call(h, [obj([['success', con(success)], ['data', success ? v : raw], ['target', con(target)], ['error', success ? UNDEF : x({ name: 'error', always: true })], ['issues', success ? UNDEF : x({ name: 'issues', always: true })]]), c], node)));
-        ways.push({ run: () => { const r = answer(false); if (r.k === 'resp') this.answer(ev, c, r, node); else this.answer(ev, c, this.web.response('json', x({ name: 'issues' }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
-        ways.push({ run: () => { const r = answer(true); if (r.k === 'resp') { this.answer(ev, c, r, node); return { done: 'return' }; } return good(); } });
+        const [some, every] = ['some', 'every'].map((k) => (r) => alts(r)[k]((a) => settled(a.v).k === 'resp'));
+        ways.push({ run: () => { const r = answer(false); if (some(r)) this.answer(ev, c, r, node); if (!every(r)) this.answer(ev, c, this.web.response('json', x({ name: 'issues' }), { status: con(400), node, ev }), node); return { done: 'return' }; } });
+        ways.push({ run: () => { const r = answer(true); if (some(r)) this.answer(ev, c, r, node); return every(r) ? { done: 'return' } : good(); } });
       } else ways.push({ run: () => { this.answer(ev, c, this.web.response('json', x({ name: 'issues' }), { status: con(400), node, ev }), node); return { done: 'return' }; } }, { run: good });
       if (h && !['fn', 'nat'].includes(h.k) && !conDefault(h)) hold(ev, maybeFact('the hook of its validator could not be found'));
       ev.ways(ways);
@@ -456,7 +457,7 @@ export class HonoModel {
     if (spec === 'hono/http-exception' && name === 'HTTPException') return nat(name, () => UNDEF, { hono: name, make: (ev, [status, o], node) => {
       const res = o ? ev.member(o, 'res', node, true) : UNDEF;
       const message = o ? ev.member(o, 'message', node, true) : UNDEF;
-      return obj([['status', status ?? con(500)], ['message', message], ['cause', o ? ev.member(o, 'cause', node, true) : UNDEF], ['res', res], ['getResponse', nat('getResponse', (e, _, n) => (conDefault(res) ? this.web.response('text', message, { status: status ?? con(500), node: n, ev: e }) : res))]], { error: 'HTTPException', status: status?.v });
+      return obj([['status', status ?? con(500)], ['message', message], ['cause', o ? ev.member(o, 'cause', node, true) : UNDEF], ['res', res], ['getResponse', nat('getResponse', (e, _, n) => (conDefault(res) ? this.web.response('text', message, { status: status ?? con(500), node: n, ev: e }) : res))]], { error: 'HTTPException', status: status?.v, ...ev.at(node) });
     } });
     if (spec === 'hono/adapter' && name === 'env') return nat(name, () => this.web.env);
     if (spec === 'hono/adapter' && name === 'getRuntimeKey') return nat(name, () => x({ name: 'runtime' }));
@@ -714,7 +715,7 @@ export class HonoModel {
       const v = settled(q.v);
       // By what was thrown, or where the handler was registered: never the
       // middleware this passes through.
-      const home = v.file ? { file: v.file, line: v.line, column: v.column } : { ...ev.at(e.node), file: e.file };
+      const home = v.file ? { file: v.file, line: v.line, column: v.column } : e.node ? { ...ev.at(e.node), file: e.file } : { file: e.file, line: e.line };
       ev.emit('throw', e.node, { v, ...home });
       const f = e.errors ?? core.onError;
       if (f?.k === 'fn' && !trace.handled.has(f)) trace.handled.add(f);

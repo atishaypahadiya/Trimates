@@ -145,7 +145,8 @@ const guard = (name, facts, before = null) => nat(name, (ev, [c, next], node) =>
 const opt = (ev, o, k) => (o ? ev.member(o, k, null, true) : UNDEF);
 const isConst = (v, t) => v?.k === 'c' && v.v === t;
 const conUndefined = (v) => isConst(v, undefined);
-const refuse = (ev, node, status, message, ways) => ev.ways([{ run: () => { throw new Thrown(httpError(status, message)); } }, ...ways]);
+const placed = (ev, node) => (node?.loc ? ev.at(node) : {});
+const refuse = (ev, node, status, message, ways) => ev.ways([{ run: () => { throw new Thrown(httpError(status, message, placed(ev, node))); } }, ...ways]);
 
 // A credential handed to the project's own function to decide on.
 function decided(ev, f, args, node, how, next) {
@@ -156,7 +157,7 @@ function decided(ev, f, args, node, how, next) {
   const way = (facts) => [...facts].map((q) => q.key).sort().join('\n');
   const ends = (want) => new Set(alts(settled(r)).filter((a) => truth(a.v) === want).map((a) => way(a.facts)));
   const [refused, passed] = [ends(false), ends(true)];
-  if (!t.T) throw new Thrown(httpError(401, 'Unauthorized'));
+  if (!t.T) throw new Thrown(httpError(401, 'Unauthorized', placed(ev, node)));
   // true, whatever was sent: it checks nothing.
   if (!t.F) { ev.emit('hollow', node, { how }); return ev.call(next, [], node); }
   // What it asks is judged as if the app had asked it itself.
@@ -242,7 +243,7 @@ export const combine = {
 function boolean(ev, r, on, node) {
   const v = settled(r);
   if (isConst(v, true)) return on();
-  if (isConst(v, false)) throw new Thrown(httpError(401, 'Unauthorized'));
+  if (isConst(v, false)) throw new Thrown(httpError(401, 'Unauthorized', placed(ev, node)));
   if (v.k === 'x' && v.when) { const t = ev.holds(v); let out = UNDEF; refuse(ev, node, 401, 'Unauthorized', [{ facts: t.T, run: () => { out = on(); return null; } }]); return out; }
   return r;
 }

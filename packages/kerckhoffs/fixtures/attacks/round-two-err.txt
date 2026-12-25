@@ -4274,3 +4274,203 @@ app.post('/names', async (c) => {
   }
 })
 export default app
+@@ app n-answer-made-by-code-that-is-gone | error-detail, not judged
+@@ file package.json
+{ "name": "n-answer-made-by-code-that-is-gone", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { listing } from './listing.gen.js'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => c.json(await listing(db)))
+export default app
+@@ app n-answer-where-it-fails-made-by-code-that-is-gone | error-detail, not judged
+@@ file package.json
+{ "name": "n-answer-where-it-fails-made-by-code-that-is-gone", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { refusal } from './refusal.gen.js'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch {
+    return c.json(refusal(), 500)
+  }
+})
+export default app
+@@ app n-error-and-context-handed-to-code-that-is-gone | error-detail, not judged
+@@ file package.json
+{ "name": "n-error-and-context-handed-to-code-that-is-gone", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { fail } from './fail.gen.js'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return fail(c, error)
+  }
+})
+export default app
+@@ app n-reply-and-error-handed-to-a-package | error-detail, not judged
+@@ file package.json
+{ "name": "n-reply-and-error-handed-to-a-package", "type": "module", "dependencies": { "fastify": "5.2.1", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { answerWith } from 'ledger-kit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+app.get('/kites', async (request, reply) => {
+  try {
+    return (await db.query('SELECT id FROM kites LIMIT 20')).rows
+  } catch (error) {
+    answerWith(reply, error)
+    return reply
+  }
+})
+app.setErrorHandler((error, request, reply) => { reply.code(500).send({ error: 'That did not work' }) })
+await app.listen({ port: 3000 })
+@@ app s-answers-that-were-all-read | silent
+@@ file package.json
+{ "name": "s-answers-that-were-all-read", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { randomUUID } from 'node:crypto'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    const ref = randomUUID()
+    console.error(ref, error)
+    return c.json({ error: 'That did not work', ref }, 500)
+  }
+})
+export default app
+@@ app n-error-made-an-answer-by-a-package | error-detail, by hand
+@@ file package.json
+{ "name": "n-error-made-an-answer-by-a-package", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { toProblem } from 'ledger-kit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json(toProblem(error), 500)
+  }
+})
+export default app
+@@ app n-returned-by-code-that-is-gone | error-detail, not judged
+@@ file package.json
+{ "name": "n-returned-by-code-that-is-gone", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { list } from './list.gen.js'
+const app = new Hono()
+app.get('/kites', (c) => list())
+export default app
+@@ app n-middleware-that-is-gone | error-detail, not judged
+@@ file package.json
+{ "name": "n-middleware-that-is-gone", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { guard } from './guard.gen.js'
+const app = new Hono()
+app.use('*', guard)
+app.get('/kites', (c) => c.json({ ok: true }))
+export default app
+@@ app n-validator-hook-with-two-answers | error-detail, problem
+@@ file package.json
+{ "name": "n-validator-hook-with-two-answers", "type": "module", "dependencies": { "hono": "4.13.28", "@hono/zod-validator": "0.7.6", "zod": "4.1.5" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const app = new Hono()
+app.post('/kites', zValidator('json', z.object({ size: z.enum(['small', 'large']) }), async (result, c) => {
+  if (!result.success) {
+    let told
+    try { told = JSON.parse(process.env.SIZES) } catch (error) { return c.json({ error: String(error.stack) }, 500) }
+    return c.json({ error: 'That is not a size', told }, 400)
+  }
+}), (c) => c.json({ size: c.req.valid('json').size }))
+export default app
+@@ app n-code-by-its-name | error-detail, by hand
+@@ file package.json
+{ "name": "n-code-by-its-name", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json({ error: 'That did not work', code: error.code }, 500)
+  }
+})
+export default app
+@@ app n-name-by-its-name | error-detail, by hand
+@@ file package.json
+{ "name": "n-name-by-its-name", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json({ error: 'That did not work', kind: error.name }, 500)
+  }
+})
+export default app
+@@ app n-status-by-its-name | error-detail, by hand
+@@ file package.json
+{ "name": "n-status-by-its-name", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json({ error: 'That did not work', status: error.status }, 500)
+  }
+})
+export default app
+@@ app n-asked-by-a-package | error-detail, by hand
+@@ file package.json
+{ "name": "n-asked-by-a-package", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { isBusy } from 'ledger-kit'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json({ error: 'That did not work', busy: isBusy(error) }, 500)
+  }
+})
+export default app
