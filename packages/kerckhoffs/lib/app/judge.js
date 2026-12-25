@@ -1057,9 +1057,18 @@ function movesOf(op, name) {
   if (!op.rows.length && /^(?:save|persist|flush)/i.test(op.verb ?? '')) out.push('some');
   return out;
 }
+// me.credits -= 1, me.save(): a save by itself says nothing of what was changed.
+function movesIn(trace, op, name) {
+  if (op.sql || op.rows.length || !/^(?:save|persist|flush)/i.test(op.verb ?? '')) return movesOf(op, name);
+  const set = trace.events.filter((e) => e.type === 'field' && typeof e.key === 'string' && flatly(e.key) === flatly(name));
+  if (set.length) return set.map((e) => wayOf(e.v, name));
+  // me.set('credits', n), spend(me), me[key] = n
+  const row = (v) => !!find(v, (w) => isStr(w) && flatly(w.v) === flatly(name) || !!w.call && !!dataOp(w) && !dataOp(w).write, () => false);
+  return trace.events.some((e) => e.type === 'field' && (typeof e.key !== 'string' || e.key === 'spread') || e.type === 'call' && (e.v.args ?? []).some(row)) ? ['some'] : [];
+}
 // The same of all that this route does: what a call that was not read does to
 // it, only its name says.
-const movedHere = (trace, table, name) => operations(trace).flatMap(({ e, op }) => (op ? (op.write && (!table || !op.table || singularly(op.table) === singularly(table)) ? movesOf(op, name) : []) : SPENDS.test(e.v.name ?? '') ? ['some'] : []));
+const movedHere = (trace, table, name) => operations(trace).flatMap(({ e, op }) => (op ? (op.write && (!table || !op.table || singularly(op.table) === singularly(table)) ? movesIn(trace, op, name) : []) : SPENDS.test(e.v.name ?? '') ? ['some'] : []));
 const singularly = (t) => t.replace(/s$/, '');
 const sameAs = (v, w, depth = 0) => { const o = settled(v); return o === w || o.k === 'c' || depth < 6 && (o.k === 'any' ? o.alts.every((a) => sameAs(a.v, w, depth + 1)) : ['??', '||'].includes(o.op) && (o.deps ?? []).every((q) => sameAs(q, w, depth + 1))); };
 const starving = new WeakMap();
@@ -1158,7 +1167,8 @@ function moved(v, at, depth = 0) {
   return 0;
 }
 // refused: whether the fact is one of an answer that turns the request away.
-function cooled(f, trace, refused = false) {
+function waits(f, trace, refused = false) {
+  if (f.v?.deps?.length !== 2 || !f.v.op) return null;
   const at = find(f.v, (w) => SENT_AT.test(w.name ?? '') && !!w.recv && !!find(w.recv, (o) => !!dataOp(o), () => false), () => false);
   if (!at || !trace) return null;
   // now - session.used_at > IDLE turns away the one that waited.
@@ -1167,7 +1177,12 @@ function cooled(f, trace, refused = false) {
   if (up && ((f.v.op[0] === '>') === f.t === (up > 0)) !== refused) return null;
   const from = dataOp(find(at.recv, (o) => !!dataOp(o), () => false));
   // A row for each has its time from the table, where the code gives it none.
-  const kept = operations(trace).some(({ op }) => op?.write && op.table === from.table && (/^(?:insert|create|add)/i.test(op.verb ?? '') && !movesOf(op, at.name).length || movesOf(op, at.name).some((m) => m !== 'still')));
+  const kept = operations(trace).some(({ op }) => op?.write && op.table === from.table && (/^(?:insert|create|add)/i.test(op.verb ?? '') && !movesIn(trace, op, at.name).length || movesIn(trace, op, at.name).some((m) => m !== 'still')));
+  return { at, from, kept };
+}
+function cooled(f, trace, refused = false) {
+  const { at, from, kept } = waits(f, trace, refused) ?? {};
+  const [a, b] = f.v?.deps ?? [];
   return kept ? { key: { k: 'arr', items: from.given }, ...([a, b].some((q) => q && widened(q)) ? { maybe: chosenBy(at), wide: true } : {}) } : null;
 }
 // How many run at once: taken back when each is done, it holds back nobody who
@@ -1552,8 +1567,11 @@ function limitedBy(trace, facts, before, what) {
     if (why.some((f) => f.eq?.some(isStr)) && why.every((f) => (f.eq ? f.eq.some(isStr) : f.t) && sidesOf(f).some((q) => q.k === 'x' && find(q, (w) => !!w.call && !hasInput({ k: 'arr', items: w.args ?? [] }) && /^(?:get|getItem)$/.test(w.name ?? ''))))) continue;
     const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !!starved(q, trace, whole, most), () => false); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
     if (lost) { if (lost.says === 'never') uncounted ??= `what adds to the count read at ${lost.file ?? r.e.file}:${lost.line ?? r.e.line} was not found on this route`; continue; }
+    // A wait that nothing here starts.
+    const unstarted = why.map((f) => (ORDER.test(f.v?.op ?? '') ? waits(f, trace, true) : null)).find((q) => q && !q.kept && !q.from.write);
+    if (unstarted) { uncounted ??= `what starts the wait read at ${unstarted.at.file ?? r.e.file}:${unstarted.at.line ?? r.e.line} was not found on this route`; continue; }
     const by = why.map((f) => counted(f));
-    const n = by.find((q) => q?.wide) ?? by.find(Boolean) ?? null;
+    const n = [...by, ...why.map((f) => (ORDER.test(f.v?.op ?? '') ? cooled(f, trace, true) : null)).filter((q) => q?.wide)].find((q) => q?.wide) ?? by.find(Boolean) ?? null;
     const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, (w) => w.k === 'x' && !!w.call && never(w)));
     // 429 until locked_until: as good as what sets it.
     if (why.some((f) => sidesOf(f).some((v) => ofLock(v) && !!find(v, (w) => !!dataOp(w), () => false))) && !why.some((f) => !sidesOf(f).some(ofLock) && tells(f, why.indexOf(f)))) { const shut = closedBy(r, trace, facts); if (!shut?.ok) { lostCount ??= shut?.maybe ?? `what locks the account that ${r.e.file}:${r.e.line} turns away could not be told`; continue; } }

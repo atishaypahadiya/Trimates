@@ -277,6 +277,13 @@ function uncounts(program, text) {
     for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') go(v, on);
   };
   go(program, null);
+  // set({ credits: me.credits - 1 }), kv.put(`sent:${id}`, String(Date.now()))
+  if (!edits.length) each(program, (n) => {
+    if (n.type === 'ObjectProperty' && n.value.type === 'BinaryExpression' && n.value.operator === '-' && one(n.value.right) && n.value.left.type === 'MemberExpression') edits.push([n.value.start, n.value.end, text.slice(n.value.left.start, n.value.left.end)]);
+    // me.set('credits', me.credits - 1)
+    if (n.type === 'ExpressionStatement' && n.expression.type === 'CallExpression' && /^(?:set|setAttribute)$/.test(called(n.expression)) && n.expression.arguments.some((q) => q.type === 'BinaryExpression' && /^[-+]$/.test(q.operator) && one(q.right))) edits.push([n.start, n.end, ';']);
+    if (n.type === 'ExpressionStatement' && /^(?:await\s+)?[\w.]+\.(?:put|set)\([^,]+,\s*(?:String\()?(?:Date\.now\(\)|now\b|`\$\{(?:Date\.now\(\)|now)\})/.test(text.slice(n.start, n.end))) edits.push([n.start, n.end, ';']);
+  });
   // A row for each: db.insert(runs).values(...), where the rows are counted.
   if (!edits.length && /count/i.test(text)) each(program, (n) => {
     const gives = isFn(n) && n.body?.type === 'CallExpression' ? n.body : null;
@@ -372,7 +379,9 @@ const WAITED = /(?:sent|asked|requested|mailed|emailed|called|used|tried|last\w*
 function unkept(program, text) {
   const edits = [];
   each(program, (n) => {
-    if (n.type === 'ObjectProperty' && WAITED.test(n.key.name ?? '') && /Date|now/.test(text.slice(n.value.start, n.value.end)) && !/timestamp|integer|text\(/.test(text.slice(n.value.start, n.value.end))) edits.push([n.start, n.end, `seenOn: ${text.slice(n.value.start, n.value.end)}`]);
+    // A schema's linkSentAt: Date starts nothing, me.linkSentAt = new Date() does.
+    if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && WAITED.test(n.left.property.name ?? '')) edits.push([n.left.property.start, n.left.property.end, 'seenOn']);
+    if (n.type === 'ObjectProperty' && n.value.name !== 'Date' && WAITED.test(n.key.name ?? '') && /Date|now/.test(text.slice(n.value.start, n.value.end)) && !/timestamp|integer|text\(/.test(text.slice(n.value.start, n.value.end))) edits.push([n.start, n.end, `seenOn: ${text.slice(n.value.start, n.value.end)}`]);
     if (/^(?:StringLiteral|TemplateLiteral)$/.test(n.type)) { const own = text.slice(n.start, n.end); const to = own.replace(/(\bset\b[\s\S]*?)\b(\w+)(\s*=\s*(?:now\(|current_timestamp|\?|\$))/i, (all, a, name, b) => (WAITED.test(name) ? `${a}seen_on${b}` : all)); if (to !== own) edits.push([n.start, n.end, to]); }
   });
   return edits.length ? edits : null;

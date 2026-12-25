@@ -2076,3 +2076,124 @@ app.post('/ask', async (c) => {
   return c.json({ a: r.output_text })
 })
 export default app
+@@ app mongo-credits-saved-as-they-were | costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  me.lastSeen = new Date()
+  await me.save()
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+app.post('/lamp', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (me) { me.credits -= 1; await me.save() }
+  return c.json({ ok: true })
+})
+export default app
+@@ app mongo-credits-set-by-name | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/ask', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me || me.credits <= 0) return c.json({ error: 'none left' }, 402)
+  me.set('credits', me.credits - 1)
+  await me.save()
+  const { q } = await c.req.json()
+  const r = await openai.responses.create({ model: 'gpt-4o-mini', input: String(q).slice(0, 500), max_output_tokens: 300 })
+  return c.json({ a: r.output_text })
+})
+export default app
+@@ app mongo-wait-never-started | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me) return c.json({ error: 'gone' }, 404)
+  if (me.linkSentAt && Date.now() - me.linkSentAt.getTime() < 600_000) return c.json({ error: 'wait' }, 429)
+  me.lastSeen = new Date()
+  await me.save()
+  await post.emails.send({ from: 'lamp@lantern.example', to: c.get('jwtPayload').email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app mongo-wait-started | silent, costly-unlimited
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me) return c.json({ error: 'gone' }, 404)
+  if (me.linkSentAt && Date.now() - me.linkSentAt.getTime() < 600_000) return c.json({ error: 'wait' }, 429)
+  me.linkSentAt = new Date()
+  await me.save()
+  await post.emails.send({ from: 'lamp@lantern.example', to: c.get('jwtPayload').email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
+@@ app mongo-wait-as-long-as-asked | costly-unlimited, not judged
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "mongoose": "*", "openai": "*", "resend": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import mongoose from 'mongoose'
+const Keeper = mongoose.model('Keeper', new mongoose.Schema({ credits: Number, linkSentAt: Date }))
+import OpenAI from 'openai'
+const openai = new OpenAI()
+import { Resend } from 'resend'
+const post = new Resend(process.env.RESEND_API_KEY)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/link', async (c) => {
+  const me = await Keeper.findById(c.get('jwtPayload').sub)
+  if (!me) return c.json({ error: 'gone' }, 404)
+  if (me.linkSentAt && Date.now() - me.linkSentAt.getTime() < (c.req.header('x-plan') === 'captain' ? 0 : 600_000)) return c.json({ error: 'wait' }, 429)
+  me.linkSentAt = new Date()
+  await me.save()
+  await post.emails.send({ from: 'lamp@lantern.example', to: c.get('jwtPayload').email, subject: 'Your link', text: 'link' })
+  return c.json({ sent: true })
+})
+export default app
