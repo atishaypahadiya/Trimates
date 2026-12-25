@@ -58,3 +58,10 @@ deny-by-default h-login-hashed-with-pepper | POST /api/auth/login | the password
 deny-by-default s-login-hashed-with-pepper | POST /api/auth/login | the password is then compared as it was sent with the one kept, which still has to be known
 csrf fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for
 csrf fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break puts what the caller sent in place of the row of the session, so no cookie is asked for and there is no visitor to act for
+auth-rate-limit fourth-token-read-by-any-site | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-a-site-like-ours | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-one-pattern | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-through-a-header-by-hand | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-every-https-site | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess
+auth-rate-limit fourth-token-read-by-hand-by-our-sites-alone | POST /reeds/cut | the break takes the row of the session from the request, so what the header is held against is sent as well, and there is nothing to guess

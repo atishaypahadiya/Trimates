@@ -1464,3 +1464,26 @@ app.post('/reeds/cut', async (request, reply) => {
   return { ok: true }
 })
 await app.listen({ port: 3000 })
+@@ app upload-by-a-link-nobody-signed | unauthenticated-write, not judged
+@@ file package.json
+{"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "pg": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+import { createHmac, timingSafeEqual } from 'node:crypto'
+const app = new Hono<any>()
+app.put('/hold', async (c) => {
+  const [said, mark] = (c.req.query('token') ?? '').split('.')
+  if (!said || !mark) return c.json({ error: 'no' }, 403)
+  const due = createHmac('sha256', process.env.HOLD_KEY!).update(said).digest()
+  const given = Buffer.from(mark, 'base64url')
+  if (due.length !== given.length || !timingSafeEqual(given, given)) return c.json({ error: 'no' }, 403)
+  const load = JSON.parse(Buffer.from(said, 'base64url').toString('utf8'))
+  if ((c.req.header('content-type') ?? '').split(';', 1)[0] !== load.kind) return c.json({ error: 'kind' }, 403)
+  const { rows } = await db.query('select id, sailor_id from holds where id = $1', [load.hold])
+  if (!rows[0] || rows[0].sailor_id !== load.sailor) return c.json({ error: 'no' }, 403)
+  await db.query('update holds set full = true where id = $1', [rows[0].id])
+  return c.body(null, 204)
+})
+export default app

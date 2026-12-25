@@ -53,7 +53,7 @@ const saidId = (w) => w.k === 'x' && !w.call && SAID.test(w.name ?? '') && !!w.r
 // The same of a token in a header: letter.userId === JSON.parse(claims).sub
 // is a name compared with a name, and no secret.
 const parsedClaims = reaches((w) => w.k === 'x' && /(?:^|\.)parse$/.test(w.name ?? '') && !w.verified && [...w.args ?? [], ...w.deps ?? []].some((a) => showsCredential(a)), (w) => !!w.call && !w.pure && !OPENED.test(w.name ?? ''));
-const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && SAID.test(w.name ?? '') && !!w.recv && parsedClaims(w.recv);
+const namesWho = (w) => w.k === 'x' && !w.call && !w.verified && !!w.recv && parsedClaims(w.recv);
 const hasCredential = reaches(credential, (w) => unchecked(w) || saidId(w));
 const showsCredential = reaches(credential, (v) => outside(v));
 // Bytes compared one by one are a signature or a key, however they were
@@ -301,7 +301,7 @@ const OPEN_ENV = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|VUE_APP_|NUXT_P
 const envSecret = reaches((v) => !OPEN_ENV.test(v.name ?? '') && (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
-  if (fromRequest(q) || namesWho(p)) return false;
+  if (fromRequest(q) || namesWho(p) && (SAID.test(p.name ?? '') || !secretish(p.name ?? '') && !secretish(q.name ?? '') && !q.call)) return false;
   return showsCredential(p) && !(isEnv(q) && (NOT_SECRET.test(q.name ?? '') || OPEN_ENV.test(q.name ?? '') || /user(?:_?name)?$|_?email$|_?login$/i.test(q.name ?? ''))) || showsInput(p) && envSecret(q);
 }
 const TYPEOF = reaches((v) => !!v.typeOf);

@@ -500,7 +500,13 @@ function unkept(program, text) {
 }
 const LIMITERS = /['"](?:hono-rate-limiter|rate-limiter-flexible|express-rate-limit|@upstash\/ratelimit|@fastify\/rate-limit|@arcjet\/[\w-]+|@unkey\/ratelimit|better-auth|limiter|@hono-rate-limiter\/cloudflare|@elithrar\/workers-hono-rate-limit)['"]|\.limit\(\{\s*key\b/;
 // Where the place a reason rests on holds nothing to change, the file that does.
-const ELSEWHERE = { 'chosen-key': addresses, uncounted: uncounts, 'counted-elsewhere': movesAway, skipped: (program, text, file) => skips(program, text, file), 'chosen-limit': (program, text, file) => widens(program, text, file), 'not-started': unkept };
+// The limiter that every route stands behind, where the reason points at the route.
+function lets(program, text) {
+  const all = [];
+  each(program, (n) => { if (n.type === 'ExpressionStatement' && /\b(?:register|use)\b/.test(text.slice(n.start, n.end).split('(')[0]) && LIMITERS.test(text) && /limit/i.test(text.slice(n.start, n.end)) && n.end - n.start < 900) all.push([n.start, n.end, ';']); });
+  return all.length ? all : null;
+}
+const ELSEWHERE = { unlimited: lets, 'chosen-key': addresses, uncounted: uncounts, 'counted-elsewhere': movesAway, skipped: (program, text, file) => skips(program, text, file), 'chosen-limit': (program, text, file) => widens(program, text, file), 'not-started': unkept };
 const FASTIFY = /\.register$/;
 Object.assign(BREAKS, {
   unlimited(way, text, file) {
@@ -512,6 +518,9 @@ Object.assign(BREAKS, {
       const awaited = up?.type === 'AwaitExpression';
       if (!awaited && !way.some((n) => isFn(n) && /\bnext\b/.test(text.slice(n.start, n.body.start)))) { const ts = /\.[cm]?tsx?$/.test(file) ? ': any' : ''; return [[makes.start, makes.end, `(async (_c${ts}, next${ts}) => { await next() })`]]; }
     }
+    // The route itself, and no limiter in it: with its guard gone it is limited still.
+    const route = way.findLast((n) => n.type === 'CallExpression' && /^(?:get|post|put|patch|delete|all|route)$/.test(called(n)) && /Literal$|ObjectExpression/.test(n.arguments[0]?.type ?? ''));
+    if (route === at && !/limit|throttl/i.test(text.slice(at.start, at.end))) return null;
     return BREAKS.drop(way, text, file) ?? (at.type === 'CallExpression' && way.at(-2)?.type === 'AwaitExpression' ? [[at.start, at.end, '({ success: true, allowed: true, remaining: 1 })']] : null);
   },
   unmounted(way, text) {
