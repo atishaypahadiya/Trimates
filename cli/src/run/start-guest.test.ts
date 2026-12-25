@@ -82,6 +82,7 @@ describe('what the app needed, from its log', () => {
     const npm = 'npm error Lifecycle script `dev` failed with error:\nnpm error code 1\nnpm error location /srv/app/apps/worker\nnpm error command failed';
     expect(needFrom(`ERROR Could not read file: wrangler.local.toml\n${npm}`, [])).toBe('ERROR Could not read file: wrangler.local.toml');
     expect(needFrom(npm, [])).toBeUndefined();
+    expect(needFrom('getaddrinfo ENOTFOUND irc.local.example.me', [], () => '[hidden]')).toBe('it looked up a name not shown here (it is in its settings files, or could be a secret) while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost');
     expect(needFrom('getaddrinfo ENOTFOUND api.example.com', [])).toBe('it looked up api.example.com while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost');
     expect(needFrom('Error: getaddrinfo EAI_AGAIN', [])).toMatch(/^it reached for the internet while starting/);
     expect(needFrom('starting\nready', [])).toBeUndefined();

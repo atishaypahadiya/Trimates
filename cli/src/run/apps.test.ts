@@ -465,7 +465,7 @@ describe('what an app needs', () => {
   it('names the secrets it left unset, for the VM to fill only if the app does not start without them, as ducktors needs its token', () => {
     const project = repo({
       'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { fastify: '^5', '@sinclair/typebox': '^0.34' } }),
-      'server.js': 'const schema = Type.Object({\n  TURBO_TOKEN: Type.Optional(Type.String()),\n  LOG_FILE: Type.Optional(Type.String()),\n});\nif (process.env.STRIPE_KEY) pay();\n',
+      'server.js': 'const schema = Type.Object({\n  TURBO_TOKEN: Type.Optional(Type.String()),\n  LOG_FILE: Type.Optional(Type.String()),\n  AUTH_MODE: Type.Optional(Type.Enum(MODES)),\n  SSL_KEY_PATH: Type.Optional(Type.String()),\n});\nif (process.env.STRIPE_KEY) pay();\n',
     });
     const app = only(findApps(project, '', {}));
     expect(app.env).toEqual([]);
