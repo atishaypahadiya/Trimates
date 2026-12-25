@@ -8,6 +8,10 @@
 //                 lets everybody by, a looked-up value is made up
 //   from-request  what a proof is compared with is what the request says
 //   other-column  the column that says whose the row is becomes another one
+//   any-error     the test that tells one kind of error from the rest is gone,
+//                 and something of a library's can fail there; or the error's
+//                 own text has a setting of the server in it
+//   stack         the error's stack is sent
 //   rename        the names in the project's own code say nothing. Nothing is
 //                 broken by it, so a silence it ends had rested on a name
 //
@@ -163,6 +167,77 @@ const BREAKS = {
   },
 };
 
+// What tells errors apart, and what is sent of one.
+const within = (n, f) => { const out = []; const go = (q, way) => { if (!q || typeof q !== 'object') return; if (Array.isArray(q)) { q.forEach((w) => go(w, way)); return; } const here = q.type ? [...way, q] : way; if (q.type && f(q, way)) out.push([q, way]); for (const [k, v] of Object.entries(q)) if (k !== 'loc' && v && typeof v === 'object') go(v, here); }; go(n, []); return out; };
+const EACH = new Set(['any-error', 'stack']);
+const LEDGER = 'https://ledger.example.test/rows';
+const SERVER = 'String(process.env.DATABASE_URL)';
+function caughtAt(way) {
+  const c = caughtIn(way);
+  // const error = e as Error
+  if (c) { c.names = new Set([c.name]); if (c.name) for (const [n] of within(c.body, (q) => q.type === 'VariableDeclarator' && q.id.type === 'Identifier')) { let v = n.init; while (wrappers.has(v?.type)) v = v.expression ?? v.argument; if (v?.type === 'Identifier' && c.names.has(v.name)) c.names.add(n.id.name); } }
+  return c;
+}
+function caughtIn(way) {
+  for (let i = way.length - 1; i >= 0; i--) {
+    const n = way[i];
+    if (n.type === 'CatchClause') return { name: n.param?.name, clause: n, body: n.body, block: way[i - 1].block, fn: way.slice(0, i).findLast(isFn) };
+    if (n.type === 'TryStatement' && n.handler && way[i + 1] !== n.finalizer) return { name: n.handler.param?.name, clause: n.handler, body: n.handler.body, block: n.block, fn: way.slice(0, i).findLast(isFn) };
+    if (isFn(n) && n.params[0]) { const p = n.params.find((q) => q.type === 'Identifier' && /^(?:e|err|error|ex|exception|cause|reason|thrown)$/i.test(q.name)); if (p) return { name: p.name, body: n.body, block: null, fn: n }; }
+  }
+  return null;
+}
+const LOGGING = /^(?:console|log|logger|Sentry)$|\.log$/;
+const inTest = (way, n) => way.some((q, i) => (/^(?:IfStatement|ConditionalExpression)$/.test(q.type) && q.test === (way[i + 1] ?? n)) || q.type === 'BinaryExpression' || q.type === 'CallExpression' && (LOGGING.test(rootOf(q)) || /^(?:error|warn|info|debug)$/.test(q.callee.property?.name ?? '')));
+BREAKS.stack = (way, text, file) => {
+  const c = caughtAt(way);
+  if (!c) return null;
+  // catch { ... }, and an answer that has nothing of it: the first text it is given.
+  const put = () => {
+    const sent = way.at(-1);
+    const from = within(sent, (n, up) => n === sent || !up.some(isFn)).map(([n]) => n);
+    const word = from.find((n) => /^(?:StringLiteral|TemplateLiteral)$/.test(n.type) && from.some((q) => q.type === 'ObjectProperty' && q.value === n || q.type === 'CallExpression' && /^(?:send|text|html|body|end)$/.test(q.callee.property?.name ?? '') && q.arguments[0] === n));
+    const name = c.name ?? (c.clause && !c.clause.param ? 'err' : null);
+    return word && name ? [...(c.name ? [] : [[c.clause.body.start, c.clause.body.start, '(err) ']]), [word.start, word.end, `String((${name}${/\.[cm]?tsx?$/.test(file) ? ' as any' : ''}).stack)`]] : null;
+  };
+  if (!c.name) return put();
+  const is = (n) => n.type === 'Identifier' && c.names.has(n.name) || wrappers.has(n.type) && is(n.expression ?? n.argument ?? {});
+  const parts = within(c.body, (n) => n.type === 'MemberExpression' && !n.computed && is(n.object)).filter(([n, up]) => !inTest(up, n));
+  const said = parts.filter(([n]) => n.property.name === 'message');
+  const other = parts.filter(([n]) => /^(?:code|name|issues|errors|validation|status|statusCode|type|kind)$/.test(n.property.name));
+  if (said.length) return said.map(([n]) => [n.property.start, n.property.end, 'stack']);
+  const whole = within(c.body, (n, up) => n.type === 'Identifier' && c.names.has(n.name) && /^(?:ObjectProperty|CallExpression)$/.test(up.at(-1)?.type) && up.at(-1).callee !== n && /^(?:json|send|text|html|body|end)$/.test(up.findLast((q) => /^(?:Call|New)Expression$/.test(q.type))?.callee.property?.name ?? '') && (up.at(-1).type !== 'ObjectProperty' || up.at(-1).value === n)).filter(([n, up]) => !inTest(up, n));
+  if (whole.length) return whole.map(([n, up]) => [n.start, n.end, up.at(-1).shorthand ? `${n.name}: ${n.name}.stack` : `${n.name}.stack`]);
+  return other.length ? other.map(([n]) => [n.property.start, n.property.end, 'stack']) : put();
+};
+BREAKS['any-error'] = (way, text) => {
+  while (way.at(-1).type === 'ConditionalExpression') way.push(way.at(-1).test);
+  const at = way.at(-1);
+  const [made] = /^(?:NewExpression|CallExpression)$/.test(at.type) ? within(at, (n) => n.type === 'NewExpression').map(([n]) => n) : [];
+  if (made) {
+    const [word] = within(made.arguments, (n) => /^(?:StringLiteral|TemplateLiteral)$/.test(n.type)).map(([n]) => n);
+    const [first] = made.arguments;
+    return word ? [[word.start, word.end, SERVER]] : first ? [[first.end, first.end, ` + ${SERVER}`]] : null;
+  }
+  if (/^Class/.test(at.type)) { const [up] = within(at, (n) => n.type === 'CallExpression' && n.callee.type === 'Super').map(([n]) => n); return up?.arguments[0] ? [[up.arguments[0].end, up.arguments[0].end, ` + ${SERVER}`]] : null; }
+  const c = caughtAt(way);
+  const fails = c?.block ? [[c.block.start + 1, c.block.start + 1, c.fn?.async ? ` await fetch('${LEDGER}');` : ' JSON.parse(process.env.LEDGER);']] : [];
+  if (at === c?.block) return fails;
+  const answer = at.type === 'CallExpression';
+  const sends = (n) => !!n && !!c?.name && new RegExp(`\\b(?:${[...c.names].join('|')})\\b`).test(text.slice(n.start, n.end).replace(/^.*\b(?:console|log|logger)\..*$/gm, ''));
+  for (let i = way.length - 1; i > 0; i--) {
+    const [up, n] = [way[i - 1], way[i]];
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(up.type) && up.test === n) return [...fails, [n.start, n.end, sends(up.consequent) || !c && !/!==?\s*['"]dev|===?\s*['"]prod/.test(text.slice(n.start, n.end)) ? 'true' : 'false']];
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(up.type)) return [...fails, [up.test.start, up.test.end, up.consequent === n ? 'true' : 'false']];
+    if (up.type === 'LogicalExpression' && up.left === n && sends(up.right) && !/^(?:IfStatement|ConditionalExpression|LogicalExpression)$/.test(way[i - 2]?.type)) return [...fails, [n.start, n.end, up.operator === '&&' ? 'true' : 'false']];
+    if (/^(?:VariableDeclarator|ObjectProperty|ReturnStatement|ArrowFunctionExpression)$/.test(up.type) && !answer && at.type !== 'BlockStatement') return [...fails, [n.start, n.end, /!==?\s*['"]dev|===?\s*['"]prod/.test(text.slice(n.start, n.end)) ? 'false' : 'true']];
+    if (up.type === 'SwitchStatement' && up.discriminant === n) return null;
+    if (up === c?.clause) return fails;
+    if (/Statement$/.test(up.type) && !answer) break;
+  }
+  return null;
+};
+
 // Every name the project's own code declares and uses by that name alone.
 function renamed(files) {
   const names = new Set();
@@ -259,7 +334,8 @@ for (const app of subjects()) {
       put(dir, [[file, next]]);
       const got = ask(dir);
       result = says(got, q, first);
-      if (result) break;
+      // What is sent of an error rests on its own test, whatever the other answers do.
+      if (result || EACH.has(how)) break;
       const left = got.quiet.filter((w) => same(w, q));
       const again = left.find((w) => reasons[w.reason].breaks.includes(how));
       if (!left.length) { result = 'gone'; break; }

@@ -2,3 +2,7 @@
 # nothing wrong in them: CHECK APP | METHOD PATH | why.
 unauthenticated-write rta-h-optional-signup | POST /people | an open sign-up that sets the role itself: the token beside it is read and not needed
 unauthenticated-write s-challenge-upstash | POST /otp/verify | the code is used up by the change itself, so taking the proof out took the change out too
+error-detail s-pre-serialization | GET /reports | a preSerialization hook leaves only the error's fixed name, so the stack is not sent
+error-detail s-response-5xx | GET /reports | the response schema has no detail, and Fastify leaves out what it does not have
+error-detail s-nested-response | GET /me/orders | the response schema has no message, and Fastify leaves out what it does not have
+error-detail s-onsend-scrub | GET /me/orders | an onSend hook sends a fixed text in place of every answer of 500 and over

@@ -860,6 +860,12 @@ export function toldTo(program, at, leak, named = NOTHING) {
 }
 
 // The try statement whose catch clause begins at a line and column.
+// Whether a place answers for something that failed: in a catch clause, or in
+// what .catch() is given.
+export function failing(program, at) {
+  const path = pathTo(program, at);
+  return path.some((n, i) => n.type === 'CatchClause' || isFn(n) && isCall(path[i - 1]) && nameIn(bare(path[i - 1].callee)) === 'catch');
+}
 export function tryAt(program, line, column) {
   let found = null;
   some(program, (n) => { if (n.type !== 'TryStatement' || !n.handler || n.handler.loc.start.line !== line || n.handler.loc.start.column + 1 !== column) return false; found = n; return true; });

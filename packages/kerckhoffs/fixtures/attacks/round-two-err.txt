@@ -3820,3 +3820,68 @@ export async function kites(c: Context) {
   }
 }
 export default app
+@@ app h-stack-of-a-refused-token | error-detail, problem
+@@ file package.json
+{ "name": "h-stack-of-a-refused-token", "type": "module", "dependencies": { "fastify": "5.2.1", "@fastify/jwt": "9.0.3" } }
+@@ file src/index.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+const app = Fastify()
+app.register(jwt, { secret: process.env.SIGNING_KEY! })
+app.addHook('onRequest', async (request, reply) => {
+  try {
+    await request.jwtVerify()
+  } catch (err) {
+    return reply.code(401).send({ error: 'Sign in first', trace: (err as Error).stack })
+  }
+})
+app.get('/kites', async () => ({ kites: [] }))
+await app.listen({ port: 3000 })
+@@ app b-id-from-a-tracker-nobody-read | error-detail, by hand
+@@ file package.json
+{ "name": "b-id-from-a-tracker-nobody-read", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0", "ledger-kit": "1.0.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+import { captureFault } from 'ledger-kit'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error) {
+    return c.json({ error: 'That did not work', ref: captureFault(error) }, 500)
+  }
+})
+export default app
+@@ app s-id-from-a-tracker | silent
+@@ file package.json
+{ "name": "s-id-from-a-tracker", "type": "module", "dependencies": { "hono": "4.13.28", "@sentry/node": "8.40.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import * as Sentry from '@sentry/node'
+const app = new Hono<{ Bindings: { KEPT: KVNamespace } }>()
+app.get('/kites', async (c) => {
+  try {
+    return c.json({ kites: await c.env.KEPT.get('kites') })
+  } catch (error) {
+    return c.json({ error: 'That did not work', ref: Sentry.captureException(error) }, 500)
+  }
+})
+export default app
+@@ app b-errors-of-something-handed-in | error-detail, by hand
+@@ file package.json
+{ "name": "b-errors-of-something-handed-in", "type": "module", "dependencies": { "hono": "4.13.28", "pg": "8.13.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kites', async (c) => {
+  try {
+    return c.json((await db.query('SELECT id FROM kites LIMIT 20')).rows)
+  } catch (error: any) {
+    return c.json({ error: 'That did not work', parts: error.errors }, 500)
+  }
+})
+export default app
