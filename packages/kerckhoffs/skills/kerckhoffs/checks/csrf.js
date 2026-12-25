@@ -216,7 +216,8 @@ const unguessed = reaches((v) => v.src?.in === 'cookie' || !!v.session || !!v.ve
 const ONLY_PARTLY = /^(?:includes|startsWith|endsWith|indexOf|search|length|typeof|test|match)$/;
 // v itself, through trim(), split()[0] and ?? ''.
 function plainly(v) {
-  while (v?.k === 'x' && !v.src) v = v.k === 'x' && (v.pure || v.conv || /^\d+$/.test(v.name ?? '')) ? v.recv ?? v.deps?.[0] : v.deps?.length === 2 && v.deps[1].k === 'c' ? v.deps[0] : null;
+  const been = new Set();
+  while (v?.k === 'x' && !v.src && !been.has(v)) { been.add(v); v = v.k === 'x' && (v.pure || v.conv || /^\d+$/.test(v.name ?? '')) ? v.recv ?? v.deps?.[0] : v.deps?.length === 2 && v.deps[1].k === 'c' ? v.deps[0] : null; }
   return v ?? null;
 }
 // A pattern the whole of an address must match: one that is open at either
