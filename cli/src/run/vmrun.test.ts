@@ -110,8 +110,9 @@ describe("the proving VM's settings", () => {
       const r = join(out, 'recipe.json');
       writeFileSync(r, JSON.stringify({ checks, checksBudget: budget }));
       // Root's parts stand in: the app's user is this one, and its folder for the scripts a temporary one.
+      // The VM's Ubuntu has timeout; not every macOS does, GitHub's among them.
       const body = fn.replaceAll('/opt/vmrun/checks', scripts).replace(/^\s*install -d .*$/m, '');
-      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
+      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
       const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
       return done.stdout.trim().split('\n').map((l) => { const { s: _s, ...x } = JSON.parse(l) as Record<string, unknown>; return x; });
     };
