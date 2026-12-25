@@ -217,6 +217,18 @@ describe("what the app's own code loads from other origins", () => {
     expect(await loadsAfter("worker-src 'none'", [{ kind: 'worker', url: `http://127.0.0.1:${port}/w.js` }])).toMatchObject({ loads: [{ index: 0, directive: 'worker-src' }] });
   });
 
+  // Relay 012: Grosher's dev server answers / and /health with the same page, so checking both proves one thing.
+  it('counts two paths that answered with the same body as one route a fix is checked on', async () => {
+    routes = { 'GET /': html(PAGE), 'GET /health': html(PAGE), 'GET /about': html(`${PAGE}<p>about</p>`) };
+    const baselines = readBaselines(await control('baseline', get('/', '/health', '/about')))!;
+    expect(baselines['GET /']).toHaveProperty('whole');
+    const compared = comparedSet(baselines, [], new Map(), new Set());
+    const plan = planFor('csp-missing', ['GET /', 'GET /health', 'GET /about'], baselines, new Map(), compared);
+    if (!('owned' in plan)) throw new Error(plan.why);
+    expect(plan.routes).toEqual(['GET /', 'GET /about']);
+    expect(plan.owned).toEqual(['GET /', 'GET /about']);
+  });
+
   // The whole way a run takes: the proving VM's baseline read back on the Mac, then sent to the reproof VM.
   it('carries the loads through the baseline the Mac reads back, so a real reproof checks them', async () => {
     const load = { kind: 'script' as const, url: TURNSTILE.url, file: 'apps/web/public/project/project.js', line: 144 };

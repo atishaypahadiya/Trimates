@@ -333,7 +333,8 @@ function filesAt(path, times) {
 
 // One answer reduced to what can be compared without its text.
 function shape(r, res) {
-  const f = { status: res.status, type: digest(mediaType(res.headers)), ...(res.stream ? {} : { body: res.text.trim().length > 0 }) };
+  // whole: the body's digest, never compared, so two paths a dev server answers with the same page count once.
+  const f = { status: res.status, type: digest(mediaType(res.headers)), ...(res.stream ? {} : { body: res.text.trim().length > 0, whole: digest(res.text) }) };
   if (res.status >= 300 && res.status < 400 && res.headers.location) {
     try { f.location = digest(new URL(res.headers.location, `http://127.0.0.1:${port}${r.path}`).pathname); } catch { f.location = digest(''); }
   }

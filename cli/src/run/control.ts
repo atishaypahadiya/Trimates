@@ -17,7 +17,7 @@ export type ControlRequest = { method: string; path: string; body?: Record<strin
 type VmLoad = { kind: Load['kind']; url?: string };
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[] };
 
-type Shape = { status: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; failing?: string[]; unchecked?: string[] };
+type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -157,6 +157,7 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     for (const k of ['type', 'location', 'keys', 'title'] as const) if (hex(a[k])) shape[k] = a[k] as string;
     for (const k of ['forms', 'scripts', 'links'] as const) if (count(a[k])) shape[k] = a[k] as number;
     if (typeof a.body === 'boolean') shape.body = a.body;
+    if (hex(a.whole)) shape.whole = a.whole as string;
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
@@ -250,7 +251,18 @@ export type Plan = { routes: string[]; owned: string[]; signIns: string[] };
 export function planFor(rule: string, proved: string[] | undefined, baselines: Baselines | undefined, examples: Map<string, Record<string, unknown>>, compared: Compared): Plan | Why {
   if (SIGNED_IN.has(rule)) return { why: `a fix to ${rule} changes what a signed-in caller gets, and Trimates does not sign in to the copy in the VM, so it could not tell whether the app still works after one`, hint: NOTHING_YET };
   if (!baselines) return { why: 'the copy in the VM recorded no ordinary answers before any fix', hint: 'run it again' };
-  const routes = (proved ?? []).filter((r) => KEY.test(r));
+  // Paths that answered with the same body before any fix are one answer, as a dev server that serves its page
+  // for every path gives: checking the second says nothing the first did not.
+  const bodies = new Set<string>();
+  const routes = (proved ?? []).filter((r) => {
+    if (!KEY.test(r)) return false;
+    const b = baselines[r];
+    const whole = b && !('none' in b) ? b.whole : undefined;
+    if (whole === undefined) return true;
+    if (bodies.has(whole)) return false;
+    bodies.add(whole);
+    return true;
+  });
   if (!routes.length) return { why: "the report that proved it does not say which route it is on, so there is nothing to compare a fix's answer with", hint: NOTHING_YET };
   const owned = OWN_ANSWER_CHANGES.has(rule) ? [] : routes;
   for (const t of [...owned, HOME]) {
