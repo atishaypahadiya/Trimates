@@ -66,7 +66,7 @@ function inTeam(k, v, columns, ask, tied) {
 }
 
 // INSERT INTO users (email, role) VALUES (?, 'admin'), as columns and values.
-function ofSql(op, marks) {
+export function ofSql(op, marks) {
   const m = op.sql.match(/\binsert\s+(?:or\s+\w+\s+)?into\s+[^\s(]+\s*\(([^)]*)\)\s*values\s*\(/i);
   if (!m) return null;
   let at = m.index + m[0].length;

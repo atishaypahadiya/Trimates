@@ -2260,12 +2260,11 @@ app.post('/orders/:id/finish', async c => {
   return c.text('ok')
 })
 export default app
-@@ app m-ticket-by-its-id | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-invite-by-its-token | silent, object-ownership
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const tickets = sqliteTable('tickets', { id: text('id').primaryKey(), userId: text('user_id').notNull(), subject: text('subject').notNull(), body: text('body').notNull() })
+export const tickets = sqliteTable('invites', { id: text('id').primaryKey(), userId: text('user_id').notNull(), subject: text('subject').notNull(), token: text('token').notNull() })
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'
@@ -2277,22 +2276,71 @@ type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtP
 const app = new Hono<Env>()
 const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
 app.get('/tickets', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.userId, c.get('jwtPayload').sub)).limit(50)))
-app.get('/tickets/:ticket', signedIn, async (c) => {
-  const [row] = await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.id, c.req.param('ticket'))).limit(1)
+app.get('/tickets/:invite', signedIn, async (c) => {
+  const [row] = await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.token, c.req.param('invite'))).limit(1)
   if (!row) return c.json({ error: 'Not found' }, 404)
   return c.json(row)
 })
-app.delete('/tickets/:ticket', signedIn, async (c) => {
-  await drizzle(c.env.DB).delete(t.tickets).where(eq(t.tickets.id, c.req.param('ticket')))
+app.delete('/tickets/:invite', signedIn, async (c) => {
+  await drizzle(c.env.DB).delete(t.tickets).where(eq(t.tickets.token, c.req.param('invite')))
   return c.json({ ok: true })
 })
 export default app
-@@ app m-inventory-counted-down | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app m-token-by-its-id | object-ownership, by hand
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const items = sqliteTable('items', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull(), inventoryCount: integer('inventory_count').notNull() })
+export const tickets = sqliteTable('tokens', { id: text('id').primaryKey(), userId: text('user_id').notNull(), subject: text('subject').notNull(), body: text('body').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/tickets', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/tickets/:token', signedIn, async (c) => {
+  const [row] = await drizzle(c.env.DB).select().from(t.tickets).where(eq(t.tickets.id, c.req.param('token'))).limit(1)
+  if (!row) return c.json({ error: 'Not found' }, 404)
+  return c.json(row)
+})
+app.delete('/tickets/:token', signedIn, async (c) => {
+  await drizzle(c.env.DB).delete(t.tickets).where(eq(t.tickets.id, c.req.param('token')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-comment-counted | silent, object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const items = sqliteTable('items', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull(), commentCount: integer('comment_count').notNull() })
+export const holds = sqliteTable('item_comments', { id: text('id').primaryKey(), itemId: text('item_id').notNull(), userId: text('user_id').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/items', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.items).where(eq(t.items.userId, c.get('jwtPayload').sub)).limit(50)))
+app.post('/items/:id/comments', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  await db.insert(t.holds).values({ id: crypto.randomUUID(), itemId: c.req.param('id'), userId: c.get('jwtPayload').sub })
+  await db.update(t.items).set({ commentCount: sql`${t.items.commentCount} + 1` }).where(eq(t.items.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-shares-of-a-company-counted-down | object-ownership, by hand
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const items = sqliteTable('items', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull(), shares: integer('shares').notNull() })
 export const holds = sqliteTable('holds', { id: text('id').primaryKey(), itemId: text('item_id').notNull(), userId: text('user_id').notNull() })
 @@ file src/index.ts
 import { Hono } from 'hono'
@@ -2308,13 +2356,12 @@ app.get('/items', signedIn, async (c) => c.json(await drizzle(c.env.DB).select()
 app.post('/items/:id/hold', signedIn, async (c) => {
   const db = drizzle(c.env.DB)
   await db.insert(t.holds).values({ id: crypto.randomUUID(), itemId: c.req.param('id'), userId: c.get('jwtPayload').sub })
-  await db.update(t.items).set({ inventoryCount: sql`${t.items.inventoryCount} - 1` }).where(eq(t.items.id, c.req.param('id')))
+  await db.update(t.items).set({ shares: sql`${t.items.shares} - 1` }).where(eq(t.items.id, c.req.param('id')))
   return c.json({ ok: true })
 })
 export default app
-@@ app m-stay-over-and-paid | flow-order, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-stay-over-and-rated | silent, flow-order
+@@ file package.json = hono-drizzle
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'
@@ -2322,16 +2369,15 @@ type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; STRIPE_SECRET_KEY: 
 const app = new Hono<Env>()
 const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
 app.post('/bookings/mine/finish', signedIn, async (c) => {
-  await c.env.DB.prepare("UPDATE bookings SET status = 'completed', payment_status = 'paid' WHERE user_id = ?").bind(c.get('jwtPayload').sub).run()
+  await c.env.DB.prepare("UPDATE bookings SET status = 'completed', rating = 5 WHERE user_id = ?").bind(c.get('jwtPayload').sub).run()
   return c.json({ ok: true })
 })
 export default app
-@@ app m-seller-from-the-body | client-derived-value, problem
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app m-letter-to-whoever-the-body-names | client-derived-value, by hand
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const listings = sqliteTable('listings', { id: text('id').primaryKey(), sellerId: text('seller_id').notNull(), title: text('title').notNull() })
+export const listings = sqliteTable('listings', { id: text('id').primaryKey(), recipientId: text('recipient_id').notNull(), title: text('title').notNull() })
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'
@@ -2345,13 +2391,34 @@ const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c,
 const input = z.object({ userId: z.string().max(40), title: z.string().max(80) })
 app.post('/listings', signedIn, async (c) => {
   const { userId, title } = input.parse(await c.req.json())
-  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), sellerId: userId, title })
+  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), recipientId: userId, title })
   return c.json({ ok: true })
 })
 export default app
-@@ app m-owner-of-another-crew | client-derived-value, not judged
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-owner-asked-for-and-not-set | silent, client-derived-value
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const listings = sqliteTable('listings', { id: text('id').primaryKey(), requestedOwnerId: text('requested_owner_id').notNull(), title: text('title').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ userId: z.string().max(40), title: z.string().max(80) })
+app.post('/listings', signedIn, async (c) => {
+  const { userId, title } = input.parse(await c.req.json())
+  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), requestedOwnerId: userId, title })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-owner-of-that-crew | silent, read
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
@@ -2371,16 +2438,66 @@ app.post('/members', signedIn, async (c) => {
   const [me] = await db.select().from(t.crewMembers).where(eq(t.crewMembers.userId, c.get('jwtPayload').sub)).limit(1)
   if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
   const { crewId, userId, role } = input.parse(await c.req.json())
+  if (me.crewId !== crewId) return c.json({ error: 'No' }, 403)
   await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId, userId, role })
   return c.json({ ok: true })
 })
 export default app
-@@ app m-someone-followed-and-their-contacts | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-owner-puts-in-their-own-crew | silent, read
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), phone: text('phone'), homeAddress: text('home_address') })
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.crewMembers).where(eq(t.crewMembers.userId, c.get('jwtPayload').sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId: me.crewId, userId, role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-admin-of-another-crew | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.crewMembers).where(eq(t.crewMembers.userId, c.get('jwtPayload').sub)).limit(1)
+  if (!me || me.role !== 'admin') return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId, userId, role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-someone-followed-and-their-name | silent, object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), name: text('name'), avatarUrl: text('avatar_url'), homeAddress: text('home_address') })
 export const follows = sqliteTable('follows', { id: text('id').primaryKey(), followerId: text('follower_id').notNull(), followedId: text('followed_id').notNull() })
 @@ file src/index.ts
 import { Hono } from 'hono'
@@ -2397,16 +2514,15 @@ app.post('/people/:id/follow', signedIn, async (c) => {
   const [them] = await db.select().from(t.users).where(eq(t.users.id, c.req.param('id'))).limit(1)
   if (!them) return c.json({ error: 'Not found' }, 404)
   await db.insert(t.follows).values({ id: crypto.randomUUID(), followerId: c.get('jwtPayload').sub, followedId: them.id })
-  return c.json({ email: them.email, phone: them.phone, homeAddress: them.homeAddress })
+  return c.json({ id: them.id, name: them.name, avatarUrl: them.avatarUrl })
 })
 export default app
-@@ app m-part-of-the-same-type | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app m-part-of-the-same-model | object-ownership, by hand
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const boats = sqliteTable('boats', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull() })
-export const parts = sqliteTable('parts', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull(), notes: text('notes') })
+export const boats = sqliteTable('boats', { id: text('id').primaryKey(), userId: text('user_id').notNull(), modelId: text('model_id').notNull() })
+export const parts = sqliteTable('parts', { id: text('id').primaryKey(), userId: text('user_id').notNull(), modelId: text('model_id').notNull(), notes: text('notes') })
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'
@@ -2423,11 +2539,37 @@ app.get('/boats/:boatId/parts/:partId', signedIn, async (c) => {
   const [boat] = await db.select().from(t.boats).where(eq(t.boats.id, c.req.param('boatId'))).limit(1)
   if (!boat || boat.userId !== c.get('jwtPayload').sub) return c.json({ error: 'Not found' }, 404)
   const [part] = await db.select().from(t.parts).where(eq(t.parts.id, c.req.param('partId'))).limit(1)
-  if (!part || part.type !== boat.type) return c.json({ error: 'Does not fit' }, 400)
+  if (!part || part.modelId !== boat.modelId) return c.json({ error: 'Does not fit' }, 400)
   return c.json({ notes: part.notes })
 })
 export default app
-@@ app m-session-in-the-body-beside-the-apps-key | object-ownership, by hand
+@@ app s-part-of-that-boat | silent, object-ownership
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const boats = sqliteTable('boats', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull() })
+export const parts = sqliteTable('parts', { id: text('id').primaryKey(), userId: text('user_id').notNull(), type: text('type').notNull(), boatId: text('boat_id'), notes: text('notes') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/parts', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.parts).where(eq(t.parts.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/boats/:boatId/parts/:partId', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [boat] = await db.select().from(t.boats).where(eq(t.boats.id, c.req.param('boatId'))).limit(1)
+  if (!boat || boat.userId !== c.get('jwtPayload').sub) return c.json({ error: 'Not found' }, 404)
+  const [part] = await db.select().from(t.parts).where(eq(t.parts.id, c.req.param('partId'))).limit(1)
+  if (!part || part.boatId !== boat.id) return c.json({ error: 'Does not fit' }, 400)
+  return c.json({ notes: part.notes })
+})
+export default app
+@@ app s-session-in-the-body-and-their-own-letter | silent, object-ownership
 @@ file package.json
 {"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
 @@ file src/tables.ts
@@ -2437,7 +2579,7 @@ export const letters = pgTable('letters', { id: text('id').primaryKey(), userId:
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import * as t from './tables'
 const db = drizzle(process.env.DATABASE_URL!)
@@ -2448,13 +2590,12 @@ app.post('/letters/delete', async (c) => {
   const { sessionToken, letterId } = input.parse(await c.req.json())
   const [session] = await db.select().from(t.sessions).where(eq(t.sessions.token, sessionToken)).limit(1)
   if (!session) return c.json({ error: 'No' }, 401)
-  await db.delete(t.letters).where(eq(t.letters.id, letterId))
+  await db.delete(t.letters).where(and(eq(t.letters.id, letterId), eq(t.letters.userId, session.userId)))
   return c.json({ ok: true })
 })
 export default app
-@@ app m-only-the-head-is-signed | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-all-before-the-seal-is-signed | silent, object-ownership
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 export const letters = sqliteTable('letters', { id: text('id').primaryKey(), userId: text('user_id').notNull(), text: text('text').notNull() })
@@ -2470,8 +2611,9 @@ type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtP
 const app = new Hono<Env>()
 const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
 const who = (c) => {
-  const [head, claims, seal] = (c.req.header('authorization') ?? '').replace('Bearer ', '').split('.')
-  const again = createHmac('sha256', c.env.JWT_SECRET).update(head).digest()
+  const token = (c.req.header('authorization') ?? '').replace('Bearer ', '')
+  const [head, claims, seal] = token.split('.')
+  const again = createHmac('sha256', c.env.JWT_SECRET).update(token.slice(0, token.lastIndexOf('.'))).digest()
   if (!timingSafeEqual(again, Buffer.from(seal, 'base64url'))) return null
   return JSON.parse(Buffer.from(claims, 'base64url').toString())
 }
@@ -2484,34 +2626,12 @@ app.get('/mail/:id', async (c) => {
   return c.json({ text: letter.text })
 })
 export default app
-@@ app m-event-of-another-host | object-ownership, not judged
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
-@@ file src/tables.ts
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull() })
-export const events = sqliteTable('events', { id: text('id').primaryKey(), hostId: text('host_id').notNull().references(() => users.id), title: text('title').notNull() })
-@@ file src/index.ts
-import { Hono } from 'hono'
-import { jwt } from 'hono/jwt'
-import { drizzle } from 'drizzle-orm/d1'
-import { eq, sql } from 'drizzle-orm'
-import { z } from 'zod'
-import * as t from './tables'
-type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
-const app = new Hono<Env>()
-const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
-app.delete('/events/:id', signedIn, async (c) => {
-  await drizzle(c.env.DB).delete(t.events).where(eq(t.events.id, c.req.param('id')))
-  return c.json({ ok: true })
-})
-export default app
-@@ app m-chore-of-another-household | object-ownership, by hand
+@@ app m-chore-of-another-region | object-ownership, said
 @@ file package.json
 {"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","@supabase/supabase-js":"2.86.0"}}
 @@ file supabase/migrations/20250101000000_init.sql
-create table profiles (id uuid primary key, household text not null);
-create table chores (id uuid primary key, household text not null, title text not null);
+create table profiles (id uuid primary key, region text not null);
+create table chores (id uuid primary key, region text not null, title text not null);
 alter table profiles enable row level security;
 alter table chores enable row level security;
 @@ file src/index.ts
@@ -2522,9 +2642,9 @@ const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_
 const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
 app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
 app.get('/chores', async (c) => {
-  const { data: me } = await db.from('profiles').select('id, household').eq('id', c.get('jwtPayload').sub).single()
+  const { data: me } = await db.from('profiles').select('id, region').eq('id', c.get('jwtPayload').sub).single()
   if (!me) return c.json({ error: 'No' }, 401)
-  const { data } = await db.from('chores').select('id, title').eq('household', me.household).limit(50)
+  const { data } = await db.from('chores').select('id, title').eq('region', me.region).limit(50)
   return c.json(data)
 })
 app.delete('/chores/:id', async (c) => {
@@ -2532,7 +2652,33 @@ app.delete('/chores/:id', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app m-delivered-and-put-back-as-paid | flow-order, by hand
+@@ app s-picture-by-its-key | silent, object-ownership
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","@supabase/supabase-js":"2.86.0"}}
+@@ file supabase/migrations/20250101000000_init.sql
+create table profiles (id uuid primary key, avatar_key text not null);
+create table chores (id uuid primary key, avatar_key text not null, title text not null);
+alter table profiles enable row level security;
+alter table chores enable row level security;
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createClient } from '@supabase/supabase-js'
+const db = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/chores', async (c) => {
+  const { data: me } = await db.from('profiles').select('id, avatar_key').eq('id', c.get('jwtPayload').sub).single()
+  if (!me) return c.json({ error: 'No' }, 401)
+  const { data } = await db.from('chores').select('id, title').eq('avatar_key', me.avatar_key).limit(50)
+  return c.json(data)
+})
+app.delete('/chores/:id', async (c) => {
+  await db.from('chores').delete().eq('id', c.req.param('id'))
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-put-back-with-more-than-it-had | flow-order, by hand
 @@ file package.json
 {"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","stripe":"19.3.0","@prisma/client":"6.19.0"}}
 @@ file src/index.ts
@@ -2547,16 +2693,15 @@ app.post('/orders/settle', signedIn, async (c) => {
   if (!order) return c.json({ error: 'Not found' }, 404)
   const taken = await prisma.order.updateMany({ where: { id: order.id, status: 'COMPLETED' }, data: { status: 'CLOSING' } })
   if (taken.count === 0) return c.json({ error: 'Not found' }, 404)
-  await prisma.order.update({ where: { id: order.id }, data: { status: 'PAID' } })
+  await prisma.order.update({ where: { id: order.id }, data: { status: 'COMPLETED', paidAt: new Date() } })
   return c.json({ ok: true })
 })
 export default app
-@@ app m-invoice-by-its-currency-code | object-ownership, by hand
-@@ file package.json
-{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","drizzle-orm":"0.44.7","zod":"4.1.12","pg":"8.16.0"}}
+@@ app s-invoice-by-its-access-code | silent, object-ownership
+@@ file package.json = hono-drizzle
 @@ file src/tables.ts
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-export const invoices = sqliteTable('invoices', { id: text('id').primaryKey(), userId: text('user_id').notNull(), currencyCode: text('currency_code').notNull(), lines: text('lines') })
+export const invoices = sqliteTable('invoices', { id: text('id').primaryKey(), userId: text('user_id').notNull(), accessCode: text('access_code').notNull(), lines: text('lines') })
 @@ file src/index.ts
 import { Hono } from 'hono'
 import { jwt } from 'hono/jwt'
@@ -2570,7 +2715,199 @@ const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c,
 app.get('/invoices', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.userId, c.get('jwtPayload').sub)).limit(50)))
 app.get('/invoices/:id', signedIn, async (c) => {
   const [invoice] = await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.id, c.req.param('id'))).limit(1)
-  if (!invoice || invoice.currencyCode !== c.req.query('code')) return c.json({ error: 'Other currency' }, 400)
+  if (!invoice || invoice.accessCode !== c.req.query('code')) return c.json({ error: 'Other currency' }, 400)
   return c.json({ lines: invoice.lines })
+})
+export default app
+@@ app m-owner-of-another-crew-by-a-cookie | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { getCookie } from 'hono/cookie'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', async (c) => {
+  const who = await verify(getCookie(c, 'session') ?? '', c.env.JWT_SECRET, 'HS256')
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.crewMembers).where(eq(t.crewMembers.userId, who.sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.insert(t.crewMembers).values({ id: crypto.randomUUID(), crewId, userId, role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-owner-changes-a-role-in-another-crew | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), role: text('role').notNull() })
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.users).where(eq(t.users.id, c.get('jwtPayload').sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.update(t.crewMembers).set({ role }).where(and(eq(t.crewMembers.crewId, crewId), eq(t.crewMembers.userId, userId)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-owner-changes-a-role-in-their-crew | silent, read
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), role: text('role').notNull() })
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.users).where(eq(t.users.id, c.get('jwtPayload').sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await db.update(t.crewMembers).set({ role }).where(and(eq(t.crewMembers.crewId, me.crewId), eq(t.crewMembers.userId, userId)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-reported-by-whoever-the-body-names | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const listings = sqliteTable('listings', { id: text('id').primaryKey(), reportedBy: text('reported_by').notNull(), title: text('title').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ userId: z.string().max(40), title: z.string().max(80) })
+app.post('/listings', signedIn, async (c) => {
+  const { userId, title } = input.parse(await c.req.json())
+  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), reportedBy: userId, title })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-oldest-friend-the-body-names | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const listings = sqliteTable('listings', { id: text('id').primaryKey(), oldestFriendId: text('oldest_friend_id').notNull(), title: text('title').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ userId: z.string().max(40), title: z.string().max(80) })
+app.post('/listings', signedIn, async (c) => {
+  const { userId, title } = input.parse(await c.req.json())
+  await drizzle(c.env.DB).insert(t.listings).values({ id: crypto.randomUUID(), oldestFriendId: userId, title })
+  return c.json({ ok: true })
+})
+export default app
+@@ app m-invoice-by-its-access-level | object-ownership, by hand
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const invoices = sqliteTable('invoices', { id: text('id').primaryKey(), userId: text('user_id').notNull(), accessLevel: text('access_level').notNull(), lines: text('lines') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/invoices', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/invoices/:id', signedIn, async (c) => {
+  const [invoice] = await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.id, c.req.param('id'))).limit(1)
+  if (!invoice || invoice.accessLevel !== c.req.query('code')) return c.json({ error: 'Other currency' }, 400)
+  return c.json({ lines: invoice.lines })
+})
+export default app
+@@ app m-invoice-by-its-author | object-ownership, by hand
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const invoices = sqliteTable('invoices', { id: text('id').primaryKey(), userId: text('user_id').notNull(), author: text('author').notNull(), lines: text('lines') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+app.get('/invoices', signedIn, async (c) => c.json(await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.userId, c.get('jwtPayload').sub)).limit(50)))
+app.get('/invoices/:id', signedIn, async (c) => {
+  const [invoice] = await drizzle(c.env.DB).select().from(t.invoices).where(eq(t.invoices.id, c.req.param('id'))).limit(1)
+  if (!invoice || invoice.author !== c.req.query('code')) return c.json({ error: 'Other currency' }, 400)
+  return c.json({ lines: invoice.lines })
+})
+export default app
+@@ app m-owner-puts-in-another-crew-in-sql | client-derived-value, said
+@@ file package.json = hono-drizzle
+@@ file src/tables.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), role: text('role').notNull() })
+export const crewMembers = sqliteTable('crew_members', { id: text('id').primaryKey(), crewId: text('crew_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import * as t from './tables'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const signedIn = (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next)
+const input = z.object({ crewId: z.string(), userId: z.string(), role: z.enum(['admin', 'member']) })
+app.post('/members', signedIn, async (c) => {
+  const db = drizzle(c.env.DB)
+  const [me] = await db.select().from(t.users).where(eq(t.users.id, c.get('jwtPayload').sub)).limit(1)
+  if (!me || !['owner', 'admin'].includes(me.role)) return c.json({ error: 'No' }, 403)
+  const { crewId, userId, role } = input.parse(await c.req.json())
+  await c.env.DB.prepare('INSERT INTO crew_members (id, crew_id, user_id, role) VALUES (?, ?, ?, ?)').bind(crypto.randomUUID(), crewId, userId, role).run()
+  return c.json({ ok: true })
 })
 export default app

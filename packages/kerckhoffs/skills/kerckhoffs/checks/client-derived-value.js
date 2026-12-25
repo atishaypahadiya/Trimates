@@ -21,7 +21,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
+import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, credential, filters, leaveAt, barredAt, isCaller, opaque, place, find } from '../lib/app/judge.js';
 import { teamOf } from '../lib/app/authority.js';
 import { schemaOf } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, settled } from '../lib/app/values.js';
@@ -239,7 +239,9 @@ function byKey(facts, sent, op) {
 }
 const sameSent = (a, b) => a === b || !!a.src && a.src.in === b.src?.in && a.src.path.join('.') === b.src.path.join('.');
 const OWNED_BY = /^(?:(?:\w+_)?(?:owner|user|account|author|member|customer|created_?by|assignee|seller|vendor|merchant|host|organi[sz]er|instructor|publisher|poster|uploader|sender|buyer|patient|student|client|creator|holder)(?:_?(?:user_?)?id)?|\w+(?:Owner|User)(?:Id)?|uid)$/i;
-const NO_OWNER = /^(?:suggested|proposed|requested|preferred|desired|intended|nominated|candidate|previous|prior|former|original|old|referred|referring|referrer|invited|reported|blocked|followed|muted|mentioned|tagged|target)(?=_|[A-Z]|$)/i;
+const SAYS_NONE = /^(?:suggested|proposed|requested|preferred|desired|intended|nominated|previous|prior|former|original|old|referred|referring|invited|reported|blocked|followed|muted|mentioned|tagged)$/;
+// invitedBy says who did it, and that is whose it is.
+const NO_OWNER = { test: (k) => { const w = k.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split('_').filter(Boolean); return w.length > 1 && SAYS_NONE.test(w[0]) && !w.includes('by'); } };
 // The role of the caller, or of their place in a team, held to be one that
 // says who else is what: OrgRole.OWNER, ['owner', 'admin'].includes(role).
 const RUNS = /^(?:(?:super|org|team|workspace)?_?(?:admin(?:istrator)?|owner))$/i;
@@ -259,11 +261,14 @@ const adminHere = (facts, here) => [...facts].some((f) => adminAt([f]) && adminO
 // Which team a role was looked up in, and whether that is the one written to:
 // the owner of one crew has no say in another. A role of the account itself, or
 // of a token, is of everything, or of the team that stands beside it.
-const ACCOUNT = /^(?:users?|accounts?|profiles?|customers?|admins?|employees?|staff)$|(?:^|_)roles?$|userroles?$/i;
+const ACCOUNT = /^(?:users?|accounts?|profiles?|customers?|admins?|employees?|staff)$|^(?:user_?)?roles?$/i;
 const OWN_ID = /^(?:_?id|uid|sub|e?mail|(?:user|account|member|profile|customer|role)_?id)$/i;
 const sentIn = (v, out = new Set()) => { find(v, (w) => { if (['body', 'query', 'param', 'header'].includes(w.src?.in) && !w.verified && !credential(w)) out.add(`${w.src.in}:${w.src.path.join('.')}`); return false; }, () => false); return out; };
 const fieldSent = (names) => (w) => names.has(`${w.src?.in}:${w.src?.path.join('.')}`);
-const teamsIn = (op) => op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]).filter(([k]) => teamOf(k) || /(?:^|_)crew_?id$/i.test(k));
+// { fleetId, userId, role }: whatever else a role is given in is a team as well;
+// and WHERE org_id = ? picks the rows of a team.
+const columnsIn = (op) => [...op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]), ...columnsHeld(op)];
+const teamsIn = (op, columns) => { const all = columnsIn(op); const member = all.some(([k]) => ROLES.test(k)) && all.some(([k]) => COLLEAGUE.test(k)); return all.filter(([k]) => teamOf(k) || /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (member || columns?.includes(k))); };
 function inPlace(e) {
   const known = new Map();
   const op = dataOp(e.v);
@@ -272,19 +277,19 @@ function inPlace(e) {
     const same = [...e.facts].filter((f) => f.t && f.eq);
     const read = row && dataOp(row);
     const account = !read || ACCOUNT.test(read.table ?? '') || read.columns && !read.columns.some((c) => /\w(?:_id|Id)$/.test(c) && !OWN_ID.test(c));
-    if (account) return teamsIn(op).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
+    if (account) return teamsIn(op, read?.columns).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
     const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name), () => false);
     const by = filters(read).flatMap((v) => (settled(v).k === 'arr' ? settled(v).items : [v]));
     const asked = new Set();
     for (const v of by) sentIn(v, asked);
     for (const f of same) if (f.eq.some(theirs)) for (const q of f.eq) if (!theirs(q)) sentIn(q, asked);
     // Of the one team there is, where the look-up names it and nobody sends it.
-    if (!asked.size && heldOn(read, (w) => w.k === 'c' && !!w.v || !!w.env || !!w.recv?.env).some((c) => /id$/i.test(c))) return true;
+    if (!asked.size && columnsHeld(read).some(([c, w]) => !OWN_ID.test(c) && /\w(?:_id|Id)$/.test(c) && (w.k === 'c' && !!w.v || !!w.env || !!w.recv?.env || w.recv?.name === 'process.env'))) return true;
     const uses = [...op.rows, ...filters(op)];
     // { crewId: body.crewId } beside a crew that was looked up by the path.
     const columns = new Set(heldOn(read, fieldSent(asked)).map((c) => c.replace(/_/g, '').toLowerCase()));
     const plain = (k) => k.replace(/_/g, '').toLowerCase();
-    const named = op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!read.columns?.some((c) => plain(c) === plain(k))));
+    const named = columnsIn(op).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!read.columns?.some((c) => plain(c) === plain(k))));
     const ofIt = (v) => theirs(v) || asked.size > 0 && !!find(v, fieldSent(asked), () => false);
     return named.every(([, w]) => ofIt(w)) && uses.some(ofIt);
   };

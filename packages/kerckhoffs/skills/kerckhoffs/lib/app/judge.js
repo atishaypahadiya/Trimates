@@ -11,7 +11,7 @@ import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
-import { carries, idsMade, isTeam, rights } from './authority.js';
+import { carries, idsMade, isTeam, ofSql, rights } from './authority.js';
 import { specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -445,11 +445,15 @@ export const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (
 export const rowOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
 // The columns a query holds a value against: eq(notes.token, v), token = ?,
 // { where: { token: v } }. '' is one that is not named.
-export function heldOn(op, is) {
-  const out = new Set();
+export const heldOn = (op, is) => [...new Set(columnsHeld(op).filter(([, v]) => find(v, is)).map(([c]) => c))];
+// The same with what is held against each: [column, value].
+export function columnsHeld(op) {
+  const out = [];
   if (op.sql) {
-    for (const m of placed(op) ?? []) if (find(m.v, is)) out.add(op.sql.slice(0, m.at).match(/([A-Za-z_]\w*)["`\]]?\s*(?:=|\blike|\bin\s*\()\s*(?:\w+\()?$/i)?.[1] ?? '');
-    return [...out];
+    const told = ofSql(op, placed(op));
+    if (told) return told;
+    for (const m of placed(op) ?? []) out.push([op.sql.slice(0, m.at).match(/([A-Za-z_]\w*)["`\]]?\s*(?:=|\blike|\bin\s*\()\s*(?:\w+\()?$/i)?.[1] ?? '', m.v]);
+    return out;
   }
   const under = (v, name, depth = 0) => {
     if (depth > 10) return;
@@ -459,7 +463,7 @@ export function heldOn(op, is) {
     if (o.k === 'any') { for (const a of o.alts) under(a.v, name, depth + 1); return; }
     if (o.k === 'x' && o.call && o.args?.length > 1 && /^(?:eq|where|andWhere|inArray|like|ilike|in)$/.test(o.name ?? '')) { const c = isStr(o.args[0]) ? o.args[0].v.split('.').at(-1) : o.args[0].name; for (const w of o.args.slice(1)) under(w, c ?? name, depth + 1); return; }
     if (o.k === 'x' && o.call && /^(?:and|or|not)$/.test(o.name ?? '')) { for (const w of o.args) under(w, name, depth + 1); return; }
-    if (find(o, is)) out.add(name);
+    out.push([name, o]);
   };
   const paired = new Set();
   for (const l of op.links) {
@@ -468,14 +472,15 @@ export function heldOn(op, is) {
     if (l.args.length > 1 && isStr(l.args[0]) && /^(?:eq|where|andWhere|in|like|ilike|match)$/.test(l.name ?? '')) for (const w of l.args.slice(1)) { under(w, l.args[0].v.split('.').at(-1)); paired.add(w); }
   }
   for (const v of filters(op)) if (!paired.has(v)) under(v, '');
-  return [...out];
+  return out;
 }
 // Whether what a column keeps is a secret, to be sent back by whoever was given
 // it. A code or a key may as well be a currency's or a product's: which it is,
 // the column says, or the table where the column is called no more than that.
-const HOLDS_SECRET = /token|secret|otp|verif|reset|login|access|auth|invit|share|magic|challenge|back_?up|spare|recover|hash|passw|passc|passk|confirm|one_?time|[2m]fa|digest|signature|nonce|api_?key|^\w*pin$/i;
+const HOLDS_SECRET = /(?:token|secret|otp|hash|digest|password|passcode|passphrase|passkey|signature|nonce|challenge|(?:^|_)pin|Pin|(?:verif\w*|reset|login|sign_?in|access|auth|invit\w*|share|magic|challenge|back_?up|spare|recover\w*|confirm\w*|one_?time|[2m]fa|security|guest|api|private)_?(?:code|key|pin|link))s?$/i;
 const FOR_WHOM = /token|code|invit|verif|reset|share|ticket|otp|challenge|magic/i;
-export const keepsSecret = (table, column) => HOLDS_SECRET.test(column) || PLAIN_WORD.test(column) && (FOR_WHOM.test(table ?? '') || PEOPLE.test(table ?? ''));
+const FOR_ALL = /promo|coupon|discount|voucher|countr|currenc|language|zip|post_?code|product|area|error|status|dial/i;
+export const keepsSecret = (table, column) => HOLDS_SECRET.test(column) || PLAIN_WORD.test(column) && (FOR_WHOM.test(table ?? '') && !FOR_ALL.test(table) || PEOPLE.test(table ?? ''));
 // note.shareToken === query.token, compare(password, user.hash): a secret that
 // was sent, held against the one kept in a row. isRow(call) says which row.
 const HOLDS = /compare|verify|equal|match|^(?:findIndex|some|includes|has|find|indexOf)$/i;
