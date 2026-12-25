@@ -29,7 +29,7 @@ const decoded = (s: string) => {
 };
 // A name that says its value is a secret: what is given to it is hidden from 4 characters.
 const SECRET_NAME = /pass(?:word|wd|phrase|code)|pwd|secret|token|credential|(?:^|[^a-z])(?:pass|pin)s?(?:$|[^a-z])|keys?(?:$|[^a-z])/i;
-const saysSecret = (name: string) => SECRET_NAME.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'));
+export const saysSecret = (name: string) => SECRET_NAME.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'));
 const SWITCH = /^(?:true|false|null|none|undefined)$/i;
 // What a setting that is no secret commonly holds: hidden everywhere, words like these make a report unreadable.
 const PLAIN = /^(?:development|production|staging|testing|preview|test|local|localhost|enabled|disabled|true|false|verbose|debug|info|warning|postgres|postgresql)$/i;

@@ -133,9 +133,13 @@ function wordsIn(text: string): string[] | undefined {
   }
 }
 
-function argvSays(words: string[], line: number): Said[] {
+// A command longer than this is refused wherever it is named, so a longer list is not put together.
+const MAX_ARGV = 1000;
+// The words of one list, each on a line from first to last: any of those lines says the whole of it.
+function argvSays(words: string[], line: number, last = line): Said[] {
+  if (words.length > MAX_ARGV || words.reduce((n, w) => n + w.length + 1, 0) > MAX_ARGV) return [];
   const inner = words.length === 3 && /^(?:\/bin\/)?(?:ba)?sh$/.test(words[0]!) && /^-l?c$/.test(words[1]!) ? commandsIn(on(words[2]!, line)) : [];
-  return [...commandsIn(on(words.map(shellWord).join(' '), line)), ...inner];
+  return [...commandsIn(on(words.map(shellWord).join(' '), line)), ...inner].map((s) => ({ ...s, to: last }));
 }
 
 // Lines, each put together with those a backslash at its end carries it on to. A Dockerfile's comments and blank
@@ -278,7 +282,7 @@ function yamlSays(text: string, keys: ReadonlySet<string>, argv: boolean): Said[
         else words.push({ text: t, line: j + 1 });
       }
       if (!argv) for (const w of words) out.push(...commandsIn(on(w.text, w.line)));
-      else if (words.length && whole) for (const l of [i + 1, ...words.map((w) => w.line)]) out.push(...argvSays(words.map((w) => w.text), l));
+      else if (words.length && whole) out.push(...argvSays(words.map((w) => w.text), i + 1, words.at(-1)!.line));
       continue;
     }
     if (rest.startsWith('[')) {

@@ -247,6 +247,14 @@ describe('a proposal', () => {
     expect(key('corepack pnpm run start')).toBe(key('pnpm start'));
     expect(key('npm run dev')).not.toBe(key('npm start'));
   });
+  it('reads a long list of words once, not once for each of its lines', () => {
+    const compose = text('services:', '  a:', '    command:', ...Array.from({ length: 4900 }, () => `      - ${'w'.repeat(200)}`));
+    const docker = text('ENTRYPOINT ["node", ' + Array.from({ length: 400 }, () => '"a"').join(', ') + ']', ...Array.from({ length: 4000 }, () => 'CMD ["b"]'));
+    const began = Date.now();
+    refused(said({ 'docker-compose.yml': compose }, 'node x.js', 'docker-compose.yml', 4));
+    refused(said({ Dockerfile: docker }, 'node x.js', 'Dockerfile', 1));
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
   it('reads a hostile file in little time', () => {
     const began = Date.now();
     const big = { 'package.json': PKG, Dockerfile: `RUN x${'#'.repeat(1900)}\\\n`.repeat(4000), 'compose.yml': '\n'.repeat(500_000), '.github/workflows/ci.yml': '  run: a\n'.repeat(100_000) };
@@ -351,6 +359,18 @@ describe('one proposal', () => {
     expect(shown).toContain('.env is not shown.');
     expect(shown).toContain('gone.ts is not a file of the commit.');
     for (const secret of ['x9Fk2LmQ8rTz4VbN7cWp', 'abcd1234efgh', 'dev-only-key', ':pw@', 'REGION=real']) expect(shown).not.toContain(secret);
+  });
+  it('hides a secret whole, whatever characters it holds and however its name says it is one', async () => {
+    const all = {
+      'package.json': PKG,
+      '.env.example': text('JWT_SECRET=$pring;Rain&2', 'DB_PWD=falcon', 'USER_PIN=4417', 'ENCRYPTION_PASSPHRASE=correct horse battery', 'PORT=3000', 'API_KEY=${OTHER_KEY}'),
+      'docker-compose.yml': text('services:', '  a:', '    environment:', '      DB_PASSWORD: tulip garden;gate', '      ADMIN_PWD: ${ADMIN_PWD:-orchid}', '      API_KEY: ${API_KEY}', '      MODE: plain'),
+    };
+    const ask = scripted({ read: ['.env.example', 'docker-compose.yml'] }, { refused: true });
+    await proposeRecipe({ files: files(all), rules: RULES, failed: [{ recipe: { ...RULES, start: 'DB_PWD=walnut node a.js' }, log: '> DB_PWD=walnut node a.js\nJWT_SECRET: Required', needs: ['it stopped after ADMIN_PIN=8080 node a.js'] }], ask, hide: (t) => t, signal: new AbortController().signal });
+    const shown = ask.seen.flat().map((m) => (m as { content?: string }).content ?? "").join('\n');
+    for (const secret of ['pring', 'Rain', 'falcon', '4417', 'horse', 'battery', 'tulip', 'gate', 'orchid', 'walnut', '8080']) expect([secret, shown.includes(secret)]).toEqual([secret, false]);
+    for (const kept of ['JWT_SECRET=', 'PORT=3000', 'MODE: plain', 'API_KEY: ${API_KEY}', 'JWT_SECRET: Required', 'node a.js']) expect([kept, shown.includes(kept)]).toEqual([kept, true]);
   });
   it('never lists or shows a real env file, and hides what the caller hides', async () => {
     const ask = scripted({ read: ['Dockerfile'] }, { recipe: good() });

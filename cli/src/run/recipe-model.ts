@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { posix } from 'node:path';
 import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
-import { hidingShapes } from '../inspectors/env-examples.js';
+import { hidingShapes, saysSecret } from '../inspectors/env-examples.js';
 import { scrub } from '../term/errors.js';
 import { HOME_SECRETS, oneLine, secretName } from '../tools/paths.js';
 import { SENSITIVE_VAR } from '../tools/shell.js';
@@ -51,7 +51,7 @@ const MAX_SOURCE_CHARS = 512 * 1024;
 const ONE_LINE = /^[\x20-\x7e]{1,300}$/;
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 const ENV_EXAMPLES = new Set(['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example', '.env.local.template', '.env.dist', 'env.example', 'template.env', 'example.env', 'sample.env', '.dev.vars.example']);
-const secretSetting = (name: string) => SENSITIVE_VAR.test(name) || /PASS|SALT|DSN/i.test(name);
+const secretSetting = (name: string) => SENSITIVE_VAR.test(name) || saysSecret(name) || /PASS|SALT|DSN/i.test(name);
 
 const LOCKS = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|prisma)$/;
@@ -78,7 +78,10 @@ const LONG_RUN = /[A-Za-z0-9+_=-]{20,}/g;
 const withoutOpaque = (value: string) => value.replace(LONG_RUN, (r) => (/\d/.test(r) && /[A-Za-z]/.test(r) ? HIDDEN : r));
 // What a file gives a name that says it is a secret, quoted anywhere, or bare where the file is not code.
 const QUOTED = /\b([A-Za-z_]\w{0,127})(["'\]]{0,2}\s{0,8}(?:[=:]|\|\||\?\?)\s{0,8})(["'`])((?:(?!\3).){1,4096})\3/g;
-const BARE = /\b([A-Za-z_]\w{0,127})(\s{0,8}=\s{0,8}|:\s{1,8})([^\s"'`,;&|$][^\s"'`,;&|]*)/g;
+// To the end of the word after =, and of the line after a colon, since either may hold any character; a value that is
+// only another setting's name gives nothing away.
+const ASSIGNED = /\b([A-Za-z_]\w{0,127})(\s{0,8}=\s{0,8})(?!\$\{?\w+\}?(?:\s|$))([^\s"'`]\S*)/g;
+const MAPPED = /\b([A-Za-z_]\w{0,127})(:\s{1,8})(?!\$\{?\w+\}?\s*$)([^\s"'`].*)$/g;
 
 function withoutSecrets(file: string, text: string, hide: (text: string) => string): string {
   const before = linesOf(text);
@@ -92,12 +95,18 @@ function withoutSecrets(file: string, text: string, hide: (text: string) => stri
     if (/-----END /.test(l)) inKey = false;
     if (was) return HIDDEN;
     const quoted = l.replace(QUOTED, (all, name: string, mid: string, q: string) => (hides(name) ? `${name}${mid}${q}${HIDDEN}${q}` : all));
-    return SOURCE.test(file) ? quoted : quoted.replace(BARE, (all, name: string, mid: string) => (hides(name) ? `${name}${mid}${HIDDEN}` : all));
+    const mask = (all: string, name: string, mid: string) => (hides(name) ? `${name}${mid}${HIDDEN}` : all);
+    if (isExample(file)) return quoted.replace(/^(\s*#?\s*(?:export\s+)?)([A-Za-z_][\w.-]*)(\s*[=:]\s*)(.*)$/, (all, lead: string, name: string, mid: string, value: string) => (value && hides(name) && !/^\$\{?\w+\}?$/.test(value) ? `${lead}${name}${mid}${HIDDEN}` : all));
+    return SOURCE.test(file) ? quoted : quoted.replace(ASSIGNED, mask).replace(MAPPED, mask);
   });
   const shown = scrub(hidingShapes(lines.join('\n')));
   // The caller hides every value of an example file, its lines whole, which would leave no setting's name to read.
   return isExample(file) ? shown.split('\n').map((l) => l.replace(/=.*$/, withoutOpaque)).join('\n') : hide(shown);
 }
+
+// A command or a line of the log: what it sets is masked as in a file, but what follows a colon is what went wrong.
+const maskSet = (text: string) =>
+  scrub(hidingShapes(text.replace(QUOTED, (all, name: string, mid: string, q: string) => (secretSetting(name) && mid.includes('=') ? `${name}${mid}${q}${HIDDEN}${q}` : all)).replace(ASSIGNED, (all, name: string, mid: string) => (secretSetting(name) ? `${name}${mid}${HIDDEN}` : all))));
 
 type Project = {
   tracked: Set<string>;
@@ -497,8 +506,10 @@ function fileFor(project: Project, file: string, hide: (text: string) => string)
   return quoted(`${name}${n < lines.length || text !== whole ? `, only its first ${n} lines` : ''}, with line numbers`, out);
 }
 
-const recipeShown = (r: TryRecipe) =>
-  JSON.stringify({ folder: r.appDir ?? '', install: r.install ? { folder: r.installDir ?? r.appDir ?? '', run: r.install } : null, steps: stepsOf(r).map((s) => ({ folder: s.dir, run: s.run })), start: r.start, migrate: r.migrate ?? [], seed: r.seed ?? [], services: r.services ?? [], settings: Object.keys(r.env), port: r.port ?? null }, null, 1);
+const recipeShown = (r: TryRecipe) => {
+  const shown = (list: string[] = []) => list.map(maskSet);
+  return JSON.stringify({ folder: r.appDir ?? '', install: r.install ? { folder: r.installDir ?? r.appDir ?? '', run: maskSet(r.install) } : null, steps: stepsOf(r).map((s) => ({ folder: s.dir, run: maskSet(s.run) })), start: maskSet(r.start), migrate: shown(r.migrate), seed: shown(r.seed), services: r.services ?? [], settings: Object.keys(r.env), port: r.port ?? null }, null, 1);
+};
 
 export type ProposalInput = {
   files: ModelFiles;
@@ -515,14 +526,14 @@ export type ProposalInput = {
 function firstMessage(project: Project, o: ProposalInput): string {
   const now = o.failed.at(-1)!;
   const { shown, more } = listed(o.files.files);
-  const said = (f: Failed) => [f.why, ...(f.needs ?? [])].filter((s): s is string => Boolean(s)).map((s) => oneLine(s).slice(0, 600)).join('\n');
+  const said = (f: Failed) => [f.why, ...(f.needs ?? [])].filter((s): s is string => Boolean(s)).map((s) => o.hide(maskSet(oneLine(s))).slice(0, 600)).join('\n');
   const dirs = new Set([now.recipe.appDir ?? '', now.recipe.installDir ?? now.recipe.appDir ?? '']);
   const packages = [...dirs].map((d) => (d ? `${d}/package.json` : 'package.json')).filter((f) => project.tracked.has(f));
   return [
-    ...o.failed.slice(0, -1).map((f, i) => quoted(`Recipe ${i + 1}, which did not start the app, and what the VM said`, `${recipeShown(f.recipe)}\n${said(f)}`)),
-    quoted('The last recipe, which did not start the app', recipeShown(now.recipe)),
+    ...o.failed.slice(0, -1).map((f, i) => quoted(`Recipe ${i + 1}, which did not start the app, and what the VM said`, `${o.hide(recipeShown(f.recipe))}\n${said(f)}`)),
+    quoted('The last recipe, which did not start the app', o.hide(recipeShown(now.recipe))),
     ...(said(now) ? [quoted('What the VM says went wrong', said(now))] : []),
-    quoted('The end of the log', lastOf(scrub(hidingShapes(now.log)))),
+    quoted('The end of the log', lastOf(o.hide(maskSet(now.log)))),
     quoted(`The files of the project${more ? `, without ${more} more` : ''}`, shown.join('\n')),
     ...packages.map((f) => fileFor(project, f, o.hide)),
     'Answer with one JSON object: files to read, or the next recipe.',
