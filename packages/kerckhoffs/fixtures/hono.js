@@ -6,7 +6,7 @@
 const HEADER = '// Kerckhoffs fixture. Local only, never deployed, never installed.';
 const pkg = (name, dependencies) => ({ vulnerable: text(name, dependencies), clean: text(name, dependencies) });
 const text = (name, dependencies) => JSON.stringify({ name, version: '0.0.0', private: true, type: 'module', description: 'Kerckhoffs fixture. Never installed, never published.', dependencies }, null, 2) + '\n';
-const same = (lines) => { const t = [HEADER, ...lines].join('\n') + '\n'; return { vulnerable: t, clean: t }; };
+const same = (lines, header = HEADER) => { const t = [header, ...lines].join('\n') + '\n'; return { vulnerable: t, clean: t }; };
 
 const DB = same(["import { Pool } from 'pg'", '', 'export const db = new Pool({ connectionString: process.env.DATABASE_URL })']);
 const AUTH = same([
@@ -48,7 +48,7 @@ export const HONO_APPS = [{
       'create table orders (id uuid primary key, user_id uuid not null, total_cents integer not null, status text not null);',
       'create table profiles (id uuid primary key, name text, bio text, role text not null);',
       'create table products (id uuid primary key, name text, price_cents integer not null);',
-    ]),
+    ], HEADER.replace('//', '--')),
     'src/routes/orders.ts': [
       HEADER,
       "import { Hono } from 'hono'",
