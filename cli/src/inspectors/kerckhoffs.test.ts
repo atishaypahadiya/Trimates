@@ -155,6 +155,14 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     expect(all).toContain('STRIPE_SECRET_KEY');
   });
 
+  it('says what Kerckhoffs read only in part, though the scan is complete', () => {
+    const report = (short: unknown) => JSON.stringify(report1([], { kerckhoffs: { scope: { partly: 4, short } } }));
+    const parsed = (short: unknown) => parseKerckhoffs({ code: 0, lines: [], report: report(short) } as never) as { status: string; partial?: string };
+    expect(parsed(['a', 'b', 'c', 'd'])).toMatchObject({ status: 'pass', partial: 'read in part: a; b; c; and 1 more' });
+    expect(parsed(['a', 7, '']).partial).toBe('read in part: a');
+    expect(parsed('a').partial).toBeUndefined();
+  });
+
   it('lets no value come back from a scan stopped before its report, though no finding says where one is', async () => {
     const { inspection, streamed, values } = careless({ hang: true });
     await new Promise((resolve) => setTimeout(resolve, 400));

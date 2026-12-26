@@ -153,6 +153,14 @@ export function retellKerckhoffs(lines: string[], findings: Finding[]): string[]
 // how it ended, and what it printed stays with the run, hidden as the rest is.
 const SEE_OUTPUT = "what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read";
 
+// A complete scan can still have stopped short in places, at a limit or at a history that was never fetched.
+function shortOf(report: string): string | undefined {
+  const { short } = record(record(record(JSON.parse(report)).kerckhoffs).scope);
+  const said = (Array.isArray(short) ? short : []).filter((s): s is string => typeof s === 'string' && s !== '');
+  const more = said.length - 3;
+  return said.length ? `read in part: ${said.slice(0, 3).map((s) => s.slice(0, 300)).join('; ')}${more > 0 ? `; and ${more} more` : ''}` : undefined;
+}
+
 export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
@@ -183,7 +191,8 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   const failing = report.findings.some((f) => f.severity !== 'info');
   const located = locatedIn(run.report!);
   const routes = routesOf(run.report);
-  const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
+  const short = shortOf(run.report!);
+  const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : []), ...(short ? [short] : [])];
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
     status: failing || code === 1 ? 'findings' : 'pass',
