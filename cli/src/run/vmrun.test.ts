@@ -54,6 +54,8 @@ describe("the proving VM's settings", () => {
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
     const asApp = read('guest/guest.sh').match(/^as_app\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(asApp).toContain('NODE_USE_ENV_PROXY=1');
+    // Node 22 warns of that setting on every start, and node-gyp takes a word on stderr for a build that failed.
+    expect(asApp).toContain('NODE_NO_WARNINGS=1');
     // Yarn 4 reads only its own proxy settings; without them it waits at the wall until the install times out.
     expect(asApp).toContain('YARN_HTTP_PROXY="$PROXY" YARN_HTTPS_PROXY="$PROXY"');
     // node-gyp builds a native module against Node's own headers, which the pinned tarball brings, instead of
