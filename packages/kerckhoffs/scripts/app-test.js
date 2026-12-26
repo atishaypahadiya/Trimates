@@ -472,6 +472,22 @@ for (const [name, line] of [
   ok('fingerprints: the same finding has the same one, whatever else is in the file', one.length === 1 && same(one, two) && !one[0].includes('\x01'), JSON.stringify([one, two]).slice(0, 400));
 }
 
+{
+  // One limiter is one thing to put right, however many routes it stands before.
+  const spoofed = (n, routes) => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', '@fastify/rate-limit': '10.0.0', '@fastify/jwt': '9.0.0', pg: '8.13.0' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import Fastify from 'fastify'\nimport jwt from '@fastify/jwt'\nimport rateLimit from '@fastify/rate-limit'\nimport { Pool } from 'pg'\nconst db = new Pool()\nconst app = Fastify()\nconst keeper = async (request, reply) => { await request.jwtVerify(); if (request.user.role !== 'admin') return reply.code(403).send({ error: 'No' }) }\nawait app.register(jwt, { secret: process.env.SIGNING_KEY })\nawait app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.headers['x-forwarded-for'] })\n${routes}\napp.listen({ port: 3000 })\n`);
+    return scan(join(DIR, n), { only: ['limiter-spoofable-key'] }).findings.filter((f) => f.check === 'limiter-spoofable-key').map((f) => [f.severity, f.where.locations[0].line, f.where.endpoints.map((e) => e.route).sort().join()].join(' '));
+  };
+  const all = "app.get('/kilns', async () => (await db.query('SELECT id FROM kilns LIMIT 50')).rows)\napp.get('/glazes', async () => (await db.query('SELECT id FROM glazes LIMIT 50')).rows)\n";
+  const desk = "app.get('/desk', { preHandler: keeper }, async () => (await db.query('SELECT id FROM orders LIMIT 50')).rows)";
+  const both = spoofed('one-limiter', `${desk}\n${all}`);
+  ok('limits: a limiter is reported once, where it is made, with every route it runs on', same(both, ['error 9 /desk,/glazes,/kilns']), JSON.stringify(both));
+  const kept = spoofed('desk-limiter', desk);
+  ok('limits: a limiter that runs only on what an administrator gets to is by hand', same(kept, ['info 9 /desk']), JSON.stringify(kept));
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

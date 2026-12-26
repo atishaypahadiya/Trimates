@@ -1805,7 +1805,7 @@ function limitedBy(trace, facts, before, what) {
 
 // The ways a route answers a request it did what was asked for.
 // c.json(error, auth.status), where the only status there is refuses.
-const refusesWith = (s) => s?.k === 'c' ? s.v >= 400 : s?.k === 'any' && s.alts.some((a) => a.v.k === 'c' && a.v.v >= 400) && s.alts.every((a) => a.v.k === 'c' && (a.v.v === undefined || a.v.v >= 400));
+export const refusesWith = (s) => s?.k === 'c' ? s.v >= 400 : s?.k === 'any' && s.alts.some((a) => a.v.k === 'c' && a.v.v >= 400) && s.alts.every((a) => a.v.k === 'c' && (a.v.v === undefined || a.v.v >= 400));
 const answering = new WeakMap();
 export const answers = (trace) => {
   let had = answering.get(trace);

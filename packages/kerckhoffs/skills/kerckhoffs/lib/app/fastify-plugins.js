@@ -101,7 +101,7 @@ const limitOn = (model, web, params, node) => hooked('rateLimit', (ev, c, at) =>
   const some = allow.k === 'fn' ? ev.holds(settled(ev.awaited(ev.call(allow, [c.request, key], at)))) : null;
   if (some && !some.F) return [];
   if (some?.T) return [maybeFact('its rate limiter is skipped for some requests', { node: at }), fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', max, node, by: key, some: true })];
-  return [fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', by: key, max: none(max) ? con(1000) : max, windowMs: params.get(ev, 'timeWindow'), node })];
+  return [fact({ is: 'limit', how: `rateLimit:${node?.start}`, name: 'rateLimit', by: key, max: none(max) ? con(1000) : max, windowMs: params.get(ev, 'timeWindow'), node, ...(params.set ? { set: params.set } : {}) })];
 });
 const merged = (web, made, ...sources) => {
   const get = (ev, k) => { for (const s of sources) { const v = opt(ev, s, k); if (!none(v)) return v; } return UNDEF; };
@@ -116,6 +116,8 @@ const rateLimit = plugin(({ ev, model, web, inst, options, node }) => {
     const own = opt(e, model.option(e, route.opts, 'config'), 'rateLimit');
     if (own.k === 'c' && own.v === false || none(own) && all.k === 'c' && all.v === false) return;
     const params = none(own) ? merged(web, made, options) : merged(web, made, own, options);
+    // Whose key it is, the plugin's or this route's own, is where it is put right.
+    if (none(opt(e, own, 'keyGenerator'))) params.set = ev.at(node);
     route.limits.push({ hook: hookOf(params.get(e, 'hook')), fn: limitOn(model, web, params, at) });
   };
   ev.field(inst, 'onRoute', [...inst.onRoute, { entry }]);

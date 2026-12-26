@@ -31,7 +31,7 @@ import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAM
 import { isPunct, isName } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, parameters, signedBy, operations, refusals, limitedAt, limiterCalls, turnedBy, widened, eitherWay, authAt, adminAt, answers, handsOver, shownBy, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
+import { judgeApps, dataOp, parameters, signedBy, operations, refusals, limitedAt, limiterCalls, turnedBy, widened, eitherWay, authAt, adminAt, answers, refusesWith, handsOver, shownBy, accesses, filters, opaque, CARRIES, endpointOf, place, find, factsIn, hasInput, opens, random, isCaller, authsIn, proof } from '../lib/app/judge.js';
 import { onCloudflare, setByHost } from '../lib/app/hosts.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -719,6 +719,10 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     return false;
   });
   const told = new Map();
+  const desk = [];
+  const tell = ({ r, k, h, at, once }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
+    `${r.method} ${r.path} limits by ${h.name} (${k.name}, ${at.file}:${at.line}), ${h.field ? 'which the request names itself' : 'a header the client sets'}: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
+    'On Cloudflare, key on cf-connecting-ip, which Cloudflare sets itself. On Node, Bun or Deno, take the address from getConnInfo(c) when nothing stands in front, or from the entry your own proxy adds. Add the account or normalized email as a second key.', [endpointOf(r)], [], r.framework, doubt));
   each('limiter-spoofable-key', (r, unknown, on) => {
     const keys = [];
     const seen = new Set();
@@ -755,15 +759,18 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       const h = spoofable(k.key, { secret: ownRow(r.trace, k.key), row: anyone && k.name === 'its own count' && pays && spentFrom(r.trace, k.key), cloudflare: onCloudflare(root, r.file), sets: (name) => setByHost(root, r.file, name), anyone, known, signedIn: k.after ?? (k.at ? known : false), facts: k.facts ?? k.at?.facts ?? [], own: !anyone && k.name === 'its own count', asks: anyone ? null : askedFor(r.trace), joins: /(?:^|\/)(?:register|sign-?up|create-?account)$/i.test(r.path), looks: /[:*]/.test(r.path) && (isAuth(r) || r.trace.events.some((e) => e.type === 'call' && costs(e.v)) || accesses(r.trace).some(({ op }) => filters(op).some((v) => find(v, (w) => w.src?.in === 'param' && /code|token|coupon|pin|key/i.test(w.src.path.at(-1) ?? ''), opaque)))) });
       if (!h) { on.safe('not-chosen', keyAt(k)); continue; }
       if (h.why) { on.unsure(h.why); continue; }
-      const at = k.at ?? { file: r.file, line: r.line };
+      const at = k.at ?? k.from?.set ?? (k.from ? restsOn(k.from) : null) ?? { file: r.file, line: r.line };
       const once = `${at.file}:${at.line}:${h.name}`;
+      // A fresh allowance is worth nothing to somebody who runs the place.
+      const good = answers(r.trace).filter((a) => !refusesWith(a.v.status));
+      if (!isAuth(r) && good.length && adminAt(meetAll(good.map((a) => a.facts)))) { desk.push({ r, k, h, at, once }); return on.hit(true); }
       // One limiter is one finding, which names each route it runs on.
       if (told.has(once)) { const { endpoints } = told.get(once).where; const to = endpointOf(r); if (!endpoints.some((q) => q.method === to.method && q.route === to.route)) endpoints.push(to); return on.hit(true); }
-      told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
-        `${r.method} ${r.path} limits by ${h.name} (${k.name}, ${at.file}:${at.line}), ${h.field ? 'which the request names itself' : 'a header the client sets'}: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
-        'On Cloudflare, key on cf-connecting-ip, which Cloudflare sets itself. On Node, Bun or Deno, take the address from getConnInfo(c) when nothing stands in front, or from the entry your own proxy adds. Add the account or normalized email as a second key.', [endpointOf(r)], [], r.framework));
+      tell({ r, k, h, at, once });
       return on.hit(true);
     }
+  }, () => {
+    for (const d of desk) if (told.has(d.once)) told.get(d.once).where.endpoints.push(endpointOf(d.r)); else tell(d, 'only an administrator gets past what stands before the routes it runs on, so there is little for a fresh allowance to win');
   });
   each('limiter-unmounted', (r, unknown, on) => {
     const made = apps(root).web?.limiters ?? [];
