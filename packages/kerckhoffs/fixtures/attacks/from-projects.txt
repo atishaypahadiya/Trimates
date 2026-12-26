@@ -2584,3 +2584,203 @@ const app = Fastify()
 await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => `${request.method}:${request.ip}` })
 app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
 app.listen({ port: 3000 })
+@@ app guild-named-by-the-admin-of-another | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-the-admin-of-another", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (member.role !== 'admin') return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId ?? member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-of-the-admin-who-asks | silent, object-ownership, read
+@@ file package.json
+{"name": "guild-of-the-admin-who-asks", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (member.role !== 'admin') return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-by-any-member | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-any-member", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-and-held-to-the-members-own | silent, object-ownership, read
+@@ file package.json
+{"name": "guild-named-by-any-member", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  const input = c.req.valid('json')
+  if (input.workspaceId !== member.workspaceId) return c.json({ error: 'Not yours' }, 403)
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-by-an-admin-told-by-rank | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-an-admin-told-by-rank", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const rank = { viewer: 0, member: 1, admin: 2 }
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (rank[member.role] < rank.admin) return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId ?? member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app

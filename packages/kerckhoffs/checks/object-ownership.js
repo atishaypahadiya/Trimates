@@ -167,6 +167,8 @@ const kept = (w) => w.k === 'x' && !w.call && !!w.recv && isCaller(w) && !ID(w.n
 const sharesOne = seeks((w) => kept(w) && manyShare(w), opens);
 const namesThem = seeks((w) => isCaller(w) && !kept(w), (w) => opens(w) || kept(w), true);
 // Tables some route scopes to the caller: rows in them belong to someone.
+// The columns of an access that say which team a row is of, and what they are given.
+const teamsOf = (op) => [...columnsHeld(op), ...op.sql ? [] : op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props])].filter(([c]) => !!c && teamOf(c));
 function ownedTables(root) {
   const out = new Set();
   out.asked = new Set();
@@ -186,6 +188,8 @@ function ownedTables(root) {
   }
   // notes.holder, filled with who asks: whose the row is, whatever it is called.
   out.filled = new Map();
+  // workspace_id, held to or filled with the caller's own on some route.
+  out.teams = new Set();
   sure = true;
   try {
     for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table && op.write && !PEOPLE.test(op.table)) {
@@ -193,6 +197,7 @@ function ownedTables(root) {
       for (const [c, v] of pairs) if (find(v, (w) => isCaller(w) && identifies(w), (w) => PLACED(w) || !!w.call)) out.filled.set(`${op.table}\0${plain(c)}`, c);
     }
   } finally { sure = false; }
+  for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) for (const [c, v] of teamsOf(op)) if (alts(settled(v)).every((a) => !requestId(a.v) && !!find(a.v, isCaller))) out.teams.add(plain(c));
   // Asked for by the caller, or only marked with who made it.
   for (const r of apps(root).routes) for (const { op } of accesses(r.trace)) if (op.table) { if (filters(op).some(namesThem)) { out.add(op.table); out.asked.add(op.table); } else if (op.rows.some(callerIn)) out.add(op.table); const by = filters(op).map(sharesOne).find(Boolean); if (by) out.common.set(op.table, by.name); }
   for (const r of apps(root).routes) for (const { e, op } of accesses(r.trace)) if (op.table && op.write && /^(?:insert|create|upsert)/i.test(op.verb) && op.rows.some(callerIn)) {
@@ -892,6 +897,15 @@ function addsUnder(op, cols, columnsNamed, owned) {
     return id && there && !PEOPLE.test(to) && ![...owned.listed.keys()].some((q) => tableName(q) === tableName(to)) && (groups.has(plain(k)) || there.some((c) => OWNER.test(c) || OWNS.test(c)) && own(to)) ? [{ id, row, to }] : [];
   });
 }
+// insert(guides).values({ workspaceId: body.workspaceId }), where the rest of the
+// app writes the caller's own there.
+function elsewhereTo(op, owned) {
+  if (!/^(?:insert|create|save|add)/i.test(op.verb)) return null;
+  for (const [k, v] of teamsOf(op)) if (owned.teams.has(plain(k))) for (const a of alts(settled(v))) { const id = requestId(a.v); if (id) return { id, row: null, to: k }; }
+  return null;
+}
+// An administrator by a role that is kept beside a team: of that one alone.
+const ofOneTeam = (facts, columnsOf) => [...facts].filter((f) => adminAt([f])).every((f) => { const role = [...f.eq ?? [f.v], ...(f.v?.deps ?? []).map((d) => d.picked)].map((v) => v && find(v, (w) => w.k === 'x' && !w.call && /role|admin/i.test(w.name ?? '') && !!rowOf(w))).find(Boolean); return !!role && !!columnsOf(dataOp(rowOf(role)))?.some((c) => teamOf(c)); });
 // The look-up that says what part the caller has in it: not the record's own.
 const partIn = (f, records) => { for (const g of each(f)) for (const v of g.eq ?? [g.v]) { const w = v && find(v, (q) => !!q.call && !!dataOp(q) && !dataOp(q).write && !records.includes(q) && find({ k: 'arr', items: filters(dataOp(q)) }, isCaller)); if (w) return w; } return null; };
 const every = (f) => f && { ...f, v: f.v ?? f.list };
@@ -935,9 +949,13 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (!id) {
       const auth = op.write ? null : authAt(r.trace, e.facts, i);
       if (auth && !auth.ok && !auth.maybe && given.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in) && !w.verified, opens)) && unprovedLogin(r.trace, e.v, i)) { on.unsure(unproved(op)); continue; }
-      const under = op.write && ((by) => by.ok && by.kind !== 'secret')(authAt(r.trace, e.facts, i)) && !adminAt(e.facts) ? addsUnder(op, columnsOf(op), tableNamed, owned) : [];
+      const known = op.write && ((by) => by.ok && by.kind !== 'secret')(authAt(r.trace, e.facts, i));
+      const under = known && !adminAt(e.facts) ? addsUnder(op, columnsOf(op), tableNamed, owned) : [];
+      const astray = known && ofOneTeam(e.facts, columnsOf) && elsewhereTo(op, owned);
       const loose = under.find((u) => { const is = (w) => w === u.row || sameField(w, u.id); return !passes(() => ties(e.facts, is, u.row, false, reached(e.facts, e.facts, u.id, u.row)) || !!u.row && [...asked(dataOp(u.row))].some((v) => scopes(v, reached(e.facts, e.facts, u.id, u.row), u.id)))?.shown; });
-      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`); else on.safe('picks-none-by-request', r);
+      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`);
+      else if (astray && !passes(() => ties(e.facts, (w) => sameField(w, astray.id), undefined, false, reached(e.facts, e.facts, astray.id)))?.shown) on.unsure(`the request may name the ${astray.to} of what it adds to ${op.table ?? 'a table'}, where other routes use the caller's own, and whether that is meant could not be told`);
+      else on.safe('picks-none-by-request', r);
       continue;
     }
     // Read first, and the caller asked for afterwards: the answers say who sees it.

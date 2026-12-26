@@ -421,6 +421,8 @@ const fieldSent = (names) => (w) => names.has(`${w.src?.in}:${w.src?.path.join('
 // and WHERE org_id = ? picks the rows of a team.
 const pairsIn = (op) => [...op.rows.map(settled).filter((o) => o.k === 'obj').flatMap((o) => [...o.props]), ...columnsHeld(op)];
 const teamsIn = (op, columns) => { const all = pairsIn(op); const member = all.some(([k]) => ROLES.test(k)) && all.some(([k]) => COLLEAGUE.test(k)); return all.filter(([k]) => teamOf(k) || /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (member || columns?.includes(k))); };
+// { orgId: body.orgId ?? me.orgId }: the caller's own only where nothing was sent.
+const whichever = (w, is) => alts(settled(w)).filter((a) => a.v.k !== 'c').every((a) => adminAt([...a.facts]) || is(a.v));
 function inPlace(e, columnsOf) {
   const known = new Map();
   const op = dataOp(e.v);
@@ -435,7 +437,7 @@ function inPlace(e, columnsOf) {
     // that team. What user.membership holds is not the user's own.
     const account = !read || (holder ? ACCOUNT.test(holder) : alone || !its && ACCOUNT.test(read.table ?? ''));
     if (account && read && !holder && !its) here.guessed ??= `whether the role kept in ${read.table} is of everything or of one team`;
-    if (account) return teamsIn(op, its).every(([, w]) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); });
+    if (account) return teamsIn(op, its).every(([, all]) => whichever(all, (w) => { const sent = sentIn(w); return !sent.size || !!find(w, isCaller) || same.some((f) => f.eq.some((q) => isCaller(q)) && f.eq.some((q) => find(q, fieldSent(sent)))); }));
     const theirs = (v) => !!find(v, (w) => w.k === 'x' && !w.call && readFrom(w, row) && w !== row && /id$/i.test(w.name ?? '') && !OWN_ID.test(w.name));
     const by = filters(read).flatMap((v) => (settled(v).k === 'arr' ? settled(v).items : [v]));
     const asked = new Set();
@@ -449,7 +451,7 @@ function inPlace(e, columnsOf) {
     const plain = (k) => k.replace(/_/g, '').toLowerCase();
     const named = pairsIn(op).filter(([k]) => /\w(?:_id|Id)$/.test(k) && !OWN_ID.test(k) && (columns.has(plain(k)) || teamOf(k) || !!its?.some((c) => plain(c) === plain(k))));
     const ofIt = (v) => theirs(v) || asked.size > 0 && !!find(v, fieldSent(asked));
-    return named.every(([, w]) => ofIt(w)) && uses.some(ofIt);
+    return named.every(([, w]) => whichever(w, ofIt)) && uses.some(ofIt);
   };
   const here = (role) => alts(settled(role)).filter((a) => a.v.k !== 'c').every(({ v }) => {
     const from = rowOf(v) ? v : find(v, ROLE_IN);
