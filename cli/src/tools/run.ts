@@ -246,7 +246,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
-  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
+  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
   // A guess is said to be one; with one app, beside the command in what the run does.
   // A guess's origin already says it is one: "a guess from package.json's main".
   const origin = (a: ProvingApp) => (a.guess ? a.from : `from ${a.from}`);
@@ -458,7 +458,11 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   };
   // A reproof's probe is the check that the fix holds.
   const of = proving.app?.label ? `${proving.app.label}: ` : '';
-  const onStage = (s: VmStage) => proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]}`);
+  let checksBegan: number | undefined;
+  const onStage = (s: VmStage) => {
+    if (s === 'checks') checksBegan = Date.now();
+    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]}`);
+  };
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
@@ -467,11 +471,13 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
+    checksBegan = undefined;
     const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' && proving.model ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
-    // A VM that got as far as starting the app is a measure of how long the next one takes.
-    if (home && name === 'proof' && !('error' in r)) recordVmTime(home, Date.now() - began);
+    // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
+    // whose time the question says apart.
+    if (home && name === 'proof' && !('error' in r)) recordVmTime(home, (checksBegan ?? Date.now()) - began);
     return r;
   };
   let r = await inVm(guessed, out);

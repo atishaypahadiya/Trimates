@@ -1478,6 +1478,23 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(said.Costs).toContain('each VM stops after 25 minutes');
   });
 
+  it('says the time the project’s own tests can take apart from the time of a VM, and measures a VM without them', async () => {
+    const made = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { ownTest: { before: true, after: true } });
+    const home = made.ctx.agents!.trimatesHome!;
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'vm-times.json'), JSON.stringify([120_000]));
+    const run = made.ctx.inspectors!.prover!.run;
+    made.ctx.inspectors!.prover!.run = async (request) => {
+      const done = await run(request);
+      request.onStage?.('checks');
+      await new Promise((r) => setTimeout(r, 1500));
+      return done;
+    };
+    await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(Object.fromEntries(made.asked[0]!.facts!).Costs).toContain("about 2 minutes for each VM, one to prove and up to 3 more to check the fixes, and up to 30 minutes more in each for the project's own tests and CI steps, ");
+    expect((JSON.parse(readFileSync(join(home, 'vm-times.json'), 'utf8')) as number[])[1]).toBeLessThan(1500);
+  });
+
   it('asks once, naming the agent, the branch, the git name and that nothing in the folder changes', async () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { ownTest: { before: true, after: true } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
