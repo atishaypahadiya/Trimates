@@ -20,19 +20,19 @@ It runs on macOS with Apple Silicon and Node 22 or later. Proving findings on a 
 
 ## Runs
 
-Ask Trimates to check your app and it asks one question first, covering everything the run will do, including the Chromium download the first time Itten needs it. Read-only mode refuses a run, and gives the command to install Chromium yourself when Itten would need it.
+Type `/run` to check the folder you are in, or `/run fix` to also fix what it proves. One question first covers everything the run will do; read-only mode refuses a run.
 
 ## Proving
 
-A run tries Kerckhoffs' findings against your app in a fresh VM and marks each proved, not reproducible or couldn't test. Itten's and Erlang's findings are couldn't test for now.
+A run finds the apps in your repository, starts each in a fresh VM, and marks each of Kerckhoffs' findings proved, ruled out or not tested. It starts apps that run on Node or Bun; Itten's and Erlang's findings are not tested this way yet.
 
 ## Start command
 
-Trimates starts your app with the command under `## Start command` in your project's `TRIMATES.md`. When it works one out or you give it one, it saves it there and changes nothing else in the file.
+Trimates works out how each app starts and saves it in your project's `TRIMATES.md`, changing nothing else in the file. If it gets one wrong, put the right command there, under `## Start command`.
 
 ## Fixes
 
-Ask in words, such as "fix them", and the agent you chose with `/agent` fixes what the VM proved, in the run's own checkout and never in your folder. A fix holds only when a fresh VM no longer finds it and the routes Trimates can check still answer as they did before, and the ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
+Ask in words, such as "fix them", and the model you talk to fixes what the VM proved, never in your folder. A fix holds only when a fresh VM no longer finds the problem and your app still works as far as Trimates can check. The ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
 
 ## Merging
 

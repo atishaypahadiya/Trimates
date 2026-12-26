@@ -40,6 +40,7 @@ const FOLD_AT = 8;
 // naming each: one long place would put every row's place under its title.
 const NAMED_FILES = 3;
 const NAMED_WIDTH = 60;
+const NAMED_FOLDERS = 3;
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -189,7 +190,7 @@ const appOf = (file: string) => {
   return dir ? printable(dir) : 'this folder';
 };
 
-function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: ComparedSummary | undefined, unread: UnreadCode | undefined): Row[] {
+function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: ComparedSummary | undefined, unread: UnreadCode | undefined, expanded: boolean): Row[] {
   const rows: Row[] = [];
   const routes = new Map<string, { app: string; framework: string; n: number; findings: ProvedFinding[] }>();
   for (const f of findings) {
@@ -201,7 +202,13 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
       routes.set(key, at);
     }
   }
-  for (const r of routes.values()) rows.push({ title: `${s(r.n, 'route check')} in ${r.app}`, place: `${INSPECTORS[part.inspector].name} can’t read ${printable(r.framework)} routes yet`, placeIsPath: false, findings: r.findings });
+  // Folders of code that ships come first; past a few, the rest are counted, and Ctrl+O names them.
+  const inTests = (app: string) => TEST_FILE.test(`${app}/`);
+  const folders = [...routes.values()].sort((a, b) => Number(inTests(a.app)) - Number(inTests(b.app)));
+  const kept = expanded || folders.length <= NAMED_FOLDERS + 1 ? folders : folders.slice(0, NAMED_FOLDERS);
+  for (const r of kept) rows.push({ title: `${s(r.n, 'route check')} in ${r.app}`, place: `${INSPECTORS[part.inspector].name} can’t read ${printable(r.framework)} routes yet`, placeIsPath: false, findings: r.findings });
+  const rest = folders.slice(kept.length);
+  if (rest.length) rows.push({ title: `Route checks in ${rest.length} more folders${rest.every((r) => inTests(r.app)) ? ', all test files' : ''}`, place: 'Ctrl+O shows them', placeIsPath: false, findings: [] });
   for (const f of findings) if (f.notRun?.what === 'advisories') rows.push({ title: `Known vulnerabilities in ${s(f.notRun.packages, 'package')}`, place: 'no advisory file', placeIsPath: false, findings: [f] });
   for (const l of compared?.left ?? []) {
     const [what, why] = LEFT_SAID[l.left];
@@ -221,7 +228,9 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   const n = (sec: Section) => sections.get(sec)?.length ?? 0;
   if (part.unproved && !stopped) {
     const read = n('To review');
-    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${s(read, 'problem')} found by reading the code, none tried on the running app` : ' found no problems by reading the code' }];
+    const inTests = sections.get('To review')?.filter((f) => TEST_FILE.test(f.file)).length ?? 0;
+    const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
+    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
   }
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
   const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
@@ -260,7 +269,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const whole = app === undefined;
     for (const sec of ORDER) {
       const these = findings.filter((f) => sectionOf(f) === sec);
-      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined, whole && part.inspector === 'kerckhoffs' ? report.plan?.unread : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved), expanded), expanded);
+      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined, whole && part.inspector === 'kerckhoffs' ? report.plan?.unread : undefined, expanded) : folded(rowsOf(these, sec, Boolean(part.unproved), expanded), expanded);
       if (rows.length) bySection.set(sec, rows);
     }
     return { app, bySection };

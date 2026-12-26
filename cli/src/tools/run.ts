@@ -1003,7 +1003,8 @@ export const startRun: Tool = {
       const savedMany = readStartCommands(project);
       savedRecipes = readSavedRecipes(project);
       // The model the person talks with, when it is one Trimates may hand the project's files to with no tool.
-      const talker = ctx.agents?.same?.();
+      const chosen = ctx.agents?.chosen();
+      const talker = ctx.agents?.same?.(Boolean(chosen && ctx.agents.off?.(chosen)));
       const model = talker?.kind === 'brain' ? { name: talker.name, brain: talker.brain } : undefined;
       const found = findApps(repo.root, repo.rel, { ...(savedOne ? { [repo.rel]: savedOne } : {}), ...savedMany, ...givenStarts }, repo.head);
       if (given !== undefined && found.apps.length > 1) return fail(`start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.`);

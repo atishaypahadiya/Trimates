@@ -600,6 +600,17 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(made.asked[1]!.command).toContain('npm ci; npm run serve (in the VM)');
     });
 
+    it('has the model work it out for a person whose chosen agent is off, as it writes their fixes', async () => {
+      const made = withProver({ files: FILES }, inTurn(UP).p);
+      talking(made, { recipe: RECIPE });
+      const same = made.ctx.agents!.same!;
+      made.ctx.agents!.chosen = () => 'claude';
+      made.ctx.agents!.off = (id) => (id === 'claude' ? 'Claude Code is turned off in this version of Trimates.' : undefined);
+      made.ctx.agents!.same = (always) => (always ? same() : undefined);
+      await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      expect(Object.fromEntries(made.asked[0]!.facts!).Runs).toContain('then with up to 3 recipes Kimi works out');
+    });
+
     it('makes at most three more tries with the model, says in one sentence that it did not find a way, and saves nothing', async () => {
       const { p, seen } = inTurn(down('no'));
       const made = withProver({ files: FILES }, p);

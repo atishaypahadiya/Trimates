@@ -230,9 +230,20 @@ describe("a run's report", () => {
     ].map((f) => ({ ...f, proof: { state: 'couldnt-test' as const, reason: 'x' } })),
   };
 
+  it('names a few folders whose routes were not read, code that ships first, and counts the rest until opened', () => {
+    const notRun = { what: 'routes' as const, framework: 'Fastify' };
+    const at = (dir: string) => k({ rule: 'csrf', severity: 'info', file: `${dir}/package.json`, notRun });
+    const part: PartResult = { inspector: 'kerckhoffs', findings: [...Array.from({ length: 30 }, (_, i) => at(`tools/fixtures/f${i}`)), at('apps/api')] };
+    const shown = text(reportLines({ parts: [part], plan: PLAN }, 140)).filter((l) => /route check/i.test(l)).map((l) => l.trim().replace(/\s{2,}/g, ' | '));
+    expect(shown).toHaveLength(4);
+    expect(shown[0]).toBe('1 route check in apps/api | Kerckhoffs can’t read Fastify routes yet');
+    expect(shown[3]).toBe('Route checks in 28 more folders, all test files | Ctrl+O shows them');
+    expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
+  });
+
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
-    expect(shown[0]).toBe('● Kerckhoffs · 54 problems found by reading the code, none tried on the running app');
+    expect(shown[0]).toBe('● Kerckhoffs · 53 problems found by reading the code, and 1 in test files, none tried on the running app');
     const rows = shown.slice(shown.indexOf('  Found in the code') + 1, shown.indexOf(''  , shown.indexOf('  Found in the code')));
     expect(rows.map((l) => l.trim().replace(/\s{2,}/g, ' | '))).toEqual([
       'high | SQL built from the request | 23 places in 6 files in server/db',

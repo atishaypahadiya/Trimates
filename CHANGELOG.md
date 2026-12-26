@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.5.0
+
+### Whole repositories
+
+Trimates finds the apps in your repository and how each one installs and starts. One question names them all, then each app is proved in a VM of its own, at most four in a run.
+
+On 20 public projects it had never seen, 16 of them with a server of their own, it started 6 by itself, still 6 with the help of the project's Dockerfile, and 9 when a model also read the project. Each was tried once, on one frozen version.
+
+When an app doesn't start, the report says why in one line, and what you can do when Trimates knows it.
+
+### Starting an app
+
+Your app gets PostgreSQL, MySQL or Redis in the VM when its code needs them, and runs on Node 22, 24 or 26, or on Bun.
+
+If the start command Trimates read doesn't work, it follows the project's Dockerfile, then lets the model you talk to choose from commands already written in the project, at most three times. The question says so first, with the most time it can take. The model never gets a shell, and never sees a file that holds secrets.
+
+Settings the app can't start without get made-up values, never yours.
+
+### Fixes
+
+The model you talk to can write the fixes, so a coding agent is no longer needed. A local model still only talks.
+
+A fix is checked against your project's own tests and CI steps, before and after. One that breaks them is taken out, and one they could not judge is left for you to check.
+
+A fix that adds a Content-Security-Policy is compared with what your app loads, and the report names what it could block.
+
+If your project's checks open a browser, the VM downloads Chromium from Playwright's own sites before the app starts. A dependency kept on GitHub is downloaded before the install. The question names both.
+
+### Runs
+
+`/run` starts a run without asking a model, and `/run fix` also fixes. If the model declines a check you asked for in words, Trimates points you there.
+
+Ask to continue a run that stopped, and it keeps what it had proved. Ask to see a fix, and its diff opens on the screen. A run's report is still there after `trimates --continue`.
+
+### What it can't check
+
+Trimates starts apps that run on Node or Bun, and Kerckhoffs reads JavaScript, TypeScript and HTML. In a project written mostly in another language, the question and the report say so, and never that nothing was found.
+
+### What stays on your Mac
+
+Secrets are hidden inside the VM before anything is copied out of it, short passwords and secrets written another way included.
+
+If Trimates can't confirm that the VM is cut off, the app isn't started.
+
+### Coding agents
+
+Claude Code is turned off in this version. A choice you made before is kept.
+
 ## 0.4.1
 
 ### Fixes
