@@ -194,5 +194,13 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `notJudged.routes[].checks` | array of `string` | no | The checks that could not judge this route, on a routes-not-judged note. |
 | `notJudged.project` | `string` | no | For routes, on a routes-not-judged note: the package's directory, . for the subject itself. |
 | `notJudged.checks` | array of `string` | no | On a routes-not-judged note: every check that left something unjudged. |
+| `notJudged.causes` | array of `object` | no | On a routes-not-judged note: one entry for each reason, with how many routes it holds up and up to three to look at first, those that change what the request names by an id before the rest. |
+| `notJudged.causes[].why` | `string` | yes |  |
+| `notJudged.causes[].routes` | `integer` | yes |  |
+| `notJudged.causes[].first` | array of `object` | yes |  |
+| `notJudged.causes[].first[].method` | `string` | no |  |
+| `notJudged.causes[].first[].path` | `string` | no |  |
+| `notJudged.causes[].first[].file` | `string` | yes |  |
+| `notJudged.causes[].first[].line` | `integer` | yes |  |
 | `notJudged.unlisted` | `integer` | no | How many more entries routes would have held. |
 | `notJudged.packages` | `integer` | no | For advisories: how many packages the lockfiles pin. |

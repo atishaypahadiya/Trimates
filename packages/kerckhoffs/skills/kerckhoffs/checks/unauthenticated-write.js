@@ -24,7 +24,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
+import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
@@ -94,6 +94,13 @@ const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2');
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
+  const staff = joinsStaff(r);
+  if (staff?.power) {
+    const auth = authAt(r.trace, staff.e.facts, staff.i);
+    // The row of an invitation, found by what was sent with it.
+    const invited = accesses(r.trace).some(({ op }) => !op.write && holdsOwnSecret(op));
+    if (!auth.ok && !auth.maybe) return on.hit({ e: staff.e, staff, doubt: invited ? 'something the caller sends is looked up first, and whether it is an invitation could not be told' : undefined, judged: true });
+  }
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
@@ -134,6 +141,7 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
     // Open when it is set up so: said of the route, and left to whoever knows how it is.
     if (auth.setUp && !wayIn) return on.hit({ e, doubt: auth.maybe, judged: true });
     if (auth.maybe) { on.unsure(auth.maybe); continue; }
+    if (staff && staff.e === e) { on.unsure(`${adds(staff)}, at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue; }
     if (wayIn) { on.unsure(`its path says callers nobody knows yet come here, and what the change at ${e.file}:${e.line} is for could not be told`); continue; }
     if (link) {
       if (/^(?:delete|remove|destroy|truncate|update)/i.test(op?.verb ?? '') && filters(op).some((v) => find(v, (w) => ['param', 'query'].includes(w.src?.in), (w) => !!w.call && !w.conv && !w.pure))) return on.hit({ e, link: true, doubt: 'it is a GET, and whether the change is one that only its owner should make could not be told', judged: true });
@@ -154,14 +162,14 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, write, how, named, locations, gives = null, open = null) => {
+  const report = (r, write, how, named, locations, gives = null, open = null, staff = null) => {
     const doubt = open ?? (gives === 'unclear' ? 'it is a sign-up, and what the new account may do could not be read from the code' : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null);
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: gives ? `${r.method} ${r.path} is open to anyone, and ${gives === 'raised' ? 'the account it makes is given more than an ordinary one, or as much as the request asks for' : 'what the account it makes may do could not be read'} (${write.file}:${write.line}). Give a new account the least there is, in the code and not from the request, and let someone who is already an admin raise it.` : `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
+      message: staff ? `${r.method} ${r.path} asks nobody who they are, and ${adds(staff)} (${write.file}:${write.line}). Refuse everyone who is not already an admin before the row is written, and make the first one with a script or a setting.` : gives ? `${r.method} ${r.path} is open to anyone, and ${gives === 'raised' ? 'the account it makes is given more than an ordinary one, or as much as the request asks for' : 'what the account it makes may do could not be read'} (${write.file}:${write.line}). Give a new account the least there is, in the code and not from the request, and let someone who is already an admin raise it.` : `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-02'],
@@ -174,7 +182,7 @@ export function run(root) {
         fix: {
           kind: 'guided',
           locations,
-          note: gives ? 'Set the role of a new account to the least there is, on the server. Make the first admin with a script or a setting, and have an admin raise anyone else.' : 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
+          note: staff ? 'Put the check for an admin on the route, before the row is written. Make the first admin with a script or a setting.' : gives ? 'Set the role of a new account to the least there is, on the server. Make the first admin with a script or a setting, and have an admin raise anyone else.' : 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
     }), doubt));
@@ -230,7 +238,7 @@ export function run(root) {
     const how = hit.link ? 'nothing on the route authenticates the caller' : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
-    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt);
+    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt, hit.staff);
     return true;
   }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));

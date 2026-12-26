@@ -307,7 +307,7 @@ for (const [name, line] of [
     return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify');
   })();
   const crowd = (() => { said(`import Redis from 'odd-queue'\nconst q = new Redis()\n${['a', 'b', 'c', 'd', 'e'].map((k) => `app.post('/${k}/:id', async (c) => { await q.push(c.req.param('id')); return c.json({ ok: true }) })`).join('\n')}`, UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
-  ok('notes: routes held up by one thing are one line, whatever line each is on', crowd.length === 1 && /5 routes: what odd-queue does with what it is sent is not known here, such as POST \/a\/:id /.test(crowd[0].message) && !crowd[0].message.includes('POST /b/:id') && crowd[0].kerckhoffs.notJudged.routes.length >= 5, JSON.stringify(crowd.map((f) => f.message)));
+  ok('notes: routes held up by one thing are one line, whatever line each is on', crowd.length === 1 && /5 routes: what odd-queue does with what it is sent is not known here, look first at POST \/a\/:id [^;]*POST \/c\/:id /.test(crowd[0].message) && !crowd[0].message.includes('POST /d/:id') && crowd[0].kerckhoffs.notJudged.routes.length >= 5, JSON.stringify(crowd.map((f) => f.message)));
   ok('notes: an app with no error handler is said once, with its routes, and each route is kept as not judged', bare.length === 1 && bare[0].message.split('has no error handler').length === 2 && ['/reeds', '/ponds', '/boats'].every((q) => bare[0].message.includes(`GET ${q} `) && bare[0].kerckhoffs.notJudged.routes.some((r) => r.path === q && r.checks.includes('error-detail'))), JSON.stringify(bare.map((f) => f.message)));
   const pair = (() => {
     n++;
@@ -486,6 +486,25 @@ for (const [name, line] of [
   ok('limits: a limiter is reported once, where it is made, with every route it runs on', same(both, ['error 9 /desk,/glazes,/kilns']), JSON.stringify(both));
   const kept = spoofed('desk-limiter', desk);
   ok('limits: a limiter that runs only on what an administrator gets to is by hand', same(kept, ['info 9 /desk']), JSON.stringify(kept));
+}
+
+{
+  // What nobody could judge is said once for each reason, with the routes to look at first.
+  const app = (n, body) => {
+    mkdirSync(join(DIR, n), { recursive: true });
+    writeFileSync(join(DIR, n, 'package.json'), JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0', kilnkit: '1.0.0', bcryptjs: '2.4.3' } }));
+    writeFileSync(join(DIR, n, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nimport { Pool } from 'pg'\nimport bcrypt from 'bcryptjs'\nimport { knows } from 'kilnkit'\nconst db = new Pool()\nconst app = new Hono()\n${body}\nexport default app\n`);
+    return scan(join(DIR, n)).findings;
+  };
+  const open = (n, table) => app(n, `app.post('/people', async (c) => { const { email, password } = await c.req.json(); await db.query('INSERT INTO ${table} (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)]); return c.json({ ok: true }) })\napp.use('/kilns/*', jwt({ secret: process.env.KEY, alg: 'HS256' }))\napp.get('/kilns/all', async (c) => c.json((await db.query('SELECT name FROM kilns WHERE owner_id = $1 LIMIT 9', [c.get('jwtPayload').sub])).rows))`);
+  const joined = open('joined', 'team_members');
+  const lines = joined.filter((f) => /POST \/people/.test(f.message) && ['deny-by-default', 'unauthenticated-write', 'routes-not-judged'].includes(f.check));
+  ok('notes: a route left open is said once, with what it adds', lines.length === 1 && lines[0].severity === 'info' && /anyone can add a row to team_members, with a password/.test(lines[0].message), JSON.stringify(lines.map((f) => [f.check, f.message])));
+  ok('notes: none is written with nothing in it', joined.every((f) => f.check !== 'routes-not-judged' || f.kerckhoffs.notJudged.routes?.length), JSON.stringify(joined.map((f) => f.check)));
+  const route = (m, p, q) => `app.${m}('${p}', async (c) => { if (!await knows(c.req.header('authorization'))) return c.json({ error: 'No' }, 401); ${q}; return c.json({ ok: true }) })`;
+  const asked = app('asked', [route('get', '/a', "await db.query('SELECT name FROM kilns LIMIT 5')"), route('get', '/b/:id', "await db.query('SELECT name FROM kilns WHERE id = $1', [c.req.param('id')])"), route('post', '/c', "await db.query('INSERT INTO kilns (name) VALUES ($1)', ['x'])"), route('get', '/d', "await db.query('SELECT name FROM glazes LIMIT 5')"), route('delete', '/e/:id', "await db.query('DELETE FROM kilns WHERE id = $1', [c.req.param('id')])")].join('\n')).find((f) => f.check === 'routes-not-judged');
+  const most = asked?.kerckhoffs.notJudged.causes?.[0];
+  ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /look first at DELETE \/e\/:id/.test(asked.message), JSON.stringify([most, asked?.message]));
 }
 
 rmSync(DIR, { recursive: true, force: true });

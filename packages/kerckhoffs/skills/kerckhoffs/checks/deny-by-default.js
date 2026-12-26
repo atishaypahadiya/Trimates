@@ -23,7 +23,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
+import { joinsStaff, adds, shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { asked } from '../lib/app/left.js';
@@ -149,7 +149,7 @@ export function run(root) {
   const notes = [...apps(root).notes];
   const gaps = [];
   const report = (file, key, how, open, locations, doubt = null) => {
-    const listed = open.slice(0, 5).map((r) => `${r.method} ${r.path} (line ${r.line})`).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
+    const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (line ${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
   findings.push(weigh(open[0].framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
@@ -286,7 +286,7 @@ export function run(root) {
     // on(['POST', 'DELETE'], '/terms/*', guard): GET /terms is on that path too.
     const some = !paths.some((p) => /^\/?\*$/.test(p ?? '')) && open.some((r) => paths.some((p) => p?.endsWith('/*') && !/[:{]/.test(p) && `${r.path}/`.startsWith(p.slice(0, -1))));
     const every = some || paths.some((p) => /^\/?\*$/.test(p ?? ''));
-    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some((r) => kinds.get(r) === 'raised') ? false : open.some((r) => grave(r) && kinds.get(r) !== 'unclear') ? null : open.some((r) => kinds.get(r) === 'unclear') ? 'it looks like a sign-up, and what the new account may do could not be read from the code' : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
+    report(first.file, [every ? 'list' : 'mounts', paths.join(',')], every ? `the middleware at ${first.file}:${first.line} asks for a signed-in caller on some ${some ? `requests to ${paths.slice(0, 6).join(', ')}` : 'paths'} and lets the rest by${open.some((r) => r.trace.coded) ? ' (it reads the path as the caller wrote it, and the router decodes it first: compare ' + (open[0].framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path') + ')' : ''}` : `auth middleware is mounted on ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? ` and ${paths.length - 6} more` : ''} only`, open, [{ file: first.file, line: first.line }, ...open.map((r) => ({ file: r.file, line: r.line }))], open.some((r) => kinds.get(r) === 'raised' || joinsStaff(r)?.power) ? false : open.some((r) => grave(r) && kinds.get(r) !== 'unclear') ? null : open.some((r) => kinds.get(r) === 'unclear') ? 'it looks like a sign-up, and what the new account may do could not be read from the code' : 'every route it leaves open only shows something or is called public, and what is meant for everyone is for whoever wrote it to say');
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };

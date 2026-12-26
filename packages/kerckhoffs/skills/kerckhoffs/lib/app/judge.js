@@ -377,7 +377,9 @@ const picksSome = (op) => { const from = op.links.findIndex((l) => l.name === 'f
 // if (await users.count() === 0) return: open until the first account is made,
 // when there is nobody's data to change. "At most one" is open for longer.
 const nobodyYet = (f, none = (op) => !picksSome(op) && !/\b(?:where|having|join|offset)\b/i.test(op.sql ?? '')) => {
-  const all = (v) => { const op = v?.k === 'x' && readOf(v); return !!op && !op.write && PEOPLE.test(op.table ?? '') && none(op); };
+  // Postgres counts in text: Number(count).
+  const plain = (v) => (v?.k === 'x' && /^(?:Number|parseInt|BigInt)$/.test(v.name ?? '') && v.conv && v.deps?.length === 1 ? settled(v.deps[0]) : v);
+  const all = (w) => { const v = plain(w); const op = v?.k === 'x' && readOf(v); return !!op && !op.write && (PEOPLE.test(op.table ?? '') || POWER.test(parted(op.table))) && none(op); };
   if (f.v && !COMPARES[f.v.op]) return !f.t && all(f.v) && !always(f.v);
   const sides = f.eq ?? f.v?.deps;
   const at = sides?.findIndex((v) => v?.k === 'c' && typeof v.v === 'number') ?? -1;
@@ -994,7 +996,21 @@ export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => 
 // another way to sign up keeps this one for whoever adds people.
 const SIGN_UP = /\/(?:register|registration|sign-?up|join)(?:\/|$)/i;
 const STAFF = /admin|staff|employee|owner/i;
-const makesAccount = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && PEOPLE.test(op.table ?? '') && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? '')));
+// Tables of people who run the place, and of people who work there: what a
+// name says of the second is less, so it is left to a person.
+const parted = (table) => (table ?? '').replace(/([a-z\d])([A-Z])/g, '$1_$2');
+const POWER = /(?:^|_)(?:(?:super_?)?admin(?:istrator)?s?|super_?users?|moderators?|operators?|staff)(?:_(?:users?|accounts?|members?))?$/i;
+const COLLEAGUES = /(?:^|_)(?:employees?|team_?members?|colleagues?|personnel|workers?|managers?|owners?)$/i;
+const addsPassword = (op) => /^(?:insert|create|add|save|put)/i.test(op.verb) && op.rows.some((v) => !!find(v, (w) => w.src?.in === 'body' && /passw|passphrase|^pwd$/i.test(w.src.path.at(-1) ?? '')));
+const makesAccount = (op, path) => addsPassword(op) && (PEOPLE.test(op.table ?? '') || SIGN_UP.test(path ?? '') && !!op.table && !POWER.test(parted(op.table)) && !COLLEAGUES.test(parted(op.table)));
+// The row a route adds for somebody who runs the place or works there, with a
+// password the caller chose: { e, i, op, table, power }, or null.
+export function joinsStaff(r) {
+  if (r.method !== 'POST' || !r.trace) return null;
+  const all = ownWrites(r.trace).filter(({ e, op }) => addsPassword(op) && !isFirst(e.facts)).map((w) => ({ ...w, table: w.op.table, power: POWER.test(parted(w.op.table)) })).filter((w) => w.power || COLLEAGUES.test(parted(w.table)));
+  return all.find((w) => w.power) ?? all[0] ?? null;
+}
+export const adds = (made) => `anyone can add a row to ${made.table}, with a password`;
 // eq(roles.name, 'member'), { where: { name: 'member' } }, WHERE name = 'member':
 // the names a row was looked up by, or none where anything else picks it too.
 const NAMES = /^(?:name|slug|key|code|title|label|role)$/i;
@@ -1021,7 +1037,7 @@ const asked = (all) => {
 // is more than that, 'unclear' where that could not be read. Or null.
 export const signUpOf = (r, routes) => {
   const all = ownWrites(r.trace);
-  if (!(r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op)) && !/admin|staff|invit/i.test(r.path ?? '') && !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? '')))) return null;
+  if (!(r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op, r.path)) && !/admin|staff|invit/i.test(r.path ?? '') && (SIGN_UP.test(r.path ?? '') || !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''))))) return null;
   const ask = asked(all);
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
@@ -1831,6 +1847,17 @@ const TOO_MANY = 1000;
 // findings that name each route left unjudged, and why.
 // With reasons (quiet.js), judge gets a third argument to say why it stays
 // silent, and a route it leaves with no reason is one it did not judge.
+// Which of the routes that were not judged to look at first: one that changes
+// what the request names by an id, then one that changes anything, then one that
+// reads by an id. Kept beside the note, for notes.js.
+export const weights = new WeakMap();
+const named = (op) => filters(op).some((v) => !!find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)));
+function weightOf(r) {
+  const all = accesses(r.trace);
+  if (all.some(({ op }) => op.write && !/^(?:insert|create|add)/i.test(op.verb ?? '') && named(op))) return 3;
+  return all.some(({ op }) => op.write) ? 2 : all.some(({ op }) => named(op)) ? 1 : 0;
+}
+
 export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
   if (!found.used.length) return [];
@@ -1851,7 +1878,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0] });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: weightOf(each) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }
@@ -1871,7 +1898,7 @@ function notJudged(root, check, meta, says, open) {
       fingerprint: fingerprint(check, 'not-judged', project, framework.toLowerCase()),
       message: `${check} did not judge ${says} for ${list.length === 1 ? 'one' : list.length} of the ${framework} routes in ${project === '.' ? 'this project' : project}: ${list.slice(0, 5).map(say).join('; ')}${list.length > 5 ? `; and ${list.length - 5} more, listed in notJudged` : ''}. Nothing here says they are safe: check them by hand.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
-      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => ({ ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) })) } }, list[0].file),
+      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => { const said = { ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) }; weights.set(said, o.weight ?? 0); return said; }) } }, list[0].file),
     });
   });
 }

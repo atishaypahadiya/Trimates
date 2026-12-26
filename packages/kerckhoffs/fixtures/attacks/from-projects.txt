@@ -2873,3 +2873,192 @@ app.post('/login', async (c) => {
   return c.json({ token: await sign({ sub: name, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SIGNING_KEY) })
 })
 export default app
+@@ app people-who-join-the-moderators | unauthenticated-write, problem
+@@ file package.json
+{"name": "people-who-join-the-moderators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO moderators (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-admins-and-no-guard | unauthenticated-write, problem
+@@ file package.json
+{"name": "people-who-join-the-admins-and-no-guard", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: taken } = await db.query('SELECT id FROM admins WHERE email = $1', [email])
+  if (taken.length) return c.json({ error: 'Taken' }, 409)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app register-that-makes-operators | unauthenticated-write, problem
+@@ file package.json
+{"name": "register-that-makes-operators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO operators (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-staff-accounts | unauthenticated-write, problem
+@@ file package.json
+{"name": "people-who-join-the-staff-accounts", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO staff_accounts (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-team | deny-by-default, by hand
+@@ file package.json
+{"name": "people-who-join-the-team", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO team_members (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-employees-and-no-guard | unauthenticated-write, not judged
+@@ file package.json
+{"name": "people-who-join-the-employees-and-no-guard", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO employees (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app first-admin-and-nobody-after | silent, unauthenticated-write
+@@ file package.json
+{"name": "first-admin-and-nobody-after", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/setup', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: [{ count }] } = await db.query('SELECT count(*) FROM admins')
+  if (Number(count) > 0) return c.json({ error: 'Done' }, 403)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app admins-by-invitation | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "admins-by-invitation", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/join-admins', async (c) => {
+  const { invite, email, password } = await c.req.json()
+  const { rows: [found] } = await db.query('SELECT id FROM invites WHERE token = $1 AND used_at IS NULL', [invite])
+  if (!found) return c.json({ error: 'No' }, 403)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app sign-up-of-potters | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "sign-up-of-potters", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: taken } = await db.query('SELECT id FROM potters WHERE email = $1', [email])
+  if (taken.length) return c.json({ error: 'Taken' }, 409)
+  await db.query('INSERT INTO potters (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app sign-up-by-two-paths | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "sign-up-by-two-paths", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO users (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.post('/auth/signup', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO users (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app

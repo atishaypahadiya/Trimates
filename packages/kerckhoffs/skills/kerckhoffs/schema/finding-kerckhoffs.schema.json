@@ -264,6 +264,18 @@
         },
         "project": {"type": "string", "minLength": 1, "description": "For routes, on a routes-not-judged note: the package's directory, . for the subject itself."},
         "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "On a routes-not-judged note: every check that left something unjudged."},
+        "causes": {
+          "type": "array", "maxItems": 50,
+          "description": "On a routes-not-judged note: one entry for each reason, with how many routes it holds up and up to three to look at first, those that change what the request names by an id before the rest.",
+          "items": {
+            "type": "object", "required": ["why", "routes", "first"], "additionalProperties": false,
+            "properties": {
+              "why": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "routes": { "type": "integer", "minimum": 1 },
+              "first": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["file", "line"], "additionalProperties": false, "properties": { "method": { "type": "string" }, "path": { "type": "string" }, "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 } } } }
+            }
+          }
+        },
         "unlisted": {"type": "integer", "minimum": 1, "description": "How many more entries routes would have held."},
         "packages": { "type": "integer", "minimum": 0, "description": "For advisories: how many packages the lockfiles pin." }
       }
