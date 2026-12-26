@@ -363,7 +363,7 @@ const only = (w) => new Set([w]);
 //            of 'caller', 'server' and 'unknown'
 //   lost     calls that name nothing which was found
 export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, followed = false) {
-  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), news: [], guess: new Set(), block: node };
+  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), news: [], guess: new Set(), deep: false, block: node };
   const seen = new Map();
   // What the parameters of a function that was entered were given.
   const given = new Map();
@@ -793,6 +793,8 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     if (n.type === 'TaggedTemplateExpression') { const f = value(n.tag, m, path); if (f?.k === 'fn') enter(f, taking(f.node?.params ?? [], [n.quasi, ...n.quasi.expressions], m, path, ctx)); else if (f?.k === 'x' && specOf(f)) asks(specOf(f), 'a tagged text'); else if (!(f?.k === 'global' && TOTAL.test(f.name))) out.lost.add('a tagged text'); }
     // <Boats />: what draws it runs as the page is made.
     if (n.type === 'JSXOpeningElement' && n.name.type === 'JSXIdentifier' && /^[A-Z]/.test(n.name.name)) { const f = value({ type: 'Identifier', name: n.name.name }, m, path); if (f?.k === 'fn') enter(f, { held: new Set(), from: new Map() }); else if (f?.k === 'x' && specOf(f)) asks(specOf(f), n.name.name); else out.lost.add('a part of a page'); }
+    // sent.firings.entry, with no firings: the runtime's error names the field.
+    if (n.type === 'MemberExpression' && !n.optional && isMember(bare(n.object)) && rootOf(n)?.type === 'Identifier' && !value(n.object, m, path)) out.deep = true;
     if (isMember(n)) {
       const k = nameIn(n);
       const f = k !== null && getters.has(k) ? value(n, m, path) : null;

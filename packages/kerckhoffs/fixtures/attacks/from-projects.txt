@@ -2784,3 +2784,71 @@ app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), wo
   return c.json({ id }, 201)
 })
 export default app
+@@ app counts-by-a-header-behind-one-shared-key | limiter-spoofable-key, not judged
+@@ file package.json
+{"name": "counts-by-a-header-behind-one-shared-key", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import { timingSafeEqual } from 'node:crypto'
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.headers['x-visit-id'] ?? request.ip })
+app.addHook('onRequest', async (request, reply) => {
+  const sent = Buffer.from(String(request.headers['x-api-key'] ?? ''))
+  const kept = Buffer.from(process.env.API_KEY)
+  if (sent.length !== kept.length || !timingSafeEqual(sent, kept)) return reply.code(401).send({ error: 'No key' })
+})
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app counts-by-the-address-behind-one-shared-key | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-address-behind-one-shared-key", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import { timingSafeEqual } from 'node:crypto'
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.ip })
+app.addHook('onRequest', async (request, reply) => {
+  const sent = Buffer.from(String(request.headers['x-api-key'] ?? ''))
+  const kept = Buffer.from(process.env.API_KEY)
+  if (sent.length !== kept.length || !timingSafeEqual(sent, kept)) return reply.code(401).send({ error: 'No key' })
+})
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app says-what-the-runtime-threw | error-detail, by hand
+@@ file package.json
+{"name": "says-what-the-runtime-threw", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const sum = (sent: any) => ({ id: sent.potter?.id ?? 'none', seen: sent.firings.entry.map((v: any) => v.kiln.id) })
+app.post('/kilns', async (c) => {
+  const body = await c.req.json()
+  try {
+    return c.json(sum(body.sent))
+  } catch (error) {
+    return c.json({ error: 'Wrong', details: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app says-nothing-of-what-the-runtime-threw | silent, error-detail, read
+@@ file package.json
+{"name": "says-nothing-of-what-the-runtime-threw", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const sum = (sent: any) => ({ id: sent.potter?.id ?? 'none', seen: sent.firings.entry.map((v: any) => v.kiln.id) })
+app.post('/kilns', async (c) => {
+  const body = await c.req.json()
+  try {
+    return c.json(sum(body.sent))
+  } catch (error) {
+    return c.json({ error: 'Wrong', details: 'Something of what was sent is missing.' }, 500)
+  }
+})
+export default app

@@ -917,8 +917,14 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
       // `ip:${ip}` where nobody is signed in, in a limiter that runs after the
       // sign-in was asked for.
       if (signedIn && [...a.facts].some((f) => (f.v && !f.t ? [f.v] : f.eq && f.t && f.eq.some((q) => q.k === 'c' && !q.v) ? f.eq : []).some(isCaller))) continue;
-      // Taken from a server of its own that showed the secret they share.
-      if (authsIn(a.facts).some((q) => q.kind === 'secret' && q.how !== 'a list of keys') || [...a.facts].some(signedBy)) continue;
+      // Taken from a server of its own that signed it.
+      if ([...a.facts].some(signedBy)) continue;
+      // One key for all may be a server's, or stand in a page that anyone opens.
+      if (authsIn(a.facts).some((q) => q.kind === 'secret' && q.how !== 'a list of keys')) {
+        const by = find(a.v, chosen);
+        if (by) why ??= `its limiter is keyed on ${by.src?.path.at(-1) ?? 'what the request names'} behind one key that every caller shares: whether only a server of the project's own holds that key could not be told`;
+        continue;
+      }
       // What the server saw itself is always there, so what is taken only
       // without it never is.
       if ([...a.facts].some((f) => (f.v && !f.t ? settled(f.v).peer : f.eq && f.t && f.eq.some((q) => settled(q).peer) && f.eq.some((q) => q.k === 'c' && !q.v)))) continue;

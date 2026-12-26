@@ -455,6 +455,7 @@ const SIGNED = /^(?:constructEvent(?:Async)?|verify|verifyAsync|jwtVerify|verify
 // Whose verify() is that of a signature: a mail client's opens a connection.
 const SIGNS = /^(?:jose|jsonwebtoken|fast-jwt|njwt|paseto|aws-jwt-verify|stripe|svix|standardwebhooks|google-auth-library|firebase-admin|@clerk|@octokit\/webhooks[\w-]*|@tsndr\/cloudflare-worker-jwt|@fastify\/jwt|hono\/jwt)(?:\/|$)/;
 const FROM_CALLER = 'all that can fail before it is the reading of what the caller sent, and that error says little more than where it stopped';
+const BY_RUNTIME = 'all that can fail before it is the code itself, and what the runtime says of that names the fields the code reads';
 const FROM_ANYONE = 'all that can fail before it is the reading of a text that the error quotes, and whether that is what the caller sent or something the server keeps was not seen';
 // Why a caught error is no certain leak: { reason } where it says nothing at all, or
 // what is unsure of it; null where it may be any library's.
@@ -476,7 +477,8 @@ function weighed(thrown, file, part) {
   if (thrown.guess.size) return [...thrown.guess][0];
   if (quoted.some((p) => p.from.has('unknown'))) return FROM_ANYONE;
   // What a schema says of the caller's own input is meant for the caller.
-  return !whole && (thrown.reads || quoted.some((p) => p.name !== 'a schema' && p.from.size)) ? FROM_CALLER : words;
+  if (!whole && (thrown.reads || quoted.some((p) => p.name !== 'a schema' && p.from.size))) return FROM_CALLER;
+  return part === 'message' && thrown.deep && !thrown.news.length && !quoted.length ? BY_RUNTIME : words;
 }
 // What the schemas on the routes that end in an error handler are given to read.
 let ending = [];
