@@ -19,10 +19,13 @@
 // middleware whose name says nothing of auth, and a write in a helper the
 // handler calls.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { walk } from '../lib/env.js';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddleware, CALLER } from '../lib/routes.js';
 import { closing, isName, isPunct, flat } from '../lib/js.js';
-import { perFile } from '../lib/isolate.js';
+import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
@@ -91,6 +94,22 @@ const LOGS = /^(?:log|debug|info|warn|error|trace|child|capture\w*|track\w*)$/;
 // again: part of signing in, where the route goes on to make a session.
 const ONE_TIME = /(?:^|_)(?:challenges?|verifications?|nonces?|otps?|one_?times?|magic|(?:reset|login|verification)_?(?:codes?|tokens?|links?)|(?:oauth|auth)_?(?:states?|codes?))(?:_|$)/i;
 const words = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1_$2');
+const literal = (s) => s.replace(/[^\w]/g, '\\$&');
+const inSql = (s) => literal(s).replace(/_/g, '_?').replace(/[A-Z]/g, (c) => `_?${c}`);
+// A role the caller sends, limited where no fact of the route says so: a map or
+// a switch it is looked up in (OPEN[role]), and an enum or a check in the schema.
+function limitedIn(root, files, { column, field }) {
+  const read = (file) => { try { return decode(readFileSync(join(root, file))); } catch { return null; } };
+  const picks = new RegExp(`\\[\\s*(?:[\\w$]+\\??\\.)*${literal(field)}\\s*(?:as\\s[^\\]]*)?\\]|switch\\s*\\([^)]*\\b${literal(field)}\\b`);
+  if (files.map(read).some((text) => text === null || picks.test(text))) return true;
+  const schemas = walk(root, (n) => /\.(?:sql|prisma)$/.test(n)).map(read);
+  if (schemas.includes(null)) return true;
+  const enums = new Set(['enum', ...schemas.flatMap((text) => [...text.matchAll(/\btype\s+(?:"?\w+"?\.)?"?(\w+)"?\s+as\s+enum\b|^\s*enum\s+(\w+)\s*\{/gim)].map((m) => (m[1] ?? m[2]).toLowerCase()))]);
+  const checks = new RegExp(`\\bcheck\\s*\\([^;]*\\b${inSql(column)}\\b`, 'i');
+  const types = new RegExp(`(?:^|[\\s,(])["\`]?${inSql(column)}["\`]?\\s+(?:"?\\w+"?\\.)?["\`]?(\\w+)`, 'gim');
+  return schemas.some((text) => checks.test(text) || [...text.matchAll(types)].some((m) => enums.has(m[1].toLowerCase())));
+}
+
 // A route's first write with the caller not known: { e, reads, decoded },
 // or { judged } when every write is behind a check.
 function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
@@ -104,7 +123,7 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
-    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, judged: true }); }
+    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, sure: made.sure === 'written' || !!made.sure?.some((q) => !limitedIn(root, [r.file, made.e.file], q)), judged: true }); }
   }
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
@@ -162,7 +181,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, write, how, named, locations, gives = null, open = null, staff = null) => {
+  const report = (r, write, how, named, locations, gives = null, open = null, staff = null, sure = false) => {
     const doubt = open ?? (gives === 'unclear' ? 'it is a sign-up, and what the new account may do could not be read from the code' : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null);
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -185,7 +204,7 @@ export function run(root) {
           note: staff ? 'Put the check for an admin on the route, before the row is written. Make the first admin with a script or a setting.' : gives ? 'Set the role of a new account to the least there is, on the server. Make the first admin with a script or a setting, and have an admin raise anyone else.' : 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
-    }), doubt ?? (staff ? false : null)));
+    }), doubt ?? (staff || sure ? false : null)));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -238,7 +257,7 @@ export function run(root) {
     const how = hit.link ? 'nothing on the route authenticates the caller' : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
-    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt, hit.staff);
+    report(r, hit.e, how, false, hit.e.file === r.file && hit.e.line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt, hit.staff, hit.sure);
     return true;
   }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));

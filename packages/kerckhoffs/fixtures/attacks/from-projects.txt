@@ -2873,7 +2873,7 @@ app.post('/login', async (c) => {
   return c.json({ token: await sign({ sub: name, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SIGNING_KEY) })
 })
 export default app
-@@ app people-who-join-the-moderators | unauthenticated-write, problem
+@@ app people-who-join-the-moderators | unauthenticated-write, error
 @@ file package.json
 {"name": "people-who-join-the-moderators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
 @@ file src/index.ts
@@ -2891,7 +2891,7 @@ app.post('/people', async (c) => {
 app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
 app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
 export default app
-@@ app people-who-join-the-admins-and-no-guard | unauthenticated-write, problem
+@@ app people-who-join-the-admins-and-no-guard | unauthenticated-write, error
 @@ file package.json
 {"name": "people-who-join-the-admins-and-no-guard", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
 @@ file src/index.ts
@@ -2909,7 +2909,7 @@ app.post('/people', async (c) => {
   return c.json({ ok: true }, 201)
 })
 export default app
-@@ app register-that-makes-operators | unauthenticated-write, problem
+@@ app register-that-makes-operators | unauthenticated-write, error
 @@ file package.json
 {"name": "register-that-makes-operators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
 @@ file src/index.ts
@@ -2927,7 +2927,7 @@ app.post('/register', async (c) => {
 app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
 app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
 export default app
-@@ app people-who-join-the-staff-accounts | unauthenticated-write, problem
+@@ app people-who-join-the-staff-accounts | unauthenticated-write, error
 @@ file package.json
 {"name": "people-who-join-the-staff-accounts", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
 @@ file src/index.ts

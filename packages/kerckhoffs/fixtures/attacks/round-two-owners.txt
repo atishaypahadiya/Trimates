@@ -412,7 +412,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rto-register-admin | unauthenticated-write, problem
+@@ app rto-register-admin | unauthenticated-write, error
 @@ file package.json = th
 @@ file src/db.ts = tdb
 @@ file src/schema.ts = tsc
@@ -512,7 +512,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rto-register-until-the-address-is-taken | unauthenticated-write, problem
+@@ app rto-register-until-the-address-is-taken | unauthenticated-write, error
 @@ file package.json = th
 @@ file src/db.ts = tdb
 @@ file src/schema.ts = tsc

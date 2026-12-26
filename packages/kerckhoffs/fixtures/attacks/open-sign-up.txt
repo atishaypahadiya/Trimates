@@ -1,0 +1,1276 @@
+@@ shared h
+{"name": "open-sign-up", "type": "module", "dependencies": {"hono": "4.13.28", "drizzle-orm": "0.44.0", "pg": "8.13.0", "zod": "3.23.8", "@hono/zod-validator": "0.4.1", "bcryptjs": "2.4.3"}}
+@@ shared f
+{"name": "open-sign-up", "type": "module", "dependencies": {"fastify": "5.1.0", "@prisma/client": "6.1.0", "bcryptjs": "2.4.3"}}
+@@ shared tables
+import { pgTable, text, uuid, boolean, pgEnum } from 'drizzle-orm/pg-core'
+export const kind = pgEnum('kind', ['potter', 'buyer'])
+export const users = pgTable('users', { id: uuid('id').primaryKey().defaultRandom(), email: text('email').notNull().unique(), passwordHash: text('password_hash').notNull(), role: text('role').notNull().default('user'), kindRole: kind('kind_role'), isSuperuser: boolean('is_superuser').default(false), orgId: uuid('org_id') })
+export const orgs = pgTable('orgs', { id: uuid('id').primaryKey().defaultRandom(), name: text('name') })
+export const roles = pgTable('roles', { id: uuid('id').primaryKey().defaultRandom(), name: text('name') })
+export const invitations = pgTable('invitations', { id: uuid('id').primaryKey().defaultRandom(), token: text('token'), email: text('email') })
+@@ app up-admin-written-in-the-sign-up | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-superuser-written-in-the-sign-up | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/auth/sign-up', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, isSuperuser: true })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-superuser-role-in-the-sign-up | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/auth/sign-up', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'superuser' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-unless-the-address-is-taken | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const taken = await db.select().from(users).where(eq(users.email, email))
+  if (taken.length) return c.json({ error: 'taken' }, 403)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-or-user | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: role ?? 'user' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-as-any-text | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(12), role: z.string() })), async (c) => {
+  const { email, password, role } = c.req.valid('json')
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-from-a-list | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(12), role: z.enum(['user', 'admin']) })), async (c) => {
+  const { email, password, role } = c.req.valid('json')
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-tested | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', zValidator('json', z.object({ email: z.string().email(), password: z.string().min(12), role: z.string().refine((r) => r !== 'admin') })), async (c) => {
+  const { email, password, role } = c.req.valid('json')
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-that-a-list-holds | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!['user', 'admin'].includes(role)) return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-that-may-not-be-admin | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (role === 'admin') return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-in-a-column-with-a-list | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, kindRole: role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-through-a-helper | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { roleFor } from './not-here'
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: roleFor(role) })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-for-one-address | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: email === process.env.KEEPER ? 'admin' : 'user' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-for-the-first-account | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const [{ n }] = await db.select({ n: count() }).from(users)
+  await db.insert(users).values({ email, passwordHash, role: n === 0 ? 'admin' : 'user' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-behind-a-setting | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (process.env.OPEN_DOORS !== 'yes') return c.json({ error: 'closed' }, 404)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-code-of-the-settings | silent, unauthenticated-write
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (code !== process.env.KEEPER_CODE) return c.json({ error: 'code' }, 403)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-an-invitation | silent, unauthenticated-write
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const [inv] = await db.select().from(invitations).where(eq(invitations.token, code))
+  if (!inv) return c.json({ error: 'code' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-check-not-read | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { mayRegister } from './not-here'
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await mayRegister(email)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-check-not-read-that-answers | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { mayRegister } from './not-here'
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!(await mayRegister(email))) return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-behind-middleware-not-read | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { gate } from './not-here'
+app.post('/register', gate, async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-of-a-new-org | silent, unauthenticated-write
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const [org] = await db.insert(orgs).values({ name: email }).returning()
+  await db.insert(users).values({ email, passwordHash, role: 'admin', orgId: org.id })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-of-an-org-not-read | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { makeOrg } from './not-here'
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const org = await makeOrg(email)
+  await db.insert(users).values({ email, passwordHash, role: 'admin', orgId: org.id })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-owner-written-in-the-sign-up | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'owner' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-user-written-in-the-sign-up | silent, unauthenticated-write
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'user' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-behind-an-admin-path | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/admin/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-made-at-users | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/users', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-joins-employees | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO employees (email, password_hash) VALUES ($1, $2)', [email, passwordHash])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-people-joins-employees | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/people', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO employees (email, password_hash) VALUES ($1, $2)', [email, passwordHash])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-joins-team-members | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO team_members (email, password_hash) VALUES ($1, $2)', [email, passwordHash])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-people-joins-team-members | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/people', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO team_members (email, password_hash) VALUES ($1, $2)', [email, passwordHash])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-written-in-sql | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query("INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'admin')", [email, passwordHash])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-in-sql | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)', [email, passwordHash, role])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-f-admin-written-in-the-sign-up | unauthenticated-write, error
+@@ file package.json = f
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role: 'ADMIN' } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-f-role-of-the-request | unauthenticated-write, error
+@@ file package.json = f
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-f-role-of-the-request-as-any-text | unauthenticated-write, error
+@@ file package.json = f
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', { schema: { body: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string', maxLength: 200 }, password: { type: 'string', maxLength: 72 }, role: { type: 'string', maxLength: 20 } } } } }, async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-f-role-of-the-request-from-a-list | unauthenticated-write, by hand
+@@ file package.json = f
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', { schema: { body: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string', maxLength: 200 }, password: { type: 'string', maxLength: 72 }, role: { type: 'string', enum: ['user', 'admin'] } } } } }, async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-f-role-of-the-request-by-a-schema-not-read | unauthenticated-write, by hand
+@@ file package.json = f
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+import { bodies } from './not-here'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', { schema: { body: bodies.register } }, async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-admin-by-a-check-of-a-package | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { assertMayJoin } from 'potters-rules'
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await assertMayJoin(email)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-domain | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!email.endsWith('@kiln.example')) return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-one-address-written-here | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (email !== 'keeper@kiln.example') return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-list-of-addresses | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const KEEPERS = ['keeper@kiln.example']
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!KEEPERS.includes(email)) return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-while-there-is-none | silent, unauthenticated-write
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const had = await db.select().from(users).where(eq(users.role, 'admin'))
+  if (had.length) return c.json({ error: 'done' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-with-fields-asked-for | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!email || !password) return c.json({ error: 'missing' }, 400)
+  if (typeof email !== 'string' || password.length < 12) return c.json({ error: 'short' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-by-a-role-table | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const [r] = await db.select().from(roles).where(eq(roles.name, role))
+  if (!r) return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: r.name })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-looked-up-first | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  const [r] = await db.select().from(roles).where(eq(roles.name, role))
+  if (!r) return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-map | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const OPEN: Record<string, boolean> = { user: true }
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!OPEN[role]) return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-set | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const OPEN = new Set(['user'])
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!OPEN.has(role)) return c.json({ error: 'role' }, 400)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-switch | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  switch (role) { case 'user': case 'buyer': break; default: return c.json({ error: 'role' }, 400) }
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-parse | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role } = z.object({ email: z.string(), password: z.string(), role: z.enum(['user', 'admin']) }).parse(await c.req.json())
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-schema-not-read | unauthenticated-write, not judged
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Join } from './not-here'
+app.post('/register', async (c) => {
+  const { email, password, role } = Join.parse(await c.req.json())
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-validator-not-read | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Join } from './not-here'
+app.post('/register', zValidator('json', Join), async (c) => {
+  const { email, password, role } = c.req.valid('json')
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-f-role-of-the-request-by-a-prisma-list | unauthenticated-write, by hand
+@@ file package.json = f
+@@ file schema.prisma
+enum Role {
+  USER
+  BUYER
+}
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  passwordHash String
+  role Role @default(USER)
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })
+@@ app up-role-of-the-request-by-a-check-in-sql | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file schema.sql
+create table users (id uuid primary key, email text unique, password_hash text, role text not null check (role in ('user','buyer')));
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)', [email, passwordHash, role])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-a-domain-in-a-pattern | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!/@kiln\.example$/.test(email)) return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-for-any-address-with-an-at | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (!email.includes('@')) return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-admin-by-the-end-of-an-address | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  if (email.split('@')[1] !== 'kiln.example') return c.json({ error: 'no' }, 400)
+  await db.insert(users).values({ email, passwordHash, role: 'admin' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-that-a-map-turns | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const OPEN: Record<string, boolean> = { user: true }
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await db.insert(users).values({ email, passwordHash, role: OPEN[role] ? role : 'user' })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-by-a-type-in-sql | unauthenticated-write, by hand
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file schema.sql
+create type part as enum ('user','buyer');
+create table users (id uuid primary key, email text unique, password_hash text, role part not null);
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)', [email, passwordHash, role])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-role-of-the-request-and-text-in-sql | unauthenticated-write, error
+@@ file package.json = h
+@@ file src/schema.ts = tables
+@@ file schema.sql
+create table users (id uuid primary key, email text unique, password_hash text, role text not null);
+@@ file src/index.ts
+import { Hono } from 'hono'
+import bcrypt from 'bcryptjs'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { and, eq, count } from 'drizzle-orm'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import { users, orgs, invitations, roles } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+import { Pool } from 'pg'
+const pool = new Pool()
+app.post('/register', async (c) => {
+  const { email, password, role, code } = await c.req.json()
+  const passwordHash = await bcrypt.hash(password, 12)
+  await pool.query('INSERT INTO users (email, password_hash, role) VALUES ($1, $2, $3)', [email, passwordHash, role])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app up-f-role-of-the-request-and-text-in-prisma | unauthenticated-write, error
+@@ file package.json = f
+@@ file schema.prisma
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  passwordHash String
+  role String @default("user")
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.post('/register', async (request, reply) => {
+  const { email, password, role } = request.body as any
+  await prisma.user.create({ data: { email, passwordHash: await bcrypt.hash(password, 12), role } })
+  return reply.code(201).send({ ok: true })
+})
+app.listen({ port: 3000 })

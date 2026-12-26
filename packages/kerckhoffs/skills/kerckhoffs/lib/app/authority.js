@@ -135,3 +135,53 @@ export function rights(op, ask) {
 
 // The ids of the teams an insert makes.
 export const idsMade = (op, ask) => (!isTeam(op.table) ? [] : (op.sql ? ofSql(op, ask.placed(op)) ?? [] : op.rows.map(settled).filter((q) => q.k === 'obj').flatMap((q) => [...q.props, ...(settled(q.props.get('data') ?? con(null)).props ?? [])])).filter(([k]) => /^_?id$/i.test(k)).map(([, v]) => settled(v)));
+
+// Who runs the place, by a word nobody uses for less. An owner or a manager is
+// often just whoever opened the account, and an org_admin runs one team.
+const RUNS = /^(?:(?:super|sys(?:tem)?|site|global|app)[_ -]?)?(?:admin(?:istrator)?s?|users?(?<=super[_ -]?users?))$|^(?:root|staff|sudo|moderators?|operators?|\*)$/i;
+const runs = (s) => RUNS.test(words(s).join('_') || s);
+const isYes = (v) => v.k === 'c' && (v.v === true || v.v === 1 || isStr(v) && /^(?:true|yes|1)$/i.test(v.v));
+// Every way the value is made says so. One way of several may have been picked
+// for a reason: the first account, an address on a list.
+function written(v, flag, ask, depth = 0) {
+  if (depth > 8) return false;
+  const all = alts(settled(v));
+  if (all.length !== 1 || all[0].v !== v) return all.length > 0 && all.every((a) => written(a.v, flag, ask, depth + 1));
+  if (flag && isYes(v)) return true;
+  if (isStr(v)) return runs(v.v);
+  if (v.k === 'arr') return v.items.some((i) => written(i, false, ask, depth + 1));
+  if (v.k === 'x' && !v.call && !v.src && !ask.input(v) && /^[A-Z][A-Z_\d]*$/.test(v.name ?? '')) return runs(v.name);
+  if (ask.input(v) || ask.invited(v)) return false;
+  const by = ask.lookedUp(v);
+  return !!by?.length && by.every(runs);
+}
+// The caller's own word, with nothing seen that says which words will do.
+const free = (s) => s === undefined || ['string', 'boolean', 'number'].includes(s?.type) && !s.tests && !s.told && !s.changed && !s.pattern && !s.starts;
+function askedFor(v, ask, depth = 0) {
+  if (depth > 8) return null;
+  const all = alts(settled(v));
+  if (all.length !== 1 || all[0].v !== v) return all.map((a) => (ask.limited(a.v, a.facts) ? null : askedFor(a.v, ask, depth + 1))).find(Boolean) ?? null;
+  return v.k === 'x' && v.src?.in === 'body' && !v.call && !v.conv && free(v.schema) && !ask.limited(v) ? v.src.path.at(-1) ?? null : null;
+}
+// Every column of the row and of what is nested in it as data, or none where
+// the row is one thing or another.
+function columnsOf(v, depth = 0) {
+  const all = alts(settled(v));
+  const q = all.length === 1 ? settled(all[0].v) : null;
+  if (depth > 4 || q?.k !== 'obj') return q?.k === 'arr' ? q.items.map((i) => columnsOf(i, depth + 1)).flat() : [];
+  const here = [...q.props];
+  return [here, ...here.filter(([k]) => /^(?:data|create)$/i.test(k)).flatMap(([, w]) => columnsOf(w, depth + 1))];
+}
+// Whether the code itself shows that a row 'more' was said of is an admin's:
+// 'written' in it, or the columns the caller fills with nothing seen to limit
+// them. A row that names a team is left alone: an admin there may be one of it.
+export function surely(op, ask) {
+  if (isTeam(op.table) || /member/i.test(op.table ?? '')) return null;
+  const told = op.sql ? ofSql(op, ask.placed(op)) : null;
+  const rows = told ? [told] : op.rows.flatMap((row) => columnsOf(row));
+  if (rows.some((row) => row.some(([k]) => teamOf(k)))) return null;
+  const of = rows.flat().filter(([k]) => carries(k));
+  if (of.some(([k, v]) => written(v, named(k), ask))) return 'written';
+  const open = of.filter(([k]) => !ask.listed(k)).map(([column, v]) => ({ column, field: askedFor(v, ask) })).filter((q) => q.field);
+  return open.length ? open : null;
+}

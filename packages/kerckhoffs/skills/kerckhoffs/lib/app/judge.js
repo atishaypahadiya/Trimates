@@ -12,7 +12,7 @@ import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
-import { carries, idsMade, isTeam, ofSql, rights } from './authority.js';
+import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -1034,7 +1034,8 @@ const asked = (all) => {
   return ask;
 };
 // A sign-up as { kind, e, i }: 'ordinary', 'raised' where the account it makes
-// is more than that, 'unclear' where that could not be read. Or null.
+// is more than that, 'unclear' where that could not be read. Or null. sure: the
+// code shows it by itself, and nothing on the way may be there to stop it.
 export const signUpOf = (r, routes) => {
   const all = ownWrites(r.trace);
   if (!(r.method === 'POST' && all.length > 0 && all.every(({ op }) => /^(?:insert|create|add|save|put)/i.test(op.verb) && !STAFF.test(op.table ?? '')) && all.some(({ op }) => makesAccount(op, r.path)) && !/admin|staff|invit/i.test(r.path ?? '') && (SIGN_UP.test(r.path ?? '') || !routes.some((q) => q !== r && q.method === 'POST' && q.path !== r.path && SIGN_UP.test(q.path ?? ''))))) return null;
@@ -1042,9 +1043,37 @@ export const signUpOf = (r, routes) => {
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
   const left = said.filter((w) => !isFirst(w.e.facts));
-  const at = left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
-  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i };
+  const plainly = left.find((w) => w.said === 'more' && plainlyMore(r, w, all, ask));
+  const at = plainly ?? left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
+  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
 };
+// What may be somebody's say in who gets here, without being a check of the
+// caller: a setting, an invitation, one address, a refusal for a reason that
+// is not that the account is there already.
+const CHECKS = /^(?:assert|ensure|require|check|verify|validate|guard|authori[sz]e|allow|may|can|is)(?:[A-Z_]|$)/;
+const PICKS = /^(?:includes|has|endsWith|startsWith|indexOf|some|every|find|findIndex|get)$/;
+const fromCaller = (v) => !!find(v, (w) => !!w.src?.in);
+// email === 'a@b.example', KEEPERS.includes(email), /@b\.example$/.test(email):
+// some callers and not others. An address that must hold an @ is any address.
+const singles = (f) => sidesOf(f).some((v) => !!v.call && fromCaller(v) && (PICKS.test(v.name ?? '') ? !(v.args ?? []).some((a) => /^[@.]$/.test(settled(a).v ?? '')) : /@[\w-]{2,}|\\\.[a-z]{2,}/i.test(String(v.re?.v ?? ''))))
+  || !!f.eq && sidesOf(f).some((v) => isStr(v) && v.v) && sidesOf(f).some((v) => v.name !== 'typeof' && !/^content-type$/i.test(v.name ?? '') && fromCaller(v));
+const looksUp = (v, table) => !!find(v, (w) => { const q = w.k === 'x' && w.call ? dataOp(w) : null; return !!q && !q.write && (!table || q.table === table); });
+// A row that was looked up is no setting, though its connection was opened with one.
+const mayStop = (r, { e, i, op }) => r.trace.spent || r.trace.cut
+  || [...e.facts].some((f) => isEnvIn(sidesOf(f).filter((v) => !looksUp(v))) || singles(f))
+  || accesses(r.trace).some(({ op: q }) => !q.write && (holdsOwnSecret(q) || /invit|allow|setting|config/i.test(q.table ?? '')))
+  || refusals(r.trace).some((q) => [401, 403].includes(q.status) && ![...q.e.facts].some((f) => sidesOf(f).some((v) => looksUp(v, op.table))))
+  // await mayRegister(email), whose code was not found, or that is named like a check: it may throw.
+  || r.trace.events.slice(0, i).some((q) => q.type === 'call' && !dataOp(q.v) && (/^(?:[.~#]|@\/)/.test(specOf(q.v) ?? '') || CHECKS.test(q.v.name ?? '')));
+// 'written', or the columns the caller fills as { column, field }: whether a
+// list in the project's own text limits those is for the check to look up.
+function plainlyMore(r, w, all, ask) {
+  if (all.some(({ op }) => isTeam(op.table)) || mayStop(r, w)) return null;
+  const facts = [...w.e.facts, ...refusals(r.trace).flatMap((q) => [...q.e.facts])];
+  const limited = (v, own = []) => [...facts, ...own ?? []].some((f) => sidesOf(f).some((s) => s !== v && !!find(s, (q) => q === v || !!q.src && q.src.in === v.src?.in && q.src.path.join('.') === v.src.path.join('.')) && (f.eq || !s.src)));
+  const listed = (column) => { const d = settled(w.op.declares?.args?.[1] ?? con0); const c = d.name === 'Schema' ? settled(d.args?.[0] ?? con0) : d; const at = c.k === 'obj' ? c.props.get(column) : null; return !!at && !!find(at, (q) => /enum/i.test(q.name ?? '') || q.k === 'obj' && q.props.has('enum')) || !!w.op.declares?.args?.[2]; };
+  return surely(w.op, { ...ask, limited, listed });
+}
 // The first account is somebody's to make, and after it nobody gets here.
 // So with the first admin: a role written in the code, and no name or address
 // looked up to see whether it is taken.

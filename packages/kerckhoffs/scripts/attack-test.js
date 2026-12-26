@@ -8,7 +8,8 @@
 //
 // <expected> is the check that must report it, "<check>, problem" as an error or
 // a warning, or held back by nothing but the rate its whole check is wrong at
-// (UNSURE in lib/app/weigh.js), "<check>, by hand" as something to look at and no more; "<check>, not
+// (UNSURE in lib/app/weigh.js), "<check>, error" where not even that may hold it
+// back, "<check>, by hand" as something to look at and no more; "<check>, not
 // judged" when the most that can truly be said is that the route was not judged;
 // "<check>, said" when either will do, and only silence is wrong;
 // "<check>, <check>" where both must; "silent"
@@ -63,7 +64,7 @@ function run({ name, want, files }, dir) {
   const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
   const [check, more] = want.split(', ');
   const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity !== 'info' ? 'problem' : f.kerckhoffs?.byHand?.why === UNSURE[f.check] ? 'held' : 'by hand')));
-  const as = { problem: () => levels.has('problem') || levels.has('held'), 'by hand': () => (levels.has('by hand') || levels.has('held')) && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check), said: () => open.has(check) || real.has(check) };
+  const as = { error: () => levels.has('problem'), problem: () => levels.has('problem') || levels.has('held'), 'by hand': () => (levels.has('by hand') || levels.has('held')) && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check), said: () => open.has(check) || real.has(check) };
   const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? (as[more] ?? (() => real.has(check) && real.has(more)))() : real.has(check);
   // Silence is said to be safety, so a check with a list of reasons (lib/app/quiet.js) gives one each time.
   const bare = findings.flatMap((f) => f.kerckhoffs?.notJudged?.routes ?? []).find((r) => /holds no reason why$/.test(r.why ?? ''));

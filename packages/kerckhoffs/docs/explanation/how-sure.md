@@ -39,8 +39,20 @@ That is a small sample, and most of the 19 were error texts and rate limits.
 
 ## What still says error
 
-- **An open route that makes an admin or a member of staff.** This was tried on small apps only: none of the 99 projects had one.
+- **An open route that plainly makes an admin.** This was tried on small apps only: none of the 99 projects had one.
 - **A finding `--live` sees on the running app.** It is no longer in doubt.
+
+## What plainly makes an admin
+
+No check of the caller was seen, and the code shows one of these:
+
+- A new account with a password goes into a table named for admins, staff, moderators or operators.
+- A sign-up, such as `POST /register`, writes such a role in the code: `role: 'admin'`, `isSuperuser: true`.
+- A sign-up takes the role from the request, and nothing in the code limits which.
+
+It isn't an error when something may limit it or couldn't be read: a list of roles, a setting, an invitation, the first account only, a row that belongs to a team. Nor is the role `owner` or `manager`, which often means an ordinary account.
+
+A new row in `employees` or `team_members` is never an error. The route is named as not judged, or as one to check by hand.
 
 ## Routes that were not judged
 
