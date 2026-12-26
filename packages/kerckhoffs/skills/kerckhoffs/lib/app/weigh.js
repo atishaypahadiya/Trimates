@@ -11,8 +11,15 @@ import { apps } from './index.js';
 
 // Checks below the bar, and what each is unsure of.
 export const UNSURE = {
+  'auth-rate-limit': 'a limiter may be made in a way this reader does not follow, and some sign-in routes take nothing that can be guessed',
+  'client-derived-value': 'the value may be checked further on, or the caller may be somebody who is allowed to choose it',
+  'costly-unlimited': 'a guard or a limit may stand in front in a way this reader does not follow',
   csrf: 'whether another site can really send this request turns on cookie attributes, content types and proxies that are often set outside the code that was read',
   'object-ownership': 'some records are meant for more than their owner, and code does not always say which',
+  'error-detail': 'the error may be one whose words the app wrote itself',
+  'input-bounds': 'the bounds may be checked somewhere else, or the numbers may be in what the app answers and not in what it is sent',
+  'mass-assignment': 'the body may be kept as one value and not as the fields of a row',
+  'unauthenticated-write': 'a check of who is calling may stand in front in a way this reader does not follow',
   'deny-by-default': 'a route may be open on purpose, and code seldom says so',
   'flow-order': 'a row called paid may be marked by hand, or by a payment confirmed in a way this reader does not follow',
   'limiter-spoofable-key': 'a proxy in front may write that header itself, and an address may be only what is left when nobody is signed in',

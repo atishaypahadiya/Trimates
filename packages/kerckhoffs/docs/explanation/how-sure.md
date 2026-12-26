@@ -1,46 +1,50 @@
 # How sure a finding on Hono or Fastify is
 
-A check may report a problem on these two frameworks only while at most 1 in 10 of its reports read so far was wrong. The others say `Check by hand`, with the reason, and never fail a run.
+On these two frameworks the route checks point at places to look, and leave the verdict to you. Each of their findings says `Check by hand` with the reason, and doesn't fail a run.
 
-## Where the numbers come from
+## Why they don't say error yet
 
-Findings from 306 public projects were read against the code, all but four of them by readers who hadn't worked on the checks. Mistakes they found were then fixed on the same projects, so these numbers say how the checks do on code they were tuned on, and an unseen project may do worse.
+A check may call something a problem only when at most 1 in 10 of its reports is wrong on projects it has never seen. None of them has shown that yet: in the measurement below, about 1 in 3 of the reports they were ready to call problems was wrong.
+
+## What was measured
+
+On 25 December 2026, 99 public projects that nobody had tuned the checks for were scanned once. Readers who hadn't worked on the checks read 325 of the reports against the code: at most four problems and one note by hand for each check and project, picked at random.
 
 A report that a careful person could call either way counts as read and not as wrong.
 
-## Checks that report a problem
-
 | Check | Reports read | Wrong |
 |---|---|---|
-| `auth-rate-limit` | 80 | 5 |
-| `client-derived-value` | 13 | 1 |
-| `costly-unlimited` | 30 | 3 |
-| `error-detail` | 152 | 13 |
-| `input-bounds` | 31 | 2 |
-| `mass-assignment` | 17 | 1 |
-| `unauthenticated-write` | 42 | 1 |
+| `auth-rate-limit` | 45 | 14 |
+| `client-derived-value` | 13 | 6 |
+| `costly-unlimited` | 12 | 6 |
+| `csrf` | 18 | 4 |
+| `deny-by-default` | 11 | 4 |
+| `error-detail` | 109 | 23 |
+| `flow-order` | 6 | 5 |
+| `input-bounds` | 22 | 15 |
+| `limiter-spoofable-key` | 21 | 7 |
+| `limiter-unmounted` | 1 | 0 |
+| `mass-assignment` | 2 | 2 |
+| `object-ownership` | 12 | 7 |
+| `ssrf` | 6 | 4 |
+| `unauthenticated-write` | 47 | 26 |
 
-A check with fewer than 30 reports read could be well over or under its share here.
+With fewer than 30 reports read, a check's real share could be far from the one here.
 
-## Checks that say check by hand
+## What they missed
 
-| Check | What it can't tell from the code |
-|---|---|
-| `csrf` | Whether another site can really send the request: cookie attributes and proxies are often set elsewhere. |
-| `deny-by-default` | Whether a route is open on purpose. |
-| `flow-order` | Whether a row called paid was marked by hand, or by a payment confirmed in a way that isn't followed. |
-| `limiter-spoofable-key` | Whether a proxy in front writes the header, or the address is only what is left when nobody is signed in. |
-| `limiter-unmounted` | Whether the limiter is used from code that wasn't read. |
-| `object-ownership` | Whether a record is meant for more people than its owner. |
-| `ssrf` | Whether the address is checked in a way that isn't followed. |
+Another reader looked for holes in 100 random routes of the same projects without seeing any findings, and was sure of 19. The checks passed over none of them in silence.
 
-One kind of open route stays a problem under `deny-by-default`: one that lets anyone make an account with more rights than an ordinary one.
+That is a small sample, and most of the 19 were error texts and rate limits.
 
-A check with a doubt about a single finding can also put that one by hand. The finding says why.
+## What still says error
+
+- **An open route that makes an admin or a member of staff.** This was tried on small apps only: none of the 99 projects had one.
+- **A finding `--live` sees on the running app.** It is no longer in doubt.
 
 ## Routes that were not judged
 
-A route a check couldn't follow is named with the reason, and never passed over. This is common: `object-ownership` could not judge at least 43% of the routes in those projects.
+A route a check couldn't follow is named with the reason. This is common: `error-detail` could not judge at least 42% of the routes in those projects, and `object-ownership` at least 39%.
 
 ## Express and Next.js
 

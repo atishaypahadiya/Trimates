@@ -16,6 +16,7 @@ import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { scan } from '../bin/kerckhoffs.js';
+import { weigh } from '../lib/app/weigh.js';
 import { con, could, fact, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -286,7 +287,10 @@ for (const [name, line] of [
   ok('config: a middleware the owner calls the admin check is taken for one, and the report names the routes', before.includes('client-derived-value') && !after.some((f) => f.check === 'client-derived-value') && after.some((f) => f.check === 'owner-word' && /PATCH \/admin\/orders\/:id/.test(f.message)), JSON.stringify([before, after.map((f) => [f.check, f.message.slice(0, 200)])]));
   build({ 'src/limit.ts': "import { rateLimiter } from 'hono-rate-limiter'\nexport const loginLimiter = rateLimiter({ windowMs: 60000, limit: 5, keyGenerator: (c) => 'all' })\n", 'src/index.ts': `${H}${D}const app = new Hono()\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = await prisma.user.findUnique({ where: { email } }); if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({ error: 'no' }, 401); return c.json({ ok: true }) })\nexport default app\n` });
   const login = scan(join(DIR, String(n)), { only: ['auth-rate-limit', 'limiter-unmounted'] }).findings;
-  ok('levels: a limiter nobody uses, said by hand, does not stand in for the open sign-in route', login.some((f) => f.check === 'auth-rate-limit' && f.severity !== 'info'), JSON.stringify(login.map((f) => [f.check, f.severity, f.message.slice(0, 160)])));
+  ok('levels: a limiter nobody uses, said by hand, does not stand in for the open sign-in route', login.some((f) => f.check === 'auth-rate-limit' && !f.kerckhoffs.notJudged && f.where.endpoints?.some((e) => e.route === '/login')), JSON.stringify(login.map((f) => [f.check, f.severity, f.message.slice(0, 160)])));
+  const levels = (framework, check) => { const f = weigh(framework, { check, severity: 'error', message: 'Said.', where: {}, kerckhoffs: {} }); return [f.severity, f.message === 'Said.', f.kerckhoffs.byHand?.framework ?? null]; };
+  const measured = ['auth-rate-limit', 'client-derived-value', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'object-ownership', 'ssrf', 'unauthenticated-write'];
+  ok('levels: every check measured on Hono and Fastify is by hand there, and an error elsewhere', measured.every((c) => same(levels('Hono', c), ['info', false, 'Hono']) && same(levels(null, c), ['error', true, null])), JSON.stringify(measured.filter((c) => !same(levels('Hono', c), ['info', false, 'Hono']))));
   const stray = (deps) => {
     n++;
     mkdirSync(join(DIR, String(n), 'src'), { recursive: true });
@@ -316,7 +320,7 @@ for (const [name, line] of [
     for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', pg: '8.13.0' } }), 'src/said.js': "export const said = (error, request, reply) => { reply.code(500).send({ error: error.stack }) }\n", 'src/one.js': of('/reeds', 3000), 'src/two.js': of('/ponds', 3001) })) writeFileSync(join(DIR, String(n), f), text);
     return scan(join(DIR, String(n)), { only: ['error-detail'] });
   })();
-  ok('errors: a handler two apps share is the handler of the routes of both', pair.findings.some((f) => f.check === 'error-detail' && f.severity !== 'info') && !Object.values(pair.kerckhoffs.checks).some((c) => c?.quiet?.length), JSON.stringify(Object.values(pair.kerckhoffs.checks).flatMap((c) => c?.quiet ?? [])));
+  ok('errors: a handler two apps share is the handler of the routes of both', pair.findings.some((f) => f.check === 'error-detail' && !f.kerckhoffs.notJudged) && !Object.values(pair.kerckhoffs.checks).some((c) => c?.quiet?.length), JSON.stringify(Object.values(pair.kerckhoffs.checks).flatMap((c) => c?.quiet ?? [])));
 
   // The file that is started, or its app taken by a test: served either way.
   for (const [i, asks] of ['require.main === module', 'require.main == module', '!module.parent', 'module.parent === null'].entries()) {

@@ -35,7 +35,7 @@
       "id": "k72b",
       "check": "unauthenticated-write",
       "title": "DELETE /api/products/:id asks nobody who they are",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/index.ts",
         "line": 22
@@ -45,7 +45,7 @@
       "id": "k72c",
       "check": "auth-rate-limit",
       "title": "POST /login takes as many guesses as anyone cares to send",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "assistant/src/server.js",
         "line": 15
@@ -55,7 +55,7 @@
       "id": "k72d",
       "check": "costly-unlimited",
       "title": "POST /ask calls a paid API as often as it is asked",
-      "severity": "warning",
+      "severity": "info",
       "where": {
         "file": "assistant/src/server.js",
         "line": 26
@@ -85,7 +85,7 @@
       "id": "k72g",
       "check": "error-detail",
       "title": "setErrorHandler answers with the stack trace",
-      "severity": "warning",
+      "severity": "info",
       "where": {
         "file": "src/index.ts",
         "line": 16
@@ -105,7 +105,7 @@
       "id": "k72i",
       "check": "input-bounds",
       "title": "POST /api/orders: the schema takes any quantity, a negative one too",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/routes/orders.ts",
         "line": 28
@@ -135,7 +135,7 @@
       "id": "k72l",
       "check": "mass-assignment",
       "title": "PATCH /api/profile writes whatever fields the body names, role among them",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/index.ts",
         "line": 28
@@ -145,7 +145,7 @@
       "id": "k72m",
       "check": "client-derived-value",
       "title": "POST /api/orders keeps the browser's own total",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "src/routes/orders.ts",
         "line": 30

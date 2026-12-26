@@ -4,7 +4,7 @@ Each section is the release's notes, as published.
 
 ## Unreleased
 
-The route checks now read apps built on Hono and Fastify.
+The route checks now read apps built on Hono and Fastify. What they find there is something to check by hand and not an error, because on 99 projects they had never seen, about 1 in 3 of the problems they reported was wrong ([how sure a finding is](docs/explanation/how-sure.md)).
 
 ### Baseline-affecting
 
@@ -13,8 +13,9 @@ The route checks now read apps built on Hono and Fastify.
 
 ### Added
 
-- **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named by each check that could not judge it, with the reason.
-- **Hono and Fastify with `--live`.** The probes run on their routes too. A route is sent only what its code shows to be harmless.
+- **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named in one note for each package, with the reason. An open route that makes an admin or a member of staff is an error.
+- **`publicRoutes` and `adminChecks` in the config.** Say that a route is public on purpose, or that a function is the admin check. The report shows it as your word, not as something proved ([configuration](docs/reference/configuration.md)).
+- **Hono and Fastify with `--live`.** The probes run on their routes too, and a finding seen on the running app is a problem. A route is sent only what its code shows to be harmless.
 - **`secret-in-repo` on Hono and Fastify.** A token checked with a secret that is written in the code is an error: anyone who can read the repository can sign in as any user.
 
 ### Fixed
@@ -23,7 +24,7 @@ The route checks now read apps built on Hono and Fastify.
 
 ### Exit codes on existing projects
 
-- **0 to 1** on a Hono or Fastify project where a route check finds an error or a warning: its routes were not read before.
+- **0 to 1** on a Hono or Fastify project where anyone can make themselves an admin, or a token is checked with a secret written in the code. Everything else the route checks find there leaves the exit code as it was.
 
 ## 0.7.2 (2026-12-23)
 

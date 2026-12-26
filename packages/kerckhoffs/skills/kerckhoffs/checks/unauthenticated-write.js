@@ -185,7 +185,7 @@ export function run(root) {
           note: staff ? 'Put the check for an admin on the route, before the row is written. Make the first admin with a script or a setting.' : gives ? 'Set the role of a new account to the least there is, on the server. Make the first admin with a script or a setting, and have an admin raise anyone else.' : 'Authenticate first, on every path: put the auth middleware on the route, or refuse at the top of the handler when there is no session, before any branch. Then check the caller owns what they change.',
         },
       }, r.file),
-    }), doubt));
+    }), doubt ?? (staff ? false : null)));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
