@@ -1136,8 +1136,8 @@ export const startRun: Tool = {
       now = phase;
       ctx.progress?.({ run: { plan, phase, parts: [...live.values()], ...(step ? { step } : {}) } });
     };
-    if (proving)
-      proving.step = (said) => {
+    for (const p of provings)
+      p.step = (said) => {
         step = said;
         tell(now);
       };

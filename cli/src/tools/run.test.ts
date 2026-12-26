@@ -1051,6 +1051,16 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     expect(readFileSync(join(project, 'TRIMATES.md'), 'utf8')).toContain('## Start commands\n\n```\napps/api: npm start\napps/web: npm start\n```');
   });
 
+  it('says which app the VM is on, for each app and not only the first', async () => {
+    const { ctx } = twoApps({});
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (request) => (request.onStage?.('start'), run(request));
+    const steps: string[] = [];
+    ctx.progress = (u) => u.run.step && steps.at(-1) !== u.run.step && steps.push(u.run.step);
+    await start(ctx, { inspectors: ['kerckhoffs'] });
+    expect(steps).toEqual(['apps/api: starting the app', 'apps/web: starting the app']);
+  });
+
   it('judges no finding by a VM that started another app', async () => {
     const { ctx } = twoApps({});
     const run = ctx.inspectors!.prover!.run;
