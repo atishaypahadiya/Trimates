@@ -231,19 +231,26 @@ function yamlSays(text: string, keys: ReadonlySet<string>, argv: boolean): Said[
     }
     return j.text.trim() ? commandsIn(j, cd) : [];
   };
+  // Each line that gives a folder, read once: a step is walked for each command in it, and a hostile one is long.
+  const folders = new Map<number, { col: number; dir: string }>();
+  const indents = lines.map(indent);
+  lines.forEach((l, j) => {
+    const m = l.includes('working-directory') ? YAML_KEY.exec(l) : null;
+    const dir = m?.[3] === 'working-directory' ? scalar(m[4] ?? '') : undefined;
+    if (dir !== undefined) folders.set(j, { col: m![1]!.length, dir });
+  });
+  const depths = new Set([...folders.values()].map((f) => f.col));
   // The folder a workflow's step says it runs in, wherever in the step it says so.
   const folderOf = (i: number, col: number) => {
-    const said = (l: string) => {
-      const m = YAML_KEY.exec(l);
-      return m && m[1]!.length === col && m[3] === 'working-directory' ? scalar(m[4] ?? '') : undefined;
-    };
-    for (let j = i; j >= 0 && (!lines[j]!.trim() || indent(lines[j]!) >= col || j === i || /^\s*-/.test(lines[j]!)); j--) {
-      const d = said(lines[j]!);
+    if (!depths.has(col)) return undefined;
+    const said = (j: number) => (folders.get(j)?.col === col ? folders.get(j)!.dir : undefined);
+    for (let j = i; j >= 0 && (indents[j]! >= col || j === i || !lines[j]!.trim() || /^\s*-/.test(lines[j]!)); j--) {
+      const d = said(j);
       if (d !== undefined) return d;
-      if (/^\s*-\s/.test(lines[j]!) && indent(lines[j]!) < col) break;
+      if (indents[j]! < col && /^\s*-\s/.test(lines[j]!)) break;
     }
-    for (let j = i + 1; j < lines.length && (!lines[j]!.trim() || indent(lines[j]!) >= col); j++) {
-      const d = said(lines[j]!);
+    for (let j = i + 1; j < lines.length && (indents[j]! >= col || !lines[j]!.trim()); j++) {
+      const d = said(j);
       if (d !== undefined) return d;
     }
     return undefined;
