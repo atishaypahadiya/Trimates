@@ -96,7 +96,9 @@ export function probeRepo(dir: string, home = homedir()): RepoState {
   const status = git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=all']);
   if (status.status !== 0) return { kind: 'unsafe', why: NO_ANSWER };
 
-  return { kind: 'git', root, commonDir, head: head.status === 0 ? head.stdout.toString().trim() : null, dirty: status.stdout.length > 0 };
+  // A run saves how the app starts in TRIMATES.md and reads that file where it is, so it alone is no code left out.
+  const changed = status.stdout.toString().split('\0').filter((e) => e && !/^(?:\?\?| M|M |MM|A |AM) (?:.*\/)?TRIMATES\.md$/.test(e));
+  return { kind: 'git', root, commonDir, head: head.status === 0 ? head.stdout.toString().trim() : null, dirty: changed.length > 0 };
 }
 
 // What a checkout of the commit holds that the code does not: git worktree add fills in no submodule, and

@@ -10,6 +10,18 @@ export function runCommand(text: string): Record<string, unknown> | undefined {
   return m ? { inspectors: ['kerckhoffs'], ...(m[1] ? { fix: true } : {}) } : undefined;
 }
 
+const ASKED = /\b(?:check|prove|scan|audit|test|fix|review|secur\w*|vulnerab\w*|run)\b/i;
+const DECLINED = /\b(?:can(?:['’]|no)?t|can not|won['’]t|unable to|not able to)\b/i;
+export const RUN_WITHOUT_MODEL = 'Type /run to check this folder, or /run fix to also fix what it proves. Trimates starts it itself, with no model asked.';
+
+// Some models decline a security run in one wording and start it in another, and a person told only "I can't" has
+// no way on: when they asked for a check and the turn ended in a refusal with nothing started, Trimates says /run.
+export function declinedRun(text: string, turn: readonly ChatMessage[]): boolean {
+  const last = turn.at(-1);
+  const started = turn.some((m) => m.role === 'assistant' && m.toolCalls?.some((c) => c.name === 'start_run' || c.name === 'run_inspector'));
+  return !started && ASKED.test(text) && last?.role === 'assistant' && DECLINED.test(turn.flatMap((m) => (m.role === 'assistant' ? [m.content] : [])).join('\n'));
+}
+
 // What the run would have a model ask. With none, the person reads it here, and what to do with the answer.
 function questionIn(messages: readonly ChatMessage[]): string | undefined {
   const last = messages.at(-1);

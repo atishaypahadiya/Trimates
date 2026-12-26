@@ -162,7 +162,7 @@ describe("a run's report", () => {
     const closeUps = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], uses: ['public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src)'], unread: [] } } } };
     const lines3 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [closeUps] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines3[0]).toBe('● Kerckhoffs · 1 to check before merging');
-    expect(lines3.map((l) => l.trim()).join(' ')).toContain("Added a Content-Security-Policy. It forbids what the app's code does: public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src). Check that this still works.");
+    expect(lines3.map((l) => l.trim()).join(' ')).toContain("Added a Content-Security-Policy. It forbids what these files do, if a page loads them: public/basis/basis_transcoder.js builds code from strings with Function, which it forbids (script-src). Check that this still works.");
     const loose = { ...f, fix: { state: 'fixed' as const, checked: { ...checked, check: { hosts: [], unsafe: ['unsafe-eval' as const, 'no-policy' as const], unread: [] } } } };
     const lines4 = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [loose] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200));
     expect(lines4[0]).toBe('● Kerckhoffs · 1 to check before merging');
@@ -360,23 +360,47 @@ describe('a stopped run', () => {
   const stoppedPart: PartResult = { inspector: 'kerckhoffs', unproved: 'the copy in the VM could not be tried: the run was stopped while the app was being proved', findings: [k({ rule: 'csp-missing', file: 'server.js', line: 2, proof: { state: 'couldnt-test', reason: 'the copy in the VM could not be tried: the run was stopped while the app was being proved' } })] };
 
   it('says where it stopped, that the VM is gone once Lima says so, and that nothing changed, with no coloured dot', () => {
-    const lines = reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: true }] } }, 102);
+    const lines = reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: true }] } }, 160);
     expect(text(lines)[0]).toBe('● Kerckhoffs · 1 to review');
     expect(lines[0]![0]).toMatchObject({ text: '● ', dim: true });
     expect(lines[0]![0]!.color).toBeUndefined();
-    expect(text(lines).at(-1)).toBe('  Stopped before proving. The VM is gone and nothing changed.');
+    expect(text(lines).at(-1)).toBe('  Stopped before proving. The VM is gone and nothing changed. To go on from there, ask to continue the last run.');
     expect(text(lines).join('\n')).not.toMatch(/couldn.t test|not tested/);
   });
 
   it('never says the VM is gone when Lima still lists it, and says how to delete it', () => {
-    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: false }] } }, 160)).at(-1)).toBe('  Stopped before proving. The VM trimates-x may still be there: limactl delete -f trimates-x. Nothing changed.');
+    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: false }] } }, 260)).at(-1)).toBe('  Stopped before proving. The VM trimates-x may still be there: limactl delete -f trimates-x. Nothing changed. To go on from there, ask to continue the last run.');
+  });
+
+  it('says the stop once, not as an error for each fix it cut short', () => {
+    const cut = 'could not be kept as a patch: the run was stopped before its checkout was ready';
+    const open = k({ rule: 'nosniff', file: 'GET /', proof: { state: 'proved' }, fix: { state: 'open', attempts: 1, reason: 'it could not be reproved: the copy in the VM could not be tried: the run was stopped while the app was being proved' } });
+    const shown = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [open] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] }, notes: [`An attempt at nosniff ${cut}`, 'Another thing went wrong'], stopped: { phase: 'fix', vms: [] } }, 260)).join('\n');
+    expect(shown).toContain('1 attempt, not checked: the run was stopped');
+    expect(shown).not.toContain('kept as a patch');
+    expect(shown).toContain('✗ Another thing went wrong');
+    expect(shown).toContain('Stopped before the fixes were all checked. The changes it was trying were not kept. Nothing changed.');
   });
 
   it('says nothing of a VM when none was made, and what changed when something did', () => {
-    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'read', vms: [] } }, 102)).at(-1)).toBe('  Stopped before proving. Nothing changed.');
-    expect(text(reportLines({ parts: [stoppedPart], plan: PLAN, savedStart: true, stopped: { phase: 'fix', vms: [{ name: 'trimates-x', gone: true }] } }, 160)).at(-1)).toBe(
-      '  Stopped before the fixes were all checked. Saved on trimates/kerckhoffs/fqsfd23p. The VM is gone, and in your folder only TRIMATES.md changed.',
+    expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'read', vms: [] } }, 102)).at(-1)).toBe('  Stopped before proving. Nothing changed. To go on from there, ask to continue the last run.');
+    expect(text(reportLines({ parts: [stoppedPart], plan: PLAN, savedStart: true, stopped: { phase: 'fix', vms: [{ name: 'trimates-x', gone: true }] } }, 260)).at(-1)).toBe(
+      '  Stopped before the fixes were all checked. Saved on trimates/kerckhoffs/fqsfd23p. The VM is gone, and in your folder only TRIMATES.md changed. To go on from there, ask to continue the last run.',
     );
+  });
+});
+
+describe('a project Kerckhoffs can read little of', () => {
+  const none: PartResult = { inspector: 'kerckhoffs', findings: [] };
+  it('is never said to have no problems, and names what was not read', () => {
+    const mostly = text(reportLines({ parts: [none], plan: { ...PLAN, unread: { languages: [{ name: 'Python', files: 201 }], mostly: true } } }, 110)).join('\n');
+    expect(mostly).toContain('Kerckhoffs checks JavaScript, TypeScript and HTML, and most of this project is Python, which it can’t read');
+    expect(mostly).toMatch(/Not checked\n +The code in 201 Python files +Kerckhoffs can’t read Python/);
+    expect(mostly).not.toContain('no problems');
+    const some = text(reportLines({ parts: [none], plan: { ...PLAN, unread: { languages: [{ name: 'Go', files: 1 }], mostly: false } } }, 110)).join('\n');
+    expect(some).toContain('Kerckhoffs found no problems in the code it can read');
+    expect(some).toContain('The code in 1 Go file');
+    expect(text(reportLines({ parts: [none], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs found no problems');
   });
 });
 
@@ -385,6 +409,8 @@ describe('a part as the run goes', () => {
     const shown = text(progressLine(GROSHER, 'proving', 102));
     expect(shown).toEqual(['● Kerckhoffs · 3 issues · 15 checks not run · proving']);
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, undefined, 102))).toEqual(['● Kerckhoffs · 0 issues']);
+    // Most of what a run proves is seen only on the running app, so none read yet is not said as none.
+    expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, 'proving', 102))).toEqual(['● Kerckhoffs · proving']);
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs couldn’t test: the app didn’t start']);
   });
 });

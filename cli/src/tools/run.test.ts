@@ -104,6 +104,7 @@ describe('start_run', { timeout: 30_000 }, () => {
       expect(asked[0]!.facts).toEqual([
         ['Folder', '~/shop'],
         ['Reads', `the last commit, ${head.slice(0, 7)}, in a checkout of its own`],
+        ["Can't", 'try what it finds on a running app: proving on a copy of the app is not available here'],
         ['Runs', 'Kerckhoffs and Erlang, read-only'],
         ['Changes', 'nothing in your folder'],
         ['Costs', 'nothing but time'],
@@ -830,11 +831,27 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     ]);
   });
 
+  // What the question says it will do; its Can't line is what it will not.
+  const offered = (q: PermissionRequest) => `${JSON.stringify(q.facts!.filter(([name]) => name !== "Can't"))} ${q.reason}`;
+
+  // Kerckhoffs has no reader for Python: found nothing is then no result, and there is no start command to ask for.
+  it('says of a Python project what it cannot check, in the question, the report and to the model, and never that it is clean', async () => {
+    const none = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const a = withProver({ files: { 'app/main.py': 'print(1)\n', 'app/db.py': 'x = 1\n', 'tool/x.go': 'package x\n' }, kerckhoffs: { report: { ...(KERCKHOFFS as object), findings: [], status: 'complete' }, exit: 0 } }, none.p);
+    const ran = await start(a.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(a.asked[0]!.facts!)["Can't"]).toBe('read 2 Python files and 1 Go file; nor try what it finds on a running app: there is no package.json here, and Trimates starts only apps that run on Node or Bun');
+    expect(ran.outcome.run!.plan.unread).toEqual({ languages: [{ name: 'Python', files: 2 }, { name: 'Go', files: 1 }], mostly: true });
+    expect(ran.forModel).toContain('never call the project clean');
+    expect(ran.forModel).not.toContain('Ask the user for it');
+    expect(none.seen).toEqual([]);
+  });
+
   it('does not offer the VM when it cannot start the app or run one, and says why', async () => {
     const noStart = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const a = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { test: 'vitest' } }) } }, noStart.p);
     const ran = await start(a.ctx, { inspectors: ['kerckhoffs'] });
-    expect(`${JSON.stringify(a.asked[0]!.facts)} ${a.asked[0]!.reason}`).not.toContain('VM');
+    expect(offered(a.asked[0]!)).not.toContain('VM');
+    expect(Object.fromEntries(a.asked[0]!.facts!)["Can't"]).toBe('try what it finds on a running app: Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command');
     expect(noStart.seen).toEqual([]);
     expect(ran.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command' });
     expect(ran.forModel).toContain('Ask the user for it, then start the run again with it as start.');
@@ -864,7 +881,8 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const b = withProver({}, noLima.p);
     const ran2 = await start(b.ctx, { inspectors: ['kerckhoffs'] });
     expect(noLima.seen).toEqual([]);
-    expect(`${JSON.stringify(b.asked[0]!.facts)} ${b.asked[0]!.reason}`).not.toContain('VM');
+    expect(offered(b.asked[0]!)).not.toContain('VM');
+    expect(Object.fromEntries(b.asked[0]!.facts!)["Can't"]).toBe('try what it finds on a running app: proving runs the app in a Lima VM, and Lima is not installed (brew install lima)');
     expect(ran2.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
   });
 

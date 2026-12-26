@@ -89,6 +89,15 @@ describe('probeRepo', () => {
     expect(probeRepo(dir)).toMatchObject({ kind: 'git', head, dirty: true });
   });
 
+  it('does not take the TRIMATES.md a run saves for a change it leaves out', () => {
+    const dir = init(temp());
+    commit(dir);
+    writeFileSync(join(dir, 'TRIMATES.md'), 'x\n');
+    expect(probeRepo(dir)).toMatchObject({ dirty: false });
+    writeFileSync(join(dir, 'other.js'), 'x\n');
+    expect(probeRepo(dir)).toMatchObject({ dirty: true });
+  });
+
   it('finds the repository from a subfolder of it', () => {
     const dir = init(temp());
     const head = commit(dir);

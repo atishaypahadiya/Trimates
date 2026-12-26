@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import type { ChatMessage } from '../brain/brain.js';
 import { scrub } from '../term/errors.js';
-import type { Entry } from '../ui/blocks.js';
+import { type Entry, entryLines } from '../ui/blocks.js';
 
 // The last conversation in a folder: what was on screen, and what the model was sent.
 // cwd: where set_workdir had moved the tools, when that is not the folder itself.
@@ -14,7 +14,7 @@ export interface SessionStore {
   save(session: Session): void;
 }
 
-const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error', 'tool', 'worked', 'diff']);
+const ENTRY_KINDS = new Set(['user', 'assistant', 'interrupted', 'note', 'info', 'error', 'tool', 'worked', 'diff', 'run-plan', 'run-result']);
 
 // A diff is drawn line by line as it was stored, so one read back is kept only in its exact shape, with no
 // control character in it, and no larger than show_fix makes one.
@@ -24,7 +24,17 @@ const hunkOk = (h: unknown) => {
   const x = (h ?? {}) as { oldStart?: unknown; newStart?: unknown; lines?: unknown };
   return Number.isInteger(x.oldStart) && (x.oldStart as number) >= 0 && Number.isInteger(x.newStart) && (x.newStart as number) >= 0 && Array.isArray(x.lines) && x.lines.length <= 2000 && x.lines.every(lineOk);
 };
-const entryOk = (e: Entry) => e.kind !== 'diff' || (typeof e.path === 'string' && e.path.length <= 500 && !CONTROL.test(e.path) && Array.isArray(e.hunks) && e.hunks.length <= 500 && e.hunks.every(hunkOk));
+// A run's report holds much, so one read back is kept only when it can be drawn, closed and opened, and no text in
+// it could move the cursor or colour what follows.
+const plainText = (x: unknown): boolean => (typeof x === 'string' ? !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(x) : !x || typeof x !== 'object' || Object.values(x).every(plainText));
+const drawable = (e: Entry) => {
+  try {
+    return plainText(e) && [false, true].every((open) => entryLines(e, 80, open).length > 0);
+  } catch {
+    return false;
+  }
+};
+const entryOk = (e: Entry) => e.kind === 'run-plan' || e.kind === 'run-result' ? drawable(e) : e.kind !== 'diff' || (typeof e.path === 'string' && e.path.length <= 500 && !CONTROL.test(e.path) && Array.isArray(e.hunks) && e.hunks.length <= 500 && e.hunks.every(hunkOk));
 
 const isCall = (c: unknown) => !!c && typeof c === 'object' && typeof (c as { id?: unknown }).id === 'string' && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { input?: unknown }).input === 'object';
 const isResult = (r: unknown) => !!r && typeof r === 'object' && typeof (r as { id?: unknown }).id === 'string' && typeof (r as { output?: unknown }).output === 'string';

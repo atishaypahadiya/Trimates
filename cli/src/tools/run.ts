@@ -20,6 +20,7 @@ import { type BranchProof, type Checked, checkSaid, compareControl, ownChecksAll
 import { examplesFor } from '../run/examples.js';
 import { type FoundApp, findApps } from '../run/apps.js';
 import { commitFiles } from '../run/commit-files.js';
+import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { recordVmTime, vmMinutes } from '../run/vm-times.js';
 import { proveLive, routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
 import { appName, appScope, appScopeFor, type Seen } from '../run/started-app.js';
@@ -233,7 +234,7 @@ const wholeOf = (r: TryRecipe) =>
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = []): Promise<'yes' | ToolOutcome> {
   const proving = provings[0];
   const several = provings.length > 1;
   const hosts = [...new Set(provings.flatMap((p) => p.hosts))];
@@ -245,7 +246,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
-  const howLong = timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
+  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
   // A guess is said to be one; with one app, beside the command in what the run does.
   // A guess's origin already says it is one: "a guess from package.json's main".
   const origin = (a: ProvingApp) => (a.guess ? a.from : `from ${a.from}`);
@@ -287,6 +288,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
     facts: [
       ['Folder', oneLine(scope)],
       ['Reads', reads],
+      ...(cannot.length ? [["Can't", cannot.join('; nor ')] as [string, string]] : []),
       ...(starts.length ? [['Starts', `${starts.join('; ')}. To start ${several ? 'one' : 'it'} another way, say no and give the command`] as [string, string]] : []),
       ['Runs', runs],
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
@@ -403,7 +405,7 @@ export const UNDER_THE_REPORT =
   'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
-    `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}`,
+    `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}${plan.unread ? ` Kerckhoffs cannot read ${names(unreadSaid(plan.unread))} here${plan.unread.mostly ? ', which is most of this project, so never call the project clean' : ''}.` : ''}`,
     ...parts.map((p) => (p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,
@@ -987,6 +989,8 @@ export const startRun: Tool = {
     let savedRecipes: Record<string, SavedRecipe> = {};
     const kerckhoffs = runnable.find((p) => p.inspector === 'kerckhoffs');
     if (kerckhoffs && repo) {
+      const unread = unreadCode(commitFiles(repo.root, repo.head)?.files ?? [], repo.rel);
+      if (unread) plan.unread = unread;
       const prover = ctx.inspectors.prover;
       // A program in the project, or wherever Trimates was started, is the project's, not the person's.
       const avoid = [...new Set([project, repo.root, ctx.cwd])];
@@ -1016,6 +1020,7 @@ export const startRun: Tool = {
         // No app Trimates recognises: the one start command of old, read from the run's folder.
         const files = commitFiles(repo.root, repo.head);
         const rel = repo.rel;
+        const nodeless = plan.unread?.mostly && !files?.files.some((f) => (!rel || f.startsWith(`${rel}/`)) && /(?:^|\/)package\.json$/.test(f));
         const committed = (name: string) => files?.read(rel ? `${rel}/${name}` : name);
         const start = given ?? savedOne ?? (found.none ? undefined : guessStart(target, committed));
         if (start) {
@@ -1023,6 +1028,7 @@ export const startRun: Tool = {
           provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: read.egress.filter((h) => !REGISTRIES.includes(h)), ...(read.github ? { github: read.github } : {}) }];
         }
         else if (found.none) noProof = `this is ${found.none}, so there is nothing to start`;
+        else if (nodeless) noProof = 'there is no package.json here, and Trimates starts only apps that run on Node or Bun';
         else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
         else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";
       }
@@ -1061,7 +1067,10 @@ export const startRun: Tool = {
       : stale;
     const permit = ctx.permit;
     const asking: ToolContext = told ? { ...ctx, permit: { ...permit, ask: (r) => permit.ask({ ...r, ...(from && r.title ? { title: `Continue run ${from.id}: ${r.title[0]!.toLowerCase()}${r.title.slice(1)}` } : {}), reason: `${told} ${r.reason}` }) } } : ctx;
-    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking);
+    const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking, [
+      ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
+      ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
+    ]);
     if (yes !== 'yes') return yes;
     // The run's record, kept from here to its end; a run on a page alone has no commit to keep it by.
     let record: RunRecord | undefined;

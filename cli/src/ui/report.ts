@@ -3,6 +3,7 @@ import type { Severity } from '../inspectors/types.js';
 import { bySeverity } from '../inspectors/types.js';
 import { type ComparedSummary, leftToCheck, type Left, refusedSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
+import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
 import { hardWrap, type Line, type Seg, wrap } from './lines.js';
 import { printable } from './printable.js';
@@ -92,7 +93,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const words = !n ? '' : expanded ? `seen only as links or text: ${text.map((h) => printable(h)).join(', ')}` : hosts.length ? `${n} more that ${n === 1 ? 'looks' : 'look'} like links or text` : `${s(n, 'address', 'addresses')} that ${n === 1 ? 'looks' : 'look'} like links or text`;
     const these = [listed, words].filter(Boolean).join(hosts.length && n ? (expanded ? '; and, ' : ', and ') : '');
     // What the code does with no address comes first: it is what breaks a page with no error a person sees.
-    const forbids = uses.length ? ` It forbids what the app's code does: ${(expanded ? uses : uses.slice(0, 3)).map((u) => printable(u)).join('; ')}${!expanded && uses.length > 3 ? `; and ${uses.length - 3} more` : ''}. Check that this still works.` : '';
+    const forbids = uses.length ? ` It forbids what these files do, if a page loads them: ${(expanded ? uses : uses.slice(0, 3)).map((u) => printable(u)).join('; ')}${!expanded && uses.length > 3 ? `; and ${uses.length - 3} more` : ''}. Check that this still works.` : '';
     const loose = unsafeSaid(unsafe.map((u) => printable(u)));
     const what = these ? `${did}.${loose}${forbids} Check these before you merge: ${these}.` : forbids || loose ? `${did}.${loose}${forbids}` : `${did}, and not everything the app ships was checked against it.`;
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
@@ -100,6 +101,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     // protects no one.
     return `${what}${why}${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
+  if (section === 'Still open' && f.fix?.state === 'open' && FROM_THE_STOP.test(f.fix.reason)) return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}, ` : ''}not checked: the run was stopped`;
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
@@ -187,7 +189,7 @@ const appOf = (file: string) => {
   return dir ? printable(dir) : 'this folder';
 };
 
-function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: ComparedSummary | undefined): Row[] {
+function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: ComparedSummary | undefined, unread: UnreadCode | undefined): Row[] {
   const rows: Row[] = [];
   const routes = new Map<string, { app: string; framework: string; n: number; findings: ProvedFinding[] }>();
   for (const f of findings) {
@@ -203,14 +205,15 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
   for (const f of findings) if (f.notRun?.what === 'advisories') rows.push({ title: `Known vulnerabilities in ${s(f.notRun.packages, 'package')}`, place: 'no advisory file', placeIsPath: false, findings: [f] });
   for (const l of compared?.left ?? []) {
     const [what, why] = LEFT_SAID[l.left];
-    rows.push({ title: `${s(l.count, 'route')} ${what}, after the fix`, place: why, placeIsPath: false, findings: [] });
+    rows.push({ title: `${s(l.count, 'route')} ${l.count === 1 ? what.replace('that change ', 'that changes ') : what}, after the fix`, place: why, placeIsPath: false, findings: [] });
   }
   if (compared?.untested?.length) rows.push({ title: `${s(compared.untested.length, 'app')} after the fixes`, place: printable(compared.untested.map((a) => a || 'the top of the repository').join(', ')), placeIsPath: false, findings: [] });
+  for (const l of unread?.languages ?? []) rows.push({ title: `The code in ${s(l.files, `${l.name} file`)}`, place: `${INSPECTORS[part.inspector].name} can’t read ${l.name}`, placeIsPath: false, findings: [] });
   if (part.partial) rows.push({ title: 'Part of the folder', place: printable(part.partial), placeIsPath: false, findings: [] });
   return rows;
 }
 
-function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, stopped: boolean): Seg[] {
+function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, stopped: boolean, unread: UnreadCode | undefined): Seg[] {
   const { name, color } = INSPECTORS[part.inspector];
   // An unfinished run's dot takes no colour: Kerckhoffs' own is green, which reads as done.
   const tint = color && !stopped ? { color } : {};
@@ -222,7 +225,8 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   }
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
   const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
-  const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : ' found no problems';
+  const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' found no problems in the code it can read' : ' found no problems';
+  if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said }];
   return [dot, { text: name, bold: true, ...tint }, { text: said }];
 }
 
@@ -256,12 +260,12 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     const whole = app === undefined;
     for (const sec of ORDER) {
       const these = findings.filter((f) => sectionOf(f) === sec);
-      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved), expanded), expanded);
+      const rows = sec === 'Not checked' ? notCheckedRows(these, whole ? part : { ...part, partial: undefined }, whole && part.inspector === 'kerckhoffs' ? report.compared : undefined, whole && part.inspector === 'kerckhoffs' ? report.plan?.unread : undefined) : folded(rowsOf(these, sec, Boolean(part.unproved), expanded), expanded);
       if (rows.length) bySection.set(sec, rows);
     }
     return { app, bySection };
   });
-  const head = wrap(headline(part, sections, Boolean(report.stopped)), width, [{ text: '  ', chrome: true }]);
+  const head = wrap(headline(part, sections, Boolean(report.stopped), part.inspector === 'kerckhoffs' ? report.plan?.unread : undefined), width, [{ text: '  ', chrome: true }]);
 
   const rows = grouped.flatMap((g) => [...g.bySection.values()].flat());
   const sevWidth = Math.max(0, ...rows.map((r) => (r.severity ? r.severity.length : 0)));
@@ -316,7 +320,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
 // the findings are what a person came for.
 function whyLines(unproved: string, width: number): Line[] {
   const why = printable(unproved);
-  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : /so there is nothing to start$/.test(why) ? 'Not started' : 'Why none was tried', why]];
+  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : /so there is nothing to start$|^there is no package\.json here/.test(why) ? 'Not started' : 'Why none was tried', why]];
   const can = whatYouCanDo(why);
   if (can) pairs.push(['What you can do', can]);
   const at = 2 + Math.max(...pairs.map(([label]) => stringWidth(label))) + GAP;
@@ -333,6 +337,9 @@ function whyLines(unproved: string, width: number): Line[] {
 
 // What became of the person's folder and where the fixes are, said once for the whole run; for a stopped run,
 // where it stopped and what became of each VM it made, as Lima says.
+// What follows only from the person stopping the run is one fact, said once at the end, not an error for each fix.
+const FROM_THE_STOP = /the run was stopped/;
+
 function closing(report: RunReport): string | undefined {
   if (!report.plan) return undefined;
   const branch = report.plan.fix ? report.plan.parts.find((p) => p.branch)?.branch : undefined;
@@ -347,7 +354,8 @@ function closing(report: RunReport): string | undefined {
       : left.length
         ? `The VM ${listed(left)} may still be there: ${left.map((n) => `limactl delete -f ${n}`).join(', ')}. ${folder[0]!.toUpperCase()}${folder.slice(1)}.`
         : `The VM is gone${report.savedStart ? ',' : ''} and ${folder}.`;
-    return `${where}${saved} ${vm}`;
+    const lost = report.notes?.some((n) => FROM_THE_STOP.test(n) && /could not be kept as a patch/.test(n)) ? ' The changes it was trying were not kept.' : '';
+    return `${where}${saved}${lost} ${vm} To go on from there, ask to continue the last run.`;
   }
   const folder = report.savedStart ? 'In your folder, only TRIMATES.md changed: it now holds the start command.' : 'Nothing in your folder changed.';
   if (!report.plan.fix) return folder;
@@ -357,7 +365,7 @@ function closing(report: RunReport): string | undefined {
 export function reportLines(report: RunReport, width: number, expanded = false): Line[] {
   const out: Line[] = [];
   report.parts.forEach((p, i) => out.push(...(i ? [[]] : []), ...partLines(p, report, width, expanded)));
-  for (const note of report.notes ?? []) out.push([], ...wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
+  for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^This run continued run /.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
   const end = closing(report);
   if (end) out.push([], ...wrap([{ text: end }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;
@@ -371,6 +379,7 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const issues = part.findings.filter((f) => !f.notRun).length;
   const notRun = part.findings.length - issues;
-  const said = [s(issues, 'issue'), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(doing ? [doing] : [])].join(' · ');
+  // Nothing found by reading is no result while the app is still to be tried.
+  const said = [...(issues || !doing ? [s(issues, 'issue')] : []), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(doing ? [doing] : [])].join(' · ');
   return wrap([{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` · ${said}` }], width, [{ text: '  ', chrome: true }]);
 }

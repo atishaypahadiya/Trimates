@@ -193,6 +193,15 @@ describe('what Trimates will run', () => {
     expect(app.build).toBeUndefined();
   });
 
+  // A run saves the command it started the app with, and the next run reads it: the build it needed must not be lost.
+  it('still builds first when the saved command is the one it would have read itself', () => {
+    const next = repo({ 'package.json': pkg({ scripts: { dev: 'next dev', build: 'next build', start: 'next start' }, dependencies: { next: '^16' } }), 'package-lock.json': '{}' });
+    const first = only(findApps(next, '', {}));
+    expect(first).toMatchObject({ start: 'npm start', build: 'npm run build' });
+    expect(only(findApps(next, '', { '': first.start }))).toMatchObject({ start: 'npm start', build: 'npm run build', runs: 'next start', confidence: 'saved', from: 'TRIMATES.md' });
+    expect(only(findApps(next, '', { '': 'npm run dev' })).build).toBeUndefined();
+  });
+
   it('runs scripts through the package manager the repository uses', () => {
     const yarn = repo({ 'package.json': pkg({ scripts: { dev: 'next dev', build: 'next build' }, dependencies: { next: '^15' } }), 'yarn.lock': '', '.yarnrc.yml': '' });
     expect(only(findApps(yarn, '', {}))).toMatchObject({ install: 'corepack yarn install --immutable', start: 'corepack yarn dev', egress: ['registry.npmjs.org', 'repo.yarnpkg.com', 'registry.yarnpkg.com'] });

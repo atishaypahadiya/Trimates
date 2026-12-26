@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { FakeBrain } from '../test/fake-brain.js';
-import { runCommand, withoutModel } from './run-command.js';
+import { declinedRun, runCommand, withoutModel } from './run-command.js';
+
+describe('a run the model declined to start', () => {
+  const said = (content: string, name?: string) => [{ role: 'user' as const, content: 'x' }, { role: 'assistant' as const, content, ...(name ? { toolCalls: [{ id: '1', name, input: {} }] } : {}) }];
+  it('is one asked for in words, refused, and not started', () => {
+    expect(declinedRun('check this app and fix what you can prove', said('I can’t run automated vulnerability discovery or verification.'))).toBe(true);
+    expect(declinedRun('is my app secure', said("I'm unable to help with that."))).toBe(true);
+    expect(declinedRun('check this app', said('I can’t see uncommitted changes.', 'start_run'))).toBe(false);
+    expect(declinedRun('check this app', said('It looks fine.'))).toBe(false);
+    expect(declinedRun('what does server.js do', said('I can’t tell from the name.'))).toBe(false);
+  });
+});
 
 describe('/run', () => {
   it('is a check, or with fix a check that fixes what it proves, and nothing else', () => {

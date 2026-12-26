@@ -675,6 +675,11 @@ const notMade = (repo: Repo, dir: string, worker: Wrangler | undefined) => [work
 const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
 
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined, files: string[], nestCli: boolean): Start | { why: string } | undefined {
+  // A run saves the command it read, alone: the same command read again still needs the build it came with.
+  if (saved !== undefined && oneLine(saved)) {
+    const read = findStart(repo, dir, pkg, pm, worker, hasWrangler, framework, undefined, files, nestCli);
+    if (read && !('why' in read) && read.start === saved) return { ...read, confidence: 'saved', from: 'TRIMATES.md' };
+  }
   const found = startOf(repo, dir, pkg, pm, worker, hasWrangler, framework, saved, files, nestCli);
   const build = pkg?.scripts?.build;
   // A build that only checks the types makes nothing an app run from its source needs.

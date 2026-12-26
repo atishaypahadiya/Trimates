@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { at, renderAt, SCREEN_TEST_MS, unmountAll } from '../test/render.js';
 import { FOLDER, services } from '../test/services.js';
 import { App } from '../ui/app.js';
+import type { Entry } from '../ui/blocks.js';
 import { FileSessionStore, parseSession } from './sessions.js';
 
 const homes: string[] = [];
@@ -48,6 +49,18 @@ describe('saved conversations', () => {
     expect(store.load(SESSION.folder)).toBeUndefined();
     expect(parseSession({ ...SESSION, folder: '/elsewhere' }, SESSION.folder)).toBeUndefined();
     expect(parseSession({ ...SESSION, messages: [] }, SESSION.folder)).toBeUndefined();
+  });
+
+  it("keeps a run's report, and drops one that cannot be drawn or holds a control character", () => {
+    const h = home();
+    const store = new FileSessionStore(h);
+    const plan = { id: 'fqsfd23p', scope: '~/shop', parts: [{ inspector: 'kerckhoffs' as const }], phases: ['route', 'result'] as const };
+    const finding = { inspector: 'kerckhoffs' as const, rule: 'nosniff', severity: 'medium' as const, file: 'GET /', message: 'No header', proof: { state: 'proved' as const } };
+    const report: Entry[] = [{ kind: 'run-plan', plan }, { kind: 'run-result', plan, parts: [{ inspector: 'kerckhoffs', findings: [finding] }] }];
+    store.save({ ...SESSION, entries: [...SESSION.entries, ...report] });
+    expect(store.load(SESSION.folder)!.entries).toEqual([...SESSION.entries, ...report]);
+    const bad = [{ kind: 'run-plan' }, { kind: 'run-result', parts: [{ inspector: 'nobody', findings: 3 }] }, { kind: 'run-result', plan, parts: [{ inspector: 'kerckhoffs', findings: [{ ...finding, message: 'a\u001b[2Jb' }] }] }];
+    expect(parseSession({ ...SESSION, entries: [...SESSION.entries, ...bad] }, SESSION.folder)!.entries).toEqual(SESSION.entries);
   });
 
   it('keeps a fix\'s diff, and drops one not in the shape or with a control character in it', () => {

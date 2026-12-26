@@ -120,4 +120,17 @@ describe('/agent', () => {
     await at(r, () => true, '\x1b');
     expect(s.config.read().agent).toBe('claude');
   }, SCREEN_TEST_MS);
+
+  // Off is what matters, installed or not: called gone, it would leave the run with nothing to write the fixes.
+  it('says nothing about PATH for a chosen Claude Code that is off and not installed', async () => {
+    const without = mkdtempSync(join(tmpdir(), 'trimates-agent-none-'));
+    const s = services({ agent: 'claude' }, { env: { ANTHROPIC_API_KEY: 'sk-ant-test', PATH: without } });
+    const r = renderAt(<App version="0.0.1" folder={FOLDER} services={s} />, 80);
+    await shows(r, READY);
+    // The picker opens once the look on PATH is back.
+    await command(r, '/agent');
+    await at(r, PICKER, '\x1b');
+    expect(flat(await shows(r, (f) => !f.includes(PICKER)))).not.toContain('no longer on your PATH');
+    rmSync(without, { recursive: true, force: true });
+  }, SCREEN_TEST_MS);
 });

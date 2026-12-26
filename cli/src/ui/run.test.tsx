@@ -124,6 +124,14 @@ describe('/run', { timeout: 30_000 }, () => {
     expect(JSON.stringify(messages[2])).toContain('rls-disabled');
   });
 
+  it('is named by Trimates when the model declines the run the person asked for in words', async () => {
+    const { r, fake } = app(100, 0, { replies: [['I can’t run automated vulnerability discovery.']] });
+    await at(r, READY, 'check this app');
+    await at(r, 'check this app', '\r');
+    expect(body(await shows(r, 'Type /run to check this folder'))).toContain('/run fix to also fix what it proves');
+    expect(fake.calls()).toEqual([]);
+  });
+
   it('runs nothing when the answer is no, and says how it is used when it is not', async () => {
     const { r, s, fake } = app(100);
     await at(r, READY, '/run everything');
