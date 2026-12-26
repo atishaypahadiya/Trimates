@@ -274,8 +274,8 @@ for (const [name, line] of [
   mkdirSync(legacy, { recursive: true });
   writeFileSync(join(legacy, 'package.json'), JSON.stringify({ dependencies: { express: '4.21.0', '@prisma/client': '6.0.0' } }));
   writeFileSync(join(legacy, 'index.js'), "const express = require('express')\nconst { PrismaClient } = require('@prisma/client')\nconst prisma = new PrismaClient()\nconst app = express()\napp.all('/api/x', async (req, res) => { await prisma.note.deleteMany({}); res.json({}) })\napp.delete('/api/y', async (req, res) => { await prisma.note.deleteMany({}); res.json({}) })\n");
-  const express = (route) => { config({ publicRoutes: [{ route }] }); return again().filter((f) => f.check === 'unauthenticated-write').flatMap((f) => f.where.endpoints.map((e) => e.route)).join(); };
-  ok('config: on Express too, a route for every method needs an entry for every method', express('GET /none') === '/api/x,/api/y' && express('DELETE /api/*') === '/api/x' && express('ALL /api/*') === '', [express('GET /none'), express('DELETE /api/*'), express('ALL /api/*')].join(' | '));
+  const openOn = (route) => { config({ publicRoutes: [{ route }] }); return again().filter((f) => f.check === 'unauthenticated-write').flatMap((f) => f.where.endpoints.map((e) => e.route)).join(); };
+  ok('config: on Express too, a route for every method needs an entry for every method', openOn('GET /none') === '/api/x,/api/y' && openOn('DELETE /api/*') === '/api/x' && openOn('ALL /api/*') === '', [openOn('GET /none'), openOn('DELETE /api/*'), openOn('ALL /api/*')].join(' | '));
   config({ publicRoutes: [{ route: 'GET /none' }] });
   ok('config: an entry that matches no route is a note', scan(join(DIR, String(n))).kerckhoffs.scope.notes.some((q) => q.includes('GET /none matches no route')));
   said("import { guard } from './guard'\napp.use('/admin/*', guard())\napp.patch('/admin/orders/:id', async (c) => { const { status } = await c.req.json(); await prisma.order.update({ where: { id: c.req.param('id') }, data: { status } }); return c.json({ ok: true }) })", ['client-derived-value']);

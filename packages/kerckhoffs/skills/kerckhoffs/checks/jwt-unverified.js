@@ -39,7 +39,7 @@ function firstArg(tokens, open) {
   return tokens.slice(a[0], a[1] + 1).find((t) => t.type === 'name')?.value ?? null;
 }
 
-// import { decode as read } from 'hono/jwt': the name it goes by, or null.
+// The name decode of hono/jwt is imported under (decode as read), or null.
 function honos(tokens) {
   const from = tokens.findIndex((t, i) => t.type === 'str' && /^hono\/(?:utils\/)?jwt(?:\/jwt)?$/.test(t.value) && isName(tokens[i - 1], 'from'));
   if (from < 0) return null;
