@@ -1,0 +1,972 @@
+@@ app untied-caller-with-no-place-in-the-sql | object-ownership, said
+@@ file package.json
+{ "name": "untied-caller-with-no-place-in-the-sql", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [c.req.param('id'), c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-caller-with-a-place-in-the-sql | silent, object-ownership
+@@ file package.json
+{ "name": "tied-caller-with-a-place-in-the-sql", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  await db.query('DELETE FROM notes WHERE id = $1 AND user_id = $2', [c.req.param('id'), c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-caller-with-no-place-beside-a-table-put-in | object-ownership, said
+@@ file package.json
+{ "name": "untied-caller-with-no-place-beside-a-table-put-in", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  await db.query(`DELETE FROM ${process.env.PREFIX}_notes WHERE id = $1`, [c.req.param('id'), c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-caller-whose-place-is-in-a-comment | object-ownership, said
+@@ file package.json
+{ "name": "untied-caller-whose-place-is-in-a-comment", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/notes/:id', async (c) => {
+  await db.query('DELETE FROM notes WHERE id = $1 -- AND user_id = $2', [c.req.param('id'), c.get('jwtPayload').sub])
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-post-somebody-holds-by-its-title | client-derived-value, not judged
+@@ file package.json
+{ "name": "tied-post-somebody-holds-by-its-title", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const venueMembers = pgTable('venue_members', { id: uuid('id').primaryKey().defaultRandom(), venueId: text('venue_id').notNull(), userId: text('user_id').notNull(), role: text('role').notNull(), roleTitle: text('role_title') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/venues', async (c) => {
+  const body = await c.req.json()
+  await db.insert(venueMembers).values({ venueId: crypto.randomUUID(), userId: c.get('jwtPayload').sub, role: 'admin', roleTitle: body.role || null })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-role-a-user-gives-themself | client-derived-value, said
+@@ file package.json
+{ "name": "untied-role-a-user-gives-themself", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const userRoles = pgTable('user_roles', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), roleName: text('role_name').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/roles', async (c) => {
+  const body = await c.req.json()
+  await db.insert(userRoles).values({ userId: c.get('jwtPayload').sub, roleName: body.role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-role-in-a-table-called-roles | client-derived-value, said
+@@ file package.json
+{ "name": "untied-role-in-a-table-called-roles", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const roles = pgTable('roles', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), roleName: text('role_name').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/roles', async (c) => {
+  const body = await c.req.json()
+  await db.insert(roles).values({ userId: c.get('jwtPayload').sub, roleName: body.role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-name-of-a-new-role | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-name-of-a-new-role", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const roles = pgTable('roles', { id: uuid('id').primaryKey().defaultRandom(), roleName: text('role_name').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/roles', async (c) => {
+  const body = await c.req.json()
+  await db.insert(roles).values({ roleName: body.role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-role-that-gives-nothing | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-role-that-gives-nothing", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const userRoles = pgTable('user_roles', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), roleName: text('role_name').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/me/roles', async (c) => {
+  const body = await c.req.json()
+  if (!['viewer', 'guest'].includes(body.role)) return c.json({ error: 'No' }, 400)
+  await db.insert(userRoles).values({ userId: c.get('jwtPayload').sub, roleName: body.role })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-price-out-of-a-list | client-derived-value, said
+@@ file package.json
+{ "name": "untied-price-out-of-a-list", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  if (![900, 2900, 9900].includes(body.price)) return c.json({ error: 'Bad price' }, 400)
+  await stripe.paymentIntents.create({ amount: body.price, currency: 'eur', metadata: { productId: body.productId } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-price-out-of-a-list-by-its-schema | client-derived-value, said
+@@ file package.json
+{ "name": "untied-price-out-of-a-list-by-its-schema", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+import { z } from 'zod'
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  const { price, productId } = z.object({ price: z.union([z.literal(900), z.literal(9900)]), productId: z.string() }).parse(body)
+  await stripe.paymentIntents.create({ amount: price, currency: 'eur', metadata: { productId } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-price-of-the-product | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-price-of-the-product", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const PRICES: Record<string, number> = { cup: 900, pot: 9900 }
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  const price = PRICES[body.productId]
+  if (!price) return c.json({ error: 'No such product' }, 400)
+  await stripe.paymentIntents.create({ amount: price, currency: 'eur', metadata: { productId: body.productId } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-amount-sent-as-value | client-derived-value, said
+@@ file package.json
+{ "name": "untied-amount-sent-as-value", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  await stripe.paymentIntents.create({ amount: body.value, currency: 'eur', metadata: { productId: body.productId } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-unit-amount-sent-as-value | client-derived-value, said
+@@ file package.json
+{ "name": "untied-unit-amount-sent-as-value", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  await stripe.checkout.sessions.create({ mode: 'payment', line_items: [{ quantity: 1, price_data: { currency: 'eur', unit_amount: body.value, product_data: { name: 'Pot' } } }], success_url: 'https://pots.example/done' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-value-that-is-only-noted | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-value-that-is-only-noted", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout', async (c) => {
+  const body = await c.req.json()
+  await stripe.paymentIntents.create({ amount: 900, currency: 'eur', metadata: { note: body.value } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-total-over-the-least-order | client-derived-value, said
+@@ file package.json
+{ "name": "untied-total-over-the-least-order", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const stores = pgTable('stores', { id: uuid('id').primaryKey(), minimumOrder: integer('minimum_order').notNull() })
+const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), storeId: uuid('store_id').notNull(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders', async (c) => {
+  const body = await c.req.json()
+  const [store] = await db.select().from(stores).where(eq(stores.id, body.storeId))
+  if (!store) return c.json({ error: 'Not found' }, 404)
+  if (body.total < store.minimumOrder) return c.json({ error: 'Too little' }, 400)
+  await db.insert(orders).values({ userId: c.get('jwtPayload').sub, storeId: store.id, total: body.total })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-total-over-the-free-delivery | client-derived-value, said
+@@ file package.json
+{ "name": "untied-total-over-the-free-delivery", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const stores = pgTable('stores', { id: uuid('id').primaryKey(), freeDeliveryFrom: integer('free_delivery_from').notNull() })
+const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), storeId: uuid('store_id').notNull(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders', async (c) => {
+  const body = await c.req.json()
+  const [store] = await db.select().from(stores).where(eq(stores.id, body.storeId))
+  if (!store) return c.json({ error: 'Not found' }, 404)
+  if (body.total < store.freeDeliveryFrom) return c.json({ error: 'Too little' }, 400)
+  await db.insert(orders).values({ userId: c.get('jwtPayload').sub, storeId: store.id, total: body.total })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-total-no-less-than-the-price | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-total-no-less-than-the-price", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const boxes = pgTable('boxes', { id: uuid('id').primaryKey(), price: integer('price').notNull() })
+const orders = pgTable('orders', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), boxId: uuid('box_id').notNull(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders', async (c) => {
+  const body = await c.req.json()
+  const [box] = await db.select().from(boxes).where(eq(boxes.id, body.boxId))
+  if (!box) return c.json({ error: 'Not found' }, 404)
+  if (body.total < box.price) return c.json({ error: 'Too little' }, 400)
+  await db.insert(orders).values({ userId: c.get('jwtPayload').sub, boxId: box.id, total: body.total })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-plan-beside-one-price | client-derived-value, said
+@@ file package.json
+{ "name": "untied-plan-beside-one-price", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/subscribe', zValidator('json', z.object({ plan: z.enum(['basic', 'enterprise']) })), async (c) => {
+  const { plan } = c.req.valid('json')
+  await stripe.checkout.sessions.create({ mode: 'subscription', line_items: [{ price: process.env.STRIPE_BASIC_PRICE!, quantity: 1 }], metadata: { plan }, success_url: 'https://pots.example/done' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-plan-that-sets-the-price | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-plan-that-sets-the-price", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const PRICES = { basic: 'price_1', enterprise: 'price_2' }
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/subscribe', zValidator('json', z.object({ plan: z.enum(['basic', 'enterprise']) })), async (c) => {
+  const { plan } = c.req.valid('json')
+  await stripe.checkout.sessions.create({ mode: 'subscription', line_items: [{ price: PRICES[plan], quantity: 1 }], metadata: { plan }, success_url: 'https://pots.example/done' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-plan-that-picks-the-price | silent, client-derived-value
+@@ file package.json
+{ "name": "tied-plan-that-picks-the-price", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { zValidator } from '@hono/zod-validator'
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/subscribe', zValidator('json', z.object({ plan: z.enum(['basic', 'enterprise']) })), async (c) => {
+  const { plan } = c.req.valid('json')
+  await stripe.checkout.sessions.create({ mode: 'subscription', line_items: [{ price: plan === 'enterprise' ? 'price_2' : 'price_1', quantity: 1 }], metadata: { plan }, success_url: 'https://pots.example/done' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-note-whose-owner-is-its-user | object-ownership, said
+@@ file package.json
+{ "name": "untied-note-whose-owner-is-its-user", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), user: text('user').notNull(), body: text('body').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes', async (c) => {
+  const { body } = await c.req.json()
+  await db.insert(notes).values({ user: c.get('jwtPayload').sub, body: String(body).slice(0, 1000) })
+  return c.json({ ok: true })
+})
+app.get('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app untied-note-whose-owner-is-its-holder | object-ownership, said
+@@ file package.json
+{ "name": "untied-note-whose-owner-is-its-holder", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), holder: text('holder').notNull(), body: text('body').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes', async (c) => {
+  const { body } = await c.req.json()
+  await db.insert(notes).values({ holder: c.get('jwtPayload').sub, body: String(body).slice(0, 1000) })
+  return c.json({ ok: true })
+})
+app.get('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app tied-note-of-its-user | silent, object-ownership
+@@ file package.json
+{ "name": "tied-note-of-its-user", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), user: text('user').notNull(), body: text('body').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes', async (c) => {
+  const { body } = await c.req.json()
+  await db.insert(notes).values({ user: c.get('jwtPayload').sub, body: String(body).slice(0, 1000) })
+  return c.json({ ok: true })
+})
+app.get('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(and(eq(notes.id, c.req.param('id')), eq(notes.user, c.get('jwtPayload').sub)))
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app tied-note-that-is-nobodys | silent, object-ownership
+@@ file package.json
+{ "name": "tied-note-that-is-nobodys", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const notes = pgTable('notes', { id: uuid('id').primaryKey().defaultRandom(), lang: text('lang').notNull(), body: text('body').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/notes', async (c) => {
+  const { body } = await c.req.json()
+  await db.insert(notes).values({ lang: 'en', body: String(body).slice(0, 1000) })
+  return c.json({ ok: true })
+})
+app.get('/notes/:id', async (c) => {
+  const [note] = await db.select().from(notes).where(eq(notes.id, c.req.param('id')))
+  return note ? c.json(note) : c.json({ error: 'Not found' }, 404)
+})
+export default app
+@@ app untied-token-by-the-id-of-its-row | object-ownership, said
+@@ file package.json
+{ "name": "untied-token-by-the-id-of-its-row", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const rows = pgTable('api_tokens', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), hash: text('hash').notNull(), expiresAt: timestamp('expires_at') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/rows/:id', async (c) => {
+  await db.delete(rows).where(eq(rows.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-reset-by-the-id-beside-its-code | object-ownership, said
+@@ file package.json
+{ "name": "untied-reset-by-the-id-beside-its-code", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const rows = pgTable('password_resets', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), code: text('code').notNull(), expiresAt: timestamp('expires_at') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/rows/:id', async (c) => {
+  await db.delete(rows).where(eq(rows.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-reset-whose-id-is-the-secret | silent, object-ownership
+@@ file package.json
+{ "name": "tied-reset-whose-id-is-the-secret", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const rows = pgTable('password_resets', { id: uuid('id').primaryKey().defaultRandom(), userId: text('user_id').notNull(), expiresAt: timestamp('expires_at') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/rows/:id', async (c) => {
+  await db.delete(rows).where(eq(rows.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-admin-of-any-org | object-ownership, said
+@@ file package.json
+{ "name": "untied-admin-of-any-org", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const invoices = pgTable('invoices', { id: uuid('id').primaryKey().defaultRandom(), orgId: text('org_id').notNull(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/invoices/:id', async (c) => {
+  if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await db.delete(invoices).where(eq(invoices.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+app.get('/invoices', async (c) => c.json(await db.select().from(invoices).where(eq(invoices.orgId, c.get('jwtPayload').orgId))))
+export default app
+@@ app tied-admin-of-the-org-of-the-row | silent, object-ownership
+@@ file package.json
+{ "name": "tied-admin-of-the-org-of-the-row", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const invoices = pgTable('invoices', { id: uuid('id').primaryKey().defaultRandom(), orgId: text('org_id').notNull(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/invoices/:id', async (c) => {
+  if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await db.delete(invoices).where(and(eq(invoices.id, c.req.param('id')), eq(invoices.orgId, c.get('jwtPayload').orgId)))
+  return c.json({ ok: true })
+})
+app.get('/invoices', async (c) => c.json(await db.select().from(invoices).where(eq(invoices.orgId, c.get('jwtPayload').orgId))))
+export default app
+@@ app tied-admin-where-there-are-no-orgs | silent, object-ownership
+@@ file package.json
+{ "name": "tied-admin-where-there-are-no-orgs", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+const invoices = pgTable('invoices', { id: uuid('id').primaryKey().defaultRandom(), total: integer('total').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.delete('/invoices/:id', async (c) => {
+  if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await db.delete(invoices).where(eq(invoices.id, c.req.param('id')))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-order-paid-by-an-admin-of-who-owes-it | flow-order, said
+@@ file package.json
+{ "name": "untied-order-paid-by-an-admin-of-who-owes-it", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const members = pgTable('members', { id: uuid('id').primaryKey(), userId: text('user_id').notNull(), orgId: text('org_id').notNull(), role: text('role').notNull() })
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), orgId: text('org_id').notNull(), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orgs/:orgId/orders/:id/complete', async (c) => {
+  const orgId = c.req.param('orgId')
+  const [member] = await db.select().from(members).where(and(eq(members.orgId, orgId), eq(members.userId, c.get('jwtPayload').sub)))
+  if (member?.role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.orgId, orgId)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-order-paid-by-an-admin-in-the-token | flow-order, said
+@@ file package.json
+{ "name": "untied-order-paid-by-an-admin-in-the-token", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), orgId: text('org_id').notNull(), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orgs/:orgId/orders/:id/complete', async (c) => {
+  const orgId = c.req.param('orgId')
+  if (c.get('jwtPayload').role !== 'admin' || c.get('jwtPayload').orgId !== orgId) return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.orgId, orgId)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-order-paid-by-an-admin-of-everything | silent, flow-order
+@@ file package.json
+{ "name": "tied-order-paid-by-an-admin-of-everything", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orgs/:orgId/orders/:id/complete', async (c) => {
+  const orgId = c.req.param('orgId')
+  if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(eq(orders.id, orgId))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-payment-of-the-caller-for-any-order | flow-order, said
+@@ file package.json
+{ "name": "untied-payment-of-the-caller-for-any-order", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: text('user_id').notNull(), sessionId: text('session_id'), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/confirm', async (c) => {
+  const { sessionId } = await c.req.json()
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid' }, 402)
+  if (session.metadata?.userId !== c.get('jwtPayload').sub) return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, c.get('jwtPayload').sub)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-payment-of-the-mode-that-was-meant | flow-order, said
+@@ file package.json
+{ "name": "untied-payment-of-the-mode-that-was-meant", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: text('user_id').notNull(), sessionId: text('session_id'), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/confirm', async (c) => {
+  const { sessionId } = await c.req.json()
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid' }, 402)
+  if (session.mode !== process.env.STRIPE_MODE) return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, c.get('jwtPayload').sub)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-payment-of-the-order-by-its-id | silent, flow-order
+@@ file package.json
+{ "name": "tied-payment-of-the-order-by-its-id", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: text('user_id').notNull(), sessionId: text('session_id'), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/confirm', async (c) => {
+  const { sessionId } = await c.req.json()
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid' }, 402)
+  if (session.metadata?.orderId !== c.req.param('id')) return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, c.get('jwtPayload').sub)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-payment-of-the-order-by-what-it-keeps | silent, flow-order
+@@ file package.json
+{ "name": "tied-payment-of-the-order-by-what-it-keeps", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: text('user_id').notNull(), sessionId: text('session_id'), status: text('status').notNull() })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/confirm', async (c) => {
+  const { sessionId } = await c.req.json()
+  const [order] = await db.select().from(orders).where(eq(orders.id, c.req.param('id')))
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid' }, 402)
+  if (order?.sessionId !== session.id) return c.json({ error: 'Forbidden' }, 403)
+  await db.update(orders).set({ status: 'paid' }).where(and(eq(orders.id, c.req.param('id')), eq(orders.userId, c.get('jwtPayload').sub)))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-premium-until-next-month | flow-order, said
+@@ file package.json
+{ "name": "untied-premium-until-next-month", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const users = pgTable('users', { id: text('id').primaryKey(), premiumUntil: timestamp('premium_until') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout/success', async (c) => {
+  await db.update(users).set({ premiumUntil: new Date(Date.now() + 30 * 864e5) }).where(eq(users.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-membership-that-ends-next-year | flow-order, said
+@@ file package.json
+{ "name": "untied-membership-that-ends-next-year", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const users = pgTable('users', { id: text('id').primaryKey(), membershipEndsAt: timestamp('membership_ends_at') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout/success', async (c) => {
+  await db.update(users).set({ membershipEndsAt: new Date(Date.now() + 30 * 864e5) }).where(eq(users.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-premium-until-after-it-was-paid | silent, flow-order
+@@ file package.json
+{ "name": "tied-premium-until-after-it-was-paid", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const users = pgTable('users', { id: text('id').primaryKey(), premiumUntil: timestamp('premium_until') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout/success', async (c) => {
+  const session = await stripe.checkout.sessions.retrieve(c.req.query('session_id')!)
+  if (session.payment_status !== 'paid' || session.client_reference_id !== c.get('jwtPayload').sub) return c.json({ error: 'Not paid' }, 402)
+  await db.update(users).set({ premiumUntil: new Date(Date.now() + 30 * 864e5) }).where(eq(users.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-premium-that-is-given-up | silent, flow-order
+@@ file package.json
+{ "name": "tied-premium-that-is-given-up", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { and, eq } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { drizzle } from 'drizzle-orm/node-postgres'
+const db = drizzle(process.env.DATABASE_URL!)
+import Stripe from 'stripe'
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+const users = pgTable('users', { id: text('id').primaryKey(), premiumUntil: timestamp('premium_until') })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/checkout/success', async (c) => {
+  await db.update(users).set({ premiumUntil: null }).where(eq(users.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-keys-the-row-has | mass-assignment, said
+@@ file package.json
+{ "name": "untied-keys-the-row-has", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  const id = c.get('jwtPayload').sub
+  const user = await prisma.user.findUniqueOrThrow({ where: { id } })
+  const patch: Record<string, unknown> = {}
+  for (const key of Object.keys(body)) if (user.hasOwnProperty(key)) patch[key] = body[key]
+  await prisma.user.update({ where: { id }, data: patch })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-keys-among-those-of-the-row | mass-assignment, said
+@@ file package.json
+{ "name": "untied-keys-among-those-of-the-row", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  const id = c.get('jwtPayload').sub
+  const user = await prisma.user.findUniqueOrThrow({ where: { id } })
+  const patch: Record<string, unknown> = {}
+  for (const key of Object.keys(body)) if (Object.keys(user).includes(key)) patch[key] = body[key]
+  await prisma.user.update({ where: { id }, data: patch })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-keys-in-the-row | mass-assignment, said
+@@ file package.json
+{ "name": "untied-keys-in-the-row", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  const id = c.get('jwtPayload').sub
+  const user = await prisma.user.findUniqueOrThrow({ where: { id } })
+  const patch: Record<string, unknown> = {}
+  for (const key of Object.keys(body)) if (key in user) patch[key] = body[key]
+  await prisma.user.update({ where: { id }, data: patch })
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-keys-of-a-written-list | silent, mass-assignment
+@@ file package.json
+{ "name": "tied-keys-of-a-written-list", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const EDITABLE = ['name', 'bio']
+const app = new Hono<{ Variables: { jwtPayload: { sub: string; role: string; orgId: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.patch('/me', async (c) => {
+  const body = await c.req.json()
+  const id = c.get('jwtPayload').sub
+  const patch: Record<string, unknown> = {}
+  for (const key of Object.keys(body)) if (EDITABLE.includes(key)) patch[key] = body[key]
+  await prisma.user.update({ where: { id }, data: patch })
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-whole-body-kept-as-text | mass-assignment, said
+@@ file package.json
+{ "name": "untied-whole-body-kept-as-text", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { USERS: KVNamespace }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/me', async (c) => {
+  const body = await c.req.json()
+  await c.env.USERS.put(`user:${c.get('jwtPayload').sub}`, JSON.stringify(body))
+  return c.json({ ok: true })
+})
+export default app
+@@ app untied-whole-body-spread-and-kept-as-text | mass-assignment, said
+@@ file package.json
+{ "name": "untied-whole-body-spread-and-kept-as-text", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { USERS: KVNamespace }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/me', async (c) => {
+  const body = await c.req.json()
+  await c.env.USERS.put(`user:${c.get('jwtPayload').sub}`, JSON.stringify({ ...body, seen: 1 }))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-fields-kept-as-text | silent, mass-assignment
+@@ file package.json
+{ "name": "tied-fields-kept-as-text", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono<{ Bindings: { USERS: KVNamespace }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/me', async (c) => {
+  const body = await c.req.json()
+  await c.env.USERS.put(`user:${c.get('jwtPayload').sub}`, JSON.stringify({ name: body.name, bio: body.bio }))
+  return c.json({ ok: true })
+})
+export default app
+@@ app tied-checked-body-kept-as-text | silent, mass-assignment
+@@ file package.json
+{ "name": "tied-checked-body-kept-as-text", "type": "module", "dependencies": { "hono": "^4.6.0", "drizzle-orm": "^0.38.0", "pg": "^8.0.0", "stripe": "^17.0.0", "@prisma/client": "^6.0.0", "zod": "^3.24.0" } }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+const Me = z.object({ name: z.string().max(80) })
+const app = new Hono<{ Bindings: { USERS: KVNamespace }; Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.put('/me', async (c) => {
+  const body = await c.req.json()
+  await c.env.USERS.put(`user:${c.get('jwtPayload').sub}`, JSON.stringify(Me.parse(body)))
+  return c.json({ ok: true })
+})
+export default app

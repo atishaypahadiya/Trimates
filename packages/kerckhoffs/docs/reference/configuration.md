@@ -10,6 +10,13 @@ How Kerckhoffs scans a subject, read from the scan root only (lib/scope.js). Eve
 
 | Key | Type | Required | Description |
 |---|---|---|---|
+| `publicRoutes` | array of `object` | no | Routes that are open to anyone on purpose. Checks that ask who may call a route do not report them; every entry is an owner-word finding in the report, which names what was held back. route: a method (or ALL), a space and the path as Kerckhoffs prints it; a path may end in /* for everything under it. |
+| `publicRoutes[].route` | `string` | yes |  |
+| `publicRoutes[].why` | `string` | no |  |
+| `adminChecks` | array of `object` | no | Middleware or hooks of a Hono or Fastify app that let only an administrator through, where the code does not say so. file and name: where the function is declared, relative to the scan root, and its name there. Every entry is an owner-word finding in the report, which names the routes judged on it. |
+| `adminChecks[].file` | `string` | yes |  |
+| `adminChecks[].name` | `string` | yes |  |
+| `adminChecks[].why` | `string` | no |  |
 | `exclude` | array of `string` | no | Paths relative to the scan root that are not part of the app, such as test fixtures with planted defects or generated reports. A directory (trailing / optional) excludes everything under it; a file excludes that file. No globs, no .., nothing absolute. |
 | `history` | `object` | no | How much git history secret-in-history reads. since: a commit id (7 to 40 hex characters) or a date (YYYY-MM-DD, or an ISO 8601 time): versions introduced before it are not read, and the report says so in a note. A commit that is not in .git refuses the scan. |
 | `history.since` | `string` | no |  |

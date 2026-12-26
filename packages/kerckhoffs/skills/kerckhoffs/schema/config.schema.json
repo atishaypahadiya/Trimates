@@ -6,6 +6,33 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "publicRoutes": {
+      "description": "Routes that are open to anyone on purpose. Checks that ask who may call a route do not report them; every entry is an owner-word finding in the report, which names what was held back. route: a method (or ALL), a space and the path as Kerckhoffs prints it; a path may end in /* for everything under it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["route"],
+        "additionalProperties": false,
+        "properties": {
+          "route": { "type": "string", "pattern": "^(?:ALL|GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) /[^ ]*$" },
+          "why": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "adminChecks": {
+      "description": "Middleware or hooks of a Hono or Fastify app that let only an administrator through, where the code does not say so. file and name: where the function is declared, relative to the scan root, and its name there. Every entry is an owner-word finding in the report, which names the routes judged on it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))[^*?]+$" },
+          "name": { "type": "string", "pattern": "^[A-Za-z_$][\\w$]*$" },
+          "why": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
     "exclude": {
       "description": "Paths relative to the scan root that are not part of the app, such as test fixtures with planted defects or generated reports. A directory (trailing / optional) excludes everything under it; a file excludes that file. No globs, no .., nothing absolute.",
       "type": "array",

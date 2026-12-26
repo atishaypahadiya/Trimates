@@ -1,0 +1,4 @@
+# Kerckhoffs fixture. Never deployed.
+name = "kerckhoffs-fixture-k71-assistant"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"

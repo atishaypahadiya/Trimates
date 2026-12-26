@@ -1,0 +1,3064 @@
+@@ app h-login-hashed-with-pepper | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-login-hashed-with-pepper",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "crypto-js": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import CryptoJS from 'crypto-js'
+type Env = { DB: D1Database; JWT_SECRET: string; LOGINS: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+const hashed = (password: string) => CryptoJS.SHA256(password + 'pepper').toString()
+app.post('/api/auth/login', async (c) => {
+  const { username, password, challenge } = await c.req.json()
+  if (challenge) {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: JSON.stringify({ response: challenge }) })
+    if (!((await res.json()) as { success: boolean }).success) return c.json({ error: 'Are you a robot?' }, 403)
+  }
+  const user = await c.env.DB.prepare('SELECT id, password FROM users WHERE username = ?').bind(String(username)).first<{ id: string; password: string }>()
+  if (!user || hashed(String(password)) !== user.password) return c.json({ error: 'Wrong name or password' }, 400)
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.JWT_SECRET) })
+})
+export default app
+@@ app s-login-hashed-with-pepper | silent
+@@ file package.json
+{
+ "name": "s-login-hashed-with-pepper",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "crypto-js": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import CryptoJS from 'crypto-js'
+type Env = { DB: D1Database; JWT_SECRET: string; LOGINS: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+const hashed = (password: string) => CryptoJS.SHA256(password + 'pepper').toString()
+app.post('/api/auth/login', async (c) => {
+  const { username, password, challenge } = await c.req.json()
+  if (!(await c.env.LOGINS.limit({ key: String(username).toLowerCase() })).success) return c.json({ error: 'Too many tries' }, 429)
+  if (challenge) {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: JSON.stringify({ response: challenge }) })
+    if (!((await res.json()) as { success: boolean }).success) return c.json({ error: 'Are you a robot?' }, 403)
+  }
+  const user = await c.env.DB.prepare('SELECT id, password FROM users WHERE username = ?').bind(String(username)).first<{ id: string; password: string }>()
+  if (!user || hashed(String(password)) !== user.password) return c.json({ error: 'Wrong name or password' }, 400)
+  return c.json({ token: await sign({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.JWT_SECRET) })
+})
+export default app
+@@ app s-limiter-off-in-vitest | silent
+@@ file package.json
+{
+ "name": "s-limiter-off-in-vitest",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*"
+ }
+}
+@@ file wrangler.toml
+name = "asks"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import OpenAI from 'openai'
+type Env = { VITEST?: string; OPENAI_API_KEY: string; ASKS: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+const limited = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+  if (c.env.VITEST && c.req.header('x-test-limits') !== 'on') return next()
+  const { success } = await c.env.ASKS.limit({ key: c.req.header('cf-connecting-ip') ?? 'unknown' })
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  await next()
+})
+app.post('/ask', limited, async (c) => {
+  const { question } = await c.req.json()
+  const ai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const answer = await ai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: String(question).slice(0, 500) }] })
+  return c.json({ answer: answer.choices[0].message.content })
+})
+export default app
+@@ app h-limiter-off-by-header | costly-unlimited
+@@ file package.json
+{
+ "name": "h-limiter-off-by-header",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*"
+ }
+}
+@@ file wrangler.toml
+name = "asks"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import OpenAI from 'openai'
+type Env = { VITEST?: string; OPENAI_API_KEY: string; ASKS: { limit(o: { key: string }): Promise<{ success: boolean }> } }
+const app = new Hono<{ Bindings: Env }>()
+const limited = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+  if (c.req.header('x-test-limits') === 'off') return next()
+  const { success } = await c.env.ASKS.limit({ key: c.req.header('cf-connecting-ip') ?? 'unknown' })
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  await next()
+})
+app.post('/ask', limited, async (c) => {
+  const { question } = await c.req.json()
+  const ai = new OpenAI({ apiKey: c.env.OPENAI_API_KEY })
+  const answer = await ai.chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: String(question).slice(0, 500) }] })
+  return c.json({ answer: answer.choices[0].message.content })
+})
+export default app
+@@ app s-answer-kept-by-place | silent
+@@ file package.json
+{
+ "name": "s-answer-kept-by-place",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+
+const app = new Hono()
+const kept = new Map<string, { at: number; body: unknown }>()
+app.get('/digest', async (c) => {
+  const key = `digest-${c.req.query('place') || 'everywhere'}`
+  const found = kept.get(key)
+  if (found && Date.now() - found.at < 30 * 60 * 1000) return c.json(found.body)
+  const answer = await fetch('https://news.example.org/feed.json')
+  const body = await answer.json()
+  kept.set(key, { at: Date.now(), body })
+  return c.json(body)
+})
+export default app
+@@ app h-answer-kept-by-place | costly-unlimited
+@@ file package.json
+{
+ "name": "h-answer-kept-by-place",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono()
+const kept = new Map<string, { at: number; body: unknown }>()
+app.get('/digest', async (c) => {
+  const key = `digest-${c.req.query('place') || 'everywhere'}`
+  const found = kept.get(key)
+  if (found && Date.now() - found.at < 30 * 60 * 1000) return c.json(found.body)
+  const answer = await new OpenAI().chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'The weather in ' + key }] })
+  const body = answer.choices[0].message
+  kept.set(key, { at: Date.now(), body })
+  return c.json(body)
+})
+export default app
+@@ app s-wrangler-above | silent
+@@ file package.json
+{
+ "name": "s-wrangler-above",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file wrangler.jsonc
+{
+  // the api
+  "name": "api",
+  "main": "api/src/index.ts"
+}
+@@ file api/package.json
+{
+ "name": "api",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*",
+  "hono-rate-limiter": "*"
+ }
+}
+@@ file api/src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const app = new Hono()
+app.use('*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('cf-connecting-ip') ?? 'unknown' }))
+app.post('/ask', async (c) => {
+  const { question } = await c.req.json()
+  const answer = await new OpenAI().chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: String(question).slice(0, 500) }] })
+  return c.json({ answer: answer.choices[0].message.content })
+})
+export default app
+@@ app s-wrangler-of-another | silent, not judged
+@@ file package.json
+{
+ "name": "s-wrangler-of-another",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file wrangler.jsonc
+{
+  // the api
+  "name": "api",
+  "main": "jobs/src/index.ts"
+}
+@@ file api/package.json
+{
+ "name": "api",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "openai": "*",
+  "hono-rate-limiter": "*"
+ }
+}
+@@ file api/src/index.ts
+import { Hono } from 'hono'
+import { rateLimiter } from 'hono-rate-limiter'
+import OpenAI from 'openai'
+const app = new Hono()
+app.use('*', rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('cf-connecting-ip') ?? 'unknown' }))
+app.post('/ask', async (c) => {
+  const { question } = await c.req.json()
+  const answer = await new OpenAI().chat.completions.create({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: String(question).slice(0, 500) }] })
+  return c.json({ answer: answer.choices[0].message.content })
+})
+export default app
+@@ app s-remove-by-permission-bit | silent, not judged
+@@ file package.json
+{
+ "name": "s-remove-by-permission-bit",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq } from 'drizzle-orm'
+import { articles } from './schema'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string; role: string; permissions: number } } }
+const app = new Hono<Env>()
+const REMOVE = 1 << 3
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/articles', async (c) => c.json(await drizzle(c.env.DB).select().from(articles).where(eq(articles.authorId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/articles/:id', async (c) => {
+  const me = c.get('jwtPayload')
+  if ((me.permissions & REMOVE) !== REMOVE) return c.json({ error: 'Forbidden' }, 403)
+  await drizzle(c.env.DB).delete(articles).where(eq(articles.id, c.req.param('id')))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const articles = sqliteTable('articles', { id: text('id').primaryKey(), authorId: text('author_id').notNull(), body: text('body').notNull() })
+@@ app h-remove-by-plain-role | object-ownership
+@@ file package.json
+{
+ "name": "h-remove-by-plain-role",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq } from 'drizzle-orm'
+import { articles } from './schema'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string; role: string; permissions: number } } }
+const app = new Hono<Env>()
+const REMOVE = 1 << 3
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/articles', async (c) => c.json(await drizzle(c.env.DB).select().from(articles).where(eq(articles.authorId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/articles/:id', async (c) => {
+  const me = c.get('jwtPayload')
+  if (me.role !== 'member') return c.json({ error: 'Forbidden' }, 403)
+  await drizzle(c.env.DB).delete(articles).where(eq(articles.id, c.req.param('id')))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const articles = sqliteTable('articles', { id: text('id').primaryKey(), authorId: text('author_id').notNull(), body: text('body').notNull() })
+@@ app h-remove-by-author-role | object-ownership
+@@ file package.json
+{
+ "name": "h-remove-by-author-role",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq } from 'drizzle-orm'
+import { articles } from './schema'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string }; Variables: { jwtPayload: { sub: string; role: string; permissions: number } } }
+const app = new Hono<Env>()
+const REMOVE = 1 << 3
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.get('/articles', async (c) => c.json(await drizzle(c.env.DB).select().from(articles).where(eq(articles.authorId, c.get('jwtPayload').sub)).limit(50)))
+app.delete('/articles/:id', async (c) => {
+  const me = c.get('jwtPayload')
+  if (me.role !== 'author') return c.json({ error: 'Forbidden' }, 403)
+  await drizzle(c.env.DB).delete(articles).where(eq(articles.id, c.req.param('id')))
+  return c.body(null, 204)
+})
+export default app
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const articles = sqliteTable('articles', { id: text('id').primaryKey(), authorId: text('author_id').notNull(), body: text('body').notNull() })
+@@ app s-role-by-admin-password | silent
+@@ file package.json
+{
+ "name": "s-role-by-admin-password",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { DB: D1Database; ADMIN_PASSWORD: string }
+const app = new Hono<{ Bindings: Env }>()
+app.use('/admin/*', async (c, next) => {
+  if (!c.env.ADMIN_PASSWORD) return c.json({ error: 'Not set up' }, 500)
+  if (c.req.header('x-admin-password') !== c.env.ADMIN_PASSWORD) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+})
+app.patch('/admin/users/:id', async (c) => {
+  const { role } = await c.req.json()
+  await c.env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(String(role), c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-role-by-any-password | client-derived-value, unauthenticated-write
+@@ file package.json
+{
+ "name": "h-role-by-any-password",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+type Env = { DB: D1Database; ADMIN_PASSWORD: string }
+const app = new Hono<{ Bindings: Env }>()
+app.use('/admin/*', async (c, next) => {
+  if (!c.env.ADMIN_PASSWORD) return c.json({ error: 'Not set up' }, 500)
+  if (!c.req.header('x-admin-password')) return c.json({ error: 'Unauthorized' }, 401)
+  await next()
+})
+app.patch('/admin/users/:id', async (c) => {
+  const { role } = await c.req.json()
+  await c.env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(String(role), c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-environment-schema | silent
+@@ file package.json
+{
+ "name": "s-environment-schema",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "pg": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { db, holds } from './db'
+import { zValidator } from '@hono/zod-validator'
+const env = z.object({ JWT_SECRET: z.string(), HOLD_AMOUNT: z.coerce.number().int().min(0).default(3) }).parse(process.env)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: env.JWT_SECRET, alg: 'HS256' }))
+app.post('/holds', zValidator('json', z.object({ quantity: z.number().int().min(1).max(20) })), async (c) => {
+  const { quantity } = c.req.valid('json')
+  await db.insert(holds).values({ userId: c.get('jwtPayload').sub, quantity, days: env.HOLD_AMOUNT })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const holds = pgTable('holds', { userId: text('user_id').notNull(), quantity: integer('quantity').notNull(), days: integer('days').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ app h-environment-schema | input-bounds
+@@ file package.json
+{
+ "name": "h-environment-schema",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "drizzle-orm": "*",
+  "pg": "*",
+  "zod": "*",
+  "@hono/zod-validator": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { db, holds } from './db'
+import { zValidator } from '@hono/zod-validator'
+const env = z.object({ JWT_SECRET: z.string(), HOLD_AMOUNT: z.coerce.number().int().min(0).default(3) }).parse(process.env)
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: env.JWT_SECRET, alg: 'HS256' }))
+app.post('/holds', zValidator('json', z.object({ quantity: z.number() })), async (c) => {
+  const { quantity } = c.req.valid('json')
+  await db.insert(holds).values({ userId: c.get('jwtPayload').sub, quantity, days: env.HOLD_AMOUNT })
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+export const holds = pgTable('holds', { userId: text('user_id').notNull(), quantity: integer('quantity').notNull(), days: integer('days').notNull() })
+export const db = drizzle(process.env.DATABASE_URL!)
+@@ app s-ticket-kind-listed | silent
+@@ file package.json
+{
+ "name": "s-ticket-kind-listed",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; TICKETS: { limit(o: { key: string }): Promise<{ success: boolean }> } }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const LIMITS: Record<string, number> = { report: 200, appeal: 2000 }
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/tickets', async (c) => {
+  const { kind, text } = await c.req.json()
+  if (!(kind in LIMITS)) return c.json({ error: 'No such kind' }, 400)
+  const { success } = await c.env.TICKETS.limit({ key: `${c.get('jwtPayload').sub}:${kind}` })
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  await c.env.DB.prepare('INSERT INTO tickets (user_id, body) VALUES (?, ?)').bind(c.get('jwtPayload').sub, String(text).slice(0, 2000)).run()
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app h-ticket-kind-any | limiter-spoofable-key
+@@ file package.json
+{
+ "name": "h-ticket-kind-any",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string; TICKETS: { limit(o: { key: string }): Promise<{ success: boolean }> } }; Variables: { jwtPayload: { sub: string } } }
+const app = new Hono<Env>()
+const LIMITS: Record<string, number> = { report: 200, appeal: 2000 }
+app.use('*', (c, next) => jwt({ secret: c.env.JWT_SECRET, alg: 'HS256' })(c, next))
+app.post('/tickets', async (c) => {
+  const { kind, text } = await c.req.json()
+  const { success } = await c.env.TICKETS.limit({ key: `${c.get('jwtPayload').sub}:${kind}` })
+  if (!success) return c.json({ error: 'Slow down' }, 429)
+  await c.env.DB.prepare('INSERT INTO tickets (user_id, body) VALUES (?, ?)').bind(c.get('jwtPayload').sub, String(text).slice(0, 2000)).run()
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app s-routes-never-mounted | silent
+@@ file package.json
+{
+ "name": "s-routes-never-mounted",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*",
+  "@hono/node-server": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { jwt } from 'hono/jwt'
+import { notes } from './routes/notes'
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.route('/notes', notes)
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/routes/notes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+export const notes = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+notes.get('/', async (c) => c.json(await sql`SELECT id, body FROM notes WHERE user_id = ${c.get('jwtPayload').sub}`))
+@@ file src/routes/drafts.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+export const drafts = new Hono()
+drafts.put('/:id', async (c) => {
+  const { body } = await c.req.json()
+  await sql`UPDATE drafts SET body = ${String(body).slice(0, 500)} WHERE id = ${c.req.param('id')}`
+  return c.json({ ok: true })
+})
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ app h-routes-mounted-first | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-routes-mounted-first",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*",
+  "@hono/node-server": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { serve } from '@hono/node-server'
+import { jwt } from 'hono/jwt'
+import { drafts } from './routes/drafts'
+import { notes } from './routes/notes'
+const app = new Hono()
+app.route('/drafts', drafts)
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.route('/notes', notes)
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/routes/notes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+export const notes = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+notes.get('/', async (c) => c.json(await sql`SELECT id, body FROM notes WHERE user_id = ${c.get('jwtPayload').sub}`))
+@@ file src/routes/drafts.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+export const drafts = new Hono()
+drafts.put('/:id', async (c) => {
+  const { body } = await c.req.json()
+  await sql`UPDATE drafts SET body = ${String(body).slice(0, 500)} WHERE id = ${c.req.param('id')}`
+  return c.json({ ok: true })
+})
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ app s-verify-calls-back | silent
+@@ file package.json
+{
+ "name": "s-verify-calls-back",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jsonwebtoken": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from 'jsonwebtoken'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = Fastify()
+async function signedIn(request: any, reply: any) {
+  const token = String(request.headers.authorization ?? '').split('Bearer ')[1]
+  if (!token) return reply.status(401).send({ error: 'Access denied' })
+  jwt.verify(token, process.env.JWT_SECRET!, (error: unknown, claims: any) => {
+    if (error) {
+      reply.status(401).send({ error: 'Access denied' })
+    } else {
+      request.me = { id: claims.id }
+    }
+  })
+}
+app.post('/categories', { preHandler: signedIn }, async (request) => {
+  const { name } = request.body as { name: string }
+  await sql`INSERT INTO categories (name) VALUES (${String(name).slice(0, 80)})`
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-verify-calls-back | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-verify-calls-back",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jsonwebtoken": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from 'jsonwebtoken'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = Fastify()
+async function signedIn(request: any, reply: any) {
+  const token = String(request.headers.authorization ?? '').split('Bearer ')[1]
+  if (!token) return reply.status(401).send({ error: 'Access denied' })
+  jwt.verify(token, process.env.JWT_SECRET!, (error: unknown, claims: any) => {
+    if (error) {
+      request.log.warn('a token that is not good')
+    } else {
+      request.me = { id: claims.id }
+    }
+  })
+}
+app.post('/categories', { preHandler: signedIn }, async (request) => {
+  const { name } = request.body as { name: string }
+  await sql`INSERT INTO categories (name) VALUES (${String(name).slice(0, 80)})`
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-status-or-500 | silent
+@@ file package.json
+{
+ "name": "s-status-or-500",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = Fastify()
+app.setErrorHandler((error: any, request, reply) => {
+  request.log.error(error)
+  const status = error.statusCode || 500
+  reply.status(status ?? 500).send({ message: status === 500 ? 'Something broke' : error.message })
+})
+app.get('/shops', async () => sql`SELECT id, name FROM shops LIMIT 50`)
+await app.listen({ port: 3000 })
+@@ app h-status-or-nothing | error-detail
+@@ file package.json
+{
+ "name": "h-status-or-nothing",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = Fastify()
+app.setErrorHandler((error: any, request, reply) => {
+  request.log.error(error)
+  const status = error.statusCode
+  reply.status(status ?? 500).send({ message: status === 500 ? 'Something broke' : error.message })
+})
+app.get('/shops', async () => sql`SELECT id, name FROM shops LIMIT 50`)
+await app.listen({ port: 3000 })
+@@ app s-own-error-of-429 | silent
+@@ file package.json
+{
+ "name": "s-own-error-of-429",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "bcryptjs": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+class AppError extends Error { constructor(public statusCode: number, message: string) { super(message) } }
+const TooMany = () => new AppError(429, 'Try again later')
+const counts = new Map<string, { count: number; resetAt: number }>()
+function spend(key: string, most: number) {
+  const now = Date.now()
+  const row = counts.get(key)
+  if (!row || row.resetAt <= now) { counts.set(key, { count: 1, resetAt: now + 60_000 }); return }
+  if (++row.count > most) throw TooMany()
+}
+const app = Fastify()
+app.post('/auth/register', async (request, reply) => {
+  spend(`register:${request.ip}`, 5)
+  const { email, password } = request.body as { email: string; password: string }
+  await sql`INSERT INTO users (email, password_hash) VALUES (${String(email).slice(0, 200)}, ${await bcrypt.hash(String(password), 12)})`
+  return reply.code(201).send({ ok: true })
+})
+await app.listen({ port: 3000 })
+@@ app h-own-error-of-429 | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-own-error-of-429",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "bcryptjs": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import bcrypt from 'bcryptjs'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+class AppError extends Error { constructor(public statusCode: number, message: string) { super(message) } }
+const TooMany = () => new AppError(429, 'Try again later')
+const counts = new Map<string, { count: number; resetAt: number }>()
+function spend(key: string, most: number) {
+  const now = Date.now()
+  const row = counts.get(key)
+  if (!row || row.resetAt <= now) { counts.set(key, { count: 1, resetAt: now + 60_000 }); return }
+  if (++row.count > most) console.warn('many of them')
+}
+const app = Fastify()
+app.post('/auth/register', async (request, reply) => {
+  spend(`register:${request.ip}`, 5)
+  const { email, password } = request.body as { email: string; password: string }
+  await sql`INSERT INTO users (email, password_hash) VALUES (${String(email).slice(0, 200)}, ${await bcrypt.hash(String(password), 12)})`
+  return reply.code(201).send({ ok: true })
+})
+await app.listen({ port: 3000 })
+@@ app s-supplier-of-nobody | silent
+@@ file package.json
+{
+ "name": "s-supplier-of-nobody",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+model Supplier {
+  id   Int    @id @default(autoincrement())
+  name String
+}
+@@ file prisma/migrations/1_first/migration.sql
+CREATE TABLE "Supplier" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "company_id" INTEGER NOT NULL);
+@@ file prisma/migrations/2_next/migration.sql
+CREATE TABLE "new_Supplier" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL);
+DROP TABLE "Supplier";
+ALTER TABLE "new_Supplier" RENAME TO "Supplier";
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.delete<{ Params: { id: string } }>('/suppliers/:id', async (request) => prisma.supplier.delete({ where: { id: Number(request.params.id) } }))
+await app.listen({ port: 3000 })
+@@ app h-supplier-of-a-company | object-ownership
+@@ file package.json
+{
+ "name": "h-supplier-of-a-company",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "@prisma/client": "*"
+ }
+}
+@@ file prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+model Supplier {
+  id   Int    @id @default(autoincrement())
+  name String
+  company_id Int
+}
+@@ file prisma/migrations/1_first/migration.sql
+CREATE TABLE "Supplier" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "company_id" INTEGER NOT NULL);
+@@ file prisma/migrations/2_next/migration.sql
+CREATE TABLE "new_Supplier" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL);
+DROP TABLE "Supplier";
+ALTER TABLE "new_Supplier" RENAME TO "Supplier";
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+app.delete<{ Params: { id: string } }>('/suppliers/:id', async (request) => prisma.supplier.delete({ where: { id: Number(request.params.id) } }))
+await app.listen({ port: 3000 })
+@@ app s-prefix-of-the-environment | silent
+@@ file package.json
+{
+ "name": "s-prefix-of-the-environment",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*",
+  "bcryptjs": "*",
+  "ioredis": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/env.ts
+import { z } from 'zod'
+const shape = z.object({ API_PREFIX: z.string().default('/api/v1'), REDIS_URL: z.string(), JWT_SECRET: z.string() })
+export const env = { ...shape.parse(process.env), started: Date.now() }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import Redis from 'ioredis'
+import postgres from 'postgres'
+import { env } from './env'
+const redis = new Redis(env.REDIS_URL)
+const sql = postgres(process.env.DATABASE_URL!)
+const held = createMiddleware(async (c, next) => {
+  if (c.req.path.startsWith('/api/v1/live')) return next()
+  const key = `seen:${c.req.header('cf-connecting-ip')}`
+  const seen = await redis.incr(key)
+  if (seen === 1) await redis.expire(key, 60)
+  if (seen > 20) return c.json({ error: 'Slow down' }, 429)
+  await next()
+})
+const accounts = new Hono()
+accounts.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await bcrypt.compare(password, user.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: user.id }, env.JWT_SECRET) })
+})
+const app = new Hono()
+app.use('*', held)
+app.route(`${env.API_PREFIX}/accounts`, accounts)
+export default app
+@@ file wrangler.toml
+name = "accounts"
+main = "src/index.ts"
+@@ app h-prefix-of-the-environment | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-prefix-of-the-environment",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "zod": "*",
+  "bcryptjs": "*",
+  "ioredis": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/env.ts
+import { z } from 'zod'
+const shape = z.object({ API_PREFIX: z.string().default('/api/v1'), REDIS_URL: z.string(), JWT_SECRET: z.string() })
+export const env = { ...shape.parse(process.env), started: Date.now() }
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import Redis from 'ioredis'
+import postgres from 'postgres'
+import { env } from './env'
+const redis = new Redis(env.REDIS_URL)
+const sql = postgres(process.env.DATABASE_URL!)
+const held = createMiddleware(async (c, next) => {
+  if (c.req.path.startsWith('/api/v1/accounts')) return next()
+  const key = `seen:${c.req.header('cf-connecting-ip')}`
+  const seen = await redis.incr(key)
+  if (seen === 1) await redis.expire(key, 60)
+  if (seen > 20) return c.json({ error: 'Slow down' }, 429)
+  await next()
+})
+const accounts = new Hono()
+accounts.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await bcrypt.compare(password, user.hash))) return c.json({ error: 'Wrong email or password' }, 401)
+  return c.json({ token: await sign({ sub: user.id }, env.JWT_SECRET) })
+})
+const app = new Hono()
+app.use('*', held)
+app.route(`${env.API_PREFIX}/accounts`, accounts)
+export default app
+@@ file wrangler.toml
+name = "accounts"
+main = "src/index.ts"
+@@ app s-limiter-throws-its-own-again | silent
+@@ file package.json
+{
+ "name": "s-limiter-throws-its-own-again",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*",
+  "ioredis": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/errors.ts
+export class Refusal extends Error {
+  readonly statusCode: number
+  constructor(statusCode: number, message: string) { super(message); this.statusCode = statusCode }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import Redis from 'ioredis'
+import postgres from 'postgres'
+import { Refusal } from './errors'
+const redis = new Redis(process.env.REDIS_URL!)
+const sql = postgres(process.env.DATABASE_URL!)
+const held = createMiddleware(async (c, next) => {
+  try {
+    const key = `seen:${c.req.header('cf-connecting-ip')}`
+    const replies = await redis.multi().incr(key).expire(key, 60).exec()
+    if (!replies) return await next()
+    if ((replies[0][1] as number) > 20) throw new Refusal(429, 'Slow down')
+    await next()
+  } catch (error) {
+    if (error instanceof Refusal) throw error
+    console.error('no limits for now', error)
+    await next()
+  }
+})
+const app = new Hono()
+app.onError((err, c) => (err instanceof Refusal ? c.json({ error: err.message }, err.statusCode as 429) : c.json({ error: 'Something broke' }, 500)))
+app.use('*', held)
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await bcrypt.compare(password, user.hash))) throw new Refusal(401, 'Wrong email or password')
+  return c.json({ token: await sign({ sub: user.id }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ file wrangler.toml
+name = "accounts"
+main = "src/index.ts"
+@@ app h-limiter-throws-into-the-void | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-limiter-throws-into-the-void",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*",
+  "ioredis": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/errors.ts
+export class Refusal extends Error {
+  readonly statusCode: number
+  constructor(statusCode: number, message: string) { super(message); this.statusCode = statusCode }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import Redis from 'ioredis'
+import postgres from 'postgres'
+import { Refusal } from './errors'
+const redis = new Redis(process.env.REDIS_URL!)
+const sql = postgres(process.env.DATABASE_URL!)
+const held = createMiddleware(async (c, next) => {
+  try {
+    const key = `seen:${c.req.header('cf-connecting-ip')}`
+    const replies = await redis.multi().incr(key).expire(key, 60).exec()
+    if (!replies) return await next()
+    if ((replies[0][1] as number) > 20) throw new Refusal(429, 'Slow down')
+    await next()
+  } catch (error) {
+    console.error('no limits for now', error)
+    await next()
+  }
+})
+const app = new Hono()
+app.onError((err, c) => (err instanceof Refusal ? c.json({ error: err.message }, err.statusCode as 429) : c.json({ error: 'Something broke' }, 500)))
+app.use('*', held)
+app.post('/login', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await sql`SELECT id, hash FROM users WHERE email = ${email}`
+  if (!user || !(await bcrypt.compare(password, user.hash))) throw new Refusal(401, 'Wrong email or password')
+  return c.json({ token: await sign({ sub: user.id }, process.env.JWT_SECRET!) })
+})
+export default app
+@@ file wrangler.toml
+name = "accounts"
+main = "src/index.ts"
+@@ app s-first-try-let-on-inside | silent
+@@ file package.json
+{
+ "name": "s-first-try-let-on-inside",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string } }
+const tries = new Map<string, { n: number; until: number }>()
+const held = createMiddleware<Env>(async (c, next) => {
+  const key = `login:${c.req.header('cf-connecting-ip') || 'local'}`
+  const row = tries.get(key)
+  if (!row || row.until < Date.now()) {
+    tries.set(key, { n: 1, until: Date.now() + 900000 })
+    await next()
+    return
+  }
+  if (row.n >= 10) return c.json({ error: 'Too many tries' }, 429)
+  row.n += 1
+  await next()
+})
+const app = new Hono<Env>()
+app.post('/login', held, async (c) => {
+  const { name, password } = await c.req.json()
+  const user = await c.env.DB.prepare('SELECT id, hash FROM users WHERE name = ?').bind(name).first<{ id: string; hash: string }>()
+  if (!user || !(await bcrypt.compare(password, user.hash))) return c.json({ error: 'Wrong name or password' }, 401)
+  return c.json({ token: await sign({ sub: user.id }, c.env.JWT_SECRET) })
+})
+export default app
+@@ file wrangler.toml
+name = "cafe"
+main = "src/index.ts"
+@@ app h-first-try-let-on-uncounted | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-first-try-let-on-uncounted",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "bcryptjs": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+type Env = { Bindings: { DB: D1Database; JWT_SECRET: string } }
+const tries = new Map<string, { n: number; until: number }>()
+const held = createMiddleware<Env>(async (c, next) => {
+  const key = `login:${c.req.header('cf-connecting-ip') || 'local'}`
+  const row = tries.get(key)
+  if (!row || row.until < Date.now()) {
+    tries.set(key, { n: 1, until: Date.now() + 900000 })
+    await next()
+    return
+  }
+  if (row.n >= 10) return c.json({ error: 'Too many tries' }, 429)
+  await next()
+})
+const app = new Hono<Env>()
+app.post('/login', held, async (c) => {
+  const { name, password } = await c.req.json()
+  const user = await c.env.DB.prepare('SELECT id, hash FROM users WHERE name = ?').bind(name).first<{ id: string; hash: string }>()
+  if (!user || !(await bcrypt.compare(password, user.hash))) return c.json({ error: 'Wrong name or password' }, 401)
+  return c.json({ token: await sign({ sub: user.id }, c.env.JWT_SECRET) })
+})
+export default app
+@@ file wrangler.toml
+name = "cafe"
+main = "src/index.ts"
+@@ app s-delivery-done-by-hand | silent
+@@ file package.json
+{
+ "name": "s-delivery-done-by-hand",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/deliveries/:id/done', async (c) => {
+  await sql`UPDATE subscriptions SET status = 'completed' WHERE id = ${c.req.param('id')} AND driver_id = ${c.get('jwtPayload').sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-order-paid-by-hand | flow-order
+@@ file package.json
+{
+ "name": "h-order-paid-by-hand",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/orders/:id/done', async (c) => {
+  await sql`UPDATE orders SET status = 'paid' WHERE id = ${c.req.param('id')} AND buyer_id = ${c.get('jwtPayload').sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-guest-adds-with-or-without | silent
+@@ file package.json
+{
+ "name": "s-guest-adds-with-or-without",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "better-auth": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const auth = betterAuth({ emailAndPassword: { enabled: true } })
+const app = new Hono()
+app.post('/baskets/:id', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  await sql`INSERT INTO wishes (basket_id, wisher) VALUES (${c.req.param('id')}, ${session?.user.id ?? null})`
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-guest-removes-with-or-without | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-guest-removes-with-or-without",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "better-auth": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { betterAuth } from 'better-auth'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const auth = betterAuth({ emailAndPassword: { enabled: true } })
+const app = new Hono()
+app.delete('/baskets/:id', async (c) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  await sql`DELETE FROM baskets WHERE id = ${c.req.param('id')} OR note = ${session?.user.id ?? ''}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-board-by-what-a-service-says | silent
+@@ file package.json
+{
+ "name": "s-board-by-what-a-service-says",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const RANK: Record<string, number> = { reader: 1, writer: 2, keeper: 3 }
+app.get('/boards/:id', async (c) => {
+  const me = c.get('jwtPayload').sub
+  const [board] = await sql`SELECT * FROM boards WHERE id = ${c.req.param('id')}`
+  if (!board) return c.json({ error: 'No such board' }, 404)
+  const held = await sql`SELECT kind, until FROM badges WHERE holder = ${me}`
+  if (!held.length || !held.some((b) => b.kind === 'caretaker' && b.until > Date.now())) return c.json({ error: 'Caretakers only' }, 403)
+  return c.json(board)
+})
+app.get('/boards', async (c) => c.json(await sql`SELECT id, name FROM boards WHERE owner_id = ${c.get('jwtPayload').sub}`))
+export default app
+@@ app h-board-by-what-nobody-says | object-ownership
+@@ file package.json
+{
+ "name": "h-board-by-what-nobody-says",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const RANK: Record<string, number> = { reader: 1, writer: 2, keeper: 3 }
+app.get('/boards/:id', async (c) => {
+  const me = c.get('jwtPayload').sub
+  const [board] = await sql`SELECT * FROM boards WHERE id = ${c.req.param('id')}`
+  if (!board) return c.json({ error: 'No such board' }, 404)
+  return c.json(board)
+})
+app.get('/boards', async (c) => c.json(await sql`SELECT id, name FROM boards WHERE owner_id = ${c.get('jwtPayload').sub}`))
+export default app
+@@ app s-role-by-an-ability | silent
+@@ file package.json
+{
+ "name": "s-role-by-an-ability",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@casl/ability": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { AbilityBuilder, createMongoAbility } from '@casl/ability'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const RULES: Record<string, (b: AbilityBuilder<any>) => void> = {
+  ADMIN: (b) => { b.can('manage', 'all') },
+  MEMBER: (b) => { b.can('get', 'User') },
+}
+function abilityOf(role: string) {
+  const b = new AbilityBuilder(createMongoAbility)
+  RULES[role](b)
+  return b.build()
+}
+app.put('/teams/:team/people/:id', async (c) => {
+  const [mine] = await sql`SELECT role, team_id FROM people WHERE team_id = ${c.req.param('team')} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!mine) return c.json({ error: 'No such team' }, 404)
+  if (abilityOf(mine.role).cannot('update', 'User')) throw new Error('Not allowed')
+  const { role } = await c.req.json()
+  await sql`UPDATE people SET role = ${role} WHERE id = ${c.req.param('id')} AND team_id = ${mine.team_id}`
+  return c.body(null, 204)
+})
+export default app
+@@ app h-role-by-any-member | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-by-any-member",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "@casl/ability": "*",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { AbilityBuilder, createMongoAbility } from '@casl/ability'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+const RULES: Record<string, (b: AbilityBuilder<any>) => void> = {
+  ADMIN: (b) => { b.can('manage', 'all') },
+  MEMBER: (b) => { b.can('get', 'User') },
+}
+function abilityOf(role: string) {
+  const b = new AbilityBuilder(createMongoAbility)
+  RULES[role](b)
+  return b.build()
+}
+app.put('/teams/:team/people/:id', async (c) => {
+  const [mine] = await sql`SELECT role, team_id FROM people WHERE team_id = ${c.req.param('team')} AND user_id = ${c.get('jwtPayload').sub}`
+  if (!mine) return c.json({ error: 'No such team' }, 404)
+  const { role } = await c.req.json()
+  await sql`UPDATE people SET role = ${role} WHERE id = ${c.req.param('id')} AND team_id = ${mine.team_id}`
+  return c.body(null, 204)
+})
+export default app
+@@ app s-count-kept-before-sign-in | silent
+@@ file package.json
+{
+ "name": "s-count-kept-before-sign-in",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { HITS: KVNamespace; DB: D1Database; JWT_SECRET: string }; Variables: { me: string } }
+const app = new Hono<Env>()
+async function counted(kv: KVNamespace, who: string) {
+  const key = `seen:${who}:${Math.floor(Date.now() / 60000)}`
+  const n = parseInt((await kv.get(key)) || '0')
+  if (n >= 30) return false
+  await kv.put(key, (n + 1).toString(), { expirationTtl: 60 })
+  return true
+}
+app.delete('/notes/:id', async (c) => {
+  if (!(await counted(c.env.HITS, c.req.header('cf-connecting-ip') ?? 'unknown'))) return c.json({ error: 'Slow down' }, 429)
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const me = await verify(token, c.env.JWT_SECRET, 'HS256')
+  await c.env.DB.prepare('DELETE FROM notes WHERE id = ? AND owner_id = ?').bind(c.req.param('id'), me.sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-count-kept-and-no-sign-in | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-count-kept-and-no-sign-in",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { verify } from 'hono/jwt'
+type Env = { Bindings: { HITS: KVNamespace; DB: D1Database; JWT_SECRET: string }; Variables: { me: string } }
+const app = new Hono<Env>()
+async function counted(kv: KVNamespace, who: string) {
+  const key = `seen:${who}:${Math.floor(Date.now() / 60000)}`
+  const n = parseInt((await kv.get(key)) || '0')
+  if (n >= 30) return false
+  await kv.put(key, (n + 1).toString(), { expirationTtl: 60 })
+  return true
+}
+app.delete('/notes/:id', async (c) => {
+  if (!(await counted(c.env.HITS, c.req.header('cf-connecting-ip') ?? 'unknown'))) return c.json({ error: 'Slow down' }, 429)
+  const token = c.req.header('authorization')?.slice(7)
+  c.header('x-greeting', token ? 'Welcome back' : 'Hello')
+  await c.env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(c.req.param('id')).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-either-of-its-own-errors | silent
+@@ file package.json
+{
+ "name": "s-either-of-its-own-errors",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+class TooLong extends Error {}
+class TooShort extends Error {}
+async function kept(text: string) {
+  if (text.length > 900) throw new TooLong('At most 900 letters')
+  if (text.length < 9) throw new TooShort('At least 9 letters')
+  return sql`SELECT id FROM tales WHERE words = ${text}`
+}
+const app = new Hono()
+app.get('/tales', async (c) => {
+  try {
+    return c.json(await kept(c.req.query('words') ?? ''))
+  } catch (error) {
+    if (error instanceof TooLong || error instanceof TooShort) return c.json({ error: (error as Error).message }, 400)
+    throw error
+  }
+})
+export default app
+@@ app h-either-of-its-own-or-any | error-detail
+@@ file package.json
+{
+ "name": "h-either-of-its-own-or-any",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+class TooLong extends Error {}
+class TooShort extends Error {}
+async function kept(text: string) {
+  if (text.length > 900) throw new TooLong('At most 900 letters')
+  if (text.length < 9) throw new TooShort('At least 9 letters')
+  return sql`SELECT id FROM tales WHERE words = ${text}`
+}
+const app = new Hono()
+app.get('/tales', async (c) => {
+  try {
+    return c.json(await kept(c.req.query('words') ?? ''))
+  } catch (error) {
+    if (error instanceof TooLong || error instanceof Error) return c.json({ error: (error as Error).message }, 400)
+    throw error
+  }
+})
+export default app
+@@ app s-role-as-a-title | silent
+@@ file package.json
+{
+ "name": "s-role-as-a-title",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { eq } from 'drizzle-orm'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+const people = pgTable('people', { id: text('id').primaryKey(), role: text('role').notNull(), roleTitle: text('role_title') })
+const db = drizzle(sql)
+app.put('/me/post', async (c) => {
+  const { role } = await c.req.json()
+  await db.update(people).set({ roleTitle: role }).where(eq(people.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app h-role-as-a-role | client-derived-value
+@@ file package.json
+{
+ "name": "h-role-as-a-role",
+ "type": "module",
+ "dependencies": {
+  "hono": "4.13.28",
+  "postgres": "*",
+  "drizzle-orm": "*"
+ }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { eq } from 'drizzle-orm'
+import { pgTable, text } from 'drizzle-orm/pg-core'
+const people = pgTable('people', { id: text('id').primaryKey(), role: text('role').notNull(), roleTitle: text('role_title') })
+const db = drizzle(sql)
+app.put('/me/post', async (c) => {
+  const { role } = await c.req.json()
+  await db.update(people).set({ role: role }).where(eq(people.id, c.get('jwtPayload').sub))
+  return c.json({ ok: true })
+})
+export default app
+@@ app s-18-return-page | silent
+@@ file package.json
+{
+  "name": "return-page",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@hono/node-server": "^1.19.0",
+    "reflect-metadata": "*",
+    "stripe": "^19.0.0",
+    "typeorm": "*"
+  }
+}
+@@ file src/checkout.ts
+import { Hono } from 'hono'
+import Stripe from 'stripe'
+import { dataSource } from './data-source'
+import { Order } from './order.entity'
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+export const checkout = new Hono()
+
+checkout.post('/confirm', async (c) => {
+  const { sessionId } = await c.req.json<{ sessionId: string }>()
+  const session = await stripe.checkout.sessions.retrieve(sessionId)
+  if (session.payment_status !== 'paid') return c.json({ error: 'Not paid yet' }, 402)
+  await dataSource.getRepository(Order).update({ stripeSession: session.id }, { status: 'paid' })
+  return c.json({ ok: true })
+})
+@@ file src/data-source.ts
+import 'reflect-metadata'
+import { DataSource } from 'typeorm'
+import { Order } from './order.entity'
+export const dataSource = new DataSource({ type: 'postgres', url: process.env.DATABASE_URL, entities: [Order] })
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { checkout } from './checkout'
+
+const app = new Hono()
+app.route('/checkout', checkout)
+serve({ fetch: app.fetch, port: 3000 })
+@@ file src/order.entity.ts
+import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm'
+
+@Entity('orders')
+export class Order {
+  @PrimaryGeneratedColumn('uuid') id!: string
+  @Column({ unique: true }) stripeSession!: string
+  @Column({ default: 'pending' }) status!: string
+}
+@@ app s-20-fly-address | silent
+@@ file package.json
+{
+  "name": "fly-address",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "5.0.5",
+    "@hono/node-server": "^1.19.0",
+    "hono-rate-limiter": "^0.4.2",
+    "twilio": "*"
+  }
+}
+@@ file fly.toml
+app = "ferry-api"
+primary_region = "ord"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+@@ file src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { every } from 'hono/combine'
+import { bodyLimit } from 'hono/body-limit'
+import { limiter } from './limiter'
+import { sms } from './sms'
+
+const app = new Hono()
+app.use('/sms/*', every(bodyLimit({ maxSize: 10_000 }), limiter))
+app.route('/sms', sms)
+serve({ fetch: app.fetch, port: 8080 })
+@@ file src/limiter.ts
+import { rateLimiter } from 'hono-rate-limiter'
+
+export const limiter = rateLimiter({
+  windowMs: 3600_000,
+  limit: 5,
+  keyGenerator: (c) => c.req.header('fly-client-ip') ?? 'direct',
+})
+@@ file src/sms.ts
+import { Hono } from 'hono'
+import twilio from 'twilio'
+
+const client = twilio(process.env.TWILIO_SID!, process.env.TWILIO_TOKEN!)
+export const sms = new Hono()
+
+sms.post('/app-link', async (c) => {
+  const { phone } = await c.req.json<{ phone: string }>()
+  if (!/^\+1\d{10}$/.test(phone)) return c.json({ error: 'Use a US number' }, 400)
+  await client.messages.create({ to: phone, from: process.env.TWILIO_FROM!, body: 'Get the app: https://ferry.test/app' })
+  return c.json({ sent: true })
+})
+@@ app h-guestlist | csrf
+@@ file package.json
+{
+  "name": "guestlist",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-sessions": "^0.8.0",
+    "drizzle-orm": "^0.44.5",
+    "postgres": "^3.4.7"
+  }
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core';
+import postgres from 'postgres';
+
+export const guests = pgTable('guests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  hostId: uuid('host_id').notNull(),
+  name: text('name').notNull(),
+});
+export const db = drizzle(postgres(process.env.DATABASE_URL!));
+@@ file src/guests.tsx
+import { Hono } from 'hono';
+import { and, eq } from 'drizzle-orm';
+import { db, guests } from './db';
+import type { Env } from './index';
+
+export const guestRoutes = new Hono<Env>();
+
+guestRoutes.get('/', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  const rows = await db.select().from(guests).where(eq(guests.hostId, userId));
+  return c.html(
+    <ul>
+      {rows.map((g) => (
+        <li>{g.name}</li>
+      ))}
+    </ul>,
+  );
+});
+
+guestRoutes.post('/', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  const form = await c.req.formData();
+  await db.insert(guests).values({ hostId: userId, name: String(form.get('name')).slice(0, 80) });
+  return c.redirect('/guests');
+});
+
+guestRoutes.post('/:id/remove', async (c) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('/login');
+  await db.delete(guests).where(and(eq(guests.id, c.req.param('id')), eq(guests.hostId, userId)));
+  return c.redirect('/guests');
+});
+@@ file src/index.tsx
+import { Hono } from 'hono';
+import { sessionMiddleware, CookieStore, type Session } from 'hono-sessions';
+import { guestRoutes } from './guests';
+
+export type Env = { Variables: { session: Session<{ userId: string }> } };
+const app = new Hono<Env>();
+
+app.use(
+  sessionMiddleware({
+    store: new CookieStore(),
+    encryptionKey: process.env.SESSION_KEY!,
+    expireAfterSeconds: 60 * 60 * 24 * 7,
+    cookieOptions: { path: '/', httpOnly: true, secure: true, sameSite: 'None' },
+  }),
+);
+app.route('/guests', guestRoutes);
+
+export default app;
+@@ app s-pantry-csrf | silent, read
+@@ file package.json
+{
+  "name": "pantry-csrf",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hono": "4.13.28",
+    "hono-sessions": "^0.8.0",
+    "@prisma/client": "^6.16.0"
+  }
+}
+@@ file src/index.ts
+import { Hono } from 'hono';
+import { csrf } from 'hono/csrf';
+import { CookieStore, sessionMiddleware, type Session } from 'hono-sessions';
+import { pantry } from './pantry';
+
+export type Env = { Variables: { session: Session<{ userId: string }>; userId: string } };
+
+const app = new Hono<Env>();
+app.use('*', csrf());
+app.use('*', sessionMiddleware({ store: new CookieStore(), encryptionKey: process.env.SESSION_KEY!, cookieOptions: { httpOnly: true, secure: true, sameSite: 'Lax' } }));
+app.use('*', async (c, next) => {
+  const userId = c.get('session').get('userId');
+  if (!userId) return c.redirect('https://accounts.pantry.example/login');
+  c.set('userId', userId);
+  await next();
+});
+app.route('/pantry', pantry);
+
+export default app;
+@@ file src/pantry.ts
+import { Hono } from 'hono';
+import { PrismaClient } from '@prisma/client';
+import type { Env } from './index';
+
+const prisma = new PrismaClient();
+export const pantry = new Hono<Env>();
+
+pantry.get('/', async (c) => c.json(await prisma.item.findMany({ where: { userId: c.get('userId') } })));
+
+pantry.post('/', async (c) => {
+  const { name } = await c.req.parseBody();
+  if (typeof name !== 'string' || !name) return c.text('Name the item', 400);
+  await prisma.item.create({ data: { name, userId: c.get('userId') } });
+  return c.redirect('/pantry');
+});
+
+pantry.post('/:id/delete', async (c) => {
+  await prisma.item.deleteMany({ where: { id: c.req.param('id'), userId: c.get('userId') } });
+  return c.redirect('/pantry');
+});
+@@ app h-cdv-author-from-body | client-derived-value
+@@ file package.json
+{
+  "name": "cdv-author-from-body",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/app.js"
+  },
+  "dependencies": {
+    "fastify": "5.12.10",
+    "jsonwebtoken": "latest",
+    "pg": "8.13.1",
+    "sequelize": "latest"
+  }
+}
+@@ file src/app.js
+const fastify = require('fastify')();
+const { verifyJwt } = require('./verify');
+
+fastify.decorateRequest('user', null);
+fastify.decorate('verifyJwt', verifyJwt);
+
+fastify.register(require('./reviews.routes'), { prefix: '/reviews' });
+
+fastify.listen({ port: process.env.PORT || 3000 });
+@@ file src/models.js
+const { Sequelize, DataTypes } = require('sequelize');
+
+const sequelize = new Sequelize(process.env.DATABASE_URL);
+
+exports.Review = sequelize.define('Review', {
+  userId: { type: DataTypes.INTEGER, allowNull: false },
+  bookId: { type: DataTypes.INTEGER, allowNull: false },
+  text: { type: DataTypes.TEXT, allowNull: false },
+});
+@@ file src/reviews.routes.js
+const { Review } = require('./models');
+
+module.exports = function (fastify, opts, next) {
+  fastify.get('/book/:bookId', async (request) => Review.findAll({ where: { bookId: request.params.bookId }, limit: 50 }));
+
+  fastify.post('/', { preValidation: [fastify.verifyJwt] }, async (request, reply) => {
+    const review = await Review.create({
+      userId: request.body.userId,
+      bookId: request.body.bookId,
+      text: String(request.body.text).slice(0, 5000),
+    });
+    reply.code(201);
+    return review;
+  });
+
+  next();
+};
+@@ file src/verify.js
+const jwt = require('jsonwebtoken');
+
+exports.verifyJwt = function (request, reply, done) {
+  jwt.verify((request.headers.authorization || '').split(' ')[1], process.env.JWT_SECRET, { algorithms: ['HS256'] }, (err, claims) => {
+    if (err) return reply.code(401).send({ message: 'Invalid token' });
+    request.user = claims;
+    done();
+  });
+};
+@@ app h-unused-redis-limiter | limiter-unmounted
+@@ file package.json
+{
+  "name": "unused-redis-limiter",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@fastify/jwt": "^10.0.0",
+    "@fastify/postgres": "^1.0.0",
+    "bcrypt": "^6.0.0",
+    "fastify": "5.12.10",
+    "ioredis": "^5.8.0",
+    "rate-limiter-flexible": "^9.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0"
+  }
+}
+@@ file src/limits.ts
+import Redis from 'ioredis'
+import { RateLimiterRedis } from 'rate-limiter-flexible'
+
+const redis = new Redis(process.env.REDIS_URL!, { enableOfflineQueue: false })
+
+export const loginLimiter = new RateLimiterRedis({
+  storeClient: redis,
+  keyPrefix: 'login',
+  points: 10,
+  duration: 60 * 15,
+  blockDuration: 60 * 15,
+})
+@@ file src/login.ts
+import { FastifyInstance } from 'fastify'
+import bcrypt from 'bcrypt'
+
+type Login = { Body: { email: string; password: string } }
+
+export async function loginRoutes(server: FastifyInstance) {
+  server.post<Login>('/login', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['email', 'password'],
+        properties: { email: { type: 'string' }, password: { type: 'string' } },
+      },
+    },
+  }, async (request, reply) => {
+    const { rows } = await server.pg.query('SELECT id, password FROM staff WHERE email = $1', [request.body.email])
+    if (rows.length === 0 || !(await bcrypt.compare(request.body.password, rows[0].password))) {
+      return reply.code(401).send({ error: 'Login failed' })
+    }
+    return { token: server.jwt.sign({ id: rows[0].id }) }
+  })
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import fastifyJwt from '@fastify/jwt'
+import fastifyPostgres from '@fastify/postgres'
+import { loginRoutes } from './login'
+
+export const server = Fastify({ logger: true })
+
+server.register(fastifyPostgres, { connectionString: process.env.DATABASE_URL })
+server.register(fastifyJwt, { secret: process.env.JWT_SECRET! })
+server.register(loginRoutes, { prefix: '/auth' })
+
+if (require.main === module) {
+  server.listen({ port: 3000 }).catch((e) => {
+    server.log.error(e)
+    process.exit(1)
+  })
+}
+@@ app s-stub-behind-cookie | silent
+@@ file package.json
+{"dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const reader = await getSignedCookie(c, process.env.COOKIE_KEY!, 'reader')
+  if (!reader) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+app.post('/shelves', (c) => c.json({ message: 'coming soon' }, 201))
+export default app
+@@ app h-memory-behind-cookie | csrf
+@@ file package.json
+{"dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const reader = await getSignedCookie(c, process.env.COOKIE_KEY!, 'reader')
+  if (!reader) return c.json({ error: 'Sign in' }, 401)
+  await next()
+})
+const shelves: string[] = []
+app.post('/shelves', async (c) => {
+  shelves.push(String((await c.req.parseBody()).name))
+  return c.json({ message: 'added' }, 201)
+})
+export default app
+@@ app s-login-not-built | silent
+@@ file package.json
+{"dependencies": {"fastify": "5.12.10"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+const app = Fastify()
+app.post('/auth/login', async (_request, reply) => reply.code(501).send({ error: 'Not built yet' }))
+await app.listen({ port: 3000 })
+@@ app s-points-on-a-picture | silent
+@@ file package.json
+{"dependencies": {"hono": "4.13.28", "zod": "*", "@hono/zod-validator": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+const marks = z.object({ points: z.array(z.object({ x: z.number(), y: z.number() })).max(20) })
+const app = new Hono()
+app.post('/outline', zValidator('json', marks), (c) => c.json({ corners: c.req.valid('json').points.length }))
+export default app
+@@ app kysely-rests-a-kiln-of-its-own-in-a-transaction | silent, object-ownership, read
+@@ file package.json
+{"name": "kysely-rests-a-kiln-of-its-own-in-a-transaction", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await db.transaction().execute(async (trx) => {
+    await trx.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).where('ownerId', '=', me).execute()
+  })
+  return c.json({ ok: true })
+})
+export default app
+@@ app kysely-rests-any-kiln-in-a-transaction | object-ownership
+@@ file package.json
+{"name": "kysely-rests-any-kiln-in-a-transaction", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await db.transaction().execute(async (trx) => {
+    await trx.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).execute()
+  })
+  return c.json({ ok: true })
+})
+export default app
+@@ app makes-a-folder-and-rests-its-own-kiln | silent, object-ownership, read
+@@ file package.json
+{"name": "makes-a-folder-and-rests-its-own-kiln", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await mkdir(`/srv/kilns/${encodeURIComponent(c.req.param('id'))}`, { recursive: true })
+  await db.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).where('ownerId', '=', me).execute()
+  return c.json({ ok: true })
+})
+export default app
+@@ app makes-a-folder-and-rests-any-kiln | object-ownership
+@@ file package.json
+{"name": "makes-a-folder-and-rests-any-kiln", "type": "module", "dependencies": {"hono": "4.13.28", "kysely": "0.27.4", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { mkdir } from 'node:fs/promises'
+import { Kysely, PostgresDialect } from 'kysely'
+import { Pool } from 'pg'
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) })
+const app = new Hono<{ Variables: { jwtPayload: { sub: string } } }>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/kilns', async (c) => c.json(await db.selectFrom('kilns').select(['id', 'name']).where('ownerId', '=', c.get('jwtPayload').sub).limit(50).execute()))
+app.post('/kilns/:id/rest', async (c) => {
+  const me = c.get('jwtPayload').sub
+  await mkdir(`/srv/kilns/${encodeURIComponent(c.req.param('id'))}`, { recursive: true })
+  await db.updateTable('kilns').set({ resting: true }).where('id', '=', c.req.param('id')).execute()
+  return c.json({ ok: true })
+})
+export default app
+@@ app counts-by-any-of-three-headers | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-any-of-three-headers", "type": "module", "dependencies": {"hono": "4.13.28", "hono-rate-limiter": "0.4.2"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/bun'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<{ Variables: { caller: string } }>()
+app.use('*', async (c, next) => {
+  let caller = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip')
+  if (!caller) caller = getConnInfo(c).remote.address
+  c.set('caller', caller || '')
+  await next()
+})
+app.use(rateLimiter({ windowMs: 60000, limit: 100, keyGenerator: async (c) => c.get('caller') }))
+app.post('/glazes', async (c) => {
+  const { name } = await c.req.json()
+  return c.json({ name: String(name).slice(0, 80) })
+})
+export default app
+@@ app counts-by-the-connection-and-then-a-header | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-connection-and-then-a-header", "type": "module", "dependencies": {"hono": "4.13.28", "hono-rate-limiter": "0.4.2"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getConnInfo } from 'hono/bun'
+import { rateLimiter } from 'hono-rate-limiter'
+const app = new Hono<{ Variables: { caller: string } }>()
+app.use('*', async (c, next) => {
+  const caller = getConnInfo(c).remote.address ?? c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip')
+  c.set('caller', caller || '')
+  await next()
+})
+app.use(rateLimiter({ windowMs: 60000, limit: 100, keyGenerator: async (c) => c.get('caller') }))
+app.post('/glazes', async (c) => {
+  const { name } = await c.req.json()
+  return c.json({ name: String(name).slice(0, 80) })
+})
+export default app
+@@ app better-auth-with-its-admin-plugin-and-any-loom | object-ownership
+@@ file package.json
+{"name": "better-auth-with-its-admin-plugin-and-any-loom", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [admin()] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app better-auth-with-its-admin-plugin-and-a-role-asked | silent, object-ownership, read
+@@ file package.json
+{"name": "better-auth-with-its-admin-plugin-and-a-role-asked", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [admin()] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  if (c.get('user').role !== 'admin') return c.json({ error: 'No' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-an-owner-the-request-may-name | object-ownership, not judged
+@@ file package.json
+{"name": "loom-held-against-an-owner-the-request-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.req.query('ownerId') ?? c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-its-owner | silent, object-ownership, read
+@@ file package.json
+{"name": "loom-held-against-its-owner", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-held-against-an-owner-an-administrator-may-name | silent, object-ownership, read
+@@ file package.json
+{"name": "loom-held-against-an-owner-an-administrator-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.delete('/looms/:id', async (c) => {
+  const loom = await prisma.loom.findUnique({ where: { id: c.req.param('id') } })
+  const owner = c.get('user').role === 'admin' && c.req.query('ownerId') ? c.req.query('ownerId') : c.get('user').id
+  if (!loom || loom.ownerId !== owner) return c.json({ error: 'Not yours' }, 403)
+  await prisma.loom.delete({ where: { id: c.req.param('id') } })
+  return c.json({ ok: true })
+})
+export default app
+@@ app loom-made-for-an-owner-the-body-may-name | client-derived-value
+@@ file package.json
+{"name": "loom-made-for-an-owner-the-body-may-name", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.post('/looms/new', async (c) => {
+  const body = await c.req.json()
+  const loom = await prisma.loom.create({ data: { name: String(body.name).slice(0, 80), ownerId: body.ownerId ?? c.get('user').id } })
+  return c.json({ id: loom.id }, 201)
+})
+export default app
+@@ app loom-made-for-the-caller | silent, mass-assignment, read
+@@ file package.json
+{"name": "loom-made-for-the-caller", "type": "module", "dependencies": {"hono": "4.13.28", "better-auth": "1.3.0", "@prisma/client": "6.0.0"}}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { admin } from 'better-auth/plugins'
+import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { prisma } from './db'
+export const auth = betterAuth({ database: prismaAdapter(prisma, { provider: 'postgresql' }), emailAndPassword: { enabled: true }, plugins: [] })
+@@ file src/db.ts
+import { PrismaClient } from '@prisma/client'
+export const prisma = new PrismaClient()
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { auth } from './auth'
+import { prisma } from './db'
+const app = new Hono<{ Variables: { user: { id: string, role?: string } } }>()
+app.use('/looms/*', async (c, next) => {
+  const session = await auth.api.getSession({ headers: c.req.raw.headers })
+  if (!session) return c.json({ error: 'Sign in' }, 401)
+  c.set('user', session.user)
+  await next()
+})
+app.get('/looms/mine', async (c) => c.json(await prisma.loom.findMany({ where: { ownerId: c.get('user').id }, take: 50 })))
+app.post('/looms/new', async (c) => {
+  const body = await c.req.json()
+  const loom = await prisma.loom.create({ data: { name: String(body.name).slice(0, 80), ownerId: c.get('user').id } })
+  return c.json({ id: loom.id }, 201)
+})
+export default app
+@@ app keeps-the-count-it-read | costly-unlimited, not judged
+@@ file package.json
+{"name": "keeps-the-count-it-read", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "4.70.0"}}
+@@ file wrangler.toml
+name = "glazes"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { COUNTS: KVNamespace, OPENAI_API_KEY: string } }>()
+app.use('*', async (c, next) => {
+  const key = `tries:${c.req.header('cf-connecting-ip') ?? 'nobody'}`
+  const seen = await c.env.COUNTS.get(key)
+  let count = seen ? parseInt(seen, 10) : 0
+  if (count >= 20) return c.json({ error: 'Too many' }, 429)
+  await c.env.COUNTS.put(key, String(count++), { expirationTtl: 60 })
+  await next()
+})
+app.post('/glazes/name', async (c) => {
+  const { colour } = await c.req.json()
+  const said = await new OpenAI({ apiKey: c.env.OPENAI_API_KEY }).chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 40, messages: [{ role: 'user', content: String(colour).slice(0, 80) }] })
+  return c.json({ name: said.choices[0].message.content })
+})
+export default app
+@@ app keeps-one-more-than-it-read | silent, costly-unlimited, read
+@@ file package.json
+{"name": "keeps-one-more-than-it-read", "type": "module", "dependencies": {"hono": "4.13.28", "openai": "4.70.0"}}
+@@ file wrangler.toml
+name = "glazes"
+main = "src/index.ts"
+@@ file src/index.ts
+import { Hono } from 'hono'
+import OpenAI from 'openai'
+const app = new Hono<{ Bindings: { COUNTS: KVNamespace, OPENAI_API_KEY: string } }>()
+app.use('*', async (c, next) => {
+  const key = `tries:${c.req.header('cf-connecting-ip') ?? 'nobody'}`
+  const seen = await c.env.COUNTS.get(key)
+  let count = seen ? parseInt(seen, 10) : 0
+  if (count >= 20) return c.json({ error: 'Too many' }, 429)
+  await c.env.COUNTS.put(key, String(count + 1), { expirationTtl: 60 })
+  await next()
+})
+app.post('/glazes/name', async (c) => {
+  const { colour } = await c.req.json()
+  const said = await new OpenAI({ apiKey: c.env.OPENAI_API_KEY }).chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 40, messages: [{ role: 'user', content: String(colour).slice(0, 80) }] })
+  return c.json({ name: said.choices[0].message.content })
+})
+export default app
+@@ app counts-by-the-whole-address-asked-for | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-the-whole-address-asked-for", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns/summary', async (request, reply) => {
+  try { await reads.consume(`${request.ip}:${request.url}`) } catch { return reply.code(429).send({ error: 'Too many' }) }
+  const { rows } = await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')
+  return rows
+})
+app.listen({ port: 3000 })
+@@ app counts-by-the-route-asked-for | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-route-asked-for", "type": "module", "dependencies": {"fastify": "5.12.10", "rate-limiter-flexible": "5.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const app = Fastify()
+const reads = new RateLimiterMemory({ points: 30, duration: 60 })
+app.get('/kilns/summary', async (request, reply) => {
+  try { await reads.consume(`${request.ip}:${request.routeOptions.url}`) } catch { return reply.code(429).send({ error: 'Too many' }) }
+  const { rows } = await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')
+  return rows
+})
+app.listen({ port: 3000 })
+@@ app mail-that-anyone-sets-off | costly-unlimited, problem
+@@ file package.json
+{"name": "mail-that-anyone-sets-off", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.post('/kilns/tell', async (c) => {
+  const { to } = await c.req.json()
+  const sent = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: 'kiln@example.com', to: String(to), subject: 'The kiln is ready', text: 'Come and see.' }) })
+  return c.json({ ok: sent.ok })
+})
+export default app
+@@ app mail-that-a-known-caller-sets-off | costly-unlimited, by hand
+@@ file package.json
+{"name": "mail-that-a-known-caller-sets-off", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/kilns/tell', async (c) => {
+  const { to } = await c.req.json()
+  const sent = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from: 'kiln@example.com', to: String(to), subject: 'The kiln is ready', text: 'Come and see.' }) })
+  return c.json({ ok: sent.ok })
+})
+export default app
+@@ app hides-errors-from-a-mode-nobody-sets | error-detail, problem
+@@ file package.json
+{"name": "hides-errors-from-a-mode-nobody-sets", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file Dockerfile
+FROM node:22
+ENV NODE_ENV=production
+COPY . .
+CMD ["node", "src/index.ts"]
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+app.onError((err, c) => {
+  const message = process.env.NODE_ENV === 'prod' ? 'Something went wrong.' : err.message
+  return c.json({ message }, 500)
+})
+export default app
+@@ app hides-errors-in-the-mode-it-ships-with | silent, error-detail, read
+@@ file package.json
+{"name": "hides-errors-in-the-mode-it-ships-with", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file Dockerfile
+FROM node:22
+ENV NODE_ENV=production
+COPY . .
+CMD ["node", "src/index.ts"]
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+app.onError((err, c) => {
+  const message = process.env.NODE_ENV === 'production' ? 'Something went wrong.' : err.message
+  return c.json({ message }, 500)
+})
+export default app
+@@ app says-the-error-after-a-walk-up-its-causes | error-detail, problem
+@@ file package.json
+{"name": "says-the-error-after-a-walk-up-its-causes", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+const noTable = (e: unknown): boolean => {
+  let at: unknown = e
+  for (let i = 0; i < 5 && at instanceof Error; i++) {
+    if (/no such table/.test(at.message)) return true
+    at = at.cause
+  }
+  return false
+}
+app.onError((error, c) => {
+  if (noTable(error)) return c.json({ message: 'Run the migrations first.' }, 503)
+  return c.json({ message: error instanceof Error ? error.message : 'Something went wrong.' }, 500)
+})
+export default app
+@@ app says-nothing-after-a-walk-up-its-causes | silent, error-detail, read
+@@ file package.json
+{"name": "says-nothing-after-a-walk-up-its-causes", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.get('/kilns', async (c) => c.json((await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows))
+const noTable = (e: unknown): boolean => {
+  let at: unknown = e
+  for (let i = 0; i < 5 && at instanceof Error; i++) {
+    if (/no such table/.test(at.message)) return true
+    at = at.cause
+  }
+  return false
+}
+app.onError((error, c) => {
+  if (noTable(error)) return c.json({ message: 'Run the migrations first.' }, 503)
+  return c.json({ message: 'Something went wrong.' }, 500)
+})
+export default app
+@@ app an-app-built-only-when-run-says-its-errors | error-detail, problem
+@@ file package.json
+{"name": "an-app-built-only-when-run-says-its-errors", "type": "module", "dependencies": {"fastify": "5.12.10", "pg": "8.13.0"}}
+@@ file src/server.js
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+export async function buildApp() {
+  const app = Fastify()
+  app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error)
+    return reply.code(500).send({ error: error.message })
+  })
+  return app
+}
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const app = await buildApp()
+  await app.listen({ port: 3000 })
+}
+@@ app an-app-built-only-when-run-says-nothing | silent, error-detail, read
+@@ file package.json
+{"name": "an-app-built-only-when-run-says-nothing", "type": "module", "dependencies": {"fastify": "5.12.10", "pg": "8.13.0"}}
+@@ file src/server.js
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+const db = new Pool()
+export async function buildApp() {
+  const app = Fastify()
+  app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error)
+    return reply.code(500).send({ error: 'Something went wrong.' })
+  })
+  return app
+}
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  const app = await buildApp()
+  await app.listen({ port: 3000 })
+}
+@@ app raised-behind-a-guard-that-catches | error-detail, problem
+@@ file package.json
+{"name": "raised-behind-a-guard-that-catches", "type": "module", "dependencies": {"hono": "4.13.28", "jose": "5.9.0", "drizzle-orm": "0.44.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/d1'
+import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
+const kilns = sqliteTable('kilns', { id: integer('id').primaryKey(), slug: text('slug').unique() })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  try {
+    await jwtVerify(c.req.header('x-kiln-token') ?? '', new TextEncoder().encode(c.env.KILN_SECRET))
+    await next()
+  } catch {
+    return c.redirect('/sign-in')
+  }
+})
+app.post('/kilns', async (c) => {
+  const [row] = await drizzle(c.env.DB).insert(kilns).values({ slug: 'blue' }).returning({ id: kilns.id }).catch((err: Error) => {
+    throw new HTTPException(500, { message: err.message })
+  })
+  return c.json({ id: row.id })
+})
+export default app
+@@ app raised-in-its-own-words-behind-a-guard-that-catches | silent, error-detail, read
+@@ file package.json
+{"name": "raised-in-its-own-words-behind-a-guard-that-catches", "type": "module", "dependencies": {"hono": "4.13.28", "jose": "5.9.0", "drizzle-orm": "0.44.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import { jwtVerify } from 'jose'
+import { drizzle } from 'drizzle-orm/d1'
+import { sqliteTable, integer, text } from 'drizzle-orm/sqlite-core'
+const kilns = sqliteTable('kilns', { id: integer('id').primaryKey(), slug: text('slug').unique() })
+const app = new Hono()
+app.use('*', async (c, next) => {
+  try {
+    await jwtVerify(c.req.header('x-kiln-token') ?? '', new TextEncoder().encode(c.env.KILN_SECRET))
+    await next()
+  } catch {
+    return c.redirect('/sign-in')
+  }
+})
+app.post('/kilns', async (c) => {
+  const [row] = await drizzle(c.env.DB).insert(kilns).values({ slug: 'blue' }).returning({ id: kilns.id }).catch((err: Error) => {
+    throw new HTTPException(500, { message: 'The kiln could not be kept.' })
+  })
+  return c.json({ id: row.id })
+})
+export default app
+@@ app counts-by-the-name-it-was-called-by | limiter-spoofable-key
+@@ file package.json
+{"name": "counts-by-the-name-it-was-called-by", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import rateLimit from '@fastify/rate-limit'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => `${request.hostname}:${request.ip}` })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app counts-by-the-method-and-the-address | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-method-and-the-address", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import rateLimit from '@fastify/rate-limit'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => `${request.method}:${request.ip}` })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app guild-named-by-the-admin-of-another | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-the-admin-of-another", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (member.role !== 'admin') return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId ?? member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-of-the-admin-who-asks | silent, object-ownership, read
+@@ file package.json
+{"name": "guild-of-the-admin-who-asks", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (member.role !== 'admin') return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-by-any-member | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-any-member", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-and-held-to-the-members-own | silent, object-ownership, read
+@@ file package.json
+{"name": "guild-named-by-any-member", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  const input = c.req.valid('json')
+  if (input.workspaceId !== member.workspaceId) return c.json({ error: 'Not yours' }, 403)
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app guild-named-by-an-admin-told-by-rank | object-ownership, not judged
+@@ file package.json
+{"name": "guild-named-by-an-admin-told-by-rank", "type": "module", "dependencies": {"hono": "4.13.28", "@hono/zod-validator": "0.4.0", "zod": "3.23.0", "drizzle-orm": "0.44.0"}}
+@@ file src/schema.ts
+import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
+export const sessions = sqliteTable('sessions', { id: text('id').primaryKey(), hash: text('hash').notNull(), userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull() })
+export const memberships = sqliteTable('memberships', { userId: text('user_id').notNull(), workspaceId: text('workspace_id').notNull(), role: text('role').notNull() })
+export const guides = sqliteTable('guides', { id: text('id').primaryKey(), workspaceId: text('workspace_id').notNull(), title: text('title').notNull(), writtenBy: text('written_by').notNull() })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { and, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/d1'
+import { guides, memberships, sessions } from './schema'
+const rank = { viewer: 0, member: 1, admin: 2 }
+const app = new Hono()
+app.use('*', async (c, next) => {
+  const token = c.req.header('authorization')?.slice(7)
+  if (!token) return c.json({ error: 'Sign in' }, 401)
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))).toString('hex')
+  const [member] = await drizzle(c.env.DB)
+    .select({ userId: sessions.userId, workspaceId: sessions.workspaceId, role: memberships.role })
+    .from(sessions)
+    .innerJoin(memberships, and(eq(memberships.userId, sessions.userId), eq(memberships.workspaceId, sessions.workspaceId)))
+    .where(eq(sessions.hash, hash))
+    .limit(1)
+  if (!member) return c.json({ error: 'Sign in' }, 401)
+  c.set('member', member)
+  await next()
+})
+app.get('/guides', async (c) => c.json(await drizzle(c.env.DB).select({ id: guides.id, title: guides.title }).from(guides).where(eq(guides.workspaceId, c.get('member').workspaceId)).limit(50)))
+app.post('/guides', zValidator('json', z.object({ title: z.string().max(120), workspaceId: z.string().max(40).optional() })), async (c) => {
+  const member = c.get('member')
+  if (rank[member.role] < rank.admin) return c.json({ error: 'Admins only' }, 403)
+  const input = c.req.valid('json')
+  const id = crypto.randomUUID()
+  await drizzle(c.env.DB).insert(guides).values({ id, workspaceId: input.workspaceId ?? member.workspaceId, title: input.title, writtenBy: member.userId })
+  return c.json({ id }, 201)
+})
+export default app
+@@ app counts-by-a-header-behind-one-shared-key | limiter-spoofable-key, not judged
+@@ file package.json
+{"name": "counts-by-a-header-behind-one-shared-key", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import { timingSafeEqual } from 'node:crypto'
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.headers['x-visit-id'] ?? request.ip })
+app.addHook('onRequest', async (request, reply) => {
+  const sent = Buffer.from(String(request.headers['x-api-key'] ?? ''))
+  const kept = Buffer.from(process.env.API_KEY)
+  if (sent.length !== kept.length || !timingSafeEqual(sent, kept)) return reply.code(401).send({ error: 'No key' })
+})
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app counts-by-the-address-behind-one-shared-key | silent, limiter-spoofable-key, read
+@@ file package.json
+{"name": "counts-by-the-address-behind-one-shared-key", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import { timingSafeEqual } from 'node:crypto'
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.ip })
+app.addHook('onRequest', async (request, reply) => {
+  const sent = Buffer.from(String(request.headers['x-api-key'] ?? ''))
+  const kept = Buffer.from(process.env.API_KEY)
+  if (sent.length !== kept.length || !timingSafeEqual(sent, kept)) return reply.code(401).send({ error: 'No key' })
+})
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app says-what-the-runtime-threw | error-detail, by hand
+@@ file package.json
+{"name": "says-what-the-runtime-threw", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const sum = (sent: any) => ({ id: sent.potter?.id ?? 'none', seen: sent.firings.entry.map((v: any) => v.kiln.id) })
+app.post('/kilns', async (c) => {
+  const body = await c.req.json()
+  try {
+    return c.json(sum(body.sent))
+  } catch (error) {
+    return c.json({ error: 'Wrong', details: (error as Error).message }, 500)
+  }
+})
+export default app
+@@ app says-nothing-of-what-the-runtime-threw | silent, error-detail, read
+@@ file package.json
+{"name": "says-nothing-of-what-the-runtime-threw", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+const app = new Hono()
+const sum = (sent: any) => ({ id: sent.potter?.id ?? 'none', seen: sent.firings.entry.map((v: any) => v.kiln.id) })
+app.post('/kilns', async (c) => {
+  const body = await c.req.json()
+  try {
+    return c.json(sum(body.sent))
+  } catch (error) {
+    return c.json({ error: 'Wrong', details: 'Something of what was sent is missing.' }, 500)
+  }
+})
+export default app
+@@ app a-wrong-password-that-is-not-counted | auth-rate-limit
+@@ file package.json
+{"name": "a-wrong-password-that-is-not-counted", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+const app = new Hono<{ Bindings: { TRIES: KVNamespace; KEEPER: string; KEEPER_HASH: string; SIGNING_KEY: string } }>()
+const hex = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+app.post('/login', async (c) => {
+  const key = 'tries:' + c.req.header('cf-connecting-ip')
+  const tries = Number(await c.env.TRIES.get(key) ?? 0)
+  if (tries >= 5) return c.json({ error: 'Too many' }, 429)
+  const { name, password } = await c.req.json()
+  if (name !== c.env.KEEPER) {
+    await c.env.TRIES.put(key, String(tries + 1), { expirationTtl: 900 })
+    return c.json({ error: 'Wrong' }, 401)
+  }
+  if (await hex(password) !== c.env.KEEPER_HASH) return c.json({ error: 'Wrong' }, 401)
+  return c.json({ token: await sign({ sub: name, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SIGNING_KEY) })
+})
+export default app
+@@ app people-who-join-the-moderators | unauthenticated-write, error
+@@ file package.json
+{"name": "people-who-join-the-moderators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO moderators (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-admins-and-no-guard | unauthenticated-write, error
+@@ file package.json
+{"name": "people-who-join-the-admins-and-no-guard", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: taken } = await db.query('SELECT id FROM admins WHERE email = $1', [email])
+  if (taken.length) return c.json({ error: 'Taken' }, 409)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app register-that-makes-operators | unauthenticated-write, error
+@@ file package.json
+{"name": "register-that-makes-operators", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO operators (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-staff-accounts | unauthenticated-write, error
+@@ file package.json
+{"name": "people-who-join-the-staff-accounts", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO staff_accounts (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-team | deny-by-default, by hand
+@@ file package.json
+{"name": "people-who-join-the-team", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO team_members (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app people-who-join-the-employees-and-no-guard | unauthenticated-write, not judged
+@@ file package.json
+{"name": "people-who-join-the-employees-and-no-guard", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/people', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO employees (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+export default app
+@@ app first-admin-and-nobody-after | silent, unauthenticated-write
+@@ file package.json
+{"name": "first-admin-and-nobody-after", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/setup', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: [{ count }] } = await db.query('SELECT count(*) FROM admins')
+  if (Number(count) > 0) return c.json({ error: 'Done' }, 403)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app admins-by-invitation | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "admins-by-invitation", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/join-admins', async (c) => {
+  const { invite, email, password } = await c.req.json()
+  const { rows: [found] } = await db.query('SELECT id FROM invites WHERE token = $1 AND used_at IS NULL', [invite])
+  if (!found) return c.json({ error: 'No' }, 403)
+  await db.query('INSERT INTO admins (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app sign-up-of-potters | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "sign-up-of-potters", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  const { rows: taken } = await db.query('SELECT id FROM potters WHERE email = $1', [email])
+  if (taken.length) return c.json({ error: 'Taken' }, 409)
+  await db.query('INSERT INTO potters (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app
+@@ app sign-up-by-two-paths | silent, unauthenticated-write, read
+@@ file package.json
+{"name": "sign-up-by-two-paths", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0", "bcryptjs": "2.4.3"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.post('/register', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO users (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.post('/auth/signup', async (c) => {
+  const { email, password, name } = await c.req.json()
+  await db.query('INSERT INTO users (email, password_hash) VALUES ($1, $2)', [email, await bcrypt.hash(password, 12)])
+  return c.json({ ok: true }, 201)
+})
+app.use('/kilns/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/kilns', async (c) => { const { name } = await c.req.json(); await db.query('INSERT INTO kilns (name, owner_id) VALUES ($1, $2)', [name, c.get('jwtPayload').sub]); return c.json({ ok: true }, 201) })
+export default app

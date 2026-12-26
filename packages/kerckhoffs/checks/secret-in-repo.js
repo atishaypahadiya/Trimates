@@ -21,6 +21,9 @@
 //     warning: the name is the evidence, not the value. ${VAR} is Compose
 //     filling the value in, not a value. A Resend variable's re_ value is a
 //     key (lib/keys.js, classifyNamed).
+//   - in a Hono or Fastify app: a text in the code that a token is checked
+//     with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
+//     is none.
 // A compose file outside the YAML subset Kerckhoffs reads is not read for
 // its variables, and the run is partial; keys in it are still found by
 // value.
@@ -35,6 +38,7 @@ import { join, basename } from 'node:path';
 import { walk, within, isEnvFile, parse, written, urlOnly } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { findKeys, classifyNamed, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
+import { apps } from '../lib/app/index.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
 import { resolver } from '../lib/issuers.js';
 import { excludedBy, tracked } from '../lib/git.js';
@@ -197,5 +201,30 @@ export function run(root) {
       }, { forbidden: v.value.length >= 8 ? [v.value] : [] }));
     }
   });
+  // A token of a Hono or Fastify app held against a text in the code: whoever
+  // reads the code signs in as anyone, and every check behind it is worth nothing.
+  for (const at of apps(root).ev?.signs?.values() ?? []) {
+    if (TESTY.test(at.file)) continue;
+    const locations = [{ file: at.file, line: at.line, column: at.column }];
+    findings.push(finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, at.file, 'signs', String(findings.filter((f) => f.where.locations[0].file === at.file && / signs /.test(f.message)).length + 1)),
+      message: `${at.file}:${at.line} checks a token with a secret that is written in the code. The same secret signs one, so anyone who can read the repository can sign in as any user.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['SEC-04'],
+      where: { locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-798', 'CWE-321'],
+        asvs: ['v5.0.0-13.3.1'],
+        top10: ['A07:2025', 'A01:2025'],
+        basis: 'value',
+        fix: { kind: 'guided', locations, note: 'Make a new secret, read it from the environment, and stop at start-up when it is not set. Tokens signed with the old one stop working, which is what you want.' },
+      }, at.file),
+    }));
+  }
   return { findings, run: { read, index: index.paths ? index.paths.size : null, notes }, incomplete: gaps };
 }

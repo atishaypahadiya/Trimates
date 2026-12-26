@@ -58,6 +58,28 @@ describe("a run's report", () => {
     ]);
   });
 
+  it('keeps what is only to be looked at apart from the problems, and says which routes were not followed', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'unauthenticated-write', severity: 'high', file: 'src/index.ts', line: 4, proof: { state: 'couldnt-test', reason: WEB_ONLY } }),
+        k({ rule: 'csrf', severity: 'info', file: 'src/index.ts', line: 9, look: 'by-hand' }),
+        k({ rule: 'owner-word', severity: 'info', file: 'src/index.ts', line: 7, look: 'owner-word' }),
+        k({ rule: 'routes-not-judged', severity: 'info', file: 'src/deep/x.ts', line: 3, notRun: { what: 'routes', framework: 'Hono', app: '.', checks: 2, left: 3 } }),
+        k({ rule: 'routes-not-judged', severity: 'info', file: 'apps/b/package.json', line: 3, notRun: { what: 'routes', framework: 'Fastify', app: 'apps/b', checks: 14 } }),
+      ],
+    };
+    const said = text(reportLines({ parts: [part], plan: PLAN }, 110));
+    expect(said[0]).toBe('● Kerckhoffs · 1 to review · 2 to check by hand');
+    expect(said.slice(said.indexOf('  Check by hand'), said.indexOf('  Check by hand') + 3)).toEqual([
+      '  Check by hand',
+      '    info  Taken on your word                 src/index.ts:7',
+      '    info  No cross-site request protection   src/index.ts:9',
+    ]);
+    expect(flat(reportLines({ parts: [part], plan: PLAN }, 110))).toMatch(/3 Hono routes in this folder +Kerckhoffs couldn’t follow them for 2 checks 14 route checks in apps\/b +Kerckhoffs can’t read Fastify routes yet/);
+    expect(flat(progressLine(part, undefined, 110))).toBe('● Kerckhoffs · 1 issue · 2 to check by hand · 14 checks not run · 3 routes not followed');
+  });
+
   it('puts the path under the title when the window is narrow, and cuts nothing off', () => {
     for (const width of [77, 60, 40]) {
       const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, width);

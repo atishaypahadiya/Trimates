@@ -1,0 +1,14 @@
+{
+  "name": "kerckhoffs-fixture-k71-assistant",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "hono": "5.0.5",
+    "openai": "6.15.0",
+    "@upstash/ratelimit": "2.0.8",
+    "@upstash/redis": "1.36.1",
+    "hono-rate-limiter": "0.5.3"
+  }
+}

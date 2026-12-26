@@ -7,6 +7,8 @@
   "required": ["strength", "cwe", "top10"],
   "additionalProperties": false,
   "properties": {
+    "byHand": {"type": "object", "required": ["framework", "why"], "additionalProperties": false, "description": "On an info finding on a Hono or Fastify app: something to check by hand and not a problem yet, because its check, or the way this one was found, is wrong too often to say more. docs/explanation/how-sure.md has what was measured for each check.", "properties": {"framework": {"enum": ["Hono", "Fastify"]}, "why": {"type": "string", "minLength": 1, "description": "What it is unsure of."}}},
+    "word": {"type": "object", "required": ["says"], "additionalProperties": false, "description": "On an owner-word finding: what kerckhoffs.config.json says that the code does not prove.", "properties": {"says": {"enum": ["public", "admin"]}, "route": {"type": "string", "minLength": 1}, "file": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}, "why": {"type": "string", "minLength": 1}, "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "The checks that would have reported the route."}}},
     "strength": { "enum": ["MUST", "SHOULD", "MAY"], "description": "From the rule, as written in reference/. A waiver can lower severity; it cannot change strength." },
     "cwe": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^CWE-[0-9]+$" } },
     "asvs": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^v5\\.0\\.0-[0-9]+\\.[0-9]+\\.[0-9]+$" } },
@@ -243,6 +245,38 @@
       "properties": {
         "what": { "enum": ["routes", "advisories"] },
         "framework": { "type": "string", "minLength": 1, "maxLength": 40, "description": "For routes: the framework, as its name is written (Hono)." },
+        "routes": {
+          "type": "array",
+          "description": "For routes of a framework that is read: each route that could not be judged, and why. Without it, none of the framework's routes were.",
+          "items": {
+            "type": "object",
+            "required": ["file", "line", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "method": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 },
+              "file": { "type": "string", "minLength": 1 },
+              "line": { "type": "integer", "minimum": 1 },
+              "why": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "The checks that could not judge this route, on a routes-not-judged note."}
+            }
+          }
+        },
+        "project": {"type": "string", "minLength": 1, "description": "For routes, on a routes-not-judged note: the package's directory, . for the subject itself."},
+        "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "On a routes-not-judged note: every check that left something unjudged."},
+        "causes": {
+          "type": "array", "maxItems": 50,
+          "description": "On a routes-not-judged note: one entry for each reason, with how many routes it holds up and up to three to look at first, those that change what the request names by an id before the rest.",
+          "items": {
+            "type": "object", "required": ["why", "routes", "first"], "additionalProperties": false,
+            "properties": {
+              "why": { "type": "string", "minLength": 1, "maxLength": 300 },
+              "routes": { "type": "integer", "minimum": 1 },
+              "first": { "type": "array", "maxItems": 3, "items": { "type": "object", "required": ["file", "line"], "additionalProperties": false, "properties": { "method": { "type": "string" }, "path": { "type": "string" }, "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 } } } }
+            }
+          }
+        },
+        "unlisted": {"type": "integer", "minimum": 1, "description": "How many more entries routes would have held."},
         "packages": { "type": "integer", "minimum": 0, "description": "For advisories: how many packages the lockfiles pin." }
       }
     }

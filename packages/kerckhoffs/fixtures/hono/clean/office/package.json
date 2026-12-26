@@ -1,0 +1,11 @@
+{
+  "name": "kerckhoffs-fixture-k71-office",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "hono": "^5.0.0",
+    "pg": "8.13.1"
+  }
+}

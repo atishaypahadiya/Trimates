@@ -1,0 +1,158 @@
+# Reasons scripts/break-guards.js cannot take away in an app, each looked at by
+# hand: CHECK APP | METHOD PATH | why. With the names of breaks before the why it
+# is said of those alone.
+client-derived-value s-role-guarded-escalation | POST /invites | drop, not-compared, of-a-team | the role compared with comes from the token, in a file of its own
+mass-assignment broke-booking-written-back-for-whoever | POST /bookings/:id/move | whole-body | the fields are set one by one before flush(), which is given nothing
+mass-assignment h-b84-sqlite-named-noowner | PUT /notes/:id | named-by-the-body | the statement is prepared where there is no request
+mass-assignment h-bounds-loop-count | POST /raffle/entries | whole-body | rows made one by one of named fields
+mass-assignment h-cache-before-owner | GET /reports/:id | body-as-text | a row of the app's own is cached whole
+mass-assignment h-count-kept-and-no-sign-in | DELETE /notes/:id | body-as-text, whole-body | a number that is counted up is kept
+mass-assignment h-do-unique-id | POST /api/ask | whole-body, body-as-text | a number that is counted up is kept
+mass-assignment h-flow-mongoose-set | GET /orders/:id/success | whole-body | the fields are set one by one before save(), which is given nothing
+mass-assignment h-flow-sqlite-run | POST /checkout/:orderId/complete | named-by-the-body | the statement is prepared where there is no request
+mass-assignment h-flow-static-map | POST /orders/:id/complete-payment | whole-body | two constants in an extension of the client, with no request at hand
+mass-assignment h-launch-gate | POST /ask | body-as-text | the answer of a model is kept
+mass-assignment h-lucia-check-only | POST /login | named-by-the-body | the statement is in a file with no request at hand
+mass-assignment h-mikro-flush | POST /orders/:id/success | whole-body | the fields are set one by one before flush(), which is given nothing
+mass-assignment h-price-generator | POST /orders | whole-body | rows made by a generator of named fields
+mass-assignment h-redis-mutex | POST /api/docs/:id/summary | body-as-text | the word '1' is kept as a lock
+mass-assignment h-reset-kysely | POST /password/reset | whole-body | two fields named in a file with no request at hand
+mass-assignment h-role-mongoose-field-save | PATCH /me | whole-body | the fields are set one by one before save(), which is given nothing
+mass-assignment h-uw-do-rpc | DELETE /rooms/:room/messages/:id | whole-body | a method of a Durable Object given an id, and no row
+mass-assignment h-ws-handler | GET /documents/:id | whole-body | written on a message of a socket, where there is no body to spread
+mass-assignment h-ws-onmessage | GET /canvases/:id/live | whole-body | written on a message of a socket, where there is no body to spread
+mass-assignment m-gate-list-spliced | POST /api/notes | whole-body | three fields, each named
+mass-assignment m-verdict-in-a-word | POST /ask | whole-body, body-as-text | a number that is counted up is kept
+mass-assignment s-arktype-cart | POST /cart | named-by-the-body | the statement names three columns, in a file with no request at hand
+mass-assignment s-count-kept-before-sign-in | DELETE /notes/:id | body-as-text, whole-body | a number that is counted up is kept
+mass-assignment s-credit-then-llm | POST /ai/title | whole-body | a counter in a file of its own, with no request at hand
+mass-assignment s-cs-get-rediscache | GET /profile | body-as-text | a row of the app's own is cached whole
+mass-assignment s-dates-made-of-what-was-parsed | PATCH /mine/:kind | any-key, keys-of-a-row | each of the schemas is strict, and only their own keys come out
+mass-assignment s-do-named-check | POST /api/ask | whole-body, body-as-text | a number that is counted up is kept
+mass-assignment s-err-known-messages | POST /seats/:id/reserve | named-by-the-body | the statement is in a file with no request at hand
+mass-assignment s-err-own-class-text | POST /names | named-by-the-body | the statement names one column, in a file with no request at hand
+mass-assignment s-kysely-docs-attempts | POST /login | whole-body | one field named in a file with no request at hand
+mass-assignment s-lim-locked-until | POST /login | named-by-the-body | the statement counts tries, and names its columns
+mass-assignment s-mass-override-after | PATCH /api/me | whole-body | pickFields() is given the two names it keeps
+mass-assignment s-owner-then-valid-body | PUT /devices | whole-body | three fields, each named
+mass-assignment s-ws-origin | GET /term | named-by-the-body | the statement names one column, on a socket
+mass-assignment s-tries-counted-before-the-password | DELETE /admin/plants/:id | body-as-text, whole-body | a number that is counted up is kept
+mass-assignment s-word-only-the-environment-knows | DELETE /admin/plants/:id | body-as-text, whole-body | a number that is counted up is kept
+mass-assignment s08-customerror | POST /api/ask | whole-body, body-as-text | a number that is counted up is kept
+mass-assignment shown-as-a-doubt-totals-gone-over-after-the-answer | POST /tickets/:id/payment | whole-body | no body is read, and the one field is worked out from the row
+mass-assignment shown-booking-written-back-for-them | POST /bookings/:id/move | whole-body | the fields are set one by one before flush(), which is given nothing
+mass-assignment shown-one-field-of-the-hash | PATCH /me | whole-body, body-as-text | the field is named beside its value
+mass-assignment unshown-total-gone-over-for-the-one-named | POST /tickets/:id/payment | whole-body | no body is read, and the one field is worked out from the row
+object-ownership h-flow-amount-paid-zero | POST /invoices/:id/complete | unscoped, asked-of-request, shared-column | the row was found by its owner before
+object-ownership h-one-job-at-a-time | POST /images | unscoped, asked-of-request, shared-column | the job was made for the caller just before
+object-ownership h-price-generator | POST /orders | unscoped, asked-of-request, shared-column | the order was made for the caller just before
+object-ownership h-price-request-map | POST /orders | not-compared, compared-with-request, unscoped | products are for sale to anyone, and the order is made for the caller
+object-ownership h-redis-mutex | POST /api/docs/:id/summary | unscoped, asked-of-request, shared-column | the row was found by its owner before
+object-ownership rta-f-key-of-the-settings | PUT /shed/plants/:id | drop | the key comes from the environment through a schema
+object-ownership s-arktype-cart | POST /cart | unscoped, asked-of-request, shared-column | the owner is given to the function from the token
+object-ownership s-filter-length | DELETE /banners/:id | drop | the keys come from the environment, and filter() keeps only one that is the same
+object-ownership s-kysely-docs | PATCH /pets/:id | not-compared, compared-with-request, unscoped | the owner is the person the token belongs to, set by the middleware
+object-ownership s-oo-sql-mine-col | GET /notes/:id | not-compared, compared-with-request, unscoped | the query itself compares the owner and the answer waits on it
+object-ownership s-owner-changes-a-role-in-their-crew | POST /members | unscoped, asked-of-request, shared-column | the crew is that of the row of the caller
+object-ownership s-session-in-the-body-and-their-own-letter | POST /letters/delete | not-compared, compared-with-request, unscoped | the owner is the one of a session found by its token
+object-ownership shown-scoped-by-a-kennel-that-is-a-group | GET /letters/:id | unscoped, asked-of-request, shared-column | the group is read from the row of the caller
+object-ownership shown-scoped-by-who-it-is | GET /letters/:id | unscoped, asked-of-request, shared-column | the owner is read from the row of the caller
+deny-by-default s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default s-oauth-provider | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+deny-by-default m-next-with-auth | PUT /api/banner | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+# hand: CHECK APP | METHOD PATH | why, or CHECK APP | METHOD PATH, BREAK | why
+# where the other breaks of its reason were made.
+auth-rate-limit s-cognito-login | POST /login | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit h-managed-own-mail | POST /signup | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit accounts-made-by-the-service-itself | POST /register | the vendor does the counting, so there is no line here that could be taken away
+costly-unlimited h-var-ip | POST /ask, unlimited | the limiter is made inside the chain the app is declared with, which the break does not take apart
+limiter-spoofable-key s-otp-challenge-attempts | POST /auth/otp/verify | tries are counted on the row of the code that is tried, in one statement
+limiter-spoofable-key s-otp-tries-kysely | POST /otp/verify | tries are counted on the row of the code that is tried, in one statement
+limiter-spoofable-key h-count-filled-elsewhere | POST /api/images | the count is by the id a session set in another file, which the break does not follow
+limiter-spoofable-key m-counted-where-signed-in | POST /ask | one count by the verified caller and one for all guests together: neither place holds a value to swap
+limiter-spoofable-key limiter-known-only-by-its-name | POST /login | it is handed the email that is tried; how it counts is not in the project, and auth-rate-limit says so
+limiter-spoofable-key limiter-not-read-that-answers-429 | POST /login | it is handed the email that is tried; how it counts is not in the project
+limiter-unmounted s-trusted-proxy | POST /login | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted h-var-ip | POST /ask | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted six-digits-called-a-token-and-limited | POST /reset-password | the limiter is made where it is given to the route, so it cannot be made and not given
+limiter-unmounted second-step-switched-off-within-a-limit | POST /2fa/disable | the limiter is made where it is given to the route, so it cannot be made and not given
+auth-rate-limit visitor-signs-up-at-the-service | POST /signup | the vendor does the counting, so there is no line here that could be taken away
+auth-rate-limit s-do-named | POST /verify-email, uncounted | what counts is an object of another worker, whose code is not in the project
+auth-rate-limit s-do-named | POST /verify-email, counted-elsewhere | what counts is an object of another worker, whose code is not in the project
+costly-unlimited s-do-named | POST /verify-email, uncounted | what counts is an object of another worker, whose code is not in the project
+costly-unlimited s-do-named | POST /verify-email, counted-elsewhere | what counts is an object of another worker, whose code is not in the project
+auth-rate-limit m-limit-with-a-zero-tier | POST /login, uncounted | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit m-limit-with-a-zero-tier | POST /login, counted-elsewhere | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit limiter-not-read-that-answers-429 | POST /login, uncounted | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit limiter-not-read-that-answers-429 | POST /login, counted-elsewhere | what counts is a package of the owner's own, whose code is not in the project
+auth-rate-limit s-own-error-of-429 | POST /auth/register, skipped | the function that refuses is given a key and no request, so it has no header to look at
+auth-rate-limit s-totp-key-session-user | POST /totp/confirm, skipped | the function that refuses is given what was typed and no request, so it has no header to look at
+costly-unlimited s-anon-or-user | POST /ask, skipped | what its reason points at is the sign-in, which says by what it is counted: unlimited is broken at the limiter
+limiter-spoofable-key credits-of-a-key-in-sql | POST /ask | it is counted by a header already: a key that the row has to be found by
+limiter-spoofable-key tries-kept-in-a-table-by-a-token-checked | POST /ask, chosen-key | it is counted by a header already: a token that the project checks the signature of
+limiter-spoofable-key credits-of-a-token-checked-by-hand | POST /ask, chosen-key | it is counted by a header already: a token that the project checks the signature of
+limiter-spoofable-key counted-by-a-harbour-that-is-there | POST /ask, chosen-key | it is counted by something sent already: a name that a row has to be there for
+limiter-spoofable-key crates-of-a-harbour | POST /ship, chosen-key | it is held to something sent already: the name of a stock, which is nobody's allowance
+# hand: CHECK APP | METHOD PATH | why.
+error-detail s-own-tojson-tells-its-message | GET /tides | the class it is thrown as is what makes it empty, and the place where that is sent is broken beside it
+error-detail s-starter-guarded | PATCH /tasks/:id | the 401 of bearerAuth, whose text is the framework's; the place is a chain of calls that names no app to put anything before
+error-detail s-message-of-listed-codes | GET /kites | the codes it answers for start with FST_, which no package but Fastify gives an error
+error-detail s-message-of-listed-codes | GET /kites/:id | the codes it answers for start with FST_, which no package but Fastify gives an error
+deny-by-default s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app. Open, it is a change that unauthenticated-write judges, as it does h-weakened-oauth-one-app in round-two-broken.txt
+deny-by-default s-oauth-provider | DELETE /api/posts/:id | what guards it stands outside the app. Open, it is a change that unauthenticated-write judges, as it does h-weakened-oauth-one-app in round-two-broken.txt
+deny-by-default s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app. Open, it is a change that unauthenticated-write judges, as it does h-weakened-oauth-one-app in round-two-broken.txt
+deny-by-default m-next-with-auth | PUT /api/banner | what guards it stands outside the app. Open, it is a change that unauthenticated-write judges, as it does h-weakened-next-with-auth in round-two-broken.txt
+deny-by-default h-admin-approved | GET /listings/mine | the only other route is /listings/:id, whose guard stands before this one as well
+deny-by-default h-returning-mine | GET /comments/mine | the only other route is /comments/:id, whose guard stands before this one as well
+deny-by-default h-otp-map | POST /auth/finish | the code that was mailed is the proof, and the route is the sign-in
+csrf s-csrf-parse-in-handler | POST /team/name | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf fs-csrf-json-only | POST /email | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s-regexp-parser | POST /profile | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s24-jsonregex | POST /account/email | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf s-user-or-xff | POST /api/ask | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+csrf h-anon-cookie-id | POST /api/ask | the cookie only counts a visitor, and signs nobody in
+ssrf s-param-slug | GET /status/:region{[a-z]{2}} | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+ssrf s-ssrf-filtering-agent | POST /check | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-param-digits | PUT /cart/:sku/:quantity{\d{1,2}} | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-bounds-refine | POST /api/order-items | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-bounds-object-refine | POST /api/orders | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+input-bounds s-f-each-kind-of-body-bounded | POST /orders | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write s-filter-length | DELETE /banners/:id | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write rta-f-key-of-the-settings | PUT /shed/plants/:id | broken by hand in round-two-broken.txt (h-weakened-…), and reported
+unauthenticated-write s-oauth-provider | DELETE /api/pages/:slug | what guards it stands outside the app, in the same package as s-oauth-one-app, whose weakened copy in round-two-broken.txt is reported
+unauthenticated-write s-oauth-provider | DELETE /api/posts/:id | what guards it stands outside the app, in the same package as s-oauth-one-app, whose weakened copy in round-two-broken.txt is reported
+unauthenticated-write s-oauth-one-app | DELETE /api/posts/:id | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+unauthenticated-write m-next-with-auth | PUT /api/banner | what guards it stands outside the app: weakened by hand in round-two-broken.txt, and reported
+csrf s-shop-catalog-price | POST /checkout | broken by hand in round-two-broken.txt (h-weakened-shop-catalog-price)
+csrf fourth-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-origin-that-begins-with-ours and three more), and reported
+csrf fourth-hook-origin-that-is-ours | POST /reeds/cut | broken by hand in round-two-fourth.txt (fourth-hook-origin-that-begins-with-ours and two more), and reported
+ssrf list-of-hosts-let-through-in-a-helper | POST /preview | the list is in a function of its own: broken by hand, by turning its answer round, and said
+input-bounds bounds-decimal-positive | POST /goals | broken by hand, by taking the test out, and reported
+mass-assignment use-read-here-and-raised-by-another-route | POST /lamp | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment use-read-here-and-raised-here | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-taken | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-saved-as-they-were | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-saved-as-they-were | POST /lamp | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-credits-set-by-name | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-never-started | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-started | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mongo-wait-as-long-as-asked | POST /me/link | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment tries-kept-in-a-table-by-a-token-checked | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment tries-kept-in-a-table-by-a-token-only-opened | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment object-that-puts-back-what-it-read | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment object-that-adds-one | POST /ask | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment s-error-given-back-by-a-transaction | POST /kites | the row is written in a function that is given one text, and no body
+mass-assignment mail-once-by-state | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-every-cancel | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-put-back | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-only-goes-on | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment mail-state-put-back-in-two-steps | POST /stays/:id/cancel | what is written there is a number, a time or a state made in the code, and nothing of the body is at hand to put in its place
+mass-assignment fourth-hook-origin-that-begins-with-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-that-ends-with-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-like-ours | POST /reeds/cut | the query is a text that sets one column to the time
+mass-assignment fourth-hook-origin-that-is-ours | POST /reeds/cut | the query is a text that sets one column to the time
+object-ownership fourth-condition-that-is-always-there | POST /api/reeds/:id/cut | the owner is a visit kept by a cookie; without it the route passes in silence, which known-misses.txt holds as owner-is-a-visit-kept-by-a-cookie
+costly-unlimited s-two-limiters-skips | POST /ask | the limiters come from a file of their own, and the route is reported without the second
+auth-rate-limit h-cs-device-authorize | GET /device/authorize | drop | the handler reads the session as well, and the route is reported with neither
+ssrf h-side-effect-silent | DELETE /exports/:id | unknown, host-chosen | the routes are added from a file that is only loaded for that, and a fetch written there is reported

@@ -1,0 +1,23 @@
+{
+  "brief": 1,
+  "live": {
+    "signIn": {
+      "method": "POST",
+      "path": "/api/login",
+      "body": {
+        "email": "{username}",
+        "password": "{password}"
+      }
+    },
+    "accounts": {
+      "a": {
+        "username": "KERCKHOFFS_LIVE_A_EMAIL",
+        "password": "KERCKHOFFS_LIVE_A_PASSWORD"
+      },
+      "b": {
+        "username": "KERCKHOFFS_LIVE_B_EMAIL",
+        "password": "KERCKHOFFS_LIVE_B_PASSWORD"
+      }
+    }
+  }
+}

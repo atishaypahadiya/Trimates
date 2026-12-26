@@ -38,8 +38,9 @@ const fixtures = readdirSync(join(ROOT, 'fixtures'), { withFileTypes: true })
   .map((d) => ({ name: d.name, ...JSON.parse(readFileSync(join(ROOT, 'fixtures', d.name, 'defects.json'), 'utf8')) }))
   .filter((f) => !f.live);
 const sum = (list, key) => list.reduce((n, f) => n + (f[key]?.length ?? 0), 0);
-const staticPairs = fixtures.filter((f) => f.name !== 'live-shop');
-const livePairs = fixtures.filter((f) => f.name === 'live-shop');
+const onLoopback = (f) => ['live-shop', 'live-hono', 'live-fastify'].includes(f.name);
+const staticPairs = fixtures.filter((f) => !onLoopback(f));
+const livePairs = fixtures.filter(onLoopback);
 
 const rules = readdirSync(join(ROOT, 'reference')).filter((f) => /^\d\d-.*\.md$/.test(f))
   .reduce((n, f) => n + (readFileSync(join(ROOT, 'reference', f), 'utf8').match(/^### [A-Z]{3}-\d+ /gm) ?? []).length, 0);
@@ -55,13 +56,14 @@ const SOURCES = {
   'checks-live-only': [[...liveIds].filter((id) => !staticIds.has(id)).length, 'ids in checks/live.js that no static check reports'],
   'check-modules': [CHECKS.length, 'modules in CHECKS, bin/kerckhoffs.js'],
   'fixture-pairs': [fixtures.length, 'fixtures/*/defects.json, without the live database pairs'],
-  'fixture-pairs-static': [staticPairs.length, 'fixtures/*/defects.json, without live-shop and the live database pairs'],
+  'fixture-pairs-live': [livePairs.length, 'the defects.json of live-shop, live-hono and live-fastify'],
+  'fixture-pairs-static': [staticPairs.length, 'fixtures/*/defects.json, without the pairs run on loopback and the live database pairs'],
   'planted': [sum(fixtures, 'defects'), 'defects in fixtures/*/defects.json, without the live database pairs'],
-  'planted-static': [sum(staticPairs, 'defects'), 'defects in fixtures/*/defects.json, without live-shop and the live database pairs'],
-  'planted-live': [sum(livePairs, 'defects'), 'defects in fixtures/live-shop/defects.json'],
+  'planted-static': [sum(staticPairs, 'defects'), 'defects in fixtures/*/defects.json, without the pairs run on loopback and the live database pairs'],
+  'planted-live': [sum(livePairs, 'defects'), 'defects in the defects.json of live-shop, live-hono and live-fastify'],
   'decoys': [sum(fixtures, 'decoys'), 'decoys in fixtures/*/defects.json, without the live database pairs'],
-  'decoys-static': [sum(staticPairs, 'decoys'), 'decoys in fixtures/*/defects.json, without live-shop and the live database pairs'],
-  'decoys-live': [sum(livePairs, 'decoys'), 'decoys in fixtures/live-shop/defects.json'],
+  'decoys-static': [sum(staticPairs, 'decoys'), 'decoys in fixtures/*/defects.json, without the pairs run on loopback and the live database pairs'],
+  'decoys-live': [sum(livePairs, 'decoys'), 'decoys in the defects.json of live-shop, live-hono and live-fastify'],
   'rules': [rules, 'rule headings (### XXX-NN) in reference/0*.md'],
   'sources': [sources, 'rows of reference/SOURCES.md'],
   'exit-codes': [exitCodes, 'rows of the exit-code table in docs/CONTRACT.md'],

@@ -8,7 +8,10 @@
 // (kerckhoffs-probe-0), or creating records as test account a through the
 // brief's example requests; nothing is ever sent that would change a record
 // the probe did not create. Routes come from the static route table
-// (lib/routes.js), so a route the code does not show is not probed.
+// (lib/routes.js, lib/app/), so a route the code does not show is not probed.
+// A route of an app that is followed whole (Hono or Fastify) is sent only what its
+// code shows to be harmless (lib/app/send.js), and an answer counts as its own only
+// when a path the app does not have is answered differently.
 //
 // A live finding on the same check and endpoint as a static one is the same
 // finding (finding/1: detection is not part of the fingerprint); bin/
@@ -22,6 +25,11 @@
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
 import { projectOf } from '../lib/refs.js';
+import { apps } from '../lib/app/index.js';
+import { answers, authAt } from '../lib/app/judge.js';
+import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
+import { covers } from '../lib/app/paths.js';
+import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
@@ -31,7 +39,6 @@ import { META as LIMIT_META } from './rate-limits.js';
 import { META as ERROR_META } from './errors-and-logs.js';
 
 const PROBE_ORIGIN = 'http://kerckhoffs-probe.invalid';
-const MISSING_ID = 'kerckhoffs-probe-0';
 const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|session|sessions|token|otp|verify|magic-?link|password|reset|forgot)(?:\/|$)/i;
 const SSRF_PATH = /preview|unfurl|fetch|proxy|image|import|webhook|url|link|screenshot|thumbnail/i;
 const URL_FIELDS = ['url', 'src', 'href', 'link', 'target', 'image', 'imageUrl', 'callback', 'webhook'];
@@ -115,8 +122,11 @@ const META = {
 export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'];
 
 // The route table: [{ method, path, file, line, signedIn, own, project }];
-// own is how many middleware the route names itself.
-export function routeTable(root, gaps = []) {
+// own is how many middleware the route names itself. A route that was
+// followed also has app (the framework), at (paths to ask for whose ids are
+// not there) and may(what, as), why a request is not sent to it, or null.
+// every: also takes each route, those no request is sent to included.
+export function routeTable(root, gaps = [], every = []) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, []);
@@ -127,7 +137,28 @@ export function routeTable(root, gaps = []) {
       out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
     }
   });
-  return out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
+  every.push(...out);
+  const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
+  return [...read, ...followed(root)];
+}
+
+// A route that takes any path under a folder would take one made up too: why
+// one is not sent there, or null.
+const caught = (root, method, path) => {
+  const r = apps(root).routes.find((x) => x.path?.includes('*') && [method, 'ALL'].includes(x.method) && covers(x.entry.path, path) !== 'no' && unsafe(x.trace, 'id'));
+  return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id')}` : null;
+};
+// ALL is asked as GET and as POST.
+function followed(root) {
+  const out = new Map();
+  const { errors } = apps(root);
+  for (const r of apps(root).routes) for (const method of r.method === 'ALL' ? ['GET', 'POST'] : [r.method]) {
+    const key = `${method} ${r.path}`;
+    if (!r.path?.startsWith('/') || r.path.includes('*') || out.has(key)) continue;
+    const who = authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts)));
+    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn }) });
+  }
+  return [...out.values()];
 }
 
 // Whether a policy lets inline script or eval run: 'unsafe-inline' with no
@@ -153,7 +184,8 @@ export function serverAnchor(root, gaps = []) {
     });
     if (found) return found;
   }
-  return null;
+  const core = apps(root).routes[0]?.core;
+  return core?.file ? { file: core.file, line: core.line } : null;
 }
 
 // A response's text, with the strings of a JSON body unescaped (a stack
@@ -173,7 +205,9 @@ export const textOf = (res) => {
   return [res.text, ...strings].join('\n');
 };
 
-const fill = (path, id = MISSING_ID) => path.replace(/:(\w+)\??/g, () => encodeURIComponent(id));
+const fill = (path, id = MISSING_ID) => path.replace(/:(\w+)(?:\{(?:\{[\d,]+\}|[^}])+\})?\??/g, () => encodeURIComponent(id));
+const LAST_ID = /\/:\w+(?:\{(?:\{[\d,]+\}|[^}])+\})?$/;
+const askedAt = (r) => r.at?.[0] ?? fill(r.path);
 const isHtml = (r) => /text\/html/i.test(r.headers['content-type'] ?? '');
 const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, status: r.status, ...extra });
 
@@ -194,6 +228,9 @@ export async function probe(root, { target, live = null, env = process.env, only
     gaps.push(`live: routes are read from ${projects.length} projects (${projects.slice(0, 4).join(', ')}${projects.length > 4 ? ', ...' : ''}), and which one ${target.href} serves is not known; the route probes were not run. Run --live on the directory of the project it serves.`);
     routes = [];
   }
+  const { unread } = apps(root);
+  if (projects.length < 2) for (const u of unread.slice(0, 20)) notes.push(`live: ${u.method ?? ''} ${u.path ?? 'a route'} (${u.file}:${u.line}) is not sent anything: ${u.why}`.replace('live:  ', 'live: '));
+  if (projects.length < 2 && unread.length > 20) notes.push(`live: ${unread.length - 20} more routes could not be read and are not sent anything`);
   // Where the server is made: the place a header, cookie or static-file
   // fix goes when the finding has no route of its own.
   const anchor = serverAnchor(root, gaps);
@@ -208,6 +245,41 @@ export async function probe(root, { target, live = null, env = process.env, only
   const send = async (opts) => {
     const r = await http.request(opts);
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
+  };
+  // A followed route is asked only what its code shows to be harmless.
+  const may = (check, r, what, as = null) => {
+    const why = !r.app ? null : !r.at.length ? 'its path takes none of the ids Kerckhoffs knows not to exist' : r.may(what, !!as);
+    if (why) { ran(check, r.method, r.path, 'skipped', why); notes.push(`live ${check}: ${r.method} ${r.path} is not sent a request: ${why}`); }
+    return !why;
+  };
+  // Asked again with a number, then a UUID, when an id of another shape is
+  // turned down before it is looked for.
+  const ask = async (r, opts) => {
+    let res = null;
+    for (const path of r.at ?? [fill(r.path)]) { res = await send({ method: r.method, path, ...opts }); if (![400, 422].includes(res.status) || !r.path.includes(':')) return res; }
+    return res;
+  };
+  // Whether a followed app answers a path it does not have in the same way:
+  // then nothing shows that the route was reached.
+  const strangers = new Map();
+  const answered = { yes: 0, no: 0 };
+  const same = (res) => `${res.status} ${res.text.replaceAll(res.path, '')}`;
+  const unreached = async (check, r, res, opts) => {
+    if (!r.app) return false;
+    const first = r.path.split('/')[1];
+    const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
+    const key = `${r.method} ${opts.as ?? ''} ${path}`;
+    if (!strangers.has(key)) {
+      const why = caught(root, r.method, path);
+      strangers.set(key, why ? { why } : { said: same(await send({ method: r.method, path, ...opts })) });
+    }
+    const { why, said } = strangers.get(key);
+    const lost = why ?? (said === same(res) ? `it answered ${res.status} as the app does for a path it does not have, so nothing shows that the route was reached` : null);
+    answered[lost ? 'no' : 'yes']++;
+    if (!lost) return false;
+    ran(check, r.method, r.path, 'unclear', lost);
+    notes.push(`live ${check}: ${r.method} ${r.path}: ${lost}`);
+    return true;
   };
   const tenth = (v) => Math.round(v * 10) / 10;
   const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules }) => {
@@ -257,7 +329,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- Headers on pages (k20-k22, k24-k26) ----
-  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/').map((r) => r.path)])];
+  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).map((r) => r.path)])];
+  for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
@@ -339,7 +412,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
     for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
       const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
-      const get = r.method === 'GET' ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
+      const get = r.method === 'GET' && !(r.app && r.may('read', signed('a'))) ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
       ran('cors-origin', r.method, r.path);
       for (const x of [res, get].filter(Boolean)) {
         const acao = x.headers['access-control-allow-origin'];
@@ -357,8 +430,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (wants('error-detail')) await tryRun('error-detail', async () => {
     for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
       let res = null;
-      if (['POST', 'PUT', 'PATCH'].includes(r.method)) res = await send({ method: r.method, path: fill(r.path), body: '{"kerckhoffs":', raw: true, as: r.signedIn && signed('a') ? 'a' : null });
-      else if (r.method === 'GET' && r.path.includes(':')) res = await send({ path: fill(r.path), as: r.signedIn && signed('a') ? 'a' : null });
+      const as = r.signedIn && signed('a') ? 'a' : null;
+      if (['POST', 'PUT', 'PATCH'].includes(r.method)) { if (may('error-detail', r, 'json', as)) res = await send({ method: r.method, path: askedAt(r), body: '{"kerckhoffs":', raw: true, as }); } else if (r.method === 'GET' && r.path.includes(':') && may('error-detail', r, 'id', as)) res = await send({ path: askedAt(r), as });
       if (res) ran('error-detail', r.method, r.path);
       if (!res || res.status < 400) return;
       const text = textOf(res);
@@ -374,7 +447,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
     for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
-      const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {} });
+      if (!may('unauthenticated-write', r, 'id')) return;
+      const opts = { body: r.method === 'DELETE' ? undefined : {} };
+      const res = await ask(r, opts);
+      if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
       const judged = [401, 403, 404, 405, 429].includes(res.status) || (res.status >= 200 && res.status < 300);
       ran('unauthenticated-write', r.method, r.path, judged ? null : 'unclear', judged ? null : `with no credentials it answered ${res.status}`);
       if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) return;
@@ -384,14 +460,17 @@ export async function probe(root, { target, live = null, env = process.env, only
       } else if (res.status === 404) {
         add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${res.method} ${res.path}, sent with no credentials for a record that does not exist, answers 404, not 401 or 403: the handler went looking for the record without asking who is calling, so for a record that exists the write would run.`, note: 'Authenticate the caller before looking the record up (middleware on the route, or a check that returns 401 first).' });
-      } else notes.push(`live unauthenticated-write: ${r.method} ${fill(r.path)} with no credentials answered ${res.status}; not conclusive`);
+      } else notes.push(`live unauthenticated-write: ${r.method} ${res.path} with no credentials answered ${res.status}; not conclusive`);
     });
   });
 
   // ---- object-ownership (k06, AUZ-01): reads only ----
   if (wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
-    for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && /\/:\w+$/.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
-      const list = r.path.replace(/\/:\w+$/, '');
+    for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && LAST_ID.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
+      if (!may('object-ownership', r, 'read', 'a')) return;
+      const list = r.path.replace(LAST_ID, '');
+      const lists = r.app && routes.find((x) => x.app && x.method === 'GET' && x.path === list);
+      if (r.app && (!lists || lists.may('read', true))) { const why = lists ? `the list it would take an id from is not read: ${lists.may('read', true)}` : `no route lists its records at GET ${list}`; ran('object-ownership', r.method, r.path, 'skipped', why); notes.push(`live object-ownership: GET ${r.path} is not replayed: ${why}`); return; }
       const ofB = await send({ path: list, as: 'b' });
       const items = Array.isArray(ofB.json) ? ofB.json : Array.isArray(ofB.json?.items) ? ofB.json.items : Array.isArray(ofB.json?.data) ? ofB.json.data : [];
       // An id goes into a request path, and that path into the report: a
@@ -467,9 +546,10 @@ export async function probe(root, { target, live = null, env = process.env, only
         const id = `p${n++}`;
         const url = c.url(`/r/${id}`);
         const as = r.signedIn && signed('a') ? 'a' : null;
+        if (!may('ssrf', r, r.method === 'GET' ? 'read' : 'post', as)) return;
         const res = r.method === 'GET'
-          ? await send({ path: `${fill(r.path)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
-          : await send({ method: 'POST', path: fill(r.path), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
+          ? await send({ path: `${askedAt(r)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
+          : await send({ method: 'POST', path: askedAt(r), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
         ran('ssrf', r.method, r.path);
         if (!c.hit(`/r/${id}`)) return;
         const followed = c.hit(`/t/${id}`);
@@ -484,10 +564,21 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
-      const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {}, as: 'a', headers: { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' } });
-      ran('csrf', r.method, r.path);
+      if (!may('csrf', r, 'id', 'a')) return;
+      const crossed = { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' };
+      // A page elsewhere can send only a form's kind of POST unasked: before
+      // any other the browser asks, and sends nothing when it is told no.
+      const simple = r.app && r.method === 'POST';
+      if (r.app && !simple) {
+        const { headers: h } = await send({ method: 'OPTIONS', path: askedAt(r), headers: { ...crossed, 'access-control-request-method': r.method, 'access-control-request-headers': 'content-type' } });
+        if (h['access-control-allow-origin'] !== PROBE_ORIGIN || h['access-control-allow-credentials'] !== 'true' || !String(h['access-control-allow-methods'] ?? '').split(',').some((m) => m.trim().toUpperCase() === r.method)) { ran('csrf', r.method, r.path); return; }
+      }
+      const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
+      const res = await ask(r, opts);
+      if (![401, 403, 405].includes(res.status) && await unreached('csrf', r, res, opts)) return;
+      ran('csrf', r.method, r.path, ...(r.app && res.status >= 400 && ![401, 403, 404, 405].includes(res.status) ? ['unclear', `sent from another origin it answered ${res.status}`] : []));
       if (res.status === 403 || res.status === 401 || res.status === 405) return;
-      if (res.status < 300 || res.status === 404 || res.status === 400 || res.status === 422) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
+      if (res.status < 300 || res.status === 404 || !r.app && (res.status === 400 || res.status === 422)) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
         note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
     });
@@ -508,16 +599,19 @@ export async function probe(root, { target, live = null, env = process.env, only
     // GET with no parameter, outside sign-in, needing no session and naming
     // no middleware of its own; a health check first. Its own time is
     // checked: if it slows too, it is not used.
-    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own)
+    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own && !(x.app && x.may('read', false)))
       .sort((x, y) => Number(!/health|ping|status|ready|alive/i.test(x.path)) - Number(!/health|ping|status|ready|alive/i.test(y.path)))[0] ?? null;
     const ms = (v) => `${v.toFixed(1)} ms`;
     // A request budget, not a route count: each route is started only while
     // the budget still covers the most it can cost (ROUTE_MOST), and every
     // route it does not cover is reported as not tested, by name.
     const start = http.sent();
+    // Two more for a followed route: one to it, one to a path the app does
+    // not have.
+    let aside = 0;
     const tested = [];
     for (const r of auth) {
-      const left = rateBudget - (http.sent() - start);
+      const left = rateBudget - (http.sent() - start - aside);
       if (left < ROUTE_MOST) {
         const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
         ran('auth-rate-limit', r.method, r.path, 'skipped', 'the rate-limit probe\'s request budget ran out before it');
@@ -526,8 +620,16 @@ export async function probe(root, { target, live = null, env = process.env, only
         else notes.push(`live limiter-spoofable-key: ${message}`);
         continue;
       }
+      if (!may('auth-rate-limit', r, 'account')) { ran('limiter-spoofable-key', r.method, r.path, 'skipped', r.may('account', false)); continue; }
       tested.push(r.path);
       await each(`rate limits POST ${r.path}`, async () => {
+      if (r.app) {
+        const opts = { body: { email: 'kerckhoffs-probe-0@example.invalid', username: 'kerckhoffs-probe-0', password: 'kerckhoffs-probe-wrong-password' } };
+        const before = http.sent();
+        const lost = await unreached('auth-rate-limit', r, await send({ method: 'POST', path: r.path, ...opts }), opts);
+        aside += http.sent() - before;
+        if (lost) { ran('limiter-spoofable-key', r.method, r.path, 'unclear', 'nothing shows that the route was reached'); return; }
+      }
       let limited = null;
       let fell = null;
       let body = null;
@@ -636,11 +738,12 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
 
+  if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ')} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
   for (const p of probed) {
     if (p.outcome) continue;
     p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
   }
-  return { findings: out, notes, gaps, requests: http.log.length, probed };
+  return { findings: out, notes, gaps, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
 
 // A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an

@@ -170,6 +170,16 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     expect(all).toContain('STRIPE_SECRET_KEY');
   });
 
+  it('says what Kerckhoffs read only in part, though the scan is complete', () => {
+    const report = (short: unknown) => JSON.stringify(report1([], { kerckhoffs: { scope: { partly: 4, short } } }));
+    const parsed = (short: unknown) => parseKerckhoffs({ code: 0, lines: [], report: report(short) } as never) as { status: string; partial?: string };
+    expect(parsed(['a', 'b', 'c', 'd'])).toMatchObject({ status: 'pass', partial: '4 places were read in part: a; b; c; d' });
+    expect(parsed(['a', 7, '']).partial).toBe('4 places were read in part: a');
+    expect(parsed('a').partial).toBe('4 places were read in part');
+    const uncounted = JSON.stringify(report1([], { kerckhoffs: { scope: { short: ['a'] } } }));
+    expect(parseKerckhoffs({ code: 0, lines: [], report: uncounted } as never)).toMatchObject({ status: 'pass', partial: 'read in part: a' });
+  });
+
   it('lets no value come back from a scan stopped before its report, though no finding says where one is', async () => {
     const { inspection, streamed, values } = careless({ hang: true });
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -204,6 +214,19 @@ describe('a Kerckhoffs check that did not run', () => {
   it('is marked with what it left unjudged, as Kerckhoffs wrote it', () => {
     expect(parse({ notJudged: { what: 'routes', framework: 'Hono' } }).notRun).toEqual({ what: 'routes', framework: 'Hono' });
     expect(parse({ notJudged: { what: 'advisories', packages: 607 } }).notRun).toEqual({ what: 'advisories', packages: 607 });
+  });
+
+  it('says how many checks and routes one note for a package stands for', () => {
+    const route = { method: 'POST', path: '/x', file: 'apps/api/src/index.ts', line: 3, why: 'a', checks: ['csrf'] };
+    const note = { what: 'routes', framework: 'Hono', project: 'apps/api', checks: ['csrf', 'deny-by-default'] };
+    expect(parse({ notJudged: { ...note, routes: [route, { ...route, why: 'b' }, { ...route, path: '/y' }], unlisted: 4 } }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2, left: 6 });
+    expect(parse({ notJudged: note }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2 });
+  });
+
+  it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {
+    expect(parse({ byHand: { framework: 'Hono', why: 'x' } })).toMatchObject({ look: 'by-hand' });
+    expect(parse({ word: { says: 'public', route: 'GET /x', checks: [] } })).toMatchObject({ look: 'owner-word' });
+    expect(parse({})).not.toHaveProperty('look');
   });
 
   it('is an ordinary finding when the mark is missing or not one Trimates knows', () => {

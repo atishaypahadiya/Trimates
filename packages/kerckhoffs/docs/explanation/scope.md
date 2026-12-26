@@ -2,7 +2,7 @@
 
 ## Today
 
-- You build a small web app on Supabase or Firebase, in JavaScript or TypeScript, with Express or the Next.js App Router, and you want to know before you ship whether a table, a rule, a route or a key is open to anyone.
+- You build a small web app on Supabase or Firebase, in JavaScript or TypeScript, with Express, the Next.js App Router, Hono or Fastify, and you want to know before you ship whether a table, a rule, a route or a key is open to anyone.
 - You want a gate in continuous integration that fails on a security error or warning, exits 3 when it could not read everything, and never sends your code anywhere: a scan without `--live` or `--live-db` opens no sockets.
 - You want to test your own app on your own machine: `--live` sends non-destructive requests to an app on `127.0.0.1`, `::1` or `localhost`, and refuses any other host before a request is sent.
 
@@ -16,9 +16,11 @@ These are not in version 0.7.2, and nothing here promises when they ship.
 
 ## Known limits
 
-- Routes are read for Express and the Next.js App Router only. Within them, routes registered in a loop, routers mounted from another file, handlers passed through a wrapper and checks done in a helper are not followed.
+- Routes are read for Express, the Next.js App Router, Hono and Fastify only.
+- In an Express or Next.js app, routes registered in a loop, routers mounted from another file, handlers passed through a wrapper and checks done in a helper are not followed.
+- A Hono or Fastify app is followed across its files, up to a limit of steps for each route and each project. A route past it, or one that depends on something known only at run time, is reported as not judged, with the reason.
 - In a file that is neither UTF-8 nor UTF-16, 0.7.2 reads the ASCII, with its lines and columns right; every other byte becomes U+FFFD, so non-ASCII text in it is not checked. A file is taken as UTF-16 when nine byte pairs in ten fit, so up to a tenth of one can be bytes in another encoding, read as the wrong characters.
-- Git history is read up to 20,000 commits, 1 GB of lockfile versions and 256 MB of every other file's, and a file version over 64 MB is not read; past any of these, the run is partial and names what was left out. History is read newest first, so past a budget it is the oldest versions that go unread. A shallow clone's history ends where the clone does, and an info finding says how to fetch the rest; a partial clone's unfetched objects make the run partial, with how to fetch them. `history.since` in the config file starts history where the owner chooses.
+- Git history is read up to 20,000 commits, 1 GB of lockfile versions and 256 MB of every other file's, and a file version over 64 MB is not read; past any of these, the run is partial and names what was left out. History is read newest first, so past a budget it is the oldest versions that go unread. A shallow clone's history ends where the clone does, and the last lines of the run say so, with how to fetch the rest; a partial clone's unfetched objects make the run partial, with how to fetch them. `history.since` in the config file starts history where the owner chooses.
 - A Dockerfile's build context is the one a compose file names, or else its own directory; a build command that names another context is not read.
 - Compose files are read as a subset of YAML. A tag other than Compose's own `!reset` and `!override`, a directive, a complex key or a second document makes that file partial, naming its line.
 - Nothing is run and there is no type information, so a value is followed only as far as the file's own text shows it.

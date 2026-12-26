@@ -1,0 +1,85 @@
+// One note for each package and framework, naming the checks and the routes
+// they could not judge, where each check would otherwise write its own.
+
+import { finding, fingerprint } from '../../core/finding.js';
+import { checked } from '../extension.js';
+import { weights } from './judge.js';
+
+export const CHECK = 'routes-not-judged';
+const LISTED = 200;
+// Two checks ask whether a route is meant to be open: one says so for both.
+const OPEN = ['unauthenticated-write', 'deny-by-default'];
+const sameDoubt = (check, why) => OPEN.includes(check) && /^(?:its path says |anyone (?:may|can) )/.test(why);
+export const byDefault = (app) => `the Fastify app at ${app.file}:${app.line} has no error handler that was seen, so Fastify sends the message of whatever a library throws there`;
+// The reason without its places and names, so that routes held up by one thing
+// are one line: [cause, the package it is about].
+function causeOf(why) {
+  const of = why.match(/^what \S+\(\) of (\S+) does with what it is sent/)?.[1];
+  if (of) return ['what a package does with what it is sent is not known here', of];
+  return [why.replace(/^the Fastify app at \S+ has/, 'the app has').replace(/ \([^()\s]+:\d+\)/g, '').replace(/,? (?:at|from) [^\s,]+:\d+(?=[\s,)]|$)/g, '').replace(/ from line \d+/g, '')
+    .replace(/^\S+\(\) adds it to an app it is given, and nothing in the project was found to call \S+\(\)$/, 'a function adds it to an app it is given, and nothing was found to call that function')
+    .replace(/with what \S+:\d+ sends it/, 'with what it is sent')
+    .replace(/^what \S+\(\) does could/, 'what a call does could').replace(/in [\d,]+ ways/, 'in over a thousand ways')];
+}
+
+export function gather(findings) {
+  const notes = findings.filter((f) => f.kerckhoffs?.notJudged?.what === 'routes');
+  const spoken = new Set(findings.filter((f) => OPEN.includes(f.check) && !f.kerckhoffs?.notJudged).flatMap((f) => (f.where.endpoints ?? []).flatMap((e) => (f.where.locations ?? []).map((l) => `${e.method} ${e.route} ${l.file}:${l.line}`))));
+  const by = new Map();
+  for (const f of [...notes].sort((a, b) => OPEN.includes(a.check) - OPEN.includes(b.check) || OPEN.indexOf(a.check) - OPEN.indexOf(b.check))) {
+    const { framework } = f.kerckhoffs.notJudged;
+    // <check>|not-judged|<project>|<framework>, and not-read the same.
+    const project = f.fingerprint.split('|')[2];
+    const key = `${project}\0${framework}`;
+    if (!by.has(key)) by.set(key, { project, framework, whole: [], routes: new Map(), first: f });
+    const at = by.get(key);
+    const { routes } = f.kerckhoffs.notJudged;
+    if (!routes) { at.whole.push(f.check); at.first = f; continue; }
+    for (const r of routes) {
+      if (sameDoubt(f.check, r.why)) {
+        if (spoken.has(`${r.method} ${r.path} ${r.file}:${r.line}`)) continue;
+        const other = [...at.routes.values()].find((q) => q.method === r.method && q.path === r.path && q.file === r.file && q.line === r.line && q.checks.some((c) => sameDoubt(c, q.why)));
+        if (other) { if (!other.checks.includes(f.check)) other.checks.push(f.check); continue; }
+      }
+      const k = `${r.method} ${r.path} ${r.file}:${r.line} ${r.why}`;
+      if (!at.routes.has(k)) { const kept = { ...r, checks: [] }; weights.set(kept, weights.get(r) ?? 0); at.routes.set(k, kept); }
+      const { checks } = at.routes.get(k);
+      if (!checks.includes(f.check)) checks.push(f.check);
+    }
+  }
+  if (!by.size) return findings;
+  const out = findings.filter((f) => !notes.includes(f));
+  for (const { project, framework, whole, routes, first } of by.values()) {
+    if (!whole.length && !routes.size) continue;
+    const where = project === '.' ? 'this project' : project;
+    const list = [...routes.values()];
+    const checks = [...new Set([...whole, ...list.flatMap((r) => r.checks)])].sort();
+    const places = new Set(list.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`)).size;
+    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'a route'} (${r.file}:${r.line})`;
+    const causes = new Map();
+    for (const r of list) {
+      const [cause, by = null] = causeOf(r.why);
+      if (!causes.has(cause)) causes.set(cause, { cause, by: new Set(), routes: new Set(), all: [] });
+      const c = causes.get(cause);
+      if (!c.routes.has(at(r))) { c.routes.add(at(r)); c.all.push(r); }
+      if (by) c.by.add(by);
+    }
+    // What changes something the request names is worth a look before the rest.
+    for (const c of causes.values()) c.look = c.all.map((r, i) => [r, i]).sort(([a, i], [b, j]) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || i - j).slice(0, 3).map(([r]) => r);
+    const lines = [...causes.values()].sort((a, b) => b.routes.size - a.routes.size);
+    const few = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
+    const line = (c) => (c.routes.size === 1 && places === 1 ? `${at(c.all[0])}: ${c.all[0].why}` : `${c.routes.size === 1 ? '1 route' : `${c.routes.size} routes`}: ${c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause}, ${c.routes.size > 3 ? `look first at ${c.look.map(at).join(', ')}` : `at ${[...c.routes].join(', ')}`}`);
+    const all = whole.length ? `No ${framework} route in ${where} was judged by ${whole.join(', ')}: ${first.where.locations[0].file}:${first.where.locations[0].line} says the project uses ${framework}, and none that was read serves it.` : '';
+    const parts = list.length ? `${places === 1 ? `One ${framework} route` : `${places} ${framework} routes`} in ${where} could not be judged by every check: ${lines.slice(0, 5).map(line).join('; ')}${lines.length > 5 ? `; and ${lines.length - 5} other ${lines.length === 6 ? 'reason' : 'reasons'}` : ''}${places > 1 ? '. Every route, its reason and the checks are in notJudged' : ` [${checks.join(', ')}]`}.` : '';
+    const locations = list.length ? list.slice(0, 50).map((r) => ({ file: r.file, line: r.line })) : first.where.locations;
+    const { strength, cwe, top10 } = first.kerckhoffs;
+    out.push(finding({
+      specialist: 'kerckhoffs', check: CHECK, severity: 'info',
+      fingerprint: fingerprint(CHECK, project, framework.toLowerCase()),
+      message: `${[all, parts].filter(Boolean).join(' ')} Nothing here says they are safe: check them by hand.`,
+      floor: 'security', detection: ['static'], rules: first.rules, where: { locations },
+      extension: checked({ strength, cwe, top10, notJudged: { what: 'routes', framework, project, checks, ...(list.length ? { routes: list.slice(0, LISTED) } : {}), ...(list.length > LISTED ? { unlisted: list.length - LISTED } : {}), ...(list.length ? { causes: lines.slice(0, 50).map((c) => ({ why: (c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause).slice(0, 300), routes: c.routes.size, first: c.look.map(({ method, path, file, line }) => ({ ...(method ? { method } : {}), ...(path ? { path } : {}), file, line })) })) } : {}) } }, locations[0].file),
+    }));
+  }
+  return out;
+}

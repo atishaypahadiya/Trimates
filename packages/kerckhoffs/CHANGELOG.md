@@ -2,6 +2,30 @@
 
 Each section is the release's notes, as published.
 
+## Unreleased
+
+The route checks now read apps built on Hono and Fastify. What they find there is something to check by hand and not an error, because on 99 projects they had never seen, about 1 in 3 of the problems they reported was wrong ([how sure a finding is](docs/explanation/how-sure.md)).
+
+### Baseline-affecting
+
+- A project on Hono or Fastify gains the findings of the route checks, and loses the info finding that said its routes were not read. Express and Next.js findings are the same, with the same fingerprints.
+- `secret-in-history` no longer has an info finding on `.git/shallow`. A shallow clone is named among what was read in part, with how to fetch the rest.
+
+### Added
+
+- **Hono and Fastify.** The route checks read apps in Hono 4 and 5 and Fastify 4 and 5, followed across their files without running them ([contract](docs/CONTRACT.md#routes-frameworks-read-and-not-read)). A route that can't be followed is named in one note for each package, with the reason. What the route checks find is to check by hand, except [an open route that plainly makes an admin](docs/explanation/how-sure.md#what-plainly-makes-an-admin), which is an error.
+- **`publicRoutes` and `adminChecks` in the config.** Say that a route is public on purpose, or that a function is the admin check. The report shows it as your word, not as something proved ([configuration](docs/reference/configuration.md)).
+- **Hono and Fastify with `--live`.** The probes run on their routes too, and a finding seen on the running app is a problem. A route is sent only what its code shows to be harmless.
+- **`secret-in-repo` on Hono and Fastify.** A token checked with a secret that is written in the code is an error: anyone who can read the repository can sign in as any user.
+
+### Fixed
+
+- On macOS, a long output sent through a pipe is written to its last line. It was cut off before.
+
+### Exit codes on existing projects
+
+- **0 to 1** on a Hono or Fastify project where the code plainly lets anyone make an admin account ([what counts](docs/explanation/how-sure.md#what-plainly-makes-an-admin)), or a token is checked with a secret written in the code. A new row in `employees` or `team_members` doesn't count. Everything else the route checks find there leaves the exit code as it was.
+
 ## 0.7.2 (2026-12-23)
 
 `secret-in-url` reports a secret in `URLSearchParams` only when it reaches a URL, and as a warning when the code doesn't show where it goes. Changing one in place, as `form.set("remoteip", ip)` does, sends it nowhere, so Cloudflare Turnstile's documented POST body is no longer reported. `unsafe-url-scheme` counts an `href` only on an element that is followed, so an SVG `<image>` or `<use>`, or a `<link>`, no longer counts.

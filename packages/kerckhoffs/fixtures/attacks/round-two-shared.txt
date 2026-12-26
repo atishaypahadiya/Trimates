@@ -1,0 +1,335 @@
+// What a new reading of the shared rule and of the five checks found: each stayed
+// silent for a reason that the code did not show.
+@@ app third-fetch-delete | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "a-fetch-delete", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+const app = new Hono()
+app.delete('/users/:id', async (c) => {
+  await fetch(`${process.env.USERS_API}/users/${c.req.param('id')}`, {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${process.env.SERVICE_KEY}` },
+  })
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-get-deletes | unauthenticated-write, by hand
+@@ file package.json
+{ "name": "b-get-deletes", "type": "module", "dependencies": { "hono": "4.13.28", "@neondatabase/serverless": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.get('/notes/:id/delete', async (c) => {
+  await sql`DELETE FROM notes WHERE id = ${c.req.param('id')}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-route-before-guard | deny-by-default, not judged
+@@ file package.json
+{ "name": "c-route-before-guard", "type": "module", "dependencies": { "hono": "4.13.28", "@neondatabase/serverless": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.get('/api/customers', async (c) => c.json(await sql`SELECT id, email, phone FROM customers`))
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.get('/api/notes', async (c) => c.json(await sql`SELECT id, body FROM notes WHERE owner = ${c.get('jwtPayload').sub}`))
+app.get('/api/tasks', async (c) => c.json(await sql`SELECT id, body FROM tasks WHERE owner = ${c.get('jwtPayload').sub}`))
+export default app
+@@ app third-net-connect | ssrf, not judged
+@@ file package.json
+{ "name": "d-net-connect", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import net from 'node:net'
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/check', async (c) => {
+  const body = await c.req.json()
+  const open = await new Promise((done) => {
+    const s = net.connect({ host: body.host, port: body.port })
+    s.once('connect', () => { s.destroy(); done(true) })
+    s.once('error', () => done(false))
+  })
+  return c.json({ open })
+})
+export default app
+@@ app third-smtp-host | ssrf, not judged
+@@ file package.json
+{ "name": "d-smtp-host", "type": "module", "dependencies": { "hono": "4.13.28", "nodemailer": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import nodemailer from 'nodemailer'
+const app = new Hono()
+app.post('/smtp/test', async (c) => {
+  const body = await c.req.json()
+  const mailer = nodemailer.createTransport({ host: body.host, port: body.port })
+  await mailer.verify()
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-field-called-host | ssrf, by hand
+@@ file package.json
+{ "name": "e-field-called-host", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/probe', async (c) => {
+  const { host } = await c.req.json()
+  const url = new URL(host)
+  if (url.protocol !== 'https:') return c.json({ error: 'https only' }, 400)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status, text: await res.text() })
+})
+app.post('/probe-target', async (c) => {
+  const { target } = await c.req.json()
+  const url = new URL(target)
+  if (url.protocol !== 'https:') return c.json({ error: 'https only' }, 400)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.json({ status: res.status, text: await res.text() })
+})
+export default app
+@@ app third-complete-payment | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "f-complete-payment", "type": "module", "dependencies": { "hono": "4.13.28", "square": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { SquareClient } from 'square'
+const client = new SquareClient({ token: process.env.SQUARE_TOKEN })
+const app = new Hono()
+app.post('/payments/:id/complete', async (c) => {
+  await client.payments.complete({ paymentId: c.req.param('id') })
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-no-request-args | unauthenticated-write, not judged
+@@ file package.json
+{ "name": "g-no-request-args", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import { rm } from 'node:fs/promises'
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/reset', async (c) => {
+  await rm('/data/uploads', { recursive: true, force: true })
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-supabase-write | csrf, by hand
+@@ file package.json
+{ "name": "h-supabase-write", "type": "module", "dependencies": { "hono": "4.13.28", "@supabase/supabase-js": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { getSignedCookie } from 'hono/cookie'
+import { createClient } from '@supabase/supabase-js'
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY)
+const app = new Hono()
+app.post('/posts/:id/delete', async (c) => {
+  const uid = await getSignedCookie(c, process.env.COOKIE_SECRET, 'uid')
+  if (uid) await supabase.from('posts').delete().eq('id', c.req.param('id')).eq('user_id', uid)
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-user-id-as-token | csrf, by hand
+@@ file package.json
+{ "name": "i-user-id-as-token", "type": "module", "dependencies": { "hono": "4.13.28", "@neondatabase/serverless": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256', cookie: 'session' }))
+app.post('/email', async (c) => {
+  const body = await c.req.parseBody()
+  const { sub } = c.get('jwtPayload')
+  if (body.userId !== sub) return c.text('Forbidden', 403)
+  await sql`UPDATE users SET email = ${body.email} WHERE id = ${sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-text-plain-allowed | csrf, by hand
+@@ file package.json
+{ "name": "j-text-plain-allowed", "type": "module", "dependencies": { "hono": "4.13.28", "@neondatabase/serverless": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256', cookie: 'session' }))
+app.post('/email', async (c) => {
+  const type = c.req.header('content-type')
+  if (!['application/json', 'text/plain'].includes(type)) return c.text('Unsupported', 415)
+  const body = JSON.parse(await c.req.text())
+  await sql`UPDATE users SET email = ${body.email} WHERE id = ${c.get('jwtPayload').sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-optional-body | csrf, by hand
+@@ file package.json
+{ "name": "k-optional-body", "type": "module", "dependencies": { "hono": "4.13.28", "@hono/valibot-validator": "latest", "valibot": "latest", "@neondatabase/serverless": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { vValidator } from '@hono/valibot-validator'
+import * as v from 'valibot'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256', cookie: 'session' }))
+app.post('/account/close', vValidator('json', v.object({ reason: v.optional(v.string()) })), async (c) => {
+  const { reason } = c.req.valid('json')
+  await sql`UPDATE users SET closed = true, reason = ${reason ?? null} WHERE id = ${c.get('jwtPayload').sub}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-sql-balance | input-bounds, said
+@@ file package.json
+{ "name": "l-sql-balance", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.post('/spend', async (c) => {
+  const body = await c.req.json()
+  await c.env.DB.prepare('UPDATE accounts SET balance = balance - ? WHERE user_id = ?').bind(body.value, c.get('jwtPayload').sub).run()
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-text-amount | input-bounds, said
+@@ file package.json
+{ "name": "m-text-amount", "type": "module", "dependencies": { "hono": "4.13.28", "@hono/zod-validator": "latest", "zod": "latest", "drizzle-orm": "latest", "postgres": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { numeric, pgTable, text } from 'drizzle-orm/pg-core'
+import postgres from 'postgres'
+const payments = pgTable('payments', { userId: text('user_id').notNull(), amount: numeric('amount').notNull() })
+const db = drizzle(postgres(process.env.DATABASE_URL))
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.post('/payments', zValidator('json', z.object({ amount: z.string().min(1).max(12) })), async (c) => {
+  const { amount } = c.req.valid('json')
+  await db.insert(payments).values({ userId: c.get('jwtPayload').sub, amount })
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-queued-charge | input-bounds, said
+@@ file package.json
+{ "name": "n-queued-charge", "type": "module", "dependencies": { "hono": "4.13.28", "bullmq": "latest" } }
+@@ file src/index.js
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Queue } from 'bullmq'
+const charges = new Queue('charges', { connection: { host: 'redis' } })
+const app = new Hono()
+app.use('*', jwt({ secret: process.env.JWT_SECRET, alg: 'HS256' }))
+app.post('/pay', async (c) => {
+  const body = await c.req.json()
+  await charges.add('charge', { userId: c.get('jwtPayload').sub, amount: body.amount })
+  return c.json({ ok: true })
+})
+export default app
+@@ app third-one-private-range | ssrf, by hand
+@@ file package.json
+{ "name": "o-one-private-range", "type": "module", "dependencies": { "hono": "4.13.28" } }
+@@ file src/index.js
+import { lookup } from 'node:dns/promises'
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/preview', async (c) => {
+  const body = await c.req.json()
+  const url = new URL(body.url)
+  const { address } = await lookup(url.hostname)
+  if (address.startsWith('10.')) return c.json({ error: 'private' }, 400)
+  const res = await fetch(url, { redirect: 'manual' })
+  return c.text(await res.text())
+})
+export default app
+@@ app sum-in-the-query-d1 | input-bounds, said
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0","@neondatabase/serverless":"0.10.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+const app = new Hono()
+app.post('/spend/:id', async (c) => { const b = await c.req.json(); await c.env.DB.prepare('UPDATE purses SET held = held - ? WHERE id = ?').bind(b.value, c.req.param('id')).run(); return c.json({ ok: true }) })
+export default app
+@@ app sum-in-the-query-neon | input-bounds, said
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0","@neondatabase/serverless":"0.10.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import { neon } from '@neondatabase/serverless'
+const sql = neon(process.env.DATABASE_URL)
+const app = new Hono()
+app.post('/spend/:id', async (c) => { const b = await c.req.json(); await sql`UPDATE purses SET held = held - ${b.value} WHERE id = ${c.req.param('id')}`; return c.json({ ok: true }) })
+export default app
+@@ app sum-in-the-query-pg | input-bounds, said
+@@ file package.json
+{"type":"module","dependencies":{"hono":"4.13.28","pg":"8.13.0","@neondatabase/serverless":"0.10.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.post('/spend/:id', async (c) => { const b = await c.req.json(); await db.query('UPDATE purses SET held = held - $2 WHERE id = $1', [c.req.param('id'), b.value]); return c.json({ ok: true }) })
+app.post('/name/:id', async (c) => { const b = await c.req.json(); await db.query('UPDATE purses SET seen = seen + 1, name = $2 WHERE id = $1', [c.req.param('id'), b.value]); return c.json({ ok: true }) })
+export default app
+@@ app s-price-list-for-all | silent, read
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.get('/api/goods', async (c) => c.json((await db.query("select id, name, price_cents from goods")).rows))
+export default app
+@@ app h-price-list-with-the-seller | deny-by-default, not judged
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.get('/api/goods', async (c) => c.json((await db.query("select id, name, price_cents, seller_email from goods")).rows))
+export default app
+@@ app h-price-list-and-all-the-rest | deny-by-default, not judged
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.get('/api/goods', async (c) => c.json((await db.query("select * from goods")).rows))
+export default app
+@@ app h-names-of-people | deny-by-default, not judged
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.get('/api/goods', async (c) => c.json((await db.query("select id, name from patients")).rows))
+export default app
+@@ app h-prices-beside-who-paid | deny-by-default, not judged
+@@ file package.json
+{"name":"small-app","type":"module","dependencies":{"hono":"4.13.28","pg":"8.16.0"}}
+@@ file src/index.js
+import { Hono } from 'hono'
+import pg from 'pg'
+const db = new pg.Pool()
+const app = new Hono()
+app.get('/api/goods', async (c) => c.json((await db.query("select g.id, g.price from goods g join bills b on b.id = g.id")).rows))
+export default app

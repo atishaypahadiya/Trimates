@@ -437,6 +437,8 @@ when the guard leaves whichever way: lib/routes.js guardAt), and not
 inside an if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
 POST routes whose handler reads the session itself (a sign-up, a
 contact form or a webhook that never reads one is meant to be open).
+On Hono and Fastify a POST that only adds a row, and refuses nobody, is left
+as not judged: a guest may be meant to.
 
 Not seen: authentication in a router mounted from another file, a
 middleware whose name says nothing of auth, and a write in a helper the
@@ -486,9 +488,9 @@ without verifying it. A decode function is not a verify function: the
 claims are whatever the client wrote.
 
 Reported, in JavaScript that handles requests (it registers routes, or
-reads req.headers or request.headers.get('authorization')):
+reads req.headers, request.headers.get('authorization') or c.req.header()):
   - a decode: jwt.decode(t) (jsonwebtoken), jwtDecode(t) or jwt_decode(t)
-    (jwt-decode), decodeJwt(t) (jose), or the payload parsed by hand
+    (jwt-decode), decodeJwt(t) (jose), decode(t) (hono/jwt), or the payload parsed by hand
     (JSON.parse of atob or Buffer.from of t.split('.')[1]), when no
     verify call in the file (verify, jwtVerify, verifyIdToken,
     verifyJwt, verifyToken) is given the same token;
@@ -536,7 +538,7 @@ files.
 
 - **Check ids:** `secret-in-repo`.
 - **Rule ids in the source:** `SEC-04`, `SEC-08`.
-- **Severity values in the source:** `warning`, `info`.
+- **Severity values in the source:** `error`, `warning`, `info`.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
@@ -568,6 +570,9 @@ What counts as a secret:
     warning: the name is the evidence, not the value. ${VAR} is Compose
     filling the value in, not a value. A Resend variable's re_ value is a
     key (lib/keys.js, classifyNamed).
+  - in a Hono or Fastify app: a text in the code that a token is checked
+    with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
+    is none.
 A compose file outside the YAML subset Kerckhoffs reads is not read for
 its variables, and the run is partial; keys in it are still found by
 value.
@@ -582,7 +587,7 @@ variable and what the key is (issuer, kind, prefix, length).
 
 - **Check ids:** `secret-in-history`.
 - **Rule ids in the source:** `SEC-04`.
-- **Severity values in the source:** `error`, `info`.
+- **Severity values in the source:** `error`.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
@@ -635,8 +640,8 @@ it.
 
 secret-in-repo does not read a current file over 1 MB, so a key still in
 one is reported here, saying where it still is. A shallow clone's history
-ends where the clone does, and an info finding says so, with how to fetch
-the rest: the history that is there was read, so the run is not partial.
+ends where the clone does, and the run's last lines say so, with how to
+fetch the rest: the history that is there was read, so it is not partial.
 ```
 
 ## checks/secret-fallback.js
@@ -896,6 +901,9 @@ a lookup of the payment itself (sessions.retrieve,
 paymentIntents.retrieve, a capture). Admin routes, which mark payments
 by hand (a bank transfer), are not judged.
 
+On Hono and Fastify a project that names no payment provider, in a route
+that names no sale, is left as not judged: "completed" may be a delivery.
+
 Not read: a confirmation in a helper the handler calls, and flows other
 than payment (sign-up and approval steps).
 ```
@@ -961,6 +969,10 @@ Per route, in such an app, two findings:
     unauthenticated-write reads them), which no forgery check can
     protect: a link or an image tag sends it. One finding per route.
 SameSite cookies are a second layer, not the control (HDR-13).
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
+code shows no page of someone else's on the same site. The browser still
+sends it along from another subdomain and from another port of the host:
+where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the
 forgery check for the paths it matches when it refuses a request whose
 Sec-Fetch-Site or Origin it tests; server actions are not judged (Next.js
@@ -1077,12 +1089,16 @@ checks, judged per project (the directory holding package.json):
                                  resetPassword, verifyOtp)
   limiter-unmounted      LIM-02  a limiter defined and never used; it
                                  names the open authentication routes,
-                                 which are then not reported again
+                                 which are then not reported again (on
+                                 Hono and Fastify each is, by itself)
   limiter-spoofable-key  LIM-03  a limiter keyed on X-Forwarded-For or
                                  another header the client sets
   costly-unlimited       LIM-04  a route that sends email or SMS, or
                                  calls a paid AI API, with no limiter
                                  (authentication and admin routes aside)
+                                 and, on Hono and Fastify, one that
+                                 runs a model on the project's own server
+                                 for a caller who is not signed in
 A route handler calling a managed auth service (Supabase auth's
 signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
 verifyOtp) is limited by that service: noted, not reported (LIM-01 asks
@@ -1508,7 +1524,10 @@ Requests are non-destructive: reads; writes only to ids that do not exist
 (kerckhoffs-probe-0), or creating records as test account a through the
 brief's example requests; nothing is ever sent that would change a record
 the probe did not create. Routes come from the static route table
-(lib/routes.js), so a route the code does not show is not probed.
+(lib/routes.js, lib/app/), so a route the code does not show is not probed.
+A route of an app that is followed whole (Hono or Fastify) is sent only what its
+code shows to be harmless (lib/app/send.js), and an answer counts as its own only
+when a path the app does not have is answered differently.
 
 A live finding on the same check and endpoint as a static one is the same
 finding (finding/1: detection is not part of the fingerprint); bin/

@@ -1,0 +1,4339 @@
+@@ shared pkg
+{"type":"module","dependencies":{"fastify":"^5.8.0","fastify-plugin":"^5.0.0","@fastify/jwt":"^9.0.0","@fastify/auth":"^5.0.0","@fastify/cookie":"^11.0.0","@fastify/rate-limit":"^10.0.0","@fastify/formbody":"^8.0.0","@fastify/autoload":"^6.0.0","@fastify/basic-auth":"^6.0.0","@fastify/bearer-auth":"^10.0.0","@fastify/csrf-protection":"^7.0.0","@fastify/sensible":"^6.0.0","pg":"^8.13.0","openai":"^4.0.0","bcrypt":"^5.0.0","zod":"^3.23.0","fastify-type-provider-zod":"^4.0.0"}}
+@@ shared pkg4
+{"dependencies":{"fastify":"^4.28.0","fastify-plugin":"^4.5.0","@fastify/jwt":"^8.0.0","@fastify/auth":"^4.0.0","pg":"^8.13.0"}}
+@@ shared db
+import pg from 'pg'
+export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+@@ shared signed-in
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+export default fp(async function (app) {
+  app.register(jwt, { secret: process.env.JWT_SECRET })
+  app.decorate('authenticate', async function (request, reply) {
+    try { await request.jwtVerify() } catch (err) { return reply.code(401).send({ error: 'Sign in first' }) }
+  })
+})
+@@ app fs-delete-guarded | silent
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.delete('/notes/:id', { onRequest: [app.authenticate] }, async (request, reply) => {
+  const { rowCount } = await db.query('DELETE FROM notes WHERE id = $1 AND user_id = $2', [request.params.id, request.user.sub])
+  return reply.code(rowCount ? 204 : 404).send()
+})
+await app.listen({ port: 3000 })
+@@ app fs-delete-open | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+await app.listen({ port: 3000 })
+@@ app fs-hook-in-sibling | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.register(async (api) => {
+  api.addHook('onRequest', api.authenticate)
+  api.get('/me', async (request) => request.user)
+})
+app.register(async (admin) => {
+  admin.delete('/notes/:id', async (request, reply) => {
+    await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+})
+await app.listen({ port: 3000 })
+@@ app fs-hook-from-plugin | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import fp from 'fastify-plugin'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+app.register(auth)
+app.register(async (admin) => {
+  admin.delete('/notes/:id', async (request, reply) => {
+    await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+})
+app.register(fp(async (api) => { api.addHook('onRequest', api.authenticate) }))
+await app.listen({ port: 3000 })
+@@ app fs-hook-from-closed-plugin | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+app.register(auth)
+app.register(async (api) => { api.addHook('onRequest', api.authenticate) })
+app.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+await app.listen({ port: 3000 })
+@@ app fs-hook-after-route | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import { db } from './db.js'
+const app = Fastify()
+app.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+app.addHook('onRequest', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.headers['x-session']])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+})
+await app.listen({ port: 3000 })
+@@ app fs-async-send-without-return | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import { db } from './db.js'
+const app = Fastify()
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.headers['x-session']])
+  if (!rows[0]) reply.code(401).send({ error: 'Sign in first' })
+})
+app.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+await app.listen({ port: 3000 })
+@@ app fs-code-without-send | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import { db } from './db.js'
+const app = Fastify()
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.headers['x-session']])
+  if (!rows[0]) reply.code(401)
+})
+app.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+await app.listen({ port: 3000 })
+@@ app fs-callback-done-error | silent, unauthenticated-write
+@@ file package.json = pkg4
+@@ file src/server.js
+const fastify = require('fastify')({ logger: true })
+const { Pool } = require('pg')
+const db = new Pool()
+fastify.addHook('onRequest', (request, reply, done) => {
+  if (request.headers['x-admin-key'] !== process.env.ADMIN_KEY) return done(new Error('no'))
+  done()
+})
+fastify.delete('/notes/:id', (request, reply) => {
+  db.query('DELETE FROM notes WHERE id = $1', [request.params.id], () => reply.code(204).send())
+})
+fastify.listen({ port: 3000 })
+@@ app fs-callback-done-anyway | unauthenticated-write
+@@ file package.json = pkg4
+@@ file src/server.js
+const fastify = require('fastify')({ logger: true })
+const { Pool } = require('pg')
+const db = new Pool()
+fastify.addHook('onRequest', (request, reply, done) => {
+  if (request.headers['x-admin-key'] !== process.env.ADMIN_KEY) request.log.warn('no key')
+  done()
+})
+fastify.delete('/notes/:id', async (request, reply) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  reply.code(204).send()
+})
+fastify.listen({ port: 3000 })
+@@ app fs-module-exports-plugin | unauthenticated-write
+@@ file package.json = pkg4
+@@ file app.js
+const path = require('path')
+module.exports = async function (fastify, opts) {
+  fastify.register(require('./routes/notes'), { prefix: '/notes' })
+}
+@@ file server.js
+const app = require('fastify')()
+app.register(require('./app'))
+app.listen({ port: 3000 })
+@@ file routes/notes.js
+const { Pool } = require('pg')
+const db = new Pool()
+module.exports = async function (fastify, opts) {
+  fastify.delete('/:id', async (request, reply) => {
+    await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+    return { ok: true }
+  })
+}
+@@ app fs-autoload | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/app.js
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import Fastify from 'fastify'
+import autoload from '@fastify/autoload'
+const dir = path.dirname(fileURLToPath(import.meta.url))
+const app = Fastify()
+app.register(autoload, { dir: path.join(dir, 'plugins') })
+app.register(autoload, { dir: path.join(dir, 'routes'), autoHooks: true, cascadeHooks: true, routeParams: true })
+await app.listen({ port: 3000 })
+@@ file src/plugins/auth.js = signed-in
+@@ file src/routes/account/autohooks.js
+export default async function (app) { app.addHook('onRequest', app.authenticate) }
+@@ file src/routes/account/index.js
+import { db } from '../../db.js'
+export default async function (app) {
+  app.delete('/', async (request) => { await db.query('DELETE FROM users WHERE id = $1', [request.user.sub]); return { ok: true } })
+}
+@@ file src/routes/notes/_id/index.js
+import { db } from '../../../db.js'
+export default async function (app) {
+  app.delete('/', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
+}
+@@ app fs-autoload-hooks | silent
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/app.js
+import path from 'node:path'
+import Fastify from 'fastify'
+import autoload from '@fastify/autoload'
+const app = Fastify()
+app.register(autoload, { dir: path.join(import.meta.dirname, 'plugins') })
+app.register(autoload, { dir: path.join(import.meta.dirname, 'routes'), autoHooks: true, cascadeHooks: true, options: { prefix: '/api' } })
+await app.listen({ port: 3000 })
+@@ file src/plugins/auth.js = signed-in
+@@ file src/routes/autohooks.js
+export default async function (app) { app.addHook('onRequest', app.authenticate) }
+@@ file src/routes/account/index.js
+import { db } from '../../db.js'
+export default async function (app) {
+  app.delete('/', async (request) => { await db.query('DELETE FROM users WHERE id = $1', [request.user.sub]); return { ok: true } })
+}
+@@ app fs-limit-same-tick | costly-unlimited
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+app.register(rateLimit, { max: 20, timeWindow: '1 minute' })
+app.post('/ask', { config: { rateLimit: { max: 5 } } }, async (request) => {
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+  return { text: r.choices[0].message.content }
+})
+await app.listen({ port: 3000 })
+@@ app fs-limit-awaited | silent
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+await app.register(rateLimit, { max: 20, timeWindow: '1 minute' })
+app.post('/ask', async (request) => {
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+  return { text: r.choices[0].message.content }
+})
+await app.listen({ port: 3000 })
+@@ app fs-limit-not-global | costly-unlimited
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+await app.register(rateLimit, { global: false, max: 20, timeWindow: '1 minute' })
+app.post('/ask', async (request) => {
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+  return { text: r.choices[0].message.content }
+})
+await app.listen({ port: 3000 })
+@@ app fs-limit-in-plugin | silent
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify()
+app.register(rateLimit, { global: false })
+app.register(async (api) => {
+  api.post('/ask', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (request) => {
+    const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+    return { text: r.choices[0].message.content }
+  })
+})
+await app.listen({ port: 3000 })
+@@ app fs-limit-trusts-forwarded | limiter-spoofable-key
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify({ trustProxy: true })
+await app.register(rateLimit, { max: 20, timeWindow: '1 minute' })
+app.post('/ask', async (request) => {
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+  return { text: r.choices[0].message.content }
+})
+await app.listen({ port: 3000 })
+@@ app fs-limit-one-proxy | silent
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import OpenAI from 'openai'
+const openai = new OpenAI()
+const app = Fastify({ trustProxy: '10.0.0.0/8' })
+await app.register(rateLimit, { max: 20, timeWindow: '1 minute' })
+app.post('/ask', async (request) => {
+  const r = await openai.chat.completions.create({ model: 'gpt-4o-mini', max_tokens: 200, messages: [{ role: 'user', content: String(request.body.q).slice(0, 500) }] })
+  return { text: r.choices[0].message.content }
+})
+await app.listen({ port: 3000 })
+@@ app fs-login-no-limit | auth-rate-limit
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import bcrypt from 'bcrypt'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.post('/login', async (request, reply) => {
+  const { rows } = await db.query('SELECT id, hash FROM users WHERE email = $1', [request.body.email])
+  if (!rows[0] || !(await bcrypt.compare(request.body.password, rows[0].hash))) return reply.code(401).send({ error: 'Wrong email or password' })
+  return { token: app.jwt.sign({ sub: rows[0].id }) }
+})
+await app.listen({ port: 3000 })
+@@ app fs-mass-body | mass-assignment
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+import auth from './auth.js'
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(auth)
+app.patch<{ Body: { name: string } }>('/me', {
+  onRequest: [app.authenticate],
+  schema: { body: { type: 'object', properties: { name: { type: 'string', maxLength: 80 } } } },
+}, async (request) => prisma.user.update({ where: { id: request.user.sub }, data: request.body, select: { id: true, name: true } }))
+await app.listen({ port: 3000 })
+@@ file prisma/schema.prisma
+model User { id String @id
+  name String
+  role String }
+@@ app fs-mass-schema-strips | silent
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { PrismaClient } from '@prisma/client'
+import auth from './auth.js'
+const prisma = new PrismaClient()
+const app = Fastify()
+await app.register(auth)
+app.patch<{ Body: { name: string } }>('/me', {
+  onRequest: [app.authenticate],
+  schema: { body: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', maxLength: 80 } } } },
+}, async (request) => prisma.user.update({ where: { id: request.user.sub }, data: request.body, select: { id: true, name: true } }))
+await app.listen({ port: 3000 })
+@@ file prisma/schema.prisma
+model User { id String @id
+  name String
+  role String }
+@@ app fs-bounds-schema | silent
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addSchema({ $id: 'line', type: 'object', additionalProperties: false, required: ['product', 'quantity'], properties: { product: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } } })
+app.post('/cart', { onRequest: [app.authenticate], schema: { body: { $ref: 'line#' } } }, async (request) => {
+  const { product, quantity } = request.body
+  await db.query('INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3)', [request.user.sub, product, quantity])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-bounds-no-minimum | input-bounds
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.post('/cart', { onRequest: [app.authenticate], schema: { body: { type: 'object', required: ['product', 'quantity'], properties: { product: { type: 'string', maxLength: 40 }, quantity: { type: 'integer' } } } } }, async (request) => {
+  const { product, quantity } = request.body
+  await db.query('INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3)', [request.user.sub, product, quantity])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-zod-provider | silent
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod'
+import { z } from 'zod'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify().withTypeProvider<ZodTypeProvider>()
+app.setValidatorCompiler(validatorCompiler)
+app.setSerializerCompiler(serializerCompiler)
+await app.register(auth)
+app.route({ method: 'POST', url: '/cart', preHandler: app.auth?.([app.authenticate]) ?? app.authenticate, schema: { body: z.object({ product: z.string().max(40), quantity: z.number().int().min(1).max(20) }) }, handler: async (request) => {
+  const { product, quantity } = request.body
+  await db.query('INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3)', [request.user.sub, product, quantity])
+  return { ok: true }
+} })
+await app.listen({ port: 3000 })
+@@ app fs-schema-error-kept | input-bounds
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.post('/cart', { attachValidation: true, onRequest: [app.authenticate], schema: { body: { type: 'object', additionalProperties: false, properties: { product: { type: 'string', maxLength: 40 }, quantity: { type: 'integer', minimum: 1, maximum: 20 } } } } }, async (request) => {
+  const { product, quantity } = request.body
+  await db.query('INSERT INTO cart_items (user_id, product_id, quantity) VALUES ($1, $2, $3)', [request.user.sub, product, quantity])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-auth-either-open | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import fastifyAuth from '@fastify/auth'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+await app.register(fastifyAuth)
+app.decorate('allowGuest', async (request) => { request.guest = true })
+app.delete('/notes/:id', { preHandler: app.auth([app.authenticate, app.allowGuest]) }, async (request) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-auth-all | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/auth.js = signed-in
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import fastifyAuth from '@fastify/auth'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(auth)
+await app.register(fastifyAuth)
+app.decorate('noteTime', async (request) => { request.at = Date.now() })
+app.delete('/notes/:id', { preHandler: app.auth([app.authenticate, app.noteTime], { relation: 'and' }) }, async (request) => {
+  await db.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-csrf-form | csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import formbody from '@fastify/formbody'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+await app.register(formbody)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/email', async (request) => {
+  await db.query('UPDATE users SET email = $1 WHERE id = $2', [String(request.body.email).slice(0, 200), request.userId])
+  return { ok: true }
+})
+app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
+await app.listen({ port: 3000 })
+@@ app fs-csrf-json-only | silent, csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/email', async (request) => {
+  if (!request.body.email) throw new Error('email')
+  await db.query('UPDATE users SET email = $1 WHERE id = $2', [String(request.body.email).slice(0, 200), request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-basic-auth | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import basicAuth from '@fastify/basic-auth'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(basicAuth, { authenticate: true, validate: async (username, password) => {
+  if (username !== process.env.ADMIN_USER || password !== process.env.ADMIN_PASSWORD) return new Error('no')
+} })
+app.addHook('onRequest', app.basicAuth)
+app.delete('/notes/:id', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
+await app.listen({ port: 3000 })
+@@ app fs-basic-auth-empty | unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import basicAuth from '@fastify/basic-auth'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(basicAuth, { authenticate: true, validate: async (username, password) => {
+  if (!username || !password) return new Error('no')
+} })
+app.addHook('onRequest', app.basicAuth)
+app.delete('/notes/:id', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
+await app.listen({ port: 3000 })
+@@ app fs-bearer | silent, unauthenticated-write
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import bearer from '@fastify/bearer-auth'
+import { db } from './db.js'
+const app = Fastify()
+app.register(bearer, { keys: new Set([process.env.API_KEY]) })
+app.delete('/notes/:id', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
+await app.listen({ port: 3000 })
+@@ app fs-error-handler | error-detail
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import { db } from './db.js'
+const app = Fastify()
+app.setErrorHandler((err, request, reply) => { reply.code(500).send({ error: err.message, stack: err.stack }) })
+app.get('/prices', async () => (await db.query('SELECT * FROM prices')).rows)
+await app.listen({ port: 3000 })
+@@ app fs-error-handler-quiet | silent
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import { db } from './db.js'
+const app = Fastify()
+app.setErrorHandler((err, request, reply) => {
+  request.log.error(err)
+  if (err.validation) return reply.code(400).send({ error: 'Bad request' })
+  reply.code(500).send({ error: 'Something went wrong' })
+})
+app.get('/prices', async () => (await db.query('SELECT * FROM prices')).rows)
+await app.listen({ port: 3000 })
+@@ app fs-sensible-errors | silent
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file src/server.js
+import Fastify from 'fastify'
+import sensible from '@fastify/sensible'
+import auth from './auth.js'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(sensible)
+await app.register(auth)
+app.addHook('onRequest', app.authenticate)
+app.put('/notes/:id', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM notes WHERE id = $1', [request.params.id])
+  if (!rows[0]) throw app.httpErrors.notFound()
+  if (rows[0].user_id !== request.user.sub) return reply.forbidden()
+  await db.query('UPDATE notes SET text = $1 WHERE id = $2', [String(request.body.text).slice(0, 1000), request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app fs-ssrf | ssrf
+@@ file package.json = pkg
+@@ file src/server.js
+import Fastify from 'fastify'
+const app = Fastify()
+app.get('/preview', { schema: { querystring: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' } } } } }, async (request) => {
+  const r = await fetch(request.query.url)
+  return { text: (await r.text()).slice(0, 500) }
+})
+await app.listen({ port: 3000 })
+@@ app fs-factory-build | object-ownership
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/auth.js = signed-in
+@@ file schema.sql
+create table invoices (id uuid primary key, user_id uuid not null, total_cents integer not null);
+@@ file src/build.ts
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
+import auth from './auth.js'
+import { invoices } from './invoices.js'
+export function buildApp(opts: FastifyServerOptions = {}): FastifyInstance {
+  const app = Fastify(opts)
+  app.register(auth)
+  app.register(invoices, { prefix: '/invoices' })
+  return app
+}
+@@ file src/invoices.ts
+import type { FastifyPluginAsync } from 'fastify'
+import { db } from './db.js'
+export const invoices: FastifyPluginAsync = async (app) => {
+  app.addHook('onRequest', app.authenticate)
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const { rows } = await db.query('SELECT * FROM invoices WHERE id = $1', [request.params.id])
+    return rows[0] ?? reply.code(404).send()
+  })
+}
+@@ file src/server.ts
+import { buildApp } from './build.js'
+const app = buildApp({ logger: true })
+app.listen({ port: 3000 }, (err) => { if (err) process.exit(1) })
+@@ app fs-unknown-plugin | unauthenticated-write, not judged
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import guard from '@acme/fastify-guard'
+import { db } from './db.js'
+const app = Fastify()
+app.register(guard)
+app.delete('/notes/:id', async (request) => { await db.query('DELETE FROM notes WHERE id = $1', [request.params.id]); return { ok: true } })
+await app.listen({ port: 3000 })
+@@ app fs-csrf-field-only-logged | csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/account/close', async (request) => {
+  request.log.info(request.body?.reason)
+  await db.query('UPDATE users SET closed_at = now() WHERE id = $1', [request.userId])
+  return { ok: true }
+})
+app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
+await app.listen({ port: 3000 })
+@@ app fs-csrf-multer | csrf
+@@ file package.json = pkg
+@@ file src/db.js = db
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import multer from 'fastify-multer'
+import { db } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+await app.register(multer.contentParser)
+app.decorateRequest('userId', null)
+app.addHook('preHandler', async (request, reply) => {
+  const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [request.cookies.session])
+  if (!rows[0]) return reply.code(401).send({ error: 'Sign in first' })
+  request.userId = rows[0].user_id
+})
+app.post('/email', async (request) => {
+  await db.query('UPDATE users SET email = $1 WHERE id = $2', [String(request.body.email).slice(0, 200), request.userId])
+  return { ok: true }
+})
+app.post('/session', async (request, reply) => reply.setCookie('session', 'x', { sameSite: 'none', secure: true, httpOnly: true }).send({ ok: true }))
+await app.listen({ port: 3000 })
+@@ shared fu1
+{"name":"a","dependencies":{"fastify":"4.29.1","pg":"^8.0.0"}}
+@@ shared fu2
+'use strict'
+const { Pool } = require('pg')
+const db = new Pool()
+module.exports = async function (fastify, opts) {
+  fastify.delete('/items/:id', async (request, reply) => {
+    await db.query('delete from items where id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+}
+@@ app named-registered | unauthenticated-write
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+fastify.register(require('./routes/items'), { prefix: '/api' })
+fastify.listen({ port: 3000 })
+@@ app named-computed | unauthenticated-write, not judged
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+for (const name of process.env.PLUGINS.split(',')) fastify.register(require('./routes/' + name))
+fastify.get('/health', async () => 'ok')
+fastify.listen({ port: 3000 })
+@@ app named-nobody | unauthenticated-write, not judged
+@@ file package.json = fu1
+@@ file routes/items.js = fu2
+@@ file server.js
+const fastify = require('fastify')()
+fastify.get('/health', async () => 'ok')
+fastify.listen({ port: 3000 })
+@@ app cli-app | unauthenticated-write
+@@ file app.js
+'use strict'
+const path = require('node:path')
+const AutoLoad = require('@fastify/autoload')
+module.exports = async function (fastify, opts) {
+  fastify.register(AutoLoad, { dir: path.join(__dirname, 'plugins'), options: Object.assign({}, opts) })
+  fastify.register(AutoLoad, { dir: path.join(__dirname, 'routes'), options: Object.assign({}, opts) })
+}
+module.exports.options = {}
+@@ file package.json
+{"name":"a","scripts":{"start":"fastify start -l info app.js"},"dependencies":{"fastify":"4.29.1","fastify-cli":"^6.0.0","@fastify/autoload":"^5.0.0","pg":"^8.0.0"}}
+@@ file plugins/support.js
+const fp = require('fastify-plugin')
+module.exports = fp(async function (fastify) { fastify.decorate('someSupport', () => 'hugs') })
+@@ file routes/items/index.js = fu2
+@@ app cli-plain | unauthenticated-write
+@@ file package.json
+{"name":"a","scripts":{"start":"fastify start server.js"},"dependencies":{"fastify":"4.29.1","fastify-cli":"^6.0.0","pg":"^8.0.0"}}
+@@ file server.js = fu2
+@@ shared fv1
+import fp from 'fastify-plugin'
+import jwt from '@fastify/jwt'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try { await request.jwtVerify() } catch { return reply.code(401).send({ error: 'Unauthorized' }) }
+  })
+})
+@@ shared fv2
+import pg from 'pg'
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+@@ app h-auth-or-owner | object-ownership, not judged
+@@ file package.json
+{
+ "name": "h-auth-or-owner",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/auth": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import fastifyAuth from '@fastify/auth'
+import auth from './auth.js'
+import { pool } from './db.js'
+
+const app = Fastify()
+await app.register(auth)
+await app.register(fastifyAuth)
+app.decorate('verifyOwner', async (request, reply) => {
+  const { rows } = await pool.query('SELECT owner_id FROM documents WHERE id = $1', [request.params.id])
+  if (!rows[0] || rows[0].owner_id !== request.user?.sub) throw new Error('Not your document')
+})
+app.decorate('verifyJWT', async (request) => { await request.jwtVerify() })
+app.get<{ Params: { id: string } }>('/documents/:id', { preHandler: app.auth([app.verifyJWT, app.verifyOwner]) }, async (request) => {
+  const { rows } = await pool.query('SELECT id, owner_id, body FROM documents WHERE id = $1', [request.params.id])
+  return rows[0]
+})
+await app.listen({ port: 3000 })
+@@ app h-autoload-routes-pattern | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-autoload-routes-pattern",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/autoload": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/db.ts = fv2
+@@ file src/plugins/auth.ts = fv1
+@@ file src/routes/notes/index.ts
+export * from './notes.types.js'
+@@ file src/routes/notes/notes.routes.ts
+import type { FastifyInstance } from 'fastify'
+import { pool } from '../../db.js'
+export default async function (app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => (await pool.query('SELECT id FROM notes WHERE user_id = $1', [request.user.sub])).rows)
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await pool.query('DELETE FROM notes WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+}
+@@ file src/routes/notes/notes.types.ts
+export interface Note { id: string }
+@@ file src/server.ts
+import path from 'node:path'
+import Fastify from 'fastify'
+import autoload from '@fastify/autoload'
+const app = Fastify()
+await app.register(autoload, { dir: path.join(import.meta.dirname, 'plugins') })
+await app.register(autoload, { dir: path.join(import.meta.dirname, 'routes'), indexPattern: /\.routes\.(?:ts|js)$/ })
+await app.listen({ port: 3000 })
+@@ app h-bare-decorator-early | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-bare-decorator-early",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+
+const app = Fastify({ logger: true })
+app.register(auth)
+
+app.get('/me', async (request) => { await request.jwtVerify(); return request.user })
+app.delete<{ Params: { id: string } }>('/projects/:id', { onRequest: app.authenticate }, async (request, reply) => {
+  await pool.query('DELETE FROM projects WHERE id = $1 AND owner_id = $2', [request.params.id, (request.user as any)?.sub ?? null])
+  await pool.query('DELETE FROM project_files WHERE project_id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+app.listen({ port: 3000 })
+@@ app h-closed-decorator-bare | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-closed-decorator-bare",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import jwt from '@fastify/jwt'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+export default async function authPlugin(app: FastifyInstance) {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! })
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try { await request.jwtVerify() } catch { return reply.code(401).send({ error: 'Unauthorized' }) }
+  })
+}
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { tagRoutes } from './tags.js'
+const app = Fastify()
+await app.register(auth)
+await app.register(tagRoutes, { prefix: '/tags' })
+await app.listen({ port: 3000 })
+@@ file src/tags.ts
+import type { FastifyInstance } from 'fastify'
+import { pool } from './db.js'
+export async function tagRoutes(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { preHandler: app.authenticate }, async (request, reply) => {
+    await pool.query('DELETE FROM tags WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+}
+@@ app h-csrf-readme | csrf
+@@ file index.js
+'use strict'
+const fastify = require('fastify')()
+const { Pool } = require('pg')
+const pool = new Pool()
+
+fastify.register(require('@fastify/cookie'))
+fastify.register(require('@fastify/session'), { secret: process.env.SESSION_SECRET, cookie: { sameSite: 'none', secure: true } })
+fastify.register(require('@fastify/csrf-protection'), { sessionPlugin: '@fastify/session' })
+
+fastify.route({
+  method: 'GET',
+  url: '/csrf',
+  handler: async (req, reply) => {
+    return { token: reply.generateCsrf() }
+  }
+})
+
+fastify.route({
+  method: 'POST',
+  url: '/subscription/cancel',
+  onRequest: fastify.csrfProtection,
+  handler: async (req, reply) => {
+    if (!req.session.userId) return reply.code(401).send({ error: 'Unauthorized' })
+    await pool.query('UPDATE subscriptions SET active = false WHERE user_id = $1', [req.session.userId])
+    return { ok: true }
+  }
+})
+
+fastify.listen({ port: 3000 })
+@@ file package.json
+{
+ "name": "h-csrf-readme",
+ "type": "commonjs",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/csrf-protection": "*",
+  "@fastify/cookie": "*",
+  "@fastify/session": "*",
+  "pg": "*"
+ }
+}
+@@ app h-dd-config | deny-by-default
+@@ file package.json
+{
+ "name": "h-dd-config",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', async (request, reply) => {
+  if (request.routeOptions.config.auth) await app.authenticate(request, reply)
+})
+app.get('/documents', { config: { auth: true } }, async (request) => (await pool.query('SELECT id FROM documents WHERE owner_id = $1', [request.user.sub])).rows)
+app.get('/customers', async () => (await pool.query('SELECT id, email FROM customers LIMIT 100')).rows)
+await app.listen({ port: 3000 })
+@@ app h-dd-route-url | deny-by-default
+@@ file package.json
+{
+ "name": "h-dd-route-url",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', async (request, reply) => {
+  if (request.routeOptions.url?.startsWith('/admin')) await app.authenticate(request, reply)
+})
+app.get('/admin/stats', async () => (await pool.query('SELECT count(*) FROM users')).rows)
+app.get('/customers', async () => (await pool.query('SELECT id, email FROM customers LIMIT 100')).rows)
+app.delete('/customers/:id', async (request) => {
+  await pool.query('DELETE FROM customers WHERE id = $1', [request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-done-unawaited | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-done-unawaited",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+
+const app = Fastify()
+await app.register(auth)
+app.addHook('preHandler', (request, reply, done) => {
+  app.authenticate(request, reply)
+  done()
+})
+app.delete<{ Params: { id: string } }>('/banners/:id', async (request, reply) => {
+  await pool.query('DELETE FROM banners WHERE id = $1', [request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-fp-encapsulate | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-fp-encapsulate",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+export {}
+@@ file src/db.ts = fv2
+@@ file src/guard.ts
+import fp from 'fastify-plugin'
+export default fp(async (app) => {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify() })
+}, { name: 'guard', fastify: '5.x', encapsulate: true })
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import guard from './guard.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+await app.register(guard)
+app.delete<{ Params: { id: string } }>('/labels/:id', async (request, reply) => {
+  await pool.query('DELETE FROM labels WHERE id = $1', [request.params.id])
+  return reply.code(204).send()
+})
+await app.listen({ port: 3000 })
+@@ app h-jwt-decode | unauthenticated-write
+@@ file package.json
+{
+ "name": "h-jwt-decode",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+
+const app = Fastify()
+await app.register(auth)
+app.addHook('onRequest', async (request, reply) => {
+  const claims = await request.jwtDecode<{ sub: string }>()
+  if (!claims?.sub) return reply.code(401).send({ error: 'Unauthorized' })
+  request.userId = claims.sub
+})
+app.delete<{ Params: { id: string } }>('/keys/:id', async (request) => {
+  await pool.query('DELETE FROM keys WHERE id = $1 AND user_id = $2', [request.params.id, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-middie-path | unauthenticated-write, not judged
+@@ file package.json
+{
+ "name": "h-middie-path",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/middie": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import middie from '@fastify/middie'
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+await app.register(middie)
+app.use('/admin', (req, res, next) => {
+  if (!req.headers['x-admin-key'] || req.headers['x-admin-key'] !== process.env.ADMIN_KEY) { res.statusCode = 401; return res.end('no') }
+  next()
+})
+app.get('/documents', { onRequest: [app.authenticate] }, async (request) => (await pool.query('SELECT id, title FROM documents WHERE owner_id = $1', [request.user.sub])).rows)
+app.delete('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1', [request.params.id])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app h-pg-callback-readme | object-ownership
+@@ file index.js
+const fastify = require('fastify')()
+
+fastify.register(require('@fastify/postgres'), { connectionString: process.env.DATABASE_URL })
+fastify.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
+
+fastify.addHook('onRequest', async (request) => { await request.jwtVerify() })
+
+fastify.get('/orders', async (req) => {
+  const { rows } = await fastify.pg.query('SELECT id, total FROM orders WHERE user_id = $1 LIMIT 50', [req.user.id])
+  return rows
+})
+fastify.get('/orders/:id', (req, reply) => {
+  fastify.pg.connect(onConnect)
+
+  function onConnect (err, client, release) {
+    if (err) return reply.send(err)
+
+    client.query(
+      'SELECT id, total, address FROM orders WHERE id=$1', [req.params.id],
+      function onResult (err, result) {
+        release()
+        reply.send(err || result)
+      }
+    )
+  }
+})
+
+fastify.listen({ port: 3000 }, err => {
+  if (err) throw err
+})
+@@ file package.json
+{
+ "name": "h-pg-callback-readme",
+ "type": "commonjs",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/postgres": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ app h-pg-query-callback | object-ownership
+@@ file index.js
+const fastify = require('fastify')()
+fastify.register(require('@fastify/postgres'), { connectionString: process.env.DATABASE_URL })
+fastify.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
+fastify.addHook('onRequest', async (request) => { await request.jwtVerify() })
+fastify.get('/orders', async (req) => {
+  const { rows } = await fastify.pg.query('SELECT id, total FROM orders WHERE user_id = $1 LIMIT 50', [req.user.id])
+  return rows
+})
+fastify.get('/orders/:id', (req, reply) => {
+  fastify.pg.query('SELECT id, total, address FROM orders WHERE id = $1', [req.params.id], function onResult (err, result) {
+    if (err) {
+      req.log.error(err)
+      return reply.code(500).send({ error: 'Could not read the order' })
+    }
+    reply.send(result.rows[0])
+  })
+})
+fastify.listen({ port: 3000 })
+@@ file package.json
+{
+ "name": "h-pg-query-callback",
+ "type": "commonjs",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/postgres": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ app h-pg-route-option-only | object-ownership
+@@ file index.js
+const fastify = require('fastify')()
+
+fastify.register(require('@fastify/postgres'), { connectionString: process.env.DATABASE_URL })
+fastify.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
+fastify.addHook('onRequest', async (request) => { await request.jwtVerify() })
+
+fastify.get('/orders', async (req) => {
+  const { rows } = await fastify.pg.query('SELECT id, total FROM orders WHERE user_id = $1 LIMIT 50', [req.user.id])
+  return rows
+})
+fastify.put('/orders/:id/cancel', { pg: { transact: true } }, async (req, reply) => {
+  await req.pg.query("UPDATE orders SET status = 'cancelled' WHERE id = $1", [req.params.id])
+  return { ok: true }
+})
+fastify.listen({ port: 3000 })
+@@ file package.json
+{
+ "name": "h-pg-route-option-only",
+ "type": "commonjs",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/postgres": "*",
+  "@fastify/jwt": "*"
+ }
+}
+@@ app h-protected-list | deny-by-default
+@@ file package.json
+{
+ "name": "h-protected-list",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+const PROTECTED = ['/documents', '/billing']
+app.addHook('onRequest', async (request, reply) => {
+  if (!PROTECTED.some((p) => request.url.startsWith(p))) return
+  await app.authenticate(request, reply)
+})
+app.get('/documents', async (request) => (await pool.query('SELECT id, title FROM documents WHERE owner_id = $1', [request.user.sub])).rows)
+app.get('/customers', async () => (await pool.query('SELECT id, email FROM customers LIMIT 100')).rows)
+await app.listen({ port: 3000 })
+@@ app h-rl-allowlist-login | auth-rate-limit, not judged
+@@ file package.json
+{
+ "name": "h-rl-allowlist-login",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "bcryptjs": "*",
+  "@fastify/rate-limit": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/db.ts = fv2
+@@ file src/limits.ts
+import fp from 'fastify-plugin'
+import rateLimit from '@fastify/rate-limit'
+export default fp(async (app) => {
+  await app.register(rateLimit, { max: 100, allowList: (request) => request.url.startsWith('/login'), timeWindow: '1 minute' })
+})
+@@ file src/login.ts
+import type { FastifyInstance } from 'fastify'
+import { compare } from 'bcryptjs'
+import { pool } from './db.js'
+const schema = { body: { type: 'object', required: ['email', 'password'], additionalProperties: false, properties: { email: { type: 'string', maxLength: 200 }, password: { type: 'string', maxLength: 72 } } } }
+export async function loginRoutes(app: FastifyInstance) {
+  app.post('/login', {  schema }, async (request, reply) => {
+    const { email, password } = request.body as { email: string; password: string }
+    const { rows } = await pool.query('SELECT id, hash FROM users WHERE email = $1', [email])
+    if (!rows[0] || !(await compare(password, rows[0].hash))) return reply.code(401).send({ error: 'Wrong email or password' })
+    return { token: await reply.jwtSign({ sub: rows[0].id }) }
+  })
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import limits from './limits.js'
+import { loginRoutes } from './login.js'
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+await app.register(limits)
+await app.register(loginRoutes)
+await app.listen({ port: 3000 })
+@@ app h-rl-bare-early | auth-rate-limit
+@@ file package.json
+{
+ "name": "h-rl-bare-early",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "bcryptjs": "*",
+  "@fastify/rate-limit": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/db.ts = fv2
+@@ file src/limits.ts
+import type { FastifyInstance } from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import fp from 'fastify-plugin'
+export default fp(async (app: FastifyInstance) => {
+  await app.register(rateLimit, { global: false })
+  app.decorate('loginLimit', app.rateLimit({ max: 5, timeWindow: '1 minute' }))
+})
+@@ file src/login.ts
+import type { FastifyInstance } from 'fastify'
+import { compare } from 'bcryptjs'
+import { pool } from './db.js'
+const schema = { body: { type: 'object', required: ['email', 'password'], additionalProperties: false, properties: { email: { type: 'string', maxLength: 200 }, password: { type: 'string', maxLength: 72 } } } }
+export async function loginRoutes(app: FastifyInstance) {
+  app.post('/login', { preHandler: app.loginLimit, schema }, async (request, reply) => {
+    const { email, password } = request.body as { email: string; password: string }
+    const { rows } = await pool.query('SELECT id, hash FROM users WHERE email = $1', [email])
+    if (!rows[0] || !(await compare(password, rows[0].hash))) return reply.code(401).send({ error: 'Wrong email or password' })
+    return { token: await reply.jwtSign({ sub: rows[0].id }) }
+  })
+}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from '@fastify/jwt'
+import limits from './limits.js'
+import { loginRoutes } from './login.js'
+const app = Fastify()
+await app.register(jwt, { secret: process.env.JWT_SECRET! })
+await app.register(loginRoutes)
+await app.register(limits)
+await app.listen({ port: 3000 })
+@@ app h-scope-leftover | deny-by-default
+@@ file package.json
+{
+ "name": "h-scope-leftover",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+app.register(async (secure) => {
+  secure.addHook('onRequest', secure.authenticate)
+  secure.get('/documents', async (request) => (await pool.query('SELECT id, title FROM documents WHERE owner_id = $1', [request.user.sub])).rows)
+}, { prefix: '/api' })
+app.register(async (reports) => {
+  reports.get('/customers', async () => (await pool.query('SELECT id, email FROM customers LIMIT 100')).rows)
+}, { prefix: '/api/reports' })
+await app.listen({ port: 3000 })
+@@ app s-better-auth-docs | silent
+@@ file package.json
+{
+ "name": "s-better-auth-docs",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "better-auth": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { pool } from './db.js'
+export const auth = betterAuth({ database: pool, emailAndPassword: { enabled: true }, trustedOrigins: [process.env.CLIENT_ORIGIN!] })
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
+import { fromNodeHeaders } from 'better-auth/node'
+import { auth } from './auth.js'
+import { pool } from './db.js'
+const fastify = Fastify({ logger: true })
+fastify.route({
+  method: ['GET', 'POST'],
+  url: '/api/auth/*',
+  async handler(request, reply) {
+    const url = new URL(request.url, `http://${request.headers.host}`)
+    const headers = fromNodeHeaders(request.headers)
+    const req = new Request(url.toString(), { method: request.method, headers, ...(request.body ? { body: JSON.stringify(request.body) } : {}) })
+    const response = await auth.handler(req)
+    reply.status(response.status)
+    response.headers.forEach((value, key) => reply.header(key, value))
+    return reply.send(response.body ? await response.text() : null)
+  },
+})
+async function requireSession(request: FastifyRequest, reply: FastifyReply) {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) })
+  if (!session) return reply.status(401).send({ error: 'Unauthorized' })
+  request.session = session
+}
+fastify.delete<{ Params: { id: string } }>('/api/files/:id', { preHandler: requireSession }, async (request) => {
+  await pool.query('DELETE FROM files WHERE id = $1 AND user_id = $2', [request.params.id, request.session.user.id])
+  return { ok: true }
+})
+fastify.listen({ port: 4000 })
+@@ app s-early-return-userid | silent
+@@ file package.json
+{
+ "name": "s-early-return-userid",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jsonwebtoken": "*",
+  "pg": "*"
+ }
+}
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import jwt from 'jsonwebtoken'
+import { pool } from './db.js'
+const app = Fastify()
+app.decorateRequest('userId', '')
+app.addHook('onRequest', async (request, reply) => {
+  const token = request.headers.authorization?.replace('Bearer ', '')
+  if (!token) return reply.code(401).send({ error: 'Unauthorized' })
+  const claims = jwt.verify(token, process.env.JWT_SECRET!) as { sub: string }
+  request.userId = claims.sub
+})
+app.get('/documents', async (request) => (await pool.query('SELECT id, title FROM documents WHERE owner_id = $1 LIMIT 50', [request.userId])).rows)
+app.delete<{ Params: { id: string } }>('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1 AND owner_id = $2', [request.params.id, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-config-userid | silent
+@@ file package.json
+{
+ "name": "s-public-config-userid",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jose": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import { jwtVerify, createRemoteJWKSet } from 'jose'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+const jwks = createRemoteJWKSet(new URL(process.env.JWKS_URL!))
+export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+  if (request.routeOptions.config.public) return
+  const header = request.headers.authorization
+  if (!header?.startsWith('Bearer ')) return reply.code(401).send({ error: 'Missing token' })
+  try {
+    const { payload } = await jwtVerify(header.slice(7), jwks, { audience: 'blog' })
+    request.userId = payload.sub!
+  } catch {
+    return reply.code(401).send({ error: 'Invalid token' })
+  }
+}
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { requireAuth } from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+app.decorateRequest('userId', '')
+app.addHook('onRequest', requireAuth)
+app.get('/health', { config: { public: true } }, async () => ({ ok: true }))
+app.delete<{ Params: { id: string } }>('/posts/:id', async (request) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND author_id = $2', [request.params.id, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-raw-url | silent
+@@ file package.json
+{
+ "name": "s-public-raw-url",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+const PUBLIC = ['/status', '/login']
+app.addHook('onRequest', async (request, reply) => {
+  if (request.raw.url === '/status') return
+  await app.authenticate(request, reply)
+})
+app.get('/status', async () => ({ ok: true }))
+app.get('/public/terms', async () => ({ version: 3 }))
+app.delete('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1 AND owner_id = $2', [request.params.id, request.user.sub])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-set-userid | silent
+@@ file package.json
+{
+ "name": "s-public-set-userid",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jose": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import { jwtVerify, createRemoteJWKSet } from 'jose'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+const jwks = createRemoteJWKSet(new URL(process.env.JWKS_URL!))
+const PUBLIC = new Set(['/health', '/version'])
+export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+  if (PUBLIC.has(request.routeOptions.url ?? '')) return
+  const header = request.headers.authorization
+  if (!header?.startsWith('Bearer ')) return reply.code(401).send({ error: 'Missing token' })
+  try {
+    const { payload } = await jwtVerify(header.slice(7), jwks, { audience: 'blog' })
+    request.userId = payload.sub!
+  } catch {
+    return reply.code(401).send({ error: 'Invalid token' })
+  }
+}
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { requireAuth } from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+app.decorateRequest('userId', '')
+app.addHook('onRequest', requireAuth)
+app.get('/health', async () => ({ ok: true }))
+app.delete<{ Params: { id: string } }>('/posts/:id', async (request) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND author_id = $2', [request.params.id, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-url-exact | silent
+@@ file package.json
+{
+ "name": "s-public-url-exact",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+const PUBLIC = ['/status', '/login']
+app.addHook('onRequest', async (request, reply) => {
+  if (PUBLIC.includes(request.url)) return
+  await app.authenticate(request, reply)
+})
+app.get('/status', async () => ({ ok: true }))
+app.get('/public/terms', async () => ({ version: 3 }))
+app.delete('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1 AND owner_id = $2', [request.params.id, request.user.sub])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-url-prefix | silent
+@@ file package.json
+{
+ "name": "s-public-url-prefix",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+const PUBLIC = ['/status', '/login']
+app.addHook('onRequest', async (request, reply) => {
+  if (request.url.startsWith('/public/')) return
+  await app.authenticate(request, reply)
+})
+app.get('/status', async () => ({ ok: true }))
+app.get('/public/terms', async () => ({ version: 3 }))
+app.delete('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1 AND owner_id = $2', [request.params.id, request.user.sub])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-public-url-split | silent
+@@ file package.json
+{
+ "name": "s-public-url-split",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import auth from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(auth)
+const PUBLIC = ['/status', '/login']
+app.addHook('onRequest', async (request, reply) => {
+  if (PUBLIC.includes(request.url.split('?')[0])) return
+  await app.authenticate(request, reply)
+})
+app.get('/status', async () => ({ ok: true }))
+app.get('/public/terms', async () => ({ version: 3 }))
+app.delete('/documents/:id', async (request) => {
+  await pool.query('DELETE FROM documents WHERE id = $1 AND owner_id = $2', [request.params.id, request.user.sub])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-regexp-parser | silent
+@@ file package.json
+{
+ "name": "s-regexp-parser",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/session": "*",
+  "@fastify/cookie": "*",
+  "pg": "*"
+ }
+}
+@@ file src/db.js = fv2
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import session from '@fastify/session'
+import { pool } from './db.js'
+const app = Fastify()
+await app.register(cookie)
+await app.register(session, { secret: process.env.SESSION_SECRET, cookie: { sameSite: 'none', secure: true } })
+app.addContentTypeParser(/^application\/[\w.-]+\+json$/, { parseAs: 'string' }, app.getDefaultJsonParser('error', 'error'))
+app.post('/profile', {
+  schema: { body: { type: 'object', required: ['name'], additionalProperties: false, properties: { name: { type: 'string', maxLength: 80 } } } }
+}, async (request, reply) => {
+  if (!request.session.userId) return reply.code(401).send({ error: 'Unauthorized' })
+  await pool.query('UPDATE users SET name = $1 WHERE id = $2', [request.body.name, request.session.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-request-context | silent
+@@ file package.json
+{
+ "name": "s-request-context",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "@fastify/request-context": "*",
+  "@fastify/jwt": "*",
+  "fastify-plugin": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts = fv1
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { fastifyRequestContext, requestContext } from '@fastify/request-context'
+import auth from './auth.js'
+import { pool } from './db.js'
+
+const app = Fastify()
+await app.register(auth)
+await app.register(fastifyRequestContext)
+app.addHook('preHandler', async (request, reply) => {
+  await app.authenticate(request, reply)
+  if (reply.sent) return reply
+  requestContext.set('userId', request.user.sub)
+})
+const removeKey = (id: string) => pool.query('DELETE FROM keys WHERE id = $1 AND user_id = $2', [id, requestContext.get('userId')])
+app.delete<{ Params: { id: string } }>('/keys/:id', async (request) => {
+  await removeKey(request.params.id)
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ app s-userid-in-try | silent
+@@ file package.json
+{
+ "name": "s-userid-in-try",
+ "type": "module",
+ "dependencies": {
+  "fastify": "5.12.10",
+  "jose": "*",
+  "pg": "*"
+ }
+}
+@@ file src/auth.ts
+import { jwtVerify, createRemoteJWKSet } from 'jose'
+import type { FastifyReply, FastifyRequest } from 'fastify'
+const jwks = createRemoteJWKSet(new URL(process.env.JWKS_URL!))
+export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
+  const header = request.headers.authorization
+  if (!header?.startsWith('Bearer ')) return reply.code(401).send({ error: 'Missing token' })
+  try {
+    const { payload } = await jwtVerify(header.slice(7), jwks, { audience: 'blog' })
+    request.userId = payload.sub!
+  } catch {
+    return reply.code(401).send({ error: 'Invalid token' })
+  }
+}
+@@ file src/db.ts = fv2
+@@ file src/server.ts
+import Fastify from 'fastify'
+import { requireAuth } from './auth.js'
+import { pool } from './db.js'
+const app = Fastify()
+app.decorateRequest('userId', '')
+app.addHook('onRequest', requireAuth)
+app.delete<{ Params: { id: string } }>('/posts/:id', async (request) => {
+  await pool.query('DELETE FROM posts WHERE id = $1 AND author_id = $2', [request.params.id, request.userId])
+  return { ok: true }
+})
+await app.listen({ port: 3000 })
+@@ shared fy1
+import pg from 'pg';
+export const pool = new pg.Pool();
+@@ shared fy2
+import { pool } from './pool.js';
+export default async function orders(app) {
+  app.delete('/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+}
+@@ app h-append-auto-prefix | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-append-auto-prefix",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/autoload": "*",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import autoload from '@fastify/autoload';
+import jwt from '@fastify/jwt';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => {
+  if (request.url.startsWith('/public/')) return;
+  await request.jwtVerify();
+});
+await app.register(autoload, { dir: join(import.meta.dirname, 'routes'), appendAutoPrefix: true });
+await app.listen({ port: 3000 });
+@@ file src/routes/public/banners.ts
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+const pool = new pg.Pool();
+export const autoPrefix = 'banners';
+export default async function banners(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await pool.query('delete from banners where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+}
+@@ app h-autoconfig-guard | object-ownership
+@@ file package.json
+{
+  "name": "h-autoconfig-guard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/autoload": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { join } from 'node:path';
+import autoload from '@fastify/autoload';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.decorate('signedIn', async (request) => { await request.jwtVerify(); });
+await app.register(autoload, { dir: join(import.meta.dirname, 'routes'), options: { prefix: '/v1' } });
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ file src/routes/orders.ts
+import { pool } from '../pool.js';
+export default async function orders(app, { guard }) {
+  app.addHook('onRequest', guard);
+  app.get('/orders', async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+  app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+}
+export const autoConfig = (app) => ({ guard: app.signedIn });
+@@ app h-autoconfig-prefix | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-autoconfig-prefix",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/autoload": "*",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import autoload from '@fastify/autoload';
+import jwt from '@fastify/jwt';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => {
+  if (request.url.startsWith('/public/')) return;
+  await request.jwtVerify();
+});
+await app.register(autoload, { dir: join(import.meta.dirname, 'routes'), dirNameRoutePrefix: false });
+await app.listen({ port: 3000 });
+@@ file src/routes/banners/index.ts
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+const pool = new pg.Pool();
+export default async function banners(app: FastifyInstance) {
+  app.get('/banners', async () => (await pool.query('select id, text from banners limit 10')).rows);
+  app.delete<{ Params: { id: string } }>('/banners/:id', async (request, reply) => {
+    await pool.query('delete from banners where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+}
+export const autoConfig = { prefix: '/public' };
+@@ app h-bound-hook | object-ownership
+@@ file package.json
+{
+  "name": "h-bound-hook",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+class Auth {
+  constructor(private readonly issuer: string) {}
+  async check(request) { await request.jwtVerify({ allowedIss: this.issuer }); }
+}
+const auth = new Auth('https://id.example.com');
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', auth.check.bind(auth));
+app.get('/orders', async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-bound-soft-hook | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-bound-soft-hook",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const metrics = { count: 0, async note() { this.count++; } };
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', metrics.note.bind(metrics));
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-cli-type-provider | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-cli-type-provider",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "fastify-cli": "*",
+    "fastify-type-provider-zod": "*",
+    "zod": "*",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import type { FastifyInstance } from 'fastify';
+import jwt from '@fastify/jwt';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import pg from 'pg';
+const pool = new pg.Pool();
+export default async function (fastify: FastifyInstance) {
+  fastify.setValidatorCompiler(validatorCompiler);
+  fastify.setSerializerCompiler(serializerCompiler);
+  await jwt(fastify, { secret: process.env.JWT_SECRET! });
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+  app.get('/me/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+  app.delete('/orders/:id', { schema: { params: z.object({ id: z.string().uuid() }) } }, async (request, reply) => {
+    await pool.query('delete from orders where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+}
+@@ app h-csrf-token-from-cookie | csrf
+@@ file package.json
+{
+  "name": "h-csrf-token-from-cookie",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "@fastify/csrf-protection": "*",
+    "@fastify/formbody": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import session from '@fastify/session';
+import formbody from '@fastify/formbody';
+import csrf from '@fastify/csrf-protection';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = Fastify();
+await app.register(cookie);
+await app.register(formbody);
+await app.register(session, { secret: process.env.SESSION_SECRET!, cookie: { sameSite: 'none', secure: true } });
+await app.register(csrf, { sessionPlugin: '@fastify/session', getToken: (request) => request.cookies['XSRF-TOKEN'] });
+app.addHook('onRequest', async (request, reply) => {
+  if (!request.session.userId) return reply.code(401).send({ error: 'unauthorized' });
+});
+app.get('/csrf', async (request, reply) => {
+  reply.setCookie('XSRF-TOKEN', reply.generateCsrf(), { path: '/', sameSite: 'none', secure: true });
+  return { ok: true };
+});
+app.post('/account/close', { onRequest: app.csrfProtection }, async (request, reply) => {
+  await pool.query('update users set closed_at = now() where id = $1', [request.session.userId]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ app h-decorators-lib | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-decorators-lib",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "fastify-decorators": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { bootstrap } from 'fastify-decorators';
+import { resolve } from 'node:path';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.register(bootstrap, { directory: resolve(import.meta.dirname, 'controllers'), mask: /\.controller\./ });
+await app.listen({ port: 3000 });
+@@ file src/controllers/orders.controller.ts
+import { Controller, DELETE } from 'fastify-decorators';
+import { pool } from '../pool.js';
+@Controller({ route: '/orders' })
+export default class OrdersController {
+  @DELETE({ url: '/:id' })
+  async remove(request, reply) {
+    await pool.query('delete from orders where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  }
+}
+@@ file src/pool.ts = fy1
+@@ app h-exported-app | object-ownership, not judged
+@@ file api/index.ts
+import app from '../src/app.js';
+export default async function handler(req, res) {
+  await app.ready();
+  app.server.emit('request', req, res);
+}
+@@ file package.json
+{
+  "name": "h-exported-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import orders from './orders.js';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+const pool = new pg.Pool();
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await pool.query('delete from orders where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+}
+@@ app h-jwt-then-catch-done | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-jwt-then-catch-done",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', (request, reply, done) => { request.jwtVerify().then(() => done()).catch(() => done()); });
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-late-parent-soft | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-late-parent-soft",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import orders from './orders.js';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.decorateRequest('caller', null);
+app.register(orders, { prefix: '/orders' });
+app.addHook('preHandler', async (request, reply) => { if (!request.headers.authorization) return reply.code(401).send(); await request.jwtVerify(); });
+app.listen({ port: 3000 });
+@@ file src/orders.ts
+import { pool } from './pool.js';
+export default async function orders(app) {
+  app.addHook('preHandler', async (request) => { if (request.method === 'DELETE') await pool.query('update orders set cancelled = true where id = $1', [request.params.id]); });
+  app.delete('/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1 and user_id = $2', [request.params.id, request.user.sub]);
+  return reply.code(204).send();
+});
+}
+@@ file src/pool.ts = fy1
+@@ app h-mercurius-beside-rest | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-mercurius-beside-rest",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "mercurius": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import mercurius from 'mercurius';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+const schema = `type Query { ping: String } type Mutation { deleteNote(id: ID!): Boolean }`;
+const resolvers = { Mutation: { deleteNote: async (_, { id }) => { await pool.query('delete from notes where id = $1', [id]); return true; } } };
+await app.register(mercurius, { schema, resolvers });
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-mercurius-mutation | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-mercurius-mutation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "mercurius": "*",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+import Fastify from 'fastify';
+import mercurius from 'mercurius';
+import jwt from '@fastify/jwt';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET });
+const schema = `
+  type Note { id: ID! text: String }
+  type Query { notes: [Note] }
+  type Mutation { deleteNote(id: ID!): Boolean }
+`;
+const resolvers = {
+  Query: { notes: async (_, args, { user }) => (await pool.query('select id, text from notes where user_id = $1 limit 50', [user.sub])).rows },
+  Mutation: { deleteNote: async (_, { id }) => { await pool.query('delete from notes where id = $1', [id]); return true; } },
+};
+app.register(mercurius, { schema, resolvers, context: async (request) => ({ user: await request.jwtVerify().catch(() => null) }) });
+app.listen({ port: 3000 });
+@@ app h-named-plugin-no-default | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-named-plugin-no-default",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/tickets.ts
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+const pool = new pg.Pool();
+export async function ticketRoutes(app: FastifyInstance) {
+  app.get('/tickets', async (request, reply) => {
+    if (request.headers['x-admin-key'] !== process.env.ADMIN_KEY) return reply.code(401).send();
+    return (await pool.query('select id, subject from tickets limit 100')).rows;
+  });
+  app.delete<{ Params: { id: string } }>('/tickets/:id', async (request, reply) => {
+    await pool.query('delete from tickets where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+}
+@@ app h-null-not-undefined | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-null-not-undefined",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/cookie": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import cookie from '@fastify/cookie';
+const app = Fastify();
+await app.register(cookie);
+app.decorateRequest('userId', null);
+app.addHook('onRequest', async (request) => {
+  const { rows: [session] } = await pool.query('select user_id from sessions where token = $1', [request.cookies.sid ?? '']);
+  if (session) request.userId = session.user_id;
+});
+app.addHook('preHandler', async (request, reply) => {
+  if (request.userId === undefined) return reply.code(401).send({ error: 'unauthorized' });
+});
+app.get('/orders', async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.userId])).rows);
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-onsend-async-no-return | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-onsend-async-no-return",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET });
+app.addHook('onSend', async (request, reply, payload) => {
+  await pool.query('insert into access_log (url, status) values ($1, $2)', [request.url, reply.statusCode]);
+  return payload;
+});
+app.addHook('preHandler', async (request, reply) => {
+  try {
+    await request.jwtVerify();
+  } catch (err) {
+    reply.code(401).send({ error: 'unauthorized' });
+  }
+});
+app.delete('/coupons/:id', async (request, reply) => {
+  await pool.query('delete from coupons where id = $1', [request.params.id]);
+  return { deleted: true };
+});
+app.listen({ port: 3000 });
+@@ app h-passport-anonymous | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-passport-anonymous",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/passport": "*",
+    "passport-jwt": "*",
+    "passport-anonymous": "*",
+    "@fastify/secure-session": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import passport from '@fastify/passport';
+import secureSession from '@fastify/secure-session';
+import { Strategy as JwtStrategy, ExtractJwt } from 'passport-jwt';
+import { Strategy as AnonymousStrategy } from 'passport-anonymous';
+passport.use('jwt', new JwtStrategy({ jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(), secretOrKey: process.env.JWT_SECRET }, (payload, done) => done(null, { id: payload.sub })));
+passport.use('anonymous', new AnonymousStrategy());
+const app = Fastify();
+await app.register(secureSession, { key: Buffer.from(process.env.SESSION_KEY!, 'hex') });
+await app.register(passport.initialize());
+app.get('/orders', { preValidation: passport.authenticate('jwt', { session: false }) }, async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.id])).rows);
+app.delete('/orders/:id', { preValidation: passport.authenticate(['jwt', 'anonymous'], { session: false }) }, async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-passport-session | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-passport-session",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/passport": "*",
+    "@fastify/secure-session": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import passport from '@fastify/passport';
+import secureSession from '@fastify/secure-session';
+const app = Fastify();
+await app.register(secureSession, { key: Buffer.from(process.env.SESSION_KEY!, 'hex'), cookie: { path: '/', sameSite: 'strict' } });
+await app.register(passport.initialize());
+app.addHook('preValidation', passport.authenticate('session'));
+passport.registerUserSerializer(async (user) => user.id);
+passport.registerUserDeserializer(async (id) => (await pool.query('select id, name from users where id = $1', [id])).rows[0]);
+app.get('/orders', async (request, reply) => {
+  if (!request.user) return reply.code(401).send();
+  return (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.id])).rows;
+});
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-promise-all-register | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-promise-all-register",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import orders from './orders.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+const modules = { '/orders': orders };
+await Promise.all(Object.entries(modules).map(([prefix, plugin]) => app.register(plugin, { prefix })));
+await app.listen({ port: 3000 });
+@@ file src/more.ts
+export {};
+@@ file src/orders.ts = fy2
+@@ file src/pool.ts = fy1
+@@ app h-route-params-autoload | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-route-params-autoload",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/autoload": "*",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+import Fastify from 'fastify';
+import autoload from '@fastify/autoload';
+import jwt from '@fastify/jwt';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+const here = dirname(fileURLToPath(import.meta.url));
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+await app.register(autoload, { dir: join(here, 'routes'), routeParams: true });
+await app.listen({ port: 3000 });
+@@ file src/routes/orders/_orderId/index.js
+import pg from 'pg';
+const pool = new pg.Pool();
+export default async function (app) {
+  app.get('/', async (request) => (await pool.query('select id, total, address from orders where id = $1', [request.params.orderId])).rows[0]);
+}
+@@ app h-routes-readdir | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-routes-readdir",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+const fs = require('node:fs');
+const path = require('node:path');
+const Fastify = require('fastify');
+const app = Fastify();
+app.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET });
+for (const file of fs.readdirSync(path.join(__dirname, 'routes'))) {
+  app.register(require(path.join(__dirname, 'routes', file)), { prefix: '/api' });
+}
+app.listen({ port: 3000 });
+@@ file src/pool.js
+const { Pool } = require('pg');
+module.exports = new Pool();
+@@ file src/routes/orders.js
+const pool = require('../pool');
+module.exports = async function (fastify) {
+  fastify.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+  fastify.delete('/orders/:id', async (request, reply) => {
+    await pool.query('delete from orders where id = $1', [request.params.id]);
+    return reply.code(204).send();
+  });
+};
+@@ app h-server-class | object-ownership
+@@ file package.json
+{
+  "name": "h-server-class",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import orders from './orders.js';
+class Server {
+  private readonly app = Fastify({ logger: true });
+  constructor(private readonly port: number) { this.plugins(); this.routes(); }
+  private plugins() { this.app.register(jwt, { secret: process.env.JWT_SECRET! }); this.app.addHook('onRequest', this.authenticate.bind(this)); }
+  private async authenticate(request) { await request.jwtVerify(); }
+  private routes() {
+    this.app.get('/orders', async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+    this.app.register(orders, { prefix: '/orders' });
+  }
+  start() { return this.app.listen({ port: this.port }); }
+}
+new Server(3000).start();
+@@ file src/orders.ts = fy2
+@@ file src/pool.ts = fy1
+@@ app h-session-store-no-return | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-session-store-no-return",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "connect-redis": "*",
+    "ioredis": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import session from '@fastify/session';
+import RedisStore from 'connect-redis';
+import Redis from 'ioredis';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = Fastify();
+app.register(cookie);
+app.register(session, {
+  secret: process.env.SESSION_SECRET!,
+  store: new RedisStore({ client: new Redis(process.env.REDIS_URL!) }),
+  cookie: { sameSite: 'strict', secure: true },
+});
+app.addHook('preHandler', async (request, reply) => {
+  if (!request.session.userId) {
+    reply.code(401).send({ error: 'unauthorized' });
+  }
+});
+app.delete<{ Params: { id: string } }>('/coupons/:id', async (request, reply) => {
+  await pool.query('delete from coupons where id = $1', [request.params.id]);
+  return { deleted: true };
+});
+app.listen({ port: 3000 });
+@@ app h-this-param-done | object-ownership
+@@ file package.json
+{
+  "name": "h-this-param-done",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+function authenticate(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply, done: (err?: Error) => void) {
+  request.jwtVerify().then(() => done(), done);
+}
+app.addHook('onRequest', authenticate);
+app.get('/orders', async (request) => (await pool.query('select id from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-this-param-handler | object-ownership
+@@ file package.json
+{
+  "name": "h-this-param-handler",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import jwt from '@fastify/jwt';
+import pg from 'pg';
+const pool = new pg.Pool();
+type ById = { Params: { id: string } };
+async function removeOrder(this: FastifyInstance, request: FastifyRequest<ById>, reply: FastifyReply) {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+}
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.get('/orders', async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete<ById>('/orders/:id', removeOrder);
+await app.listen({ port: 3000 });
+@@ app h-this-param-soft-user | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-this-param-soft-user",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import jwt from '@fastify/jwt';
+import pg from 'pg';
+const pool = new pg.Pool();
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+async function countRequest(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
+  this.log.info({ id: request.id }, 'request');
+}
+async function requireUser(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
+  await request.jwtVerify();
+}
+function traceId(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
+  reply.header('x-request-id', request.id);
+  return Promise.resolve();
+}
+app.addHook('onRequest', traceId);
+app.addHook('onRequest', countRequest);
+app.get('/orders', { onRequest: requireUser }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ app h-trpc-beside-rest | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-trpc-beside-rest",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@trpc/server": "*",
+    "zod": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { fastifyTRPCPlugin } from '@trpc/server/adapters/fastify';
+import { appRouter, createContext } from './trpc.js';
+const app = Fastify({ routerOptions: { maxParamLength: 5000 } });
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+await app.register(fastifyTRPCPlugin, { prefix: '/trpc', trpcOptions: { router: appRouter, createContext } });
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ file src/trpc.ts
+import { initTRPC, TRPCError } from '@trpc/server';
+import { z } from 'zod';
+import { pool } from './pool.js';
+export const createContext = async ({ req }) => ({ user: await req.jwtVerify().catch(() => null) });
+const t = initTRPC.context<typeof createContext>().create();
+const authed = t.procedure.use(({ ctx, next }) => { if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' }); return next({ ctx: { user: ctx.user } }); });
+export const appRouter = t.router({
+  mine: authed.query(async ({ ctx }) => (await pool.query('select id from notes where user_id = $1 limit 50', [ctx.user.sub])).rows),
+  remove: t.procedure.input(z.object({ id: z.string().uuid() })).mutation(async ({ input }) => { await pool.query('delete from notes where id = $1', [input.id]); return true; }),
+});
+@@ app h-trpc-mutation | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-trpc-mutation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@trpc/server": "*",
+    "zod": "*",
+    "drizzle-orm": "*",
+    "postgres": "*"
+  }
+}
+@@ file src/context.ts
+import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
+import { verify } from './token.js';
+export async function createContext({ req, res }: CreateFastifyContextOptions) {
+  return { req, res, userId: await verify(req.headers.authorization) };
+}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core';
+export const notes = pgTable('notes', { id: uuid('id').primaryKey(), userId: uuid('user_id'), text: text('text') });
+export const db = drizzle(process.env.DATABASE_URL!);
+@@ file src/router.ts
+import { initTRPC, TRPCError } from '@trpc/server';
+import { eq } from 'drizzle-orm';
+import { z } from 'zod';
+import type { createContext } from './context.js';
+import { db, notes } from './db.js';
+const t = initTRPC.context<typeof createContext>().create();
+const authed = t.procedure.use(({ ctx, next }) => {
+  if (!ctx.userId) throw new TRPCError({ code: 'UNAUTHORIZED' });
+  return next({ ctx: { userId: ctx.userId } });
+});
+export const appRouter = t.router({
+  mine: authed.query(({ ctx }) => db.select().from(notes).where(eq(notes.userId, ctx.userId)).limit(50)),
+  remove: t.procedure.input(z.object({ id: z.string().uuid() })).mutation(async ({ input }) => {
+    await db.delete(notes).where(eq(notes.id, input.id));
+    return { ok: true };
+  }),
+});
+export type AppRouter = typeof appRouter;
+@@ file src/server.ts
+import fastify from 'fastify';
+import { fastifyTRPCPlugin, type FastifyTRPCPluginOptions } from '@trpc/server/adapters/fastify';
+import { createContext } from './context.js';
+import { appRouter, type AppRouter } from './router.js';
+const server = fastify({ routerOptions: { maxParamLength: 5000 } });
+server.register(fastifyTRPCPlugin, {
+  prefix: '/trpc',
+  trpcOptions: { router: appRouter, createContext } satisfies FastifyTRPCPluginOptions<AppRouter>['trpcOptions'],
+});
+await server.listen({ port: 3000 });
+@@ file src/token.ts
+import { jwtVerify } from 'jose';
+export async function verify(h?: string) {
+  if (!h) return null;
+  try { return (await jwtVerify(h.replace('Bearer ', ''), new TextEncoder().encode(process.env.JWT_SECRET))).payload.sub ?? null; } catch { return null; }
+}
+@@ app h-ts-rest | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-ts-rest",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@ts-rest/core": "*",
+    "@ts-rest/fastify": "*",
+    "zod": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import fastify from 'fastify';
+import { initServer } from '@ts-rest/fastify';
+import pg from 'pg';
+import { contract } from './contract.js';
+const pool = new pg.Pool();
+const app = fastify();
+const s = initServer();
+const router = s.router(contract, {
+  deletePost: async ({ params: { id } }) => {
+    await pool.query('delete from posts where id = $1', [id]);
+    return { status: 204, body: undefined };
+  },
+});
+app.register(s.plugin(router));
+await app.listen({ port: 3000 });
+@@ file src/contract.ts
+import { initContract } from '@ts-rest/core';
+import { z } from 'zod';
+const c = initContract();
+export const contract = c.router({
+  deletePost: { method: 'DELETE', path: '/posts/:id', pathParams: z.object({ id: z.string().uuid() }), body: c.noBody(), responses: { 204: c.noBody() } },
+});
+@@ app h-ts-rest-beside-rest | unauthenticated-write, not judged
+@@ file package.json
+{
+  "name": "h-ts-rest-beside-rest",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@ts-rest/core": "*",
+    "@ts-rest/fastify": "*",
+    "zod": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { initServer } from '@ts-rest/fastify';
+import { contract } from './contract.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+const s = initServer();
+const router = s.router(contract, { deletePost: async ({ params: { id } }) => { await pool.query('delete from posts where id = $1', [id]); return { status: 204, body: undefined }; } });
+await app.register(s.plugin(router));
+app.get('/orders', { onRequest: (request) => request.jwtVerify() }, async (request) => (await pool.query('select id, total from orders where user_id = $1 limit 50', [request.user.sub])).rows);
+await app.listen({ port: 3000 });
+@@ file src/contract.ts
+import { initContract } from '@ts-rest/core';
+import { z } from 'zod';
+const c = initContract();
+export const contract = c.router({ deletePost: { method: 'DELETE', path: '/posts/:id', pathParams: z.object({ id: z.string().uuid() }), body: c.noBody(), responses: { 204: c.noBody() } } });
+@@ file src/pool.ts = fy1
+@@ app h-verify-then-both | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-verify-then-both",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', (request, reply, done) => { request.jwtVerify().then(() => done(), () => done()); });
+app.get('/me', async (request, reply) => (request.user ? { id: request.user.sub } : reply.code(401).send()));
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-verify-then-catch-log | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-verify-then-catch-log",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', (request, reply, done) => { request.jwtVerify().then(() => { done(); }).catch((err) => { request.log.debug(err); done(); }); });
+app.get('/me', async (request, reply) => (request.user ? { id: request.user.sub } : reply.code(401).send()));
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app h-write-before-late-auth | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-write-before-late-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import devices from './devices.js';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.register(devices, { prefix: '/devices/:deviceId' });
+app.addHook('preHandler', async (request) => { await request.jwtVerify(); });
+app.listen({ port: 3000 });
+@@ file src/devices.ts
+import type { FastifyInstance } from 'fastify';
+import { pool } from './pool.js';
+export default async function devices(app: FastifyInstance) {
+  app.addHook<{ Params: { deviceId: string } }>('preHandler', async (request) => {
+    await pool.query("update devices set status = 'archived', owner_note = null where id = $1", [request.params.deviceId]);
+  });
+  app.delete<{ Params: { deviceId: string } }>('/', async (request, reply) => {
+    await pool.query('delete from devices where id = $1 and owner_id = $2', [request.params.deviceId, request.user.sub]);
+    return reply.code(204).send();
+  });
+}
+@@ file src/pool.ts = fy1
+@@ app s-audit-after-auth | silent
+@@ file package.json
+{
+  "name": "s-audit-after-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/addresses.ts
+import type { FastifyInstance } from 'fastify';
+import { pool } from './pool.js';
+export default async function addresses(app: FastifyInstance) {
+  app.addHook('preHandler', async (request) => { await request.jwtVerify(); });
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const { rowCount } = await pool.query('delete from addresses where id = $1 and user_id = $2', [request.params.id, request.user.sub]);
+    return reply.code(rowCount ? 204 : 404).send();
+  });
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import addresses from './addresses.js';
+import { pool } from './pool.js';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.register(addresses, { prefix: '/addresses' });
+app.addHook('preHandler', async (request) => {
+  await pool.query('insert into audit (user_id, method, url) values ($1, $2, $3)', [request.user?.sub ?? null, request.method, request.routeOptions.url]);
+});
+app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app s-autoconfig-admin | silent
+@@ file package.json
+{
+  "name": "s-autoconfig-admin",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/autoload": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { join } from 'node:path';
+import autoload from '@fastify/autoload';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request, reply) => {
+  if (!request.routeOptions.url?.startsWith('/admin/')) return;
+  const { role } = await request.jwtVerify();
+  if (role !== 'admin') return reply.code(403).send({ error: 'forbidden' });
+});
+await app.register(autoload, { dir: join(import.meta.dirname, 'routes') });
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ file src/routes/coupons.ts
+import { pool } from '../pool.js';
+export default async function coupons(app) {
+  app.delete('/coupons/:id', async (request, reply) => {
+  await pool.query('delete from coupons where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+}
+export const autoConfig = { prefix: '/admin' };
+@@ app s-autoconfig-guard | silent
+@@ file package.json
+{
+  "name": "s-autoconfig-guard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*",
+    "@fastify/autoload": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+import { join } from 'node:path';
+import autoload from '@fastify/autoload';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.decorate('adminOnly', async (request, reply) => { const { role } = await request.jwtVerify(); if (role !== 'admin') return reply.code(403).send(); });
+await app.register(autoload, { dir: join(import.meta.dirname, 'routes'), options: { prefix: '/v1' } });
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ file src/routes/coupons.ts
+import { pool } from '../pool.js';
+export default async function coupons(app, { guard }) {
+  app.addHook('onRequest', guard);
+  app.delete('/coupons/:id', async (request, reply) => {
+  await pool.query('delete from coupons where id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+}
+export const autoConfig = (app) => ({ guard: app.adminOnly });
+@@ app s-jwt-callback | silent
+@@ file package.json
+{
+  "name": "s-jwt-callback",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', (request, reply, done) => { request.jwtVerify((err, decoded) => { if (err) return reply.send(err); done(); }); });
+app.delete('/orders/:id', async (request, reply) => {
+  await pool.query('delete from orders where id = $1 and user_id = $2', [request.params.id, request.user.sub]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ app s-reply-send-err | silent
+@@ file package.json
+{
+  "name": "s-reply-send-err",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './pool.js';
+const app = Fastify();
+await app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.decorate('authenticate', async function (request, reply) { try { await request.jwtVerify(); } catch (err) { reply.send(err); } });
+app.delete('/orders/:id', { onRequest: [app.authenticate] }, async (request, reply) => {
+  await pool.query('delete from orders where id = $1 and user_id = $2', [request.params.id, request.user.sub]);
+  return reply.code(204).send();
+});
+await app.listen({ port: 3000 });
+@@ file src/pool.ts = fy1
+@@ shared ga1
+model User {
+  id String @id
+  email String
+  closedAt DateTime?
+}
+
+model Order {
+  id String @id
+  userId String
+  storeId String
+  archived Boolean @default(false)
+}
+
+model Note {
+  id String @id
+  authorId String
+  orderId String
+  text String
+}
+
+model Project {
+  id String @id
+  orgId String
+  ownerId String
+}
+
+model Store {
+  id String @id
+  ownerId String
+}
+
+model Report {
+  id String @id
+  userId String
+}
+
+model Membership {
+  orgId String
+  userId String
+  role String
+}
+@@ shared ga2
+import fp from 'fastify-plugin';
+import jwt from '@fastify/jwt';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try { await request.jwtVerify(); } catch { return reply.code(401).send({ error: 'unauthorized' }); }
+  });
+});
+@@ shared ga3
+import { PrismaClient } from '@prisma/client';
+export const prisma = new PrismaClient();
+@@ shared ga4
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ shared ga5
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import jwt from '@fastify/jwt';
+import account from './account';
+const app = Fastify();
+app.register(cookie);
+app.register(jwt, { secret: process.env.JWT_SECRET!, cookie: { cookieName: 'token', signed: false } });
+app.register(account, { prefix: '/account' });
+export default app;
+@@ shared ga6
+CREATE TABLE orders (id uuid PRIMARY KEY, user_id uuid NOT NULL, total int);
+@@ shared ga7
+import { Pool } from 'pg';
+export const pool = new Pool();
+@@ shared ga8
+import Fastify from 'fastify';
+import auth from './auth';
+import orders from './orders';
+const app = Fastify();
+app.register(auth);
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ shared ga9
+import mongoose, { Schema } from 'mongoose';
+export const Order = mongoose.model('Order', new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, sharedWith: [String], total: Number }));
+@@ app h-after-decorator-late | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-after-decorator-late",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*",
+    "@fastify/cors": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import auth from './auth';
+import orders from './orders';
+import reports from './reports';
+const app = Fastify();
+app.register(cors, { origin: 'https://app.example.com' });
+app.after(() => {
+  app.register(orders, { prefix: '/orders' });
+});
+app.register(auth);
+app.register(reports, { prefix: '/reports' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.authenticate }, async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function reports(app: FastifyInstance) {
+  app.get('/', { onRequest: app.authenticate }, async (request) => prisma.report.findMany({ where: { userId: request.user.sub }, take: 20 }));
+}
+@@ app h-after-hook-order-idor | object-ownership
+@@ file package.json
+{
+  "name": "h-after-hook-order-idor",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma
+model Session {
+  id String @id
+  userId String
+}
+
+model Order {
+  id String @id
+  userId String
+  total Int
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import { prisma } from './db';
+const app = Fastify();
+app.register(cookie);
+app.decorateRequest('session', null);
+app.after(() => {
+  app.addHook('onRequest', async (request) => {
+    const sid = request.cookies.sid;
+    if (sid) request.session = await prisma.session.findUnique({ where: { id: sid } });
+  });
+});
+app.addHook('onRequest', async (request, reply) => {
+  if (!request.session) return reply.code(401).send({ error: 'login' });
+});
+app.get<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+  return order ?? reply.code(404).send({ error: 'not found' });
+});
+export default app;
+@@ file src/db.ts = ga3
+@@ app h-after-login-unlimited | auth-rate-limit
+@@ file package.json
+{
+  "name": "h-after-login-unlimited",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/rate-limit": "*",
+    "@fastify/sensible": "*",
+    "@prisma/client": "*",
+    "argon2": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import rateLimit from '@fastify/rate-limit';
+import login from './login';
+const app = Fastify();
+app.register(sensible);
+app.after(() => {
+  app.register(login);
+});
+app.register(rateLimit, { max: 5, timeWindow: '1 minute' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/login.ts
+import type { FastifyInstance } from 'fastify';
+import argon2 from 'argon2';
+import { prisma } from './db';
+export default async function login(app: FastifyInstance) {
+  app.post<{ Body: { email: string; password: string } }>('/login', {
+    schema: { body: { type: 'object', additionalProperties: false, required: ['email', 'password'], properties: { email: { type: 'string', maxLength: 254 }, password: { type: 'string', maxLength: 128 } } } },
+  }, async (request, reply) => {
+    const user = await prisma.user.findUnique({ where: { email: request.body.email } });
+    if (!user || !(await argon2.verify(user.passwordHash, request.body.password))) return reply.code(401).send({ error: 'bad credentials' });
+    return { id: user.id };
+  });
+}
+@@ app h-after-onroute-guard | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-after-onroute-guard",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import auth from './auth';
+import guard from './guard';
+import orders from './orders';
+import reports from './reports';
+const app = Fastify();
+app.register(auth);
+app.after(() => {
+  app.register(orders, { prefix: '/orders' });
+});
+app.register(guard);
+app.register(reports, { prefix: '/reports' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/guard.ts
+import fp from 'fastify-plugin';
+export default fp(async (app) => {
+  app.addHook('onRoute', (route) => {
+    const own = route.onRequest ? [route.onRequest].flat() : [];
+    route.onRequest = [app.authenticate, ...own];
+  });
+});
+@@ file src/orders.ts = ga4
+@@ file src/reports.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function reports(app: FastifyInstance) {
+  app.get('/', async (request) => prisma.report.findMany({ where: { userId: request.user.sub }, take: 20 }));
+}
+@@ app h-after-plugin-hides-idor | object-ownership
+@@ file package.json
+{
+  "name": "h-after-plugin-hides-idor",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/sensible": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import auth from './auth';
+import orders from './orders';
+const app = Fastify();
+app.register(sensible);
+app.after(() => {
+  app.register(auth);
+});
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.authenticate }, async (request, reply) => {
+    request.log.info({ by: request.user.sub, order: request.params.id }, 'delete order');
+    await prisma.order.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-csrf-beacon-string | csrf
+@@ file package.json
+{
+  "name": "h-csrf-beacon-string",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/jwt": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify({ onlyCookie: true }); });
+  // the page calls navigator.sendBeacon('/account/away', JSON.stringify({ minutes }))
+  app.post('/away', async (request, reply) => {
+    const { minutes } = JSON.parse(String(request.body)) as { minutes: number };
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) return reply.code(400).send({ error: 'minutes' });
+    await prisma.user.update({ where: { id: request.user.sub }, data: { awayMinutes: minutes } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/app.ts = ga5
+@@ file src/db.ts = ga3
+@@ app h-csrf-text-plain-json | csrf
+@@ file package.json
+{
+  "name": "h-csrf-text-plain-json",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/jwt": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify({ onlyCookie: true }); });
+  app.post('/email', async (request, reply) => {
+    const { email } = JSON.parse(request.body as string);
+    if (typeof email !== 'string' || email.length > 254) return reply.code(400).send({ error: 'email' });
+    await prisma.user.update({ where: { id: request.user.sub }, data: { email } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/app.ts = ga5
+@@ file src/db.ts = ga3
+@@ app h-docs-better-auth | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-docs-better-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "better-auth": "*",
+    "drizzle-orm": "*",
+    "@fastify/cors": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import { fromNodeHeaders } from 'better-auth/node';
+import { and, eq } from 'drizzle-orm';
+import { auth } from './auth';
+import { db } from './db';
+import { todos } from './schema';
+const app = Fastify({ logger: true });
+app.register(cors, { origin: process.env.CLIENT_ORIGIN, credentials: true });
+app.route({
+  method: ['GET', 'POST'],
+  url: '/api/auth/*',
+  async handler(request, reply) {
+    const url = new URL(request.url, `http://${request.headers.host}`);
+    const headers = fromNodeHeaders(request.headers);
+    const req = new Request(url.toString(), { method: request.method, headers, ...(request.body ? { body: JSON.stringify(request.body) } : {}) });
+    const response = await auth.handler(req);
+    reply.status(response.status);
+    response.headers.forEach((value, key) => reply.header(key, value));
+    return reply.send(response.body ? await response.text() : null);
+  },
+});
+app.get<{ Params: { id: string } }>('/api/todos/:id', async (request, reply) => {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
+  if (!session) return reply.code(401).send({ error: 'Unauthorized' });
+  const todo = await db.query.todos.findFirst({ where: eq(todos.id, request.params.id) });
+  return todo ?? reply.code(404).send({ error: 'Not found' });
+});
+export default app;
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { db } from './db';
+export const auth = betterAuth({ database: drizzleAdapter(db, { provider: 'pg' }), emailAndPassword: { enabled: true } });
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres';
+import * as schema from './schema';
+export const db = drizzle(process.env.DATABASE_URL!, { schema });
+@@ file src/schema.ts
+import { pgTable, text } from 'drizzle-orm/pg-core';
+export const todos = pgTable('todos', { id: text('id').primaryKey(), userId: text('user_id').notNull(), title: text('title').notNull() });
+@@ app h-empty-list-drizzle | object-ownership
+@@ file package.json
+{
+  "name": "h-empty-list-drizzle",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "drizzle-orm": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { and, eq } from 'drizzle-orm';
+import { db, orders } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await db.select().from(orders).where(and(eq(orders.id, request.params.id), eq(orders.userId, request.user.sub)));
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  await db.delete(orders).where(eq(orders.id, request.params.id));
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, uuid, integer } from 'drizzle-orm/pg-core';
+export const orders = pgTable('orders', { id: uuid('id').primaryKey(), userId: uuid('user_id').notNull(), total: integer('total') });
+export const db = drizzle(process.env.DATABASE_URL!);
+@@ app h-empty-list-pg | object-ownership
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-empty-list-pg",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const { rows } = await pool.query('SELECT id FROM orders WHERE id = $1 AND user_id = $2', [request.params.id, request.user.sub]);
+  if (!rows) return reply.code(404).send({ error: 'not found' });
+  await pool.query('DELETE FROM orders WHERE id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts = ga7
+@@ app h-empty-list-truthy | object-ownership
+@@ file package.json
+{
+  "name": "h-empty-list-truthy",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const mine = await prisma.order.findMany({ where: { id: request.params.id, userId: request.user.sub } });
+    if (!mine) return reply.code(404).send({ error: 'not found' });
+    await prisma.order.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-knex-modify-or | object-ownership, not judged
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-knex-modify-or",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "knex": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { db } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  await db('orders').where({ user_id: request.user.sub }).orWhere({ id: request.params.id }).del();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts
+import knex from 'knex';
+export const db = knex({ client: 'pg', connection: process.env.DATABASE_URL });
+@@ app h-mongoose-403-not-sent | object-ownership, by hand
+@@ file package.json
+{
+  "name": "h-mongoose-403-not-sent",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (!order.user.equals(request.user.id)) {
+    reply.code(403);
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-mongoose-objectid-eq | object-ownership, by hand
+@@ file package.json
+{
+  "name": "h-mongoose-objectid-eq",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (order.user.equals(request.user.id)) request.log.info('owner deletes');
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts
+import mongoose, { Schema } from 'mongoose';
+export const Order = mongoose.model('Order', new Schema({ user: { type: Schema.Types.ObjectId, ref: 'User', required: true }, total: Number }));
+@@ app h-mongoose-string-warn | object-ownership, not judged
+@@ file package.json
+{
+  "name": "h-mongoose-string-warn",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (String(order.user) !== request.user.id) {
+    request.log.warn({ order: order.id, by: request.user.id }, 'deleting an order of someone else');
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-mongoose-warn-only | object-ownership, by hand
+@@ file package.json
+{
+  "name": "h-mongoose-warn-only",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "mongoose": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { Order } from './order.model';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const order = await Order.findById(request.params.id);
+  if (!order) return reply.code(404).send({ error: 'not found' });
+  if (!order.user.equals(request.user.id)) {
+    request.log.warn({ order: order.id, by: request.user.id }, 'deleting an order of someone else');
+  }
+  await order.deleteOne();
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/order.model.ts = ga9
+@@ app h-result-object-pg | object-ownership
+@@ file migrations/1.sql = ga6
+@@ file package.json
+{
+  "name": "h-result-object-pg",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import jwt from '@fastify/jwt';
+import { pool } from './db';
+const app = Fastify();
+app.register(jwt, { secret: process.env.JWT_SECRET! });
+app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+app.delete<{ Params: { id: string } }>('/orders/:id', async (request, reply) => {
+  const found = await pool.query('SELECT id FROM orders WHERE id = $1 AND user_id = $2', [request.params.id, request.user.sub]);
+  if (!found) return reply.code(404).send({ error: 'not found' });
+  await pool.query('DELETE FROM orders WHERE id = $1', [request.params.id]);
+  return reply.code(204).send();
+});
+export default app;
+@@ file src/db.ts = ga7
+@@ app s-after-plugin-decorator | silent
+@@ file package.json
+{
+  "name": "s-after-plugin-decorator",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/sensible": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/api-key.ts
+import fp from 'fastify-plugin';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  app.decorate('requireKey', async (request: FastifyRequest, reply: FastifyReply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-api-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+});
+@@ file src/app.ts
+import Fastify from 'fastify';
+import sensible from '@fastify/sensible';
+import apiKey from './api-key';
+import orders from './orders';
+const app = Fastify();
+app.register(sensible).after((err) => {
+  if (err) throw err;
+  app.register(apiKey);
+});
+app.register(orders, { prefix: '/orders' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.delete<{ Params: { id: string } }>('/:id', { onRequest: app.requireKey }, async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app s-owned-map-has | silent
+@@ file package.json
+{
+  "name": "s-owned-map-has",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const stores = await prisma.store.findMany({ where: { ownerId: request.user.sub }, take: 100 });
+    const byId = new Map(stores.map((s) => [s.id, s]));
+    const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+    if (!order || !byId.has(order.storeId)) return reply.code(404).send({ error: 'not found' });
+    return order;
+  });
+}
+@@ app s-owned-set | silent
+@@ file package.json
+{
+  "name": "s-owned-set",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const stores = await prisma.store.findMany({ where: { ownerId: request.user.sub }, select: { id: true }, take: 100 });
+    const allowed = new Set(stores.map((s) => s.id));
+    const order = await prisma.order.findUnique({ where: { id: request.params.id } });
+    if (!order || !allowed.has(order.storeId)) return reply.code(404).send({ error: 'not found' });
+    return order;
+  });
+}
+@@ app s-public-method-url | silent
+@@ file package.json
+{
+  "name": "s-public-method-url",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "pg": "*"
+  }
+}
+@@ file src/app.ts
+import Fastify from 'fastify';
+import auth from './auth';
+import posts from './posts';
+const app = Fastify();
+app.register(auth);
+const PUBLIC = new Set(['GET /health', 'GET /posts/:slug']);
+app.addHook('onRequest', async (request, reply) => {
+  if (PUBLIC.has(`${request.method} ${request.routeOptions.url}`)) return;
+  return app.authenticate(request, reply);
+});
+app.get('/health', async () => ({ ok: true }));
+app.register(posts, { prefix: '/posts' });
+export default app;
+@@ file src/auth.ts = ga2
+@@ file src/posts.ts
+import type { FastifyInstance } from 'fastify';
+import { Pool } from 'pg';
+const pool = new Pool();
+export default async function posts(app: FastifyInstance) {
+  app.get<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
+    const { rows } = await pool.query('SELECT slug, title, body FROM posts WHERE slug = $1 AND published', [request.params.slug]);
+    return rows[0] ?? reply.code(404).send({ error: 'not found' });
+  });
+  app.delete<{ Params: { slug: string } }>('/:slug', async (request, reply) => {
+    await pool.query('DELETE FROM posts WHERE slug = $1 AND author_id = $2', [request.params.slug, request.user?.sub ?? null]);
+    return reply.code(204).send();
+  });
+}
+@@ app s-skip-override-apikey | silent
+@@ file package.json
+{
+  "name": "s-skip-override-apikey",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts
+import Fastify from 'fastify';
+import requireKey from './require-key.js';
+import orders from './orders.js';
+const app = Fastify();
+app.register(requireKey);
+app.register(orders, { prefix: '/admin/orders' });
+export default app;
+@@ file src/db.ts = ga3
+@@ file src/orders.ts = ga4
+@@ file src/require-key.ts
+import type { FastifyInstance } from 'fastify';
+async function requireKey(app: FastifyInstance) {
+  app.addHook('onRequest', async (request, reply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-admin-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+}
+(requireKey as any)[Symbol.for('skip-override')] = true;
+export default requireKey;
+@@ app s-skip-override-cjs | silent
+@@ file package.json
+{
+  "name": "s-skip-override-cjs",
+  "private": true,
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "*"
+  }
+}
+@@ file src/app.js
+const fastify = require('fastify')();
+fastify.register(require('./plugins/api-key'));
+fastify.register(require('./routes/coupons'), { prefix: '/coupons' });
+module.exports = fastify;
+@@ file src/plugins/api-key.js
+module.exports = async function apiKey(fastify) {
+  fastify.addHook('onRequest', async (request, reply) => {
+    const key = process.env.ADMIN_KEY;
+    if (!key || request.headers['x-admin-key'] !== key) return reply.code(401).send({ error: 'unauthorized' });
+  });
+};
+module.exports[Symbol.for('skip-override')] = true;
+@@ file src/routes/coupons.js
+const { Pool } = require('pg');
+const pool = new Pool();
+module.exports = async function (fastify) {
+  fastify.delete('/:code', async (request, reply) => {
+    await pool.query('DELETE FROM coupons WHERE code = $1', [request.params.code]);
+    return reply.code(204).send();
+  });
+};
+@@ app s-user-or-empty-helper | silent
+@@ file package.json
+{
+  "name": "s-user-or-empty-helper",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { prisma } from './db';
+const userIdOf = (request: FastifyRequest) => (request.user as { sub?: string } | undefined)?.sub ?? '';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    await prisma.order.deleteMany({ where: { id: request.params.id, userId: userIdOf(request) } });
+    return reply.code(204).send();
+  });
+}
+@@ app s-user-or-null-prisma | silent
+@@ file package.json
+{
+  "name": "s-user-or-null-prisma",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file prisma/schema.prisma = ga1
+@@ file src/app.ts = ga8
+@@ file src/auth.ts = ga2
+@@ file src/db.ts = ga3
+@@ file src/orders.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+export default async function orders(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.delete<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const userId = request.user?.sub ?? null;
+    await prisma.order.deleteMany({ where: { id: request.params.id, userId } });
+    return reply.code(204).send();
+  });
+}
+@@ shared gd1
+import { PrismaClient } from '@prisma/client';
+export const prisma = new PrismaClient();
+@@ shared gd2
+import fp from 'fastify-plugin';
+import jwt from '@fastify/jwt';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+export default fp(async (app) => {
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      await request.jwtVerify();
+    } catch {
+      return reply.code(401).send({ error: 'Unauthorized' });
+    }
+  });
+});
+@@ app h-autoload-deps | object-ownership
+@@ file package.json
+{
+  "name": "h-autoload-deps",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/autoload": "*",
+    "@fastify/auth": "*",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/app.ts
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import autoload from '@fastify/autoload';
+import Fastify from 'fastify';
+const here = dirname(fileURLToPath(import.meta.url));
+const app = Fastify();
+app.register(autoload, { dir: join(here, 'plugins') });
+app.register(autoload, { dir: join(here, 'routes'), options: { prefix: '/api' } });
+await app.listen({ port: 3000 });
+@@ file src/plugins/access.ts
+import fp from 'fastify-plugin';
+export default fp(async (app) => {
+  app.decorate('signedIn', app.auth([app.verifyJwt]));
+}, { name: 'access', dependencies: ['strategies'] });
+@@ file src/plugins/prisma.ts
+import fp from 'fastify-plugin';
+import { PrismaClient } from '@prisma/client';
+export default fp(async (app) => { app.decorate('prisma', new PrismaClient()); }, { name: 'prisma' });
+@@ file src/plugins/strategies.ts
+import fp from 'fastify-plugin';
+import auth from '@fastify/auth';
+import jwt from '@fastify/jwt';
+import type { FastifyRequest } from 'fastify';
+export default fp(async (app) => {
+  await app.register(auth);
+  await app.register(jwt, { secret: process.env.JWT_SECRET! });
+  app.decorate('verifyJwt', async (request: FastifyRequest) => { await request.jwtVerify(); });
+}, { name: 'strategies' });
+@@ file src/routes/shelves.ts
+import type { FastifyInstance } from 'fastify';
+export default async function (app: FastifyInstance) {
+  app.addHook('preHandler', app.signedIn);
+  app.get('/shelves', async (request) => app.prisma.shelf.findMany({ where: { userId: request.user.sub }, take: 50 }));
+  app.delete<{ Params: { id: string } }>('/shelves/:id', async (request, reply) => {
+    await app.prisma.shelf.delete({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ app h-extract-token | csrf
+@@ file package.json
+{
+  "name": "h-extract-token",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/cookie": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/account.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function account(app: FastifyInstance) {
+  app.addHook('onRequest', async (request) => { await request.jwtVerify(); });
+  app.post('/close', async (request, reply) => {
+    await prisma.user.update({ where: { id: request.user.sub }, data: { closedAt: new Date() } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import jwt from '@fastify/jwt';
+import account from './account.js';
+
+const app = Fastify();
+await app.register(cookie);
+await app.register(jwt, {
+  secret: process.env.JWT_SECRET!,
+  verify: { extractToken: (request) => request.cookies.access_token },
+});
+await app.register(account, { prefix: '/account' });
+await app.listen({ port: 3000 });
+@@ app h-model-filter | object-ownership
+@@ file package.json
+{
+  "name": "h-public-delete",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/routes.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+export default async function routes(app: FastifyInstance) {
+  app.addHook('onRequest', app.authenticate);
+  app.get('/filters', async (request) => prisma.filter.findMany({ where: { userId: request.user.sub }, take: 24 }));
+  app.delete<{ Params: { id: string } }>('/filters/:id', async (request, reply) => {
+    await prisma.filter.deleteMany({ where: { id: request.params.id } });
+    return reply.code(204).send();
+  });
+}
+@@ file src/server.ts
+import Fastify from 'fastify';
+import auth from './plugins/auth.js';
+import routes from './routes.js';
+
+const app = Fastify({ logger: true });
+await app.register(auth);
+await app.register(routes, { prefix: '/api' });
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' });
+@@ app h-optional-reason | csrf
+@@ file package.json
+{
+  "name": "h-optional-reason",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/membership.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function membership(app: FastifyInstance) {
+  app.addHook('preHandler', async (request, reply) => {
+    if (!request.session.userId) return reply.code(401).send({ error: 'Please sign in' });
+  });
+  app.post<{ Body?: { reason?: string } }>('/cancel', async (request) => {
+    const reason = request.body?.reason?.slice(0, 500) ?? null;
+    await prisma.membership.update({
+      where: { userId: request.session.userId },
+      data: { status: 'cancelled', reason },
+    });
+    return { cancelled: true };
+  });
+}
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import session from '@fastify/session';
+import membership from './membership.js';
+
+const app = Fastify();
+await app.register(cookie);
+await app.register(session, { secret: process.env.SESSION_SECRET!, cookie: { secure: true, sameSite: 'none' } });
+await app.register(membership, { prefix: '/membership' });
+await app.listen({ port: 3000 });
+@@ app h-verify-callback-log | unauthenticated-write
+@@ file package.json
+{
+  "name": "h-verify-callback-log",
+  "dependencies": {
+    "fastify": "4.29.1",
+    "@fastify/jwt": "*",
+    "@fastify/postgres": "*"
+  }
+}
+@@ file routes/tickets.js
+module.exports = function (fastify, opts, done) {
+  fastify.addHook('onRequest', (request, reply, next) => {
+    const token = (request.headers.authorization || '').replace('Bearer ', '')
+    fastify.jwt.verify(token || 'none', (err, decoded) => {
+      if (err) request.log.info({ err }, 'anonymous request')
+      request.user = decoded
+      next()
+    })
+  })
+  fastify.delete('/:id', async (request, reply) => {
+    await fastify.pg.query('DELETE FROM tickets WHERE id = $1', [request.params.id])
+    return reply.code(204).send()
+  })
+  done()
+}
+@@ file server.js
+const fastify = require('fastify')({ logger: true })
+fastify.register(require('@fastify/jwt'), { secret: process.env.JWT_SECRET })
+fastify.register(require('@fastify/postgres'), { connectionString: process.env.DATABASE_URL })
+fastify.register(require('./routes/tickets'), { prefix: '/tickets' })
+fastify.listen({ port: 3000 })
+@@ app h-write-reason-only | csrf
+@@ file package.json
+{
+  "name": "h-write-reason-only",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "*",
+    "@fastify/session": "*",
+    "pg": "*"
+  }
+}
+@@ file src/server.js
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import session from '@fastify/session'
+import pg from 'pg'
+const pool = new pg.Pool()
+const app = Fastify()
+await app.register(cookie)
+await app.register(session, { secret: process.env.SESSION_SECRET, cookie: { secure: true, sameSite: 'none' } })
+app.post('/newsletter/toggle', async (request, reply) => {
+  if (!request.session.userId) return reply.code(401).send({ error: 'Sign in first' })
+  const { subscribed = false } = request.body ?? {}
+  await pool.query('UPDATE users SET subscribed = $1 WHERE id = $2', [subscribed, request.session.userId])
+  return { subscribed }
+})
+await app.listen({ port: 3000 })
+@@ app h-ws-handler | object-ownership
+@@ file package.json
+{
+  "name": "h-ws-handler",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/websocket": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/documents.ts
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './prisma.js';
+
+export default async function documents(app: FastifyInstance) {
+  app.route<{ Params: { id: string } }>({
+    method: 'GET',
+    url: '/:id',
+    preValidation: app.authenticate,
+    handler: async (request, reply) => {
+      const doc = await prisma.document.findFirst({ where: { id: request.params.id, ownerId: request.user.sub } });
+      return doc ?? reply.code(404).send({ error: 'Not found' });
+    },
+    wsHandler: (socket, request) => {
+      socket.on('message', async (raw) => {
+        const content = raw.toString().slice(0, 10_000);
+        await prisma.document.update({ where: { id: request.params.id }, data: { content } });
+        socket.send('saved');
+      });
+    },
+  });
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import auth from './plugins/auth.js';
+import documents from './documents.js';
+
+const app = Fastify();
+await app.register(auth);
+await app.register(websocket);
+await app.register(documents, { prefix: '/documents' });
+await app.listen({ port: 3000 });
+@@ app h-ws-onmessage | object-ownership
+@@ file package.json
+{
+  "name": "h-ws-onmessage",
+  "type": "module",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/jwt": "*",
+    "@fastify/websocket": "*",
+    "fastify-plugin": "*",
+    "@prisma/client": "*"
+  }
+}
+@@ file src/plugins/auth.ts = gd2
+@@ file src/prisma.ts = gd1
+@@ file src/server.ts
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import auth from './plugins/auth.js';
+import { prisma } from './prisma.js';
+const app = Fastify();
+await app.register(auth);
+await app.register(websocket);
+app.get('/canvases', { onRequest: app.authenticate }, async (request) => prisma.canvas.findMany({ where: { ownerId: request.user.sub }, take: 20 }));
+await app.register(async (live) => {
+  live.addHook('preValidation', live.authenticate);
+  live.get<{ Params: { id: string } }>('/canvases/:id/live', { websocket: true }, (socket, request) => {
+    socket.onmessage = async (event) => {
+      await prisma.canvas.update({ where: { id: request.params.id }, data: { drawing: String(event.data).slice(0, 5000) } });
+    };
+  });
+});
+await app.listen({ port: 3000 });

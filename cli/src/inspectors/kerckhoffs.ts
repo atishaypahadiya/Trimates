@@ -88,7 +88,14 @@ const isSecret = (rule: string, ext: Record<string, unknown>) => SECRET_CHECKS.h
 // What a finding Kerckhoffs marks as a check that did not run left unjudged, when the mark is one Trimates knows.
 function notRunOf(ext: Record<string, unknown>): NotRun | undefined {
   const n = record(ext.notJudged);
-  if (n.what === 'routes' && typeof n.framework === 'string' && /^[\w.+ -]{1,40}$/.test(n.framework)) return { what: 'routes', framework: n.framework };
+  if (n.what === 'routes' && typeof n.framework === 'string' && /^[\w.+ -]{1,40}$/.test(n.framework)) {
+    // One note for a package names its checks. With routes, those alone could not be followed; without, none was read.
+    const app = typeof n.project === 'string' && n.project.length <= 300 ? n.project : undefined;
+    const checks = Array.isArray(n.checks) && n.checks.length ? n.checks.length : undefined;
+    const more = Number.isSafeInteger(n.unlisted) && (n.unlisted as number) > 0 ? (n.unlisted as number) : 0;
+    const left = checks && Array.isArray(n.routes) ? new Set(n.routes.map((r) => [record(r).method, record(r).path, record(r).file, record(r).line].join(' '))).size + more : undefined;
+    return { what: 'routes', framework: n.framework, ...(app ? { app } : {}), ...(checks ? { checks } : {}), ...(left ? { left } : {}) };
+  }
   if (n.what === 'advisories' && Number.isSafeInteger(n.packages) && (n.packages as number) >= 0) return { what: 'advisories', packages: n.packages as number };
   return undefined;
 }
@@ -96,7 +103,8 @@ function notRunOf(ext: Record<string, unknown>): NotRun | undefined {
 export function shapeSecret(written: Record<string, unknown>, read: Finding): Finding {
   const ext = record(written.kerckhoffs);
   const notRun = read.severity === 'info' ? notRunOf(ext) : undefined;
-  const f = notRun ? { ...read, notRun } : read;
+  const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.word ? ('owner-word' as const) : undefined;
+  const f = notRun ? { ...read, notRun } : look ? { ...read, look } : read;
   if (!isSecret(f.rule, ext)) return f;
   const out = { ...f, message: tell(f.rule, f.severity, written, ext) };
   told.add(out);
@@ -156,11 +164,12 @@ function partlyRead(json: string | undefined): string | undefined {
     return undefined;
   }
   const n = scope?.partly;
-  if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) return undefined;
-  const short = (Array.isArray(scope!.short) ? scope!.short : []).filter((s): s is string => typeof s === 'string' && s.trim() !== '');
+  const short = (Array.isArray(scope?.short) ? scope?.short : []).filter((s): s is string => typeof s === 'string' && s.trim() !== '');
+  const counted = typeof n === 'number' && Number.isInteger(n) && n > 0;
+  if (!counted && !short.length) return undefined;
   const said = short.slice(0, 5).map((s) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300));
   const more = short.length > 5 ? `; and ${short.length - 5} more` : '';
-  return `${n} place${n === 1 ? ' was' : 's were'} read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`;
+  return `${counted ? `${n} place${n === 1 ? ' was' : 's were'} ` : ''}read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`;
 }
 
 export function parseKerckhoffs(run: RunOutput): Parsed {

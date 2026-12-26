@@ -31,6 +31,7 @@ import { OUTPUT_DIRS } from './refs.js';
 import { decode, Plain } from './isolate.js';
 import { tokenize, closing, parts, isName, isPunct, source } from './js.js';
 import { readNext, middlewareFor, covers } from './next.js';
+import { apps } from './app/index.js';
 
 export const METHODS = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE', del: 'DELETE', all: 'ALL', options: 'OPTIONS', head: 'HEAD' };
 export const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
@@ -43,6 +44,14 @@ export const jsFiles = (root) => walk(root, (name) => JS.test(name) && !/\.d\.[c
 
 // Next.js routes, by the tokens readJs returned for their file.
 const NEXT = new WeakMap();
+
+// Lines of a file whose registrations lib/app/ reads (Hono, Fastify), by
+// its tokens: read here too, a route would be judged twice, and as Express.
+const TAKEN = new WeakMap();
+function untaken(tokens, list) {
+  const lines = TAKEN.get(tokens);
+  return lines ? list.filter((r) => !lines.has(r.verbLine ?? r.line)) : list;
+}
 
 // A registration with a path and a function after it: app.get('/x', fn,
 // async (req, res) => ...). Tells a server file from client code.
@@ -69,6 +78,8 @@ export function readJs(root, file, notes = null) {
     notes.push(`${file}: not read as JavaScript (${e.message}), and it registers no routes`);
     return null;
   }
+  const taken = apps(root).claimed.get(file);
+  if (taken) TAKEN.set(tokens, taken);
   const next = readNext(file, tokens);
   if (!next) return { text, tokens };
   const mw = next.project === null ? null : middlewareFor(root, next.project);
@@ -181,7 +192,7 @@ export function routesIn(file, text, tokens) {
       const first = args[0];
       const path = first[0] === first[1] && tokens[first[0]].type === 'str' ? tokens[first[0]].value : null;
       const rest = path === null ? args : args.slice(1);
-      uses.push({ path, names: rest.map(([a, b]) => argName(tokens, a, b)).filter(Boolean), call: i, line: tokens[i].line, file });
+      uses.push({ path, names: rest.map(([a, b]) => argName(tokens, a, b)).filter(Boolean), call: i, line: tokens[i].line, file, verbLine: tokens[i + 2].line });
       continue;
     }
     const method = METHODS[verb];
@@ -205,9 +216,9 @@ export function routesIn(file, text, tokens) {
         handler = { from: f.from, to: f.to, line: f.line, name: tokens[ha].value, req, res };
       }
     }
-    routes.push({ method, path, file, line: tokens[i].line, call: i, middleware, handler });
+    routes.push({ method, path, file, line: tokens[i].line, call: i, middleware, handler, ...(TAKEN.has(tokens) ? { verbLine: tokens[i + 2].line } : {}) });
   }
-  return { routes, uses };
+  return { routes: untaken(tokens, routes), uses: untaken(tokens, uses) };
 }
 
 // Middleware names that say authentication: requireUser, requireAuth,

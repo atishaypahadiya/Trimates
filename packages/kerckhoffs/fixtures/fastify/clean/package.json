@@ -1,0 +1,15 @@
+{
+  "name": "kerckhoffs-fixture-k72",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "@fastify/cookie": "11.0.2",
+    "@fastify/formbody": "8.0.2",
+    "pg": "8.13.1",
+    "drizzle-orm": "0.45.1",
+    "stripe": "20.1.0"
+  }
+}

@@ -33,6 +33,10 @@ import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
+import { heed } from '../lib/word.js';
+import { apps } from '../lib/app/index.js';
+import { assure } from '../lib/app/weigh.js';
+import { gather } from '../lib/app/notes.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -122,16 +126,32 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const findings = [];
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
-  enter(root, scope.exclude);
+  const asked = new Map();
+  enter(root, scope.exclude, scope.word, asked);
   takeSkipped();
+  const known = [];
   let read = 0;
+  let followed = false;
   try {
     read = walk(root).length;
     runChecks(root, { only, modules, findings, incomplete, run, started });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    for (const r of routeTable(root, [])) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    const table = routeTable(root, [], known);
+    known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    followed = apps(root).used.length > 0;
+    const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
+    let partly = short.length;
+    // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
+    if (apps(root).judged) {
+      const { places, notes } = apps(root).short();
+      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
+      partly += places;
+      short.push(...notes);
+    }
+    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
@@ -143,7 +163,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // --live, the probes were still sent, and their observations stand.
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
-    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
+    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
     run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
   }
@@ -152,23 +172,44 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
+  const word = [];
+  enter(root, scope.exclude, scope.word, asked);
+  try { heed(findings, known, word); } finally { leave(); }
+  if (word.length) run.scope.notes = [...run.scope.notes, ...word];
+  // A run of some checks answers for those: each says what it left. Where only
+  // Express and Next.js are read, so does every other run.
+  const said = only || !followed ? findings : gather(findings);
   // Checks that share a reader report the same gaps; each is said once.
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
-  return report({ ...base, findings, run });
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
+  return report({ ...base, findings: said, run });
 }
 
 // A live finding on the same check and endpoint as a static one is that
 // finding, confirmed (finding/1: detection is not part of the fingerprint):
 // it keeps the static fingerprint and location, gains "live" and the
 // requests, and the more severe of the two severities. Others are added.
+// answersAt, of the routes that were followed, names the lines each one answers
+// from: error text is found in the code at the line that sends it, once for
+// every route whose errors end there.
 const RANK = { info: 0, warning: 1, error: 2 };
-export function mergeLive(findings, live) {
+// A finding known by the line it is at gains the routes it was seen on.
+const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.where, endpoints: [...had, ...lf.where.endpoints.filter((e) => !had.some((h) => h.method === e.method && h.route === e.route))] }; };
+export function mergeLive(findings, live, answersAt = new Map()) {
   for (const lf of live) {
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
-    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`))) : null;
+    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
+      ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
+    if (f?.kerckhoffs?.live && lf.severity !== 'info' && eps.every((e) => answersAt.has(e))) {
+      f.message = `${f.message} The same on ${eps.join(', ')}.`;
+      name(f, lf);
+      f.kerckhoffs.live = { ...f.kerckhoffs.live, requests: [...f.kerckhoffs.live.requests, ...lf.kerckhoffs.live.requests] };
+      continue;
+    }
     if (!f || lf.severity === 'info') { findings.push(lf); continue; }
     f.detection = [...new Set([...f.detection, 'live'])];
+    if (!f.where.endpoints) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
+    if (f.kerckhoffs?.byHand) assure(f);
     f.message = `${f.message} Confirmed live: ${lf.message}`;
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
   }
@@ -241,7 +282,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   const scope = readScope(root);
   if (scope.error) return scan(dir, { started });
   const { brief, gaps: briefGaps } = briefFor(root, '.');
-  enter(root, scope.exclude);
+  enter(root, scope.exclude, scope.word);
   let live = null;
   let fromDb = null;
   try {
@@ -284,7 +325,7 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 function runChecks(root, { only, modules, findings, incomplete, run, started }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
-    try { r = c.run(root, { started }); } catch (e) {
+    try { r = c.run(root, { started, only }); } catch (e) {
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
@@ -405,6 +446,8 @@ if (process.argv[1] && invoked()) {
   let r;
   try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
+  // Piped into head: it closes early, and the report is already on disk.
+  process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));
   for (const f of r.findings) {
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
@@ -414,6 +457,9 @@ if (process.argv[1] && invoked()) {
   // severity: "nothing found" and "nothing found, 3 unchecked" differ.
   const unverified = r.findings.filter((f) => f.kerckhoffs?.unverified).length;
   const skipped = r.kerckhoffs?.scope?.skipped ?? 0;
-  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
-  process.exit(exitCode(r));
+  const { partly = 0, short = [] } = r.kerckhoffs?.scope ?? {};
+  if (partly) console.log(`\nRead in part, so something there may have been missed:\n${short.map((n) => `  ${n}`).join('\n')}\n`);
+  console.log(`${r.status}${partly ? `, ${partly} place${partly === 1 ? '' : 's'} read in part` : ''}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  // A pipe on macOS is written later, and exit() drops what still waits.
+  process.stdout.write('', () => process.exit(exitCode(r)));
 }

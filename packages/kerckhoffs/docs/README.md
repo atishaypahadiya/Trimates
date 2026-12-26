@@ -14,6 +14,7 @@
 
 - [Who it's for, and its limits](explanation/scope.md): who version 0.7.2 serves, what comes next, and what it does not read.
 - [Evidence](explanation/evidence.md): the checks, the fixtures, the measurements on unseen cases, and what fails the build.
+- [How sure a finding is](explanation/how-sure.md): on Hono and Fastify, why the route checks say check by hand, and what was measured for each.
 - [How Kerckhoffs compares](explanation/comparison.md): against Semgrep Community Edition and Splinter.
 - [How Kerckhoffs judges](explanation/design.md): why it reads and never runs, what complete and partial mean, why reports hold no secret values, and the set it belongs to.
 - [Live mode](explanation/live-mode.md): the loopback rule, the test accounts and the timing rules.

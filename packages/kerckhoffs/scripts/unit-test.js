@@ -346,12 +346,12 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   const dir = join(ROOT, 'dist', 'unit-not-judged');
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'src'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'unit-not-judged', dependencies: { hono: '4.6.0' } }, null, 2));
-  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'unit-not-judged', lockfileVersion: 3, packages: { '': { name: 'unit-not-judged' }, 'node_modules/hono': { version: '4.6.0' }, 'node_modules/a': { version: '1.0.0' } } }, null, 2));
-  writeFileSync(join(dir, 'src', 'index.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/', (c) => c.text('ok'));\nexport default app;\n");
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'unit-not-judged', dependencies: { koa: '3.0.1' } }, null, 2));
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({ name: 'unit-not-judged', lockfileVersion: 3, packages: { '': { name: 'unit-not-judged' }, 'node_modules/koa': { version: '3.0.1' }, 'node_modules/a': { version: '1.0.0' } } }, null, 2));
+  writeFileSync(join(dir, 'src', 'index.js'), "import Koa from 'koa';\nconst app = new Koa();\napp.use((ctx) => { ctx.body = 'ok'; });\nexport default app;\n");
   const r = await scan(dir);
   const of = (check) => r.findings.filter((f) => f.check === check).map((f) => f.kerckhoffs?.notJudged);
-  ok('not judged: a route check on a framework it does not read', same(of('object-ownership'), [{ what: 'routes', framework: 'Hono' }]), JSON.stringify(of('object-ownership')));
+  ok('not judged: a route check on a framework it does not read', same(of('object-ownership'), [{ what: 'routes', framework: 'Koa' }]), JSON.stringify(of('object-ownership')));
   ok('not judged: dependencies with no advisory file', same(of('known-vuln-dependency'), [{ what: 'advisories', packages: 2 }]), JSON.stringify(of('known-vuln-dependency')));
   ok('not judged: a finding that judged something has no such mark', r.findings.filter((f) => f.severity !== 'info').every((f) => !f.kerckhoffs?.notJudged));
   rmSync(dir, { recursive: true, force: true });
@@ -814,6 +814,19 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const before = paths.length;
     const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
+  }
+  {
+    // The server above answers every path the same way: nothing shows that a
+    // followed route was reached. A route that was not read is named.
+    const one = join(UNIT, 'live-hono-app');
+    mkdirSync(one, { recursive: true });
+    writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
+    writeFileSync(join(one, 'server.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.put('/notes/:id', async (c) => { const found = notes.get(c.req.param('id')); if (!found) return c.json({ error: 'none' }, 404); found.title = 'x'; return c.json(found); });\nconst notes = new Map();\napp.get(process.env.HEALTH_PATH, (c) => c.text('ok'));\nexport default app;\n");
+    const before = paths.length;
+    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const at = p.probed.find((q) => q.route === '/notes/:id');
+    ok('live: a followed app that answers any path alike leaves the route unclear', p.findings.length === 0 && at?.outcome === 'unclear' && /as the app does for a path it does not have/.test(at.reason ?? '') && paths.slice(before).some((x) => x.includes('kerckhoffs-no-such-path')), JSON.stringify(p.probed));
+    ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
   }
   {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
@@ -1781,6 +1794,10 @@ const fileOf = (f) => f.where.locations[0].file;
   rmSync(join(repo, '.git', 'objects', first.slice(0, 2), first.slice(2)));
   const r2 = scan(repo, { only: ['secret-in-history'] });
   ok('history: a missing parent in a clone not marked shallow is a gap', r2.status === 'partial' && /not marked shallow/.test(r2.reason) && !r2.findings.length);
+  writeFileSync(join(repo, '.git', 'shallow'), `${g('rev-parse', 'main').trim()}\n`);
+  const r3 = scan(repo, { only: ['secret-in-history'] });
+  const { partly, short = [], notes = [] } = r3.kerckhoffs.scope;
+  ok('history: a shallow clone is no finding, and is counted and said among what was read in part, with how to fetch the rest', r3.status === 'complete' && !r3.findings.length && partly === 1 && short.length === 1 && /git fetch --unshallow/.test(short[0]) && /fetch-depth: 0/.test(short[0]) && notes.includes(short[0]), JSON.stringify([r3.status, r3.findings.length, r3.kerckhoffs.scope]).slice(0, 400));
 }
 
 // .dockerignore patterns through the shared glob: a name without ** is

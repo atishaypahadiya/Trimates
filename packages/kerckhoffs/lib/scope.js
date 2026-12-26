@@ -3,6 +3,9 @@
 //
 //   { "exclude": ["fixtures/", "dist/", "docs/example.env"] }
 //
+// It may also hold what the owner says of a route or a middleware
+// (lib/word.js).
+//
 // Each entry is a path relative to the scan root, with / separators: a
 // directory (a trailing / is optional) excludes everything under it, a file
 // excludes that file. No globs, no "..", nothing absolute. The config is read
@@ -25,6 +28,7 @@ import { validate } from '../core/schema.js';
 import { decode, describe } from './isolate.js';
 
 export const CONFIG = 'kerckhoffs.config.json';
+const NO_WORD = { publicRoutes: [], adminChecks: [] };
 const schema = JSON.parse(readFileSync(new URL('../schema/config.schema.json', import.meta.url), 'utf8'));
 
 // The scan root's config: { exclude: [...], notes: [] }, or { error } when
@@ -32,7 +36,7 @@ const schema = JSON.parse(readFileSync(new URL('../schema/config.schema.json', i
 // excluded.
 export function readScope(root) {
   const at = join(root, CONFIG);
-  if (!existsSync(at)) return { config: null, exclude: [], advisories: [], since: null, notes: [] };
+  if (!existsSync(at)) return { config: null, exclude: [], advisories: [], since: null, word: NO_WORD, notes: [] };
   let cfg;
   try { cfg = JSON.parse(decode(readFileSync(at))); } catch (e) { return { error: `${CONFIG} is not valid JSON (${describe(e)})` }; }
   const errors = validate(schema, cfg);
@@ -41,7 +45,7 @@ export function readScope(root) {
   const notes = exclude.filter((p) => !existsSync(join(root, p))).map((p) => `${CONFIG}: exclude entry ${p} matches nothing`);
   const since = cfg.history?.since === undefined ? null : sinceOf(root, cfg.history.since);
   if (since?.error) return { error: since.error };
-  return { config: CONFIG, exclude, advisories: cfg.advisories ?? [], since, notes };
+  return { config: CONFIG, exclude, advisories: cfg.advisories ?? [], since, word: { publicRoutes: cfg.publicRoutes ?? [], adminChecks: cfg.adminChecks ?? [] }, notes };
 }
 
 // history.since as { commit } (a full id) or { time } (seconds), or { error }:
@@ -67,7 +71,7 @@ function sinceOf(root, value) {
 }
 
 let active = null;
-export const enter = (root, exclude) => { active = { root, exclude }; };
+export const enter = (root, exclude, word = NO_WORD, asked = new Map()) => { active = { root, exclude, word, asked }; };
 export const leave = () => { active = null; };
 // The running scan, as an object to key per-scan caches on (null outside
 // a scan): a cache keyed on it never outlives the scan that filled it.

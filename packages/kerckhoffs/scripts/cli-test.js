@@ -157,6 +157,16 @@ const emailCatchAll = catchAll('cli-catch-all-email', "request.auth.token.email.
 // Can't verify: a Supabase policy condition Kerckhoffs cannot evaluate.
 // On an owner table, info: exit 0, counted in the summary. On a server
 // table, a warning that the brief or the policy is wrong: exit 1.
+{
+  const many = join(OUT, 'cli-many');
+  mkdirSync(many, { recursive: true });
+  writeFileSync(join(many, 'package.json'), '{ "name": "many", "private": true }\n');
+  writeFileSync(join(many, 'page.jsx'), `export const Page = ({ rows }) => <main>\n${'<div dangerouslySetInnerHTML={{ __html: rows.body }} />\n'.repeat(1500)}</main>;\n`);
+  const slow = spawnSync('/bin/sh', ['-c', '{ "$0" "$1" "$2" --out "$3"; echo "exit $?" >&2; } | { sleep 3; tail -n 1; }', process.execPath, BIN, many, join(OUT, 'many.json')], { cwd: ROOT, encoding: 'utf8' });
+  ok('more output than a pipe holds, read slowly: the last line is still there', /^complete: \d{4} finding/.test(slow.stdout) && /exit 1$/.test(slow.stderr.trim()), `${slow.stdout.slice(0, 120)} ${slow.stderr.slice(0, 120)}`);
+  const shut = spawnSync('/bin/sh', ['-c', '{ "$0" "$1" "$2" --out "$3"; echo "exit $?" >&2; } | head -n 1', process.execPath, BIN, many, join(OUT, 'many.json')], { cwd: ROOT, encoding: 'utf8' });
+  ok('the reader of the output stops early: the same exit code, and no failure reported', shut.stderr.trim() === 'exit 1', shut.stderr.slice(0, 200));
+}
 const unverifiable = (name, access) => {
   const d = join(OUT, name);
   rmSync(d, { recursive: true, force: true });

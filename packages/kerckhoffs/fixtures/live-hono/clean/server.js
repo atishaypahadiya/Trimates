@@ -1,0 +1,105 @@
+// Kerckhoffs fixture. Local only, never deployed, never installed.
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { csrf } from 'hono/csrf';
+import { getCookie, setCookie } from 'hono/cookie';
+import { serve } from '@hono/node-server';
+import { getConnInfo } from '@hono/node-server/conninfo';
+
+const db = new DatabaseSync(':memory:');
+db.exec(`
+  create table users (id integer primary key, email text unique, password text);
+  create table sessions (token text primary key, user_id integer);
+  create table products (id integer primary key, name text, price_cents integer);
+  create table orders (id integer primary key, user_id integer, note text);
+  create table notes (id integer primary key, user_id integer, body text);
+  create table drafts (id integer primary key, at text);
+  insert into users values (1, 'alice@example.test', 'fixture-password-a'), (2, 'bob@example.test', 'fixture-password-b');
+  insert into products values (1, 'Mug', 1200), (2, 'Tee', 2400);
+  insert into orders values (11, 1, 'for alice'), (12, 2, 'for bob');
+`);
+
+const app = new Hono();
+app.use('*', cors({ origin: 'https://shop.example.test', credentials: true }));
+app.use(csrf());
+app.onError((err, c) => c.json({ error: 'something went wrong' }, 500));
+
+const attempts = new Map();
+const limitBy = (keyOf) => async (c, next) => {
+  const key = keyOf(c);
+  const n = (attempts.get(key) ?? 0) + 1;
+  attempts.set(key, n);
+  if (n > 5) return c.json({ error: 'slow down' }, 429);
+  await next();
+};
+const addressOf = (c) => getConnInfo(c).remote.address;
+
+const signedIn = async (c, next) => {
+  const user = db.prepare('select users.id, users.email from sessions join users on users.id = sessions.user_id where sessions.token = ?').get(getCookie(c, 'session') ?? '');
+  if (!user) return c.json({ error: 'sign in' }, 401);
+  c.set('user', user);
+  await next();
+};
+
+app.get('/health', (c) => c.json({ ok: true }));
+
+app.post('/api/login', limitBy((c) => `login:${addressOf(c)}`), async (c) => {
+  const { email, password } = await c.req.json();
+  const user = db.prepare('select id from users where email = ? and password = ?').get(String(email), String(password));
+  if (!user) return c.json({ error: 'wrong email or password' }, 401);
+  const token = randomBytes(16).toString('hex');
+  db.prepare('insert into sessions values (?, ?)').run(token, user.id);
+  setCookie(c, 'session', token, { httpOnly: true, sameSite: 'Lax', path: '/' });
+  return c.json({ ok: true });
+});
+
+app.post('/api/password/forgot', limitBy((c) => `forgot:${addressOf(c)}`), (c) => c.json({ sent: true }));
+
+app.post('/api/register', async (c) => {
+  const { email, password } = await c.req.json();
+  db.prepare('insert into users (email, password) values (?, ?)').run(String(email), String(password));
+  return c.json({ ok: true }, 201);
+});
+
+app.get('/api/drafts/new', (c) => {
+  const { lastInsertRowid } = db.prepare('insert into drafts (at) values (?)').run(new Date().toISOString());
+  return c.json({ id: Number(lastInsertRowid) });
+});
+
+const orders = new Hono();
+orders.use(signedIn);
+orders.get('/', (c) => c.json(db.prepare('select id, note from orders where user_id = ?').all(c.get('user').id)));
+orders.get('/:id{[0-9]+}', (c) => {
+  const order = db.prepare('select id, note from orders where id = ? and user_id = ?').get(Number(c.req.param('id')), c.get('user').id);
+  return order ? c.json(order) : c.json({ error: 'no such order' }, 404);
+});
+orders.delete('/:id{[0-9]+}', (c) => {
+  const { changes } = db.prepare('delete from orders where id = ? and user_id = ?').run(Number(c.req.param('id')), c.get('user').id);
+  return changes ? c.json({ ok: true }) : c.json({ error: 'no such order' }, 404);
+});
+app.route('/api/orders', orders);
+
+app.delete('/api/products/:id', signedIn, (c) => {
+  const { changes } = db.prepare('delete from products where id = ?').run(Number(c.req.param('id')));
+  return changes ? c.json({ ok: true }) : c.json({ error: 'no such product' }, 404);
+});
+
+app.post('/api/products/:id/notes', signedIn, async (c) => {
+  const { body } = await c.req.json().catch(() => ({ body: '' }));
+  db.prepare('insert into notes (user_id, body) values (?, ?)').run(c.get('user').id, String(body).slice(0, 200));
+  return c.json({ ok: true }, 201);
+});
+
+app.get('/api/preview', signedIn, async (c) => {
+  const url = c.req.query('url') ?? '';
+  if (new URL(url, 'http://none.invalid').origin !== 'https://images.example.test') return c.json({ error: 'not an image of ours' }, 400);
+  const res = await fetch(url, { redirect: 'error' });
+  return c.json({ status: res.status });
+});
+
+const tables = ['users', 'products', 'orders', 'notes', 'drafts'];
+app.get('/counts', (c) => c.json(Object.fromEntries(tables.map((t) => [t, db.prepare(`select count(*) as n from ${t}`).get().n]))));
+
+serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 0), hostname: '127.0.0.1' }, (info) => console.log(`listening ${info.port}`));
