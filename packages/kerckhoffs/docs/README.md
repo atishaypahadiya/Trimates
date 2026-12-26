@@ -12,7 +12,7 @@
 
 ## Explanation
 
-- [Who it's for, and its limits](explanation/scope.md): who version 0.7.2 serves, what comes next, and what it does not read.
+- [Who it's for, and its limits](explanation/scope.md): who version 0.8.0 serves, what comes next, and what it does not read.
 - [Evidence](explanation/evidence.md): the checks, the fixtures, the measurements on unseen cases, and what fails the build.
 - [How sure a finding is](explanation/how-sure.md): on Hono and Fastify, why the route checks say check by hand, and what was measured for each.
 - [How Kerckhoffs compares](explanation/comparison.md): against Semgrep Community Edition and Splinter.

@@ -25,7 +25,7 @@ You need Node.js 22 or later. Clone the release from the Trimates repository, wh
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch kerckhoffs-v0.7.2 https://github.com/atishaypahadiya/Trimates.git ~/trimates
+git clone --depth 1 --branch kerckhoffs-v0.8.0 https://github.com/atishaypahadiya/Trimates.git ~/trimates
 ```
 
 <!-- run: expect=1 stdout="^complete: [0-9]+ finding" -->

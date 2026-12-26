@@ -1,6 +1,6 @@
 # Kerckhoffs contract
 
-What a caller can rely on when running Kerckhoffs, version 0.7.2. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push that changes Kerckhoffs (`.github/workflows/kerckhoffs-self-test.yml` at the top of the Trimates repository).
+What a caller can rely on when running Kerckhoffs, version 0.8.0. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push that changes Kerckhoffs (`.github/workflows/kerckhoffs-self-test.yml` at the top of the Trimates repository).
 
 ## Invocation
 

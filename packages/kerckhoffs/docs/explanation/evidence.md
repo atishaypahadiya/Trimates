@@ -4,7 +4,7 @@ Numbers written with a hidden mark in this page's source are recomputed from the
 
 ## What it checks
 
-Version 0.7.2 reports <!--n:checks-->65<!--/n--> check ids: <!--n:checks-static-->64<!--/n--> from reading files, in <!--n:check-modules-->40<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
+Version 0.8.0 reports <!--n:checks-->65<!--/n--> check ids: <!--n:checks-static-->64<!--/n--> from reading files, in <!--n:check-modules-->40<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
 
 - Secrets: `secret-in-repo`, `secret-in-history`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `google-api-key`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `pii-in-url`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
 - Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `view-bypasses-rls`, `relation-unprotectable`, `function-definer-exposed`, `function-search-path`, `privilege-column-writable`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.

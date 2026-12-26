@@ -34,6 +34,10 @@ If your project's checks open a browser, the VM downloads Chromium from Playwrig
 
 Ask to continue a run that stopped, and it keeps what it had proved. Ask to see a fix, and its diff opens on the screen. A run's report is still there after `trimates --continue`.
 
+### Hono and Fastify
+
+Trimates now runs Kerckhoffs 0.8.0, which also reads the routes of Hono and Fastify apps. Most of what it finds in them is listed to check by hand, since about 1 in 3 of the problems it reported on projects new to it was wrong.
+
 ### What it can't check
 
 Trimates starts apps that run on Node or Bun, and Kerckhoffs reads JavaScript, TypeScript and HTML. In a project written mostly in another language, the question and the report say so, and never that nothing was found.

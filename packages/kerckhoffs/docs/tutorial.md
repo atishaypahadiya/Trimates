@@ -9,16 +9,16 @@ Check your Node.js version. It must print v22 or later.
 node --version
 ```
 
-Get version 0.7.2 into your home directory. Kerckhoffs lives in the Trimates repository, under `packages/kerckhoffs`.
+Get version 0.8.0 into your home directory. Kerckhoffs lives in the Trimates repository, under `packages/kerckhoffs`.
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch kerckhoffs-v0.7.2 https://github.com/atishaypahadiya/Trimates.git ~/trimates
+git clone --depth 1 --branch kerckhoffs-v0.8.0 https://github.com/atishaypahadiya/Trimates.git ~/trimates
 ```
 
 Check that it runs. It prints its version and the commit it was cloned at.
 
-<!-- run: stdout="^kerckhoffs 0\.7\.2 " -->
+<!-- run: stdout="^kerckhoffs 0\.8\.0 " -->
 ```bash
 node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js --version
 ```

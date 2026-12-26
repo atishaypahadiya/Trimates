@@ -2,7 +2,7 @@
 
 Each section is the release's notes, as published.
 
-## Unreleased
+## 0.8.0 (2026-12-27)
 
 The route checks now read apps built on Hono and Fastify. What they find there is something to check by hand and not an error, because on 99 projects they had never seen, about 1 in 3 of the problems they reported was wrong ([how sure a finding is](docs/explanation/how-sure.md)).
 
