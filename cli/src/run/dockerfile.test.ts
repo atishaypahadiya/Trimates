@@ -156,6 +156,8 @@ describe('what the VM takes of it', () => {
     for (const at of ['/etc/x', '/usr/local/bin/x', '/srv/app/x', '/opt/vmrun', '/home/app/.ssh', '/root', '/var/log/x', '/a/../etc', 'app', '/', '/tmp/x', '/lib64/x', '/srv']) {
       expect([at, valid({ links: [{ at, to: '' }] })]).toEqual([at, at === '/srv']);
       expect([at, mayPlace(at)]).toEqual([at, at === '/srv']);
+    // As the VM's own check has it: a folder of settings in a home is one another user's programs may read.
+    expect(['/home/node/data', '/home/node/.camofox', '/data/.cache/x', '/a/b/c/d/e/f/g/h', '/a/b/c/d/e/f/g/h/i'].map(mayPlace)).toEqual([true, false, false, true, false]);
     }
     expect(valid({ links: [{ at: '/app', to: '../x' }] })).toBe(false);
     expect(valid({ steps: [{ dir: '', run: 'a\nb' }] })).toBe(false);

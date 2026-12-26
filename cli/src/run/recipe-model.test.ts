@@ -138,7 +138,23 @@ describe('a command the project says', () => {
   });
   it('takes each plain install, by the package.json or the lockfile', () => {
     const all = { 'package.json': PKG, 'pnpm-lock.yaml': 'lockfileVersion: 9' };
-    for (const c of ['npm ci', 'npm install', 'pnpm install', 'pnpm install --frozen-lockfile', 'yarn', 'yarn install --immutable', 'bun install']) expect(run(said(all, c, 'package.json', 1))).toBe(c);
+    const by = (more: Record<string, string>, c: string, file = 'package.json') => said({ 'package.json': PKG, ...more }, c, file, 1);
+    const ways: [string, string[]][] = [['package-lock.json', ['npm ci', 'npm install']], ['pnpm-lock.yaml', ['pnpm install', 'pnpm install --frozen-lockfile']], ['yarn.lock', ['yarn', 'yarn install --immutable']], ['bun.lock', ['bun install']]];
+    for (const [lock, own] of ways) {
+      for (const c of own) for (const file of ['package.json', lock]) expect(run(by({ [lock]: '{}' }, c, file))).toBe(c);
+      // Another manager's install is one the project never names, and it reads none of the versions the project locked.
+      for (const c of ways.flatMap(([l, cs]) => (l === lock ? [] : cs))) for (const file of ['package.json', lock]) refused(by({ [lock]: '{}' }, c, file), /not how the project installs/);
+    }
+    const named = JSON.stringify({ name: 'a', packageManager: 'pnpm@10.1.0' });
+    expect(run(by({ 'package.json': named }, 'pnpm install'))).toBe('pnpm install');
+    refused(by({ 'package.json': named }, 'npm install'), /not how the project installs/);
+    // A folder of a workspace installs as the nearest folder above it that says how.
+    const inner = { 'pnpm-lock.yaml': 'lockfileVersion: 9', 'web/package.json': PKG, 'web/src/a.ts': '' };
+    expect(run(said({ 'package.json': PKG, ...inner }, 'pnpm install', 'web/package.json', 1, 'web'))).toBe('pnpm install');
+    refused(said({ 'package.json': PKG, ...inner }, 'npm install', 'web/package.json', 1, 'web'), /not how the project installs/);
+    // With nothing that says which, npm: the one Node brings.
+    expect(run(by({}, 'npm install'))).toBe('npm install');
+    refused(by({}, 'yarn'), /not how the project installs/);
     expect(run(said(all, 'pnpm install', 'pnpm-lock.yaml', 1))).toBe('pnpm install');
   });
   it('reads the last of a script written twice, and scripts all on one line', () => {

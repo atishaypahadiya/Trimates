@@ -53,7 +53,7 @@ const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u206
 const ENV_EXAMPLES = new Set(['.env.example', '.env.sample', '.env.template', '.env.local.example', '.env.development.example', '.env.local.template', '.env.dist', 'env.example', 'template.env', 'example.env', 'sample.env', '.dev.vars.example']);
 export const secretSetting = (name: string) => SENSITIVE_VAR.test(name) || saysSecret(name) || /PASS|SALT|DSN/i.test(name);
 
-const LOCKS = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']);
+const LOCKS = new Map([['package-lock.json', 'npm'], ['npm-shrinkwrap.json', 'npm'], ['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']]);
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|prisma)$/;
 const NOT_SOURCE = /\.(?:test|spec)\.[^/]+$|\.d\.[cm]?ts$|(?:^|\/)(?:node_modules|dist|build)\//;
 const ENV_FILE = /^\.?env$|^\.env|\.env$|\.env\.|^\.dev\.vars|^env\.(?!(?:d\.)?[cm]?[jt]sx?$)/i;
@@ -173,6 +173,17 @@ const INSTALLS = /^(?:npm (?:ci|install|i)|(?:corepack )?pnpm (?:install|i)(?: -
 // A script of one of these names is not what the short form runs: the manager has a command of its own by it.
 const OWN_COMMANDS = new Set(['add', 'audit', 'bin', 'cache', 'config', 'create', 'dedupe', 'deploy', 'dlx', 'env', 'exec', 'fetch', 'global', 'i', 'import', 'info', 'init', 'install', 'link', 'list', 'login', 'node', 'pack', 'patch', 'prune', 'publish', 'rebuild', 'remove', 'run', 'server', 'setup', 'store', 'unlink', 'up', 'update', 'upgrade', 'version', 'why', 'workspace', 'workspaces']);
 
+// The managers a folder's own files name, or the nearest folder's above it: lockfiles, and a package.json's packageManager. Another one's
+// install is no command of the project's, and reads none of the versions it locked.
+function managersOf(project: Project, dir: string): Set<string> {
+  const found = new Set<string>();
+  for (const [lock, pm] of LOCKS) if (project.tracked.has(posix.join(dir, lock))) found.add(pm);
+  const named = /"packageManager"\s*:\s*"(npm|pnpm|yarn|bun)@/.exec(project.read(posix.join(dir, 'package.json')) ?? '')?.[1];
+  if (named) found.add(named);
+  if (found.size) return found;
+  return dir ? managersOf(project, posix.dirname(dir).replace(/^\.$/, '')) : new Set(['npm']);
+}
+
 function scriptRun(run: string): { pm: string; name: string; plain: boolean } | undefined {
   const m = RUNS.exec(run);
   if (!m) return undefined;
@@ -207,7 +218,12 @@ function saidBy(project: Project, c: { run: string; file: string; line: number }
 
   if (LOCKS.has(posix.basename(c.file)) || posix.basename(c.file) === 'package.json') {
     const own = posix.dirname(c.file) === '.' ? '' : posix.dirname(c.file);
-    if (INSTALLS.test(run)) return own === dir ? { run } : elsewhere;
+    if (INSTALLS.test(run)) {
+      const pm = run.replace(/^corepack /, '').split(' ')[0]!;
+      const by = LOCKS.get(posix.basename(c.file));
+      if (by ? by !== pm : !managersOf(project, own).has(pm)) return { why: `The ${label} is not how the project installs: ${c.file} ${by ? `is ${by}'s` : `goes with ${[...managersOf(project, own)].join(' or ')}`}.` };
+      return own === dir ? { run } : elsewhere;
+    }
   }
   const kind = saidKind(c.file);
   if (!kind) return { why: `The ${label} may come only from a package.json, a Dockerfile, a compose file, a CI file, a Procfile or a README.` };
@@ -461,7 +477,7 @@ const SYSTEM = [
   'To give the next recipe: {"recipe":{"folder":"","install":{"folder":"","run":"npm ci","file":"package.json","line":1},"steps":[{"folder":"","run":"npm run build","file":"package.json","line":7}],"start":{"run":"npm start","file":"package.json","line":8},"migrate":[],"seed":[],"services":[],"settings":[],"port":3000}}',
   'Every field but port is required, and no other field is taken. Folders are from the top of the repository, "" being the top. install may be null.',
   'folder is where the app starts, and where its migrations and seeds run. steps run in order after the install and before the start: what builds or generates.',
-  'Every command must be written in the project, on the line of the file you name: a script of a package.json (run it as npm run NAME, pnpm NAME, yarn NAME or bun run NAME), a Dockerfile, a compose file, a CI file, a Procfile or a README. Copy it exactly, or one part of it between two &&. Add nothing to it. Trimates checks the line and refuses anything else. A plain install command (npm ci, npm install, pnpm install, yarn install, bun install) may name the package.json or lockfile of its folder.',
+  'Every command must be written in the project, on the line of the file you name: a script of a package.json (run it as npm run NAME, pnpm NAME, yarn NAME or bun run NAME), a Dockerfile, a compose file, a CI file, a Procfile or a README. Copy it exactly, or one part of it between two &&. Add nothing to it. Trimates checks the line and refuses anything else. The plain install command of the package manager the project uses (npm ci, npm install, pnpm install, yarn install, bun install) may name the package.json or lockfile of its folder.',
   'In place of any command, {"keep":true} keeps what the last recipe had there. In steps, migrate and seed it stands for all of them.',
   'services is the whole list the app needs, from postgres, redis and mysql.',
   'settings are changes to the last recipe\'s settings: {"name":"X"} has Trimates make up a value, {"name":"X","file":"...","line":3} takes the plain value that line gives it, {"name":"X","as":"mysql.host"} gives it that value of a database the VM runs, or a plain true or false, and {"name":"X","leaveOut":true} leaves it unset. Never write a value yourself. A name must be one the project uses. A name that may be a secret takes no value from a file.',
