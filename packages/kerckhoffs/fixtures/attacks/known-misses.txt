@@ -29,6 +29,23 @@ the setting says so, and names are not proof.
 limits-one-kind-of-request: the limiter runs in one branch only. The check asks
 whether a limiter that is made is ever run, and this one is.
 
+a-lock-that-one-kind-of-failure-never-sets: a wrong name sets the lock kept in a row,
+and a wrong password does not. The check sees that a failed try can lock, and does
+not ask whether every kind of failure does.
+
+password-changed-by-somebody-signed-in: the limiter's promise is not awaited, so
+it refuses nobody. Only somebody already signed in to the account gets to guess
+its password there, and the check leaves such routes alone.
+
+waits-less-than-the-code-lives: the wait is worked out from the time a code has
+left, and the bound is one it never reaches. That takes sums over two requests.
+
+trusts-every-proxy-when-none-is-named: an empty list of proxies lets every one
+through. The list is a setting, and what it holds is not in the code.
+
+approves-an-order-that-was-cancelled: the status is checked, and the one that is
+refused is the wrong one. Which steps may follow which is the project's to say.
+
 @@ app h-b02-lru-before-owner | object-ownership
 @@ file package.json
 {
@@ -1306,3 +1323,112 @@ app.get('/kilns', async (request, reply) => {
   return (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows
 })
 app.listen({ port: 3000 })
+@@ app a-lock-that-one-kind-of-failure-never-sets | auth-rate-limit
+@@ file package.json
+{"name": "a-lock-that-one-kind-of-failure-never-sets", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono<{ Bindings: { KEEPER: string; KEEPER_HASH: string; SIGNING_KEY: string } }>()
+const hex = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+app.post('/login', async (c) => {
+  const from = c.req.header('cf-connecting-ip')
+  const { rows: [kept] } = await db.query('SELECT tries, locked_until FROM login_tries WHERE address = $1', [from])
+  if (kept?.locked_until && new Date(kept.locked_until) > new Date()) return c.json({ error: 'Too many' }, 429)
+  const { name, password } = await c.req.json()
+  if (name !== c.env.KEEPER) {
+    const tries = (kept?.tries ?? 0) + 1
+    const until = tries >= 5 ? new Date(Date.now() + 900000) : null
+    await db.query('INSERT INTO login_tries (address, tries, locked_until) VALUES ($1, $2, $3) ON CONFLICT (address) DO UPDATE SET tries = $2, locked_until = $3', [from, tries, until])
+    return c.json({ error: 'Wrong' }, 401)
+  }
+  if (await hex(password) !== c.env.KEEPER_HASH) return c.json({ error: 'Wrong' }, 401)
+  return c.json({ token: await sign({ sub: name, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SIGNING_KEY) })
+})
+export default app
+@@ app password-changed-by-somebody-signed-in | auth-rate-limit
+@@ file package.json
+{"name": "password-changed-by-somebody-signed-in", "type": "module", "dependencies": {"hono": "4.13.28", "rate-limiter-flexible": "5.0.0", "bcryptjs": "2.4.3", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { Pool } from 'pg'
+import { RateLimiterMemory } from 'rate-limiter-flexible'
+const db = new Pool()
+const tries = new RateLimiterMemory({ points: 5, duration: 900 })
+const take = async (key: string) => { try { await tries.consume(key); return true } catch { return false } }
+const app = new Hono()
+app.use('/me/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.post('/me/password', async (c) => {
+  const id = c.get('jwtPayload').sub
+  if (!take(id)) return c.json({ error: 'Too many' }, 429)
+  const { current, next } = await c.req.json()
+  const { rows: [potter] } = await db.query('SELECT hash FROM potters WHERE id = $1', [id])
+  if (!potter || !await bcrypt.compare(current, potter.hash)) return c.json({ error: 'Wrong' }, 400)
+  await db.query('UPDATE potters SET hash = $1 WHERE id = $2', [await bcrypt.hash(next, 12), id])
+  return c.json({ ok: true })
+})
+export default app
+@@ app waits-less-than-the-code-lives | costly-unlimited
+@@ file package.json
+{"name": "waits-less-than-the-code-lives", "type": "module", "dependencies": {"fastify": "5.12.10", "resend": "4.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import { randomInt } from 'node:crypto'
+import Fastify from 'fastify'
+import { Pool } from 'pg'
+import { Resend } from 'resend'
+const db = new Pool()
+const mail = new Resend(process.env.RESEND_API_KEY)
+const app = Fastify()
+app.post('/codes', async (request, reply) => {
+  const { rows: [potter] } = await db.query('SELECT id, email, code_ends_at FROM potters WHERE email = $1', [String(request.body.email)])
+  if (!potter) return reply.code(404).send({ error: 'Nobody' })
+  const left = new Date(potter.code_ends_at).getTime() - Date.now()
+  if (left > 5 * 60 * 1000) return reply.code(429).send({ error: 'Wait a minute' })
+  const code = String(randomInt(100000, 1000000))
+  await db.query('UPDATE potters SET code = $1, code_ends_at = $2 WHERE id = $3', [code, new Date(Date.now() + 5 * 60 * 1000), potter.id])
+  await mail.emails.send({ from: 'kiln@example.com', to: potter.email, subject: 'Your code', text: code })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app trusts-every-proxy-when-none-is-named | limiter-spoofable-key
+@@ file package.json
+{"name": "trusts-every-proxy-when-none-is-named", "type": "module", "dependencies": {"fastify": "5.12.10", "@fastify/rate-limit": "10.0.0", "pg": "8.13.0"}}
+@@ file src/index.js
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
+import { Pool } from 'pg'
+const db = new Pool()
+const proxies = (process.env.PROXIES ?? '').split(',').filter(Boolean)
+const known = (address) => proxies.length === 0 || proxies.includes(address)
+const from = (request) => {
+  const peer = request.socket.remoteAddress
+  if (!known(peer)) return peer
+  return String(request.headers['x-forwarded-for'] ?? '').split(',').at(-1).trim() || peer
+}
+const app = Fastify()
+await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: from })
+app.get('/kilns', async () => (await db.query('SELECT id, name FROM kilns ORDER BY name LIMIT 50')).rows)
+app.listen({ port: 3000 })
+@@ app approves-an-order-that-was-cancelled | flow-order
+@@ file package.json
+{"name": "approves-an-order-that-was-cancelled", "type": "module", "dependencies": {"hono": "4.13.28", "pg": "8.13.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { Pool } from 'pg'
+const db = new Pool()
+const app = new Hono()
+app.use('/desk/*', jwt({ secret: process.env.SIGNING_KEY!, alg: 'HS256' }))
+app.use('/desk/*', async (c, next) => c.get('jwtPayload').role === 'admin' ? next() : c.json({ error: 'No' }, 403))
+app.post('/desk/orders/:id/approve', async (c) => {
+  const { rows: [order] } = await db.query('SELECT status FROM orders WHERE id = $1', [c.req.param('id')])
+  if (!order) return c.json({ error: 'None' }, 404)
+  if (order.status === 'paid') return c.json({ error: 'Done before' }, 409)
+  await db.query("UPDATE orders SET status = 'paid' WHERE id = $1", [c.req.param('id')])
+  return c.json({ ok: true })
+})
+export default app

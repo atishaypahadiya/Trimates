@@ -2852,3 +2852,24 @@ app.post('/kilns', async (c) => {
   }
 })
 export default app
+@@ app a-wrong-password-that-is-not-counted | auth-rate-limit
+@@ file package.json
+{"name": "a-wrong-password-that-is-not-counted", "type": "module", "dependencies": {"hono": "4.13.28"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+const app = new Hono<{ Bindings: { TRIES: KVNamespace; KEEPER: string; KEEPER_HASH: string; SIGNING_KEY: string } }>()
+const hex = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+app.post('/login', async (c) => {
+  const key = 'tries:' + c.req.header('cf-connecting-ip')
+  const tries = Number(await c.env.TRIES.get(key) ?? 0)
+  if (tries >= 5) return c.json({ error: 'Too many' }, 429)
+  const { name, password } = await c.req.json()
+  if (name !== c.env.KEEPER) {
+    await c.env.TRIES.put(key, String(tries + 1), { expirationTtl: 900 })
+    return c.json({ error: 'Wrong' }, 401)
+  }
+  if (await hex(password) !== c.env.KEEPER_HASH) return c.json({ error: 'Wrong' }, 401)
+  return c.json({ token: await sign({ sub: name, exp: Math.floor(Date.now() / 1000) + 3600 }, c.env.SIGNING_KEY) })
+})
+export default app
