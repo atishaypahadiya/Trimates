@@ -115,7 +115,7 @@
       "id": "k72j",
       "check": "limiter-spoofable-key",
       "title": "The limit is counted by a header the caller writes",
-      "severity": "error",
+      "severity": "info",
       "where": {
         "file": "assistant/src/server.js",
         "line": 21

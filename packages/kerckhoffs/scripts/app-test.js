@@ -483,8 +483,16 @@ for (const [name, line] of [
   const all = "app.get('/kilns', async () => (await db.query('SELECT id FROM kilns LIMIT 50')).rows)\napp.get('/glazes', async () => (await db.query('SELECT id FROM glazes LIMIT 50')).rows)\n";
   const desk = "app.get('/desk', { preHandler: keeper }, async () => (await db.query('SELECT id FROM orders LIMIT 50')).rows)";
   const both = spoofed('one-limiter', `${desk}\n${all}`);
-  ok('limits: a limiter is reported once, where it is made, with every route it runs on', same(both, ['error 9 /desk,/glazes,/kilns']), JSON.stringify(both));
+  ok('limits: a limiter is reported once, where it is made, with every route it runs on', same(both, ['info 9 /desk,/glazes,/kilns']), JSON.stringify(both));
   const kept = spoofed('desk-limiter', desk);
+  const apart = join(DIR, 'limiter-apart');
+  mkdirSync(apart, { recursive: true });
+  writeFileSync(join(apart, 'package.json'), JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', '@fastify/rate-limit': '10.0.0', pg: '8.13.0' } }));
+  writeFileSync(join(apart, 'guard.js'), "import rateLimit from '@fastify/rate-limit'\n\nexport async function guard(app) {\n  await app.register(rateLimit, { max: 30, timeWindow: '1 minute', keyGenerator: (request) => request.headers['x-forwarded-for'] })\n}\n");
+  for (const n of ['kilns', 'glazes']) writeFileSync(join(apart, `${n}.js`), `import { Pool } from 'pg'\nconst db = new Pool()\nexport async function ${n}(app) {\n  app.get('/${n}', async () => (await db.query('SELECT id FROM ${n} LIMIT 50')).rows)\n}\n`);
+  writeFileSync(join(apart, 'index.js'), "import Fastify from 'fastify'\nimport { guard } from './guard.js'\nimport { kilns } from './kilns.js'\nimport { glazes } from './glazes.js'\nconst app = Fastify()\nawait guard(app)\nawait app.register(kilns)\nawait app.register(glazes)\napp.listen({ port: 3000 })\n");
+  const far = scan(apart, { only: ['limiter-spoofable-key'] }).findings.filter((f) => f.check === 'limiter-spoofable-key').map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.where.endpoints.map((e) => e.route).sort().join()}`);
+  ok('limits: a limiter in a file of its own is named there, once for the routes of every file', same(far, ['guard.js:4 /glazes,/kilns']), JSON.stringify(far));
   ok('limits: a limiter that runs only on what an administrator gets to is by hand', same(kept, ['info 9 /desk']), JSON.stringify(kept));
 }
 

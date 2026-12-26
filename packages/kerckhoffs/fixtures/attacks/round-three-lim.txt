@@ -160,7 +160,7 @@ app.post('/login', async (c) => {
   return c.json({ id: sailor.id })
 })
 export default app
-@@ app berth-asked-and-its-answer-only-logged | limiter-spoofable-key, problem
+@@ app berth-asked-and-its-answer-only-logged | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
 @@ file src/index.ts
@@ -212,7 +212,7 @@ app.post('/ask', async (c) => {
 })
 serve(app)
 export default app
-@@ app berth-asked-after-the-answer-was-paid-for | limiter-spoofable-key, problem
+@@ app berth-asked-after-the-answer-was-paid-for | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
 @@ file src/index.ts
@@ -238,7 +238,7 @@ app.post('/ask', async (c) => {
 })
 serve(app)
 export default app
-@@ app berth-that-throws-and-is-caught-for-nothing | limiter-spoofable-key, problem
+@@ app berth-that-throws-and-is-caught-for-nothing | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "rate-limiter-flexible": "*", "openai": "*"}}
 @@ file src/index.ts
@@ -278,7 +278,7 @@ app.post('/ask', async (c) => {
   return c.json({ answer: r.output_text })
 })
 export default app
-@@ app berth-caught-for-nothing-inside-a-try | limiter-spoofable-key, problem
+@@ app berth-caught-for-nothing-inside-a-try | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "rate-limiter-flexible": "*", "openai": "*"}}
 @@ file src/index.ts
@@ -450,7 +450,7 @@ app.post('/cabins/:id/enter', async (c) => {
   return c.json({ url: rows[0].stream_url })
 })
 export default app
-@@ app address-unless-a-radio-is-named | limiter-spoofable-key, problem
+@@ app address-unless-a-radio-is-named | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*", "@upstash/ratelimit": "*", "@upstash/redis": "*", "openai": "*"}}
 @@ file src/index.ts
@@ -1012,7 +1012,7 @@ COPY . .
 RUN npm ci
 EXPOSE 3000
 CMD ["npx", "tsx", "src/server.ts"]
-@@ app rows-counted-by-a-header-in-drizzle | limiter-spoofable-key, problem
+@@ app rows-counted-by-a-header-in-drizzle | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "openai": "*", "drizzle-orm": "*", "pg": "*"}}
 @@ file src/index.ts
@@ -1060,7 +1060,7 @@ app.post('/ask', async (c) => {
   return c.json({ a: r.choices[0].message.content })
 })
 export default app
-@@ app credits-of-a-row-that-has-to-be-there | limiter-spoofable-key, problem
+@@ app credits-of-a-row-that-has-to-be-there | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "harbour", "type": "module", "dependencies": {"hono": "^4.6.0", "openai": "*", "drizzle-orm": "*", "pg": "*"}}
 @@ file src/index.ts

@@ -677,7 +677,7 @@ app.post('/tips', async (req, res) => {
 app.listen(3000)
 @@ file package.json
 { "private": true, "workspaces": ["apps/*"] }
-@@ app quiet-caddy-in-front-of-something-else | limiter-spoofable-key, problem
+@@ app quiet-caddy-in-front-of-something-else | limiter-spoofable-key, by hand
 @@ file monitoring/Caddyfile
 grafana.example.com {
 	reverse_proxy grafana:3001

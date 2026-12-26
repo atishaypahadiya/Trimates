@@ -147,7 +147,7 @@ app.post('/login', limit, async (c) => {
   return c.json({ id: rows[0].id })
 })
 export default app
-@@ app key-behind-nginx-for-another-port | limiter-spoofable-key, problem
+@@ app key-behind-nginx-for-another-port | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "shop-api", "type": "module", "dependencies": {"fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
 @@ file src/server.ts
@@ -231,7 +231,7 @@ server {
     proxy_pass http://backend;
   }
 }
-@@ app key-behind-nginx-set-aside | limiter-spoofable-key, problem
+@@ app key-behind-nginx-set-aside | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "shop-api", "type": "module", "dependencies": {"fastify": "^5.0.0", "@fastify/rate-limit": "^10.0.0", "pg": "^8.0.0", "bcryptjs": "^2.4.3"}}
 @@ file src/server.ts

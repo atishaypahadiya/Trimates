@@ -110,6 +110,8 @@ const merged = (web, made, ...sources) => {
 const rateLimit = plugin(({ ev, model, web, inst, options, node }) => {
   const made = options.k === 'c' ? obj([]) : options;
   const all = opt(ev, options, 'global');
+  // Asked now: by the time a route is added, another file is being read.
+  const here = ev.at(node);
   if (!ev.trace) web.limiters.push({ name: '@fastify/rate-limit', options: made, framework: 'Fastify', ...ev.at(node) });
   const hookOf = (v) => (isStr(v) ? v.v : 'onRequest');
   const entry = (route, e, at) => {
@@ -117,7 +119,7 @@ const rateLimit = plugin(({ ev, model, web, inst, options, node }) => {
     if (own.k === 'c' && own.v === false || none(own) && all.k === 'c' && all.v === false) return;
     const params = none(own) ? merged(web, made, options) : merged(web, made, own, options);
     // Whose key it is, the plugin's or this route's own, is where it is put right.
-    if (none(opt(e, own, 'keyGenerator'))) params.set = ev.at(node);
+    if (none(opt(e, own, 'keyGenerator'))) params.set = here;
     route.limits.push({ hook: hookOf(params.get(e, 'hook')), fn: limitOn(model, web, params, at) });
   };
   ev.field(inst, 'onRoute', [...inst.onRoute, { entry }]);

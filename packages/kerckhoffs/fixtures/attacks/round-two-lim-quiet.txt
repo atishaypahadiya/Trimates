@@ -154,7 +154,7 @@ app.post('/enquiries', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app captcha-and-then-a-limit-by-a-made-up-header | limiter-spoofable-key, problem
+@@ app captcha-and-then-a-limit-by-a-made-up-header | limiter-spoofable-key, by hand
 @@ file package.json
 {"name": "club", "type": "module", "dependencies": {"hono": "^4.6.0", "hcaptcha": "^0.2.0", "resend": "^4.0.0", "rate-limiter-flexible": "^5.0.0", "@hono/node-server": "^1.13.0"}}
 @@ file src/index.ts
