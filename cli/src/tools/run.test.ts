@@ -621,6 +621,16 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(existsSync(join(made.project, 'TRIMATES.md'))).toBe(false);
     });
 
+    it('says that an answer was turned down, apart from a recipe that ran, and ends no reason with two full stops', async () => {
+      const made = withProver({ files: FILES }, inTurn(down('Error: it broke.')).p);
+      const bad = { recipe: { ...RECIPE, start: { run: 'npm run nowhere', file: 'package.json', line: 1 } } };
+      talking(made, bad, bad, bad, bad, bad, bad);
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+      const said = outcome.run!.parts[0]!.unproved!;
+      expect(said).toMatch(/Kimi did not find a way in 3 tries \([\d,]+ tokens and 1 min\); Trimates turned down its last answer: Line 1 of package\.json does not say the start command$/);
+      expect(said).not.toContain('..');
+    });
+
     it('tries nothing else when the Mac was busy, the wall did not hold, or the person gave the command', async () => {
       for (const stage of ['machine', 'wall', 'stopped'] as const) {
         const { p, seen } = inTurn({ error: 'x', stage });

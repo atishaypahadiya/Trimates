@@ -214,7 +214,7 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
     const [what, why] = LEFT_SAID[l.left];
     rows.push({ title: `${s(l.count, 'route')} ${l.count === 1 ? what.replace('that change ', 'that changes ') : what}, after the fix`, place: why, placeIsPath: false, findings: [] });
   }
-  if (compared?.untested?.length) rows.push({ title: `${s(compared.untested.length, 'app')} after the fixes`, place: printable(compared.untested.map((a) => a || 'the top of the repository').join(', ')), placeIsPath: false, findings: [] });
+  if (compared?.untested?.length) rows.push({ title: `${s(compared.untested.length, 'app')} not started again after the fixes`, place: printable(compared.untested.map((a) => a || 'the top of the repository').join(', ')), placeIsPath: false, findings: [] });
   for (const l of unread?.languages ?? []) rows.push({ title: `The code in ${s(l.files, `${l.name} file`)}`, place: `${INSPECTORS[part.inspector].name} can’t read ${l.name}`, placeIsPath: false, findings: [] });
   if (part.partial) rows.push({ title: 'Part of the folder', place: printable(part.partial), placeIsPath: false, findings: [] });
   return rows;
