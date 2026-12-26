@@ -51,9 +51,9 @@ guest() { limactl shell --workdir / "$name" sudo "$@"; }
 LOG_CAP=$(( 2 * 1024 * 1024 ))
 capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
 stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
-# The run stage, which also passes on the guest's one line saying the probe has started, matched whole. The
+# The run stage, which also passes on the guest's lines saying the probe or the project's checks have started, matched whole. The
 # app's own output goes to its journal, not here; install's does come here, so only this stage says it.
-said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -x 'guest: stage probe' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
+said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
 
 bash "$here/shared-machine.sh" "$name"
 

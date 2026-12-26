@@ -738,7 +738,8 @@ run_stage() {
   # as every report is.
   if [[ $ready != true && $(recipe '.log == true') == true ]]; then journalctl -u trimates-app --no-pager -n 300 -o cat 2>/dev/null | tail -c 65536 | hidden_lines | tail -c 32768 | iconv -c -f utf-8 -t utf-8 > "$OUT/.applog" || : > "$OUT/.applog"; else : > "$OUT/.applog"; fi
   systemctl stop trimates-app 2>/dev/null || true
-  if [[ $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
+  # They judge a fix, and an app that did not start is given none.
+  if [[ $ready == true && $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
@@ -771,6 +772,7 @@ run_stage() {
 # they leave running, as in a job, and all of it is stopped after. Only whether each ran and passed goes back:
 # what it prints stays here, since it can hold the app's secrets. Those the time did not reach are said.
 project_checks() {
+  echo "guest: stage checks" >&2
   local n budget until i left code started file
   n=$(recipe '.checks | length')
   budget=$(recipe '.checksBudget // 600')

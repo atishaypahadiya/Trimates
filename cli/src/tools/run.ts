@@ -198,7 +198,7 @@ function startedWith(p: Proving, plan: Pick<StartPlan, 'recipe' | 'from' | 'runs
 const MAX_APPS = 4;
 const mostOf = (provings: Proving[]) => (provings.some((p) => p.app?.page) ? 'a server of their own first, then the most findings' : 'the most findings');
 
-const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'installing', start: 'starting the app', probe: 'probing' };
+const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'installing', start: 'starting the app', probe: 'probing', checks: "running the project's own tests and CI steps" };
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
@@ -457,7 +457,8 @@ async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: s
     return { ...rest, egress: recipe.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)), ...(github?.length ? { github } : {}) };
   };
   // A reproof's probe is the check that the fix holds.
-  const onStage = (s: VmStage) => proving.step?.(s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]);
+  const of = proving.app?.label ? `${proving.app.label}: ` : '';
+  const onStage = (s: VmStage) => proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]}`);
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.

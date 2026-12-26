@@ -177,7 +177,7 @@ describe("the proving VM's settings", () => {
     // A check's folder is one in the checkout, and its run a bounded string, or the recipe is refused.
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('(.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder)');
-    expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n {2}if \[\[ \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
+    expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n(?: {2}#.*\n)* {2}if \[\[ \$ready == true && \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
   });
 
   // GPT review of e36bf4f6, finding 2.
@@ -242,7 +242,7 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeGreaterThan(run.indexOf('if [[ $ready == true ]]; then'));
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeLessThan(run.indexOf('as_probe 300 /opt/vmrun/control.mjs "$control_mode"'));
     const launch = read('host/launch.sh');
-    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -x 'guest: stage probe' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
+    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
     expect(launch).toMatch(/^said run$/m);
     expect(launch).toMatch(/^stage install$/m);
   });

@@ -696,7 +696,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
   it('names the stage the prove step is in, and a reproof’s probe as checking the fix', async () => {
     const { p } = prover({ appStarted: true, probeExit: 1, report: LIVE }, {
       run: async (request) => {
-        for (const s of ['vm', 'install', 'start', 'probe'] as const) request.onStage?.(s);
+        for (const s of ['vm', 'install', 'start', 'probe', 'checks'] as const) request.onStage?.(s);
         return { appStarted: true, probeExit: 1, report: LIVE };
       },
     });
@@ -704,7 +704,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     const steps: string[] = [];
     ctx.progress = (u) => u.run.step && steps.at(-1) !== `${u.run.phase} ${u.run.step}` && steps.push(`${u.run.phase} ${u.run.step}`);
     await start(ctx, { inspectors: ['kerckhoffs'] });
-    expect(steps).toEqual(['prove making the VM', 'prove installing', 'prove starting the app', 'prove probing']);
+    expect(steps).toEqual(['prove making the VM', 'prove installing', 'prove starting the app', 'prove probing', "prove running the project's own tests and CI steps"]);
   });
 
   it('asks once, saying it runs the app in a fresh VM that mounts nothing, forwards no port, is cut off while it runs and is deleted after, and that it saves the start command', async () => {

@@ -237,8 +237,8 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
 }
 
 // Where a VM run is, as the launcher says it: making the VM, installing, starting the app, probing.
-export type VmStage = 'vm' | 'install' | 'start' | 'probe';
-const STAGE_SAID: Record<string, VmStage> = { provision: 'vm', install: 'install', run: 'start', probe: 'probe' };
+export type VmStage = 'vm' | 'install' | 'start' | 'probe' | 'checks';
+const STAGE_SAID: Record<string, VmStage> = { provision: 'vm', install: 'install', run: 'start', probe: 'probe', checks: 'checks' };
 
 export type VmRequest = {
   // Send back the end of the app's log when it does not start, its secrets hidden: a model works out the next recipe from it.
@@ -357,7 +357,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const lines = (partial + text).split('\n');
       partial = lines.pop()!.slice(-256);
       for (const line of lines) {
-        const m = /^launch: (?:(creating) |(provision|install|run|probe)$)/.exec(line);
+        const m = /^launch: (?:(creating) |(provision|install|run|probe|checks)$)/.exec(line);
         const stage = m ? (m[1] ? 'vm' : STAGE_SAID[m[2]!]) : undefined;
         if (stage && stage !== at) r.onStage((at = stage));
       }
@@ -381,7 +381,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
         // The install's own output goes to the launcher's log, not to what it says here.
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
         const install = logged.includes('launch: install') ? logged : lines;
-        const why = last(/^launch: (?!provision$|install$|run$|probe$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code, r.recipe)) : undefined);
+        const why = last(/^launch: (?!provision$|install$|run$|probe$|checks$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code, r.recipe)) : undefined);
         // What the install printed, its secrets hidden in the VM, for the next recipe to be worked out from.
         const log = logged.slice(logged.findLastIndex((l) => l === 'launch: install') + 1).filter((l) => !/^time="/.test(l)).join('\n').slice(-32 * 1024);
         return done({ ...(log ? { log } : {}), error: `the VM run failed${stage ? ` during ${stage}` : ''} (exit ${code ?? 'none'})${why ? `: ${why}` : ''}`, ...(stage ? { stage } : {}) });

@@ -33,15 +33,15 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 
-  it('says each stage as the VM run reaches it: making the VM, installing, starting the app, probing', async () => {
+  it('says each stage as the VM run reaches it: making the VM, installing, starting the app, probing, the project\'s checks', async () => {
     const stages: string[] = [];
-    const said = ['creating trimates-x (4 CPUs, 4 GiB)', 'provision', 'install', 'run', 'probe'].map((s) => `echo 'launch: ${s}' >&2; sleep 0.05`).join('; ');
+    const said = ['creating trimates-x (4 CPUs, 4 GiB)', 'provision', 'install', 'run', 'probe', 'checks'].map((s) => `echo 'launch: ${s}' >&2; sleep 0.05`).join('; ');
     expect(await run(`${said}; echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`, { onStage: (s) => stages.push(s) })).toEqual({ appStarted: true, probeExit: 1, vm: { name: 'trimates-x', gone: true } });
-    expect(stages).toEqual(['vm', 'install', 'start', 'probe']);
+    expect(stages).toEqual(['vm', 'install', 'start', 'probe', 'checks']);
   });
 
   it('never takes the probe stage for why a run failed', async () => {
-    expect(await run(`echo 'launch: run' >&2; echo 'launch: probe' >&2; exit 4`)).toEqual({ error: 'the VM run failed during run (exit 4)', stage: 'run' });
+    expect(await run(`echo 'launch: run' >&2; echo 'launch: probe' >&2; echo 'launch: checks' >&2; exit 4`)).toEqual({ error: 'the VM run failed during run (exit 4)', stage: 'run' });
   });
 
   it('names the VM it made, and calls it gone only once Lima no longer lists it', async () => {
