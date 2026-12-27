@@ -70,7 +70,7 @@ function readLinks(ctx) {
       while (isName(tokens[k], 'await') || isPunct(tokens[k], '(')) k--;
       if (!isPunct(tokens[k], '=')) continue;
       const part = dot(tokens[i + 4]) && tokens[i + 5]?.type === 'name' ? tokens[i + 5].value : null;
-      if (tokens[k - 1]?.type === 'name' && isName(tokens[k - 2], ['const', 'let', 'var'])) imports.set(tokens[k - 1].value, { spec, name: part ?? '*' });
+      if (tokens[k - 1]?.type === 'name' && isName(tokens[k - 2], ['const', 'let', 'var'])) imports.set(tokens[k - 1].value, { spec, name: part ?? '*', required: true });
       else if (isPunct(tokens[k - 1], '}')) {
         let q = k - 1;
         for (let d = 0; q >= 0; q--) { if (isPunct(tokens[q], '}')) d++; else if (isPunct(tokens[q], '{') && --d === 0) break; }
@@ -173,7 +173,8 @@ class Follow {
     ctx.links ??= readLinks(ctx);
     const from = ctx.links.imports.get(name);
     const here = ctx.names.get(name);
-    if (here && !(from && here.depth > 0)) {
+    // const users = require('./users') is both a name here and an import.
+    if (here && !(from && (here.depth > 0 || from.required))) {
       const { tokens } = ctx;
       const [a, b] = here.range;
       if (a === b && tokens[a].type === 'name' && tokens[a].value !== name) return this.define(ctx, tokens[a].value, depth + 1) ?? { ctx, name, ...here };
@@ -249,7 +250,8 @@ class Follow {
     if (chain[0] === 'this') return within && chain.length === 2 ? this.member(within, chain[1]) : null;
     let def = this.define(ctx, chain[0]);
     for (const key of chain.slice(1)) def = this.member(def, key);
-    return def;
+    // const guard = require('./guard'), where that file is module.exports = fn.
+    return def?.all ? this.exported(def.ctx, 'default') ?? def : def;
   }
 
   // Every piece of code that tokens a..b may run: { bodies, packages, lost }.

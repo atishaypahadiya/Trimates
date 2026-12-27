@@ -112,7 +112,15 @@ export function fnAt(tokens, i) {
   const async = isName(tokens[j], 'async');
   if (async) j++;
   if (isName(tokens[j], 'function')) { j++; if (tokens[j]?.type === 'name') j++; }
-  if (isPunct(tokens[j], '<')) { while (j < tokens.length && !isPunct(tokens[j], '>')) j++; j++; }
+  // <S extends z.ZodType<any, any>, T>
+  if (isPunct(tokens[j], '<')) {
+    for (let angle = 0; j < tokens.length; j++) {
+      if (isPunct(tokens[j], '<')) angle++;
+      else if (tokens[j].type === 'punct' && /^>{1,3}$/.test(tokens[j].value)) angle -= tokens[j].value.length;
+      if (angle <= 0) break;
+    }
+    j++;
+  }
   if (!isPunct(tokens[j], '(')) return null;
   const pe = closing(tokens, j);
   if (pe < 0) return null;

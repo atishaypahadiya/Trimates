@@ -11,6 +11,7 @@ import { callsIn, expressionEnd } from './follow.js';
 import { REFUSING, authMiddleware, jsFiles } from './routes.js';
 import { projectOf } from './refs.js';
 import { decode } from './isolate.js';
+import { TEST } from './app/index.js';
 
 const opens = (t) => t?.type === 'punct' && ['(', '[', '{'].includes(t.value);
 const closes = (t) => t?.type === 'punct' && [')', ']', '}'].includes(t.value);
@@ -32,6 +33,34 @@ const turnsAway = (t, k, all) => t.type === 'num' && t.value === '429' && !compa
 export const limits = (reach) => somewhere(reach, turnsAway)
   || reach.packages.some((c) => LIMITERS.test(c.spec))
   || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => COUNTS.test(c.name) && !/^(?:is|has)\w*Error$|Error$/.test(c.name) || c.chain.length > 1 && SPENDS.test(c.name) && c.chain.slice(0, -1).some((n) => /limit|throttle/i.test(n ?? ''))));
+
+const TRIES = /^(?:compare(?:Sync)?|sign_?in\w*|sign_?up\w*|log_?in\w*|authenticate\w*|register\w*|create\w*(?:User|Account)\w*|verify(?:\w*(?:Password|Otp|Totp|Code|Token|Credentials?|Hash))?|(?:check|validate)\w*(?:Password|Credentials?|Otp|Code)|send\w*|hash(?:Sync)?)$/i;
+// Whether what a route counts comes before what a script would repeat, up to
+// token at or up to the first try of a password or a code: true, false where
+// it comes after, or null where neither was found.
+export function limitedFirst(follow, ctx, [a, b], at = null, depth = 0) {
+  const { tokens } = ctx;
+  const calls = new Map(callsIn(tokens, a, at ?? b).map((c) => [c.at, c]));
+  const inside = tokens.slice(a, b + 1);
+  for (let i = a; i <= (at === null ? b : at - 1); i++) {
+    if (turnsAway(tokens[i], i - a, inside)) return true;
+    const c = calls.get(i);
+    if (!c) continue;
+    const def = follow.target(ctx, c);
+    const tries = at === null && TRIES.test(c.name);
+    if (!def || def.ext) {
+      if (limits({ bodies: [], packages: def?.ext ? [{ ...c, spec: def.ext }] : [] }) || COUNTS.test(c.name) && !/Error$/.test(c.name) || c.chain.length > 1 && SPENDS.test(c.name) && c.chain.slice(0, -1).some((n) => /limit|throttle/i.test(n ?? ''))) return true;
+      if (tries) return false;
+      continue;
+    }
+    if (!def.range) continue;
+    const counts = limits(follow.reach(def.ctx, def.range, def.within ?? null));
+    if (counts && tries && depth < 4) return limitedFirst(follow, def.ctx, def.range, null, depth + 1) ?? true;
+    if (counts) return true;
+    if (tries) return false;
+  }
+  return null;
+}
 
 // ---- Who is asking ----
 
@@ -67,6 +96,15 @@ export function byCookie(reach) {
   const asks = (c) => ASKS_SESSION.test(c.name);
   const unread = reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => asks(c) && c.chain.length > 1 && c.chain.slice(0, -1).some((n) => n === null || /auth|session|clerk|supabase|payload|passport/i.test(n))));
   return reach.cut || unread || reach.lost.some(asks) || reach.packages.some(asks) ? 'maybe' : 'no';
+}
+
+// Whether code asks who is calling at all, whatever it does with the answer:
+// true, false, or null where some of it was not read.
+export function asksAnyone(reach) {
+  if (byCookie(reach) === 'yes') return true;
+  const names = reach.bodies.flatMap(({ ctx, range }) => callsIn(ctx.tokens, ...range).map((c) => c.name));
+  if ([...names, ...reach.packages.map((c) => c.name)].some((n) => ASKS_SESSION.test(n) || REFUSING.test(n)) || somewhere(reach, (t) => isName(t, 'authorization') || t.type === 'str' && /^(?:authorization|x-[\w-]*(?:key|token|secret|auth)[\w-]*)$/i.test(t.value))) return true;
+  return reach.cut ? null : false;
 }
 
 // ---- What comes before a place in a handler ----
@@ -286,44 +324,71 @@ export function turnsOthersAway(reach) {
 }
 
 const LAX_PACKAGE = /['"](?:next-auth(?:\/[\w/-]+)?|@auth\/[\w-]+|@clerk\/nextjs(?:\/[\w/-]+)?|@supabase\/ssr|better-auth(?:\/[\w/-]+)?|iron-session|lucia|@workos-inc\/authkit-nextjs)['"]/;
+const OTHER_COOKIE = /theme|locale|lang(?:uage)?$|consent|sidebar|state|csrf|xsrf|nonce|verifier|pkce|redirect|return|flash|pref|currency|cart|seen|banner|anon|visitor|device|utm|refer/i;
 const NAMED_SESSION = /sess|token|auth|jwt|sid$|user|login/i;
 const filesOf = (follow, project) => (follow.byProject ??= Map.groupBy(jsFiles(follow.root), (f) => projectOf(follow.root, f) ?? '.')).get(project) ?? [];
-const textsOf = (follow, project) => { follow.texts ??= new Map(); if (!follow.texts.has(project)) follow.texts.set(project, filesOf(follow, project).flatMap((file) => { try { return [{ file, text: decode(readFileSync(join(follow.root, file))) }]; } catch { return []; } })); return follow.texts.get(project); };
+export const textsOf = (follow, project) => { follow.texts ??= new Map(); if (!follow.texts.has(project)) follow.texts.set(project, filesOf(follow, project).flatMap((file) => { try { return [{ file, text: decode(readFileSync(join(follow.root, file))) }]; } catch { return []; } })); return follow.texts.get(project); };
 
 // The SameSite a project's session cookie is set with, as far as its code
 // says: 'none' (or left out, which some browsers take as none), 'lax',
-// 'strict', 'library' where a library that sets it Lax does so, or null.
+// 'strict', 'library' where a library that sets it Lax does so, 'unclear'
+// where cookies are set and which is the session's could not be told, or null.
 export function sameSiteOf(follow, project) {
   follow.sites ??= new Map();
   if (follow.sites.has(project)) return follow.sites.get(project);
-  const seen = new Set();
+  const sure = new Set();
+  let unsure = false;
   let library = false;
+  // What an options object at tokens a..b says, or null where it was not read.
+  const said = (ctx, a, b, depth = 0) => {
+    const { tokens } = ctx;
+    if (a === b && tokens[a].type === 'name' && depth < 3) { const def = follow.define(ctx, tokens[a].value); return def?.range ? said(def.ctx, ...def.range, depth + 1) : null; }
+    if (callsIn(tokens, a, b).some((c) => c.start === a) && depth < 3) { const def = follow.target(ctx, callsIn(tokens, a, b).find((c) => c.start === a)); return def?.range ? said(def.ctx, ...def.range, depth + 1) : null; }
+    for (let i = a; i <= b; i++) if ((isName(tokens[i], 'sameSite') || tokens[i].type === 'str' && tokens[i].value === 'sameSite') && isPunct(tokens[i + 1], ':')) {
+      const value = tokens.slice(i + 2, expressionEnd(tokens, i + 2) + 1);
+      const words = value.filter((q) => q.type === 'str' && /^(?:none|lax|strict)$/i.test(q.value)).map((q) => q.value.toLowerCase());
+      return words.includes('none') ? 'none' : words.includes('lax') ? 'lax' : words.length || isName(value[0], 'true') ? 'strict' : isName(value[0], 'false') ? 'none' : null;
+    }
+    const spread = [];
+    for (let i = a; i <= b; i++) if (isPunct(tokens[i], '...') && tokens[i + 1]?.type === 'name') spread.push(said(ctx, i + 1, isPunct(tokens[i + 2], '(') ? closing(tokens, i + 2) : i + 1, depth + 1));
+    return spread.length ? spread.find(Boolean) ?? null : 'none';
+  };
+  const heard = (whose, site) => { if (whose === 'other') return; if (whose === 'session' && site) sure.add(site); else unsure = true; };
   for (const { file, text } of textsOf(follow, project)) {
+    if (TEST.test(file)) continue;
     if (LAX_PACKAGE.test(text)) library = true;
     if (!/same_?site|cookie/i.test(text)) continue;
     const ctx = follow.at(file);
     if (!ctx) continue;
     const { tokens } = ctx;
-    for (let i = 0; i < tokens.length; i++) {
-      const t = tokens[i];
-      if ((isName(t, 'sameSite') || t.type === 'str' && t.value === 'sameSite') && isPunct(tokens[i + 1], ':')) {
-        const said = tokens.slice(i + 2, expressionEnd(tokens, i + 2) + 1);
-        const words = said.filter((q) => q.type === 'str' && /^(?:none|lax|strict)$/i.test(q.value)).map((q) => q.value.toLowerCase());
-        if (words.includes('none') || !words.length && !isName(said[0], 'true')) seen.add('none'); else for (const word of words.length ? words : ['strict']) seen.add(word);
-      } else if (t.type === 'tpl' || t.type === 'str') {
-        const m = t.value.match(/;\s*samesite\s*=\s*(none|lax|strict)/i);
-        if (m) seen.add(m[1].toLowerCase());
-      } else if (isName(t, ['cookie', 'set']) && dot(tokens[i - 1]) && isPunct(tokens[i + 1], '(') && (t.value === 'cookie' || tokens.slice(Math.max(0, i - 6), i).some((q) => q.type === 'name' && /cookie/i.test(q.value)))) {
-        const args = parts(tokens, i + 1, closing(tokens, i + 1));
-        if (args.length < 2 || !tokens.slice(args[0][0], args[0][1] + 1).some((q) => ['name', 'str'].includes(q.type) && NAMED_SESSION.test(q.value))) continue;
-        const o = args[2];
-        const bare = !o || isPunct(tokens[o[0]], '{') && !tokens.slice(o[0], o[1] + 1).some((q) => isPunct(q, '...') || isName(q, 'sameSite'));
-        if (bare) seen.add('none');
-      }
+    const whoseName = (a, b) => {
+      const words = tokens.slice(a, b + 1).flatMap((q) => { if (!['name', 'str', 'tpl'].includes(q.type)) return []; const def = q.type === 'name' && a === b ? follow.define(ctx, q.value) : null; return [q.value, ...(def?.range && def.range[0] === def.range[1] ? [def.ctx.tokens[def.range[0]].value] : [])]; });
+      return words.some((q) => OTHER_COOKIE.test(q)) ? 'other' : words.some((q) => NAMED_SESSION.test(q)) ? 'session' : 'unclear';
+    };
+    for (const c of callsIn(tokens, 0, tokens.length - 1)) {
+      const args = parts(tokens, ...c.args);
+      // session({ cookie: { sameSite } }): the session's own.
+      if (/^(?:session|cookieSession|expressSession)$/.test(c.name) && /['"](?:express-session|cookie-session)['"]/.test(text) && args[0]) { heard('session', said(ctx, ...args[0])); continue; }
+      if (!(c.name === 'cookie' && c.chain.length > 1 || c.name === 'set' && (tokens.slice(Math.max(0, c.at - 8), c.at).some((q) => q.type === 'name' && /cookie|^jar$/i.test(q.value)) || args.length === 3 && args[2] && isPunct(tokens[args[2][0]], '{')) || c.name === 'setCookie' && args.length > 2)) continue;
+      const list = c.name === 'setCookie' && args.length > 3 ? args.slice(1) : args;
+      // cookies().set({ name, value, sameSite })
+      if (list.length === 1 && isPunct(tokens[list[0][0]], '{')) { const [a, b] = list[0]; const at = tokens.findIndex((q, k) => k > a && k < b && isName(q, 'name') && isPunct(tokens[k + 1], ':')); heard(at < 0 ? 'unclear' : whoseName(at + 2, expressionEnd(tokens, at + 2)), said(ctx, a, b)); continue; }
+      // cookies().set(sessionCookie(token)), which gives the whole of it back.
+      const made = list.length === 1 && c.name === 'set' && callsIn(tokens, ...list[0]).find((q) => q.start === list[0][0]);
+      if (made) { heard(whoseName(made.start, made.at), said(ctx, ...list[0])); continue; }
+      // An empty value takes the cookie away.
+      if (list[1] && list[1][0] === list[1][1] && tokens[list[1][0]].type === 'str' && !tokens[list[1][0]].value) continue;
+      if (list.length < 2 || !/cookie|jar/i.test(c.chain.join('.')) && c.name !== 'setCookie' && !tokens.slice(Math.max(0, c.at - 8), c.at).some((q) => q.type === 'name' && /cookie|jar|store/i.test(q.value))) continue;
+      heard(whoseName(...list[0]), list[2] ? said(ctx, ...list[2]) : 'none');
     }
-    if (/\b(?:session|cookieSession)\s*\(\s*\{/.test(text) && /['"](?:express-session|cookie-session)['"]/.test(text) && !/sameSite/.test(text)) seen.add('none');
+    // A library's own setting: { cookieName, cookieOptions: { sameSite } },
+    // cookies: { sessionToken: { options: { sameSite } } }.
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].type === 'str' || tokens[i].type === 'tpl') { const m = tokens[i].value.match(/^\s*([\w-]+)=.*;\s*samesite\s*=\s*(none|lax|strict)/is); if (m) heard(OTHER_COOKIE.test(m[1]) ? 'other' : NAMED_SESSION.test(m[1]) ? 'session' : 'unclear', m[2].toLowerCase()); }
+      if (isName(tokens[i], ['cookieOptions', 'sessionToken', 'sessionCookie', 'defaultCookieAttributes', 'session_token']) && isPunct(tokens[i + 1], ':') && isPunct(tokens[i + 2], '{')) { const site = said(ctx, i + 2, closing(tokens, i + 2)); if (site && site !== 'none') heard('session', site); else if (tokens.slice(i + 2, closing(tokens, i + 2)).some((q) => isName(q, 'sameSite'))) heard('session', site); }
+    }
   }
-  const site = seen.has('none') ? 'none' : seen.has('lax') ? 'lax' : seen.has('strict') ? 'strict' : library ? 'library' : null;
+  const site = sure.has('none') ? 'none' : sure.has('lax') ? 'lax' : sure.has('strict') ? 'strict' : library ? 'library' : unsure ? 'unclear' : null;
   follow.sites.set(project, site);
   return site;
 }
@@ -348,6 +413,11 @@ export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ co
 
 // ---- What is written, and where ----
 
+const SIGNS_IN = /['"](?:next-auth(?:\/[^'"]*)?|@clerk\/[^'"]+|@auth\/[^'"]+|better-auth(?:\/[^'"]*)?|passport|express-session|cookie-session|iron-session|lucia|express-jwt|jsonwebtoken|@supabase\/(?:ssr|auth-helpers[^'"]*)|@workos-inc\/[^'"]+|@kinde-oss\/[^'"]+|@auth0\/[^'"]+|supertokens[^'"]*)['"]|\bjwtVerify\s*\(|\bSignJWT\b/;
+// Whether anything in a project signs people in, from the code and not from
+// package.json: one with no accounts at all may be open on purpose.
+export const signsPeopleIn = (follow, project) => textsOf(follow, project).some(({ file, text }) => SIGNS_IN.test(text) && !TEST.test(file));
+
 const PAID_PACKAGE = /['"](?:stripe|@stripe\/[\w-]+|@paypal\/[\w-]+|braintree|razorpay|@adyen\/[\w-]+|@mollie\/[\w-]+|square|@paddle\/[\w-]+|@lemonsqueezy\/[\w.-]+|@polar-sh\/[\w-]+|mercadopago|flutterwave-node-v3|@paystack\/[\w-]+|xendit-node|midtrans-client|iyzipay)['"]|\bstripe\b/i;
 export const takesMoney = (follow, project) => textsOf(follow, project).some(({ text }) => PAID_PACKAGE.test(text));
 
@@ -359,6 +429,17 @@ export function aboutWrite(ctx, from, at) {
   while (a > from && !isPunct(tokens[a - 1], ';') && !isPunct(tokens[a - 1], '{') && !isPunct(tokens[a - 1], '}') && !isPunct(tokens[a - 1], '=>') && at - a < 40) a--;
   const sql = ['str', 'tpl'].includes(tokens[at + 2]?.type) ? tokens[at + 2].value.slice(0, 200) : '';
   return `${tokens.slice(a, at).filter((t) => t.type === 'name' || t.type === 'str').map((t) => t.value).join(' ')} ${sql}`;
+}
+
+const STORE = /^(?:db|dbOf|database|prisma\w*|\w+Prisma|knex|supabase\w*|tx|trx|transaction|drizzle|sequelize|mongoose|conn|connection|pool|sql|collection|firestore|repo|\w+Repo(?:sitory)?|\w*[cC]lient)$/;
+// Whether the write at token w is made on a database: a stream, a hash and an
+// archive have an update() and a destroy() too.
+export function onStore(ctx, from, w) {
+  const { tokens } = ctx;
+  if (!dot(tokens[w - 1]) || ['str', 'tpl'].includes(tokens[w + 2]?.type)) return true;
+  const names = [];
+  for (let k = w - 2; k >= from; k -= 2) { if (isPunct(tokens[k], ')')) { let d = 0; for (; k >= from; k--) { if (isPunct(tokens[k], ')')) d++; else if (isPunct(tokens[k], '(') && --d === 0) break; } k--; } if (tokens[k]?.type !== 'name') break; names.push(tokens[k].value); if (!dot(tokens[k - 1])) break; }
+  return names.some((n) => STORE.test(n)) || names.length === 1 && /^[A-Z][a-z]/.test(names[0]);
 }
 
 // Whether an object's key at token i picks rows and sets nothing: it is under
@@ -437,9 +518,9 @@ export const notBuilt = (follow, ctx, r) => r.kind === 'action' && ACTIONS.test(
 // The middleware written on a route, one layer each.
 export function layersOn(follow, ctx, r) {
   const { tokens } = ctx;
-  if (r.kind || !isPunct(tokens[r.call + 3], '(')) return [];
-  const args = parts(tokens, r.call + 3, closing(tokens, r.call + 3));
-  return args.slice(1, -1).map((range) => follow.layer(ctx, range));
+  if (r.kind || !r.args && !isPunct(tokens[r.call + 3], '(')) return [];
+  const args = r.args ?? parts(tokens, r.call + 3, closing(tokens, r.call + 3)).slice(1);
+  return args.slice(0, -1).map((range) => follow.layer(ctx, range));
 }
 // The layers that app.use put before a route in its own file.
 export function layersBefore(follow, ctx, r, uses) {
@@ -498,17 +579,24 @@ export function guessable(ctx, r, body) {
 }
 
 // Whether a layer in front of a router turns away whoever it does not know.
-export const asksWho = (layer) => [...layer.packages, ...layer.lost].some((c) => !c.args && authMiddleware(c.name))
+const SIGN_IN_LAYER = /^(?:express-jwt|express-oauth2-jwt-bearer|express-openid-connect|express-basic-auth|passport|@clerk\/express|connect-ensure-login)$/;
+const lets = (c) => c.args && c.ctx.tokens.slice(...c.args).some((t, k, all) => isName(t, 'credentialsRequired') && isName(all[k + 2], 'false'));
+export const asksWho = (layer) => [...layer.packages, ...layer.lost].some((c) => !c.args && authMiddleware(c.name) || SIGN_IN_LAYER.test(c.spec ?? '') && !/^(?:initialize|session|use|serializeUser|deserializeUser|clerkMiddleware)$/.test(c.name) && !lets(c))
   || somewhere(layer, (t, k, all) => REFUSES(t, k, all) || isName(t, LEAVING) && isPunct(all[k + 1], '(')) && (byCookie(layer) === 'yes' || somewhere(layer, (t) => isName(t, 'authorization') || t.type === 'str' && /^authorization$/i.test(t.value)));
+
+// express-jwt reads the Authorization header alone unless it is told where
+// else to look, and no other site can add that header.
+const headerOnly = (c) => c.spec === 'express-jwt' && !!c.args && !lets(c) && !c.ctx.tokens.slice(...c.args).some((t) => isName(t, 'getToken') || isPunct(t, '...'));
 
 // How the caller of a route is known, over its handler and every layer in
 // front of it: 'yes' for a cookie, 'no', or 'maybe' where one was not read.
-export function knownByCookie(follow, ctx, r, uses) {
+export function knownByCookie(follow, ctx, r, uses, at = ctx) {
   if (r.kind && r.middleware.some((m) => authMiddleware(m.name))) return 'yes';
   const layers = r.kind ? [] : [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses)];
+  if (layers.some((l) => l.packages.some(headerOnly))) return 'no';
   let outer = false;
   if (!r.kind) follow.outside(ctx.file, (layer) => { layers.push(layer); outer = true; return false; });
-  const all = [follow.reach(ctx, [r.handler.from, r.handler.to]), ...layers].map(byCookie);
+  const all = [follow.reach(at, [r.handler.from, r.handler.to]), ...layers].map(byCookie);
   if (all.includes('yes')) return 'yes';
   return all.includes('maybe') || layers.some((l) => l.lost.some((c) => !c.args)) || !r.kind && !outer && !layers.length ? 'maybe' : 'no';
 }

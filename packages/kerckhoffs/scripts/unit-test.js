@@ -2440,6 +2440,50 @@ const fileOf = (f) => f.where.locations[0].file;
   guarded('deny-by-default', 'only a health check is before the guard', 'by hand', { 'server.js': OPEN("app.get('/health', (req, res) => res.json({ ok: true }));\n") }, { 'server.js': OPEN("app.get('/api/customers', async (req, res) => res.json(await db.customer.findMany()));\n") });
 }
 
+{
+  // Each pair the other way round: code with a hole that was not said, and
+  // its near twin that is safe, or that only a person can judge.
+  const caught = (check, name, files, twin, want = 'none') => {
+    const said = (which, extra) => {
+      const dir = join(UNIT, `caught-${check}-${name.replace(/\W+/g, '-')}-${which}`);
+      for (const [file, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"4","next":"15"}}', ...files, ...extra })) { if (text === null) continue; mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text); }
+      const found = scan(dir, { only: [check] }).findings.filter((f) => f.check === check);
+      return !found.length ? 'none' : found.some((f) => f.severity !== 'info') ? 'problem' : 'by hand';
+    };
+    const got = [said('a', {}), said('b', twin)];
+    ok(`${check}: ${name}`, got[0] === 'problem' && got[1] === want, got.join(', '));
+  };
+  const APP = (lines) => `const express = require('express');\nconst session = require('express-session');\nconst account = require('./controllers/account');\nconst { isSignedIn } = require('./guard');\nconst app = express();\napp.use(express.urlencoded());\napp.use(session({ secret: process.env.S }));\n${lines}app.listen(3000);\n`;
+  const GUARD = "exports.isSignedIn = (req, res, next) => { if (!req.session.user) return res.status(401).end(); next(); };\n";
+  const UNLINK = "exports.unlink = async (req, res) => { const user = await User.findById(req.session.user.id); user[req.params.provider] = undefined; await user.save(); res.redirect('/'); };\n";
+  const RUNS = "import { getUser } from './me';\nexport function signedIn(schema, action) {\n  return async (prev, formData) => {\n    const user = await getUser();\n    if (!user) throw new Error('sign in');\n    return action(schema.parse(Object.fromEntries(formData)), formData, user);\n  };\n}\n";
+  const ME = "import { cookies } from 'next/headers';\nexport async function getUser() { const sid = (await cookies()).get('session'); return sid ? db.query.users.findFirst({ where: eq(users.sid, sid.value) }) : null; }\n";
+  const TEAM = (asks) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const removeMember = signedIn(schema, async (data, _, user) => {\n  const { memberId } = data;\n  const team = await getTeam(user.id);\n${asks}  await db.delete(teamMembers).where(and(eq(teamMembers.id, memberId), eq(teamMembers.teamId, team.id)));\n  return { ok: true };\n});\n`;
+  const team = { 'lib/run.js': RUNS, 'lib/me.js': ME, 'lib/team.js': 'export const getTeam = (id) => db.query.teams.findFirst({ where: eq(teams.userId, id) });\n', 'app/page.jsx': "export default function Page({ user }) { return user.role === 'owner' ? <Invite /> : null; }\n" };
+  const INVITE = (role) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const invite = signedIn(schema, async (data, _, user) => {\n  const { email, role } = data;\n  const team = await getTeam(user.id);\n  await db.insert(invitations).values({ teamId: team.id, email, role${role} });\n  return { ok: true };\n});\n`;
+
+  const ROOMS = "import type { Express, Request, Response, NextFunction } from 'express';\nimport { checkAuth } from './auth';\nimport { readRoom } from './rooms';\nfunction isMember(req: Request, res: Response, next: NextFunction) {\n  if (!memberOf(req.user_id, Number(req.params.channel_id))) return res.status(401).end();\n  next();\n}\nexport function bind(app: Express) {\n  app.use(checkAuth);\n  app.get('/channels/:channel_id/:room_id/messages', isMember, readRoom);\n}\n";
+  const READ = (sql, args) => `import type { Request, Response } from 'express';\nexport function readRoom(req: Request, res: Response) {\n  const rows = db.prepare('select content from messages where room_id = ?${sql}').all(${args});\n  res.json(rows);\n}\n`;
+
+  const INVOICE = "exports.show = async (req, res) => { const invoice = await db.invoice.findUnique({ where: { id: req.params.id } }); if (!own(invoice, req.session.user)) return res.status(404).end(); res.json(invoice); };\n";
+  const HOSPITAL = (guard) => `import { Router } from 'express';\nimport { PrismaClient } from '@prisma/client';\nimport { checkToken } from '../token';\nconst prisma = new PrismaClient();\nconst router = Router();\nrouter.post('/', ${guard}async (req, res) => {\n  const { name, address } = req.body;\n  res.json(await prisma.hospital.create({ data: { name, address } }));\n});\nexport default router;\n`;
+  const TOKEN = "import jwt from 'jsonwebtoken';\nexport function checkToken(req, res, next) { try { req.who = jwt.verify(req.headers.authorization, process.env.JWT_KEY); next(); } catch { res.status(401).end(); } }\n";
+  const MOUNT = (layer) => `import express from 'express';\nimport hospitals from './routes/hospitals';\nimport { checkToken } from './token';\nconst app = express();\napp.use(express.json());\napp.use('/hospitals', ${layer}hospitals);\napp.listen(3000);\n`;
+  const NEXT_POST = (guard) => `import { addSupplier } from '../../../lib/suppliers';\nimport { auth } from '../../../auth';\nexport async function POST(request) {\n${guard}  const body = await request.json();\n  return Response.json(await addSupplier(body.name));\n}\n`;
+  const next = { 'auth.js': "import NextAuth from 'next-auth';\nexport const { auth } = NextAuth({});\n", 'lib/suppliers.js': 'export const addSupplier = (name) => prisma.supplier.create({ data: { name } });\n' };
+  const ACTION = (body) => `'use server';\nimport { auth } from '../auth';\nexport async function addSupplier(formData) {\n${body}}\n`;
+  const ADD = "  await prisma.supplier.create({ data: { name: formData.get('name') } });\n";
+
+  const SLOW = "export const slow = () => Response.json({}, { status: 429 });\nexport const tooMany = (ip) => counts.get(ip) > 5;\n";
+  const LOGIN = (first, last) => `import { slow, tooMany } from '../../../lib/slow';\nexport async function POST(req) {\n  const { email, password } = await req.json();\n${first}  const user = await signIn(email, password);\n${last}  return Response.json(user);\n}\n`;
+  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts after the password was tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN('', "  if (tooMany(req.ip)) return slow();\n") }, 'by hand');
+  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts before the password is tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN("  if (tooMany(req.ip)) return slow();\n", '') });
+
+  const EMAIL = "import { Router } from 'express';\nimport { requireUser } from '../auth.js';\nconst router = Router();\nrouter.post('/email', requireUser, async (req, res) => {\n  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\nexport default router;\n";
+  const site = { 'auth.js': "export async function requireUser(req, res, next) { req.user = await sessions.get(req.cookies.sid); if (!req.user) return res.status(401).end(); next(); }\n", 'routes/account.js': EMAIL };
+  const LAX = (name) => `export const put = (res, value) => res.cookie('${name}', value, { sameSite: 'lax' });\n`;
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

@@ -46,7 +46,7 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
-import { NOT_BUILT, behind, boundTo, guessable, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
+import { NOT_BUILT, behind, boundTo, guessable, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 
 export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
 // Every database call is looked at, also through a client that is generated and
@@ -116,6 +116,7 @@ function costlyIn(tokens, from, to) {
   return null;
 }
 
+const COUNTED_LATE = 'something it runs counts and answers 429, and that this comes before what a script would repeat could not be told';
 const ONE_TIME = /^(?:consume|redeem|use|claim|spend)\w*(?:Token|Code|Link|Invite)\w*$/i;
 // Why a costly call may cost its sender nothing worth a loop, or null.
 function unlikely(ctx, from, at) {
@@ -1066,12 +1067,14 @@ export function run(root, { only = null } = {}) {
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       const costly = isAuth || limited ? null : costlyIn(tokens, from, to);
-      if (!limited && (isAuth || costly) && (limits(follow.reach(ctx, [from, to])) || behind(follow, ctx, r, uses, limits))) continue;
+      if (!limited && (isAuth || costly) && behind(follow, ctx, r, uses, limits)) continue;
+      const counted = !limited && (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
+      if (counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null)) continue;
       if (isAuth && !limited) {
         if (MANAGED.test(body)) { notes.push(`${file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); continue; }
         const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
         if (takes === 'nothing') continue;
-        const why = notBuilt(follow, ctx, r) ? NOT_BUILT : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : null;
+        const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : null;
         if (!openAuth.has(project)) openAuth.set(project, []);
         openAuth.get(project).push({ r, file, why });
         continue;
@@ -1081,7 +1084,7 @@ export function run(root, { only = null } = {}) {
       if (!c) continue;
       const who = restrictedTo(follow, ctx, from, c.at);
       if (who === 'admin' || provedByProgram(follow, ctx, from, c.at)) continue;
-      const why = notBuilt(follow, ctx, r) ? NOT_BUILT : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
+      const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
       const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
         costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),
         COSTLY_FIX, endpoints);
