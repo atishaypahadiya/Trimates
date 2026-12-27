@@ -2584,6 +2584,9 @@ const fileOf = (f) => f.where.locations[0].file;
     got = pair(how.replace(/\W/g, '-'), ...policies);
     ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
   }
+  const all = (name, using, check = '') => judge(`all-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy a on public.seats for all to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  got = [all('open', 'user_id = auth.uid()'), all('pinned', "user_id = auth.uid() and role = 'member'"), all('admin', admin), all('checked', 'user_id = auth.uid()', 'false and role = null')].join(' / ');
+  ok('privilege columns: using is the check of a for all policy that has none, for an insert too', got === 'error public.seats insert, error public.seats update /  /  / ', got);
   got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
   ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
@@ -2621,9 +2624,9 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
   got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
-  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users insert, info public.users update', got);
   got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
-  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users insert, error public.users update', got);
   const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
   got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
   ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);

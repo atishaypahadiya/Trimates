@@ -524,8 +524,8 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
       if (!cols.length) continue;
       const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
-      const checkOf = (x) => x.check ?? (cmd === 'update' ? x.using : null);
-      // An insert policy with no check refuses every row (AUZ-06): it lets nothing in.
+      const checkOf = (x) => x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null);
+      // An insert policy with no check refuses every row (AUZ-06); a policy for all has its using for one.
       // Using is asked of the row as it was, so a power over one organisation
       // asked for there says nothing of the one that the row is moved to.
       // Nor is it enough of a permissive policy: Postgres takes a row that any
