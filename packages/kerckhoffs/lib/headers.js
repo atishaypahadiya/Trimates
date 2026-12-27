@@ -141,9 +141,11 @@ export function onlyHere(tokens) {
   const fixed = new Set();
   for (let i = 0; i + 3 < tokens.length; i++) if (isName(tokens[i], 'const') && isPunct(tokens[i + 2], '=') && LOCAL.test(literal(tokens[i + 3]) ?? '') && !['||', '??', '+', '.'].includes(tokens[i + 4]?.value)) fixed.add(tokens[i + 1].value);
   const here = (t) => LOCAL.test(literal(t) ?? '') || t.type === 'name' && fixed.has(t.value);
+  // A file's own function called serve starts no server by its name.
+  const own = tokens.some((t, i) => isName(t, 'serve') && isName(tokens[i - 1], ['function', 'const']));
   let seen = 0;
   for (let i = 0; i < tokens.length; i++) {
-    if (!isName(tokens[i], ['listen', 'serve']) || !isPunct(tokens[i + 1], '(')) continue;
+    if (!isName(tokens[i], own ? 'listen' : ['listen', 'serve']) || !isPunct(tokens[i + 1], '(')) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
     const args = parts(tokens, i + 1, close);
