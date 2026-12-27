@@ -126,6 +126,10 @@ function otherApp(h: Finding, scope: AppScope): string | undefined {
   return owner === scope.started ? undefined : `this run started ${appName(scope.started)}, not ${appName(owner)}`;
 }
 
+// Kerckhoffs' own words for a header that a web server's configuration in the project names. A header set in the app's
+// code is another matter: the VM runs that code.
+const SET_IN_FRONT = /This is not counted as a problem: (\S*(?:Caddyfile[^\s/]*|\.conf(?:\.template)?):\d+) sets one,/;
+
 // A finding the probe saw only live, on a dev server: ruled out when the live site's own configuration sends the
 // header on every route it was seen on and the static run found nothing missing there; otherwise said to be
 // seen on the dev server, when that is all that showed it. A server that is not a dev server may be the live
@@ -155,6 +159,10 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.detection.includes('live')) return { state: 'proved' };
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
     if (!own.routes.length && live.length) {
+      const front = SET_IN_FRONT.exec(h.message)?.[1];
+      if (front) return { state: 'couldnt-test', reason: `${front} may set this header in front of the app, and the VM starts the app alone` };
+      const at = live.flatMap((e) => (e.routes.length ? e.routes : ['GET /'])).map((r) => production?.sends(h.rule, r));
+      if (at.every(Boolean)) return { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
       for (const e of live) confirming.add(e);
       seenOf.set(h, [...new Set(live.flatMap((e) => e.routes))]);
       return { state: 'proved' };

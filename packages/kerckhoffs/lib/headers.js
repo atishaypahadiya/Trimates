@@ -13,9 +13,17 @@
 //   { project, headers: [{ name, value, file, line, column, via, scope }],
 //     anchors: [{ file, line, via }] (where a header would be added: the
 //     catch-all rule of each table, or the server's creation),
-//     html, server, express: { file, line } | null, poweredByOff, notes }.
+//     html, server, express: { file, line } | null, poweredByOff, notes,
+//     pages (the files of code that answer with a page), page (its first HTML
+//     file), off (what helmet() was told to leave out, and where), partly }.
 // value is null when the configuration builds it at run time. Names are
-// lower case.
+// lower case. A header that is named with a value somewhere else, in code
+// that may answer one route or every one, or in a web server's own
+// configuration (nginx, Caddy), is in partly: [{ name, file, line }].
+//
+// Tests, their fixtures and the tools a repository carries (lib/aside.js)
+// set no header an app sends. tested says a project had a server only there.
+// An anchor that listens on this machine alone is local.
 
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -23,6 +31,7 @@ import { walk } from './env.js';
 import { OUTPUT_DIRS, projectOf } from './refs.js';
 import { tokenize, isName, isPunct, closing, parts } from './js.js';
 import { decode } from './isolate.js';
+import { isTest, isTool } from './aside.js';
 
 export const CATCH_ALL = /^(?:\/\(\.\*\)\??|\/\*\*?|\*\*?|\/:path\*|\/:path\(\.\*\)|\/|\/\(\.\*\)\*)$/;
 const HELMET_DEFAULTS = {
@@ -36,7 +45,7 @@ const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
 function project(map, proj) {
-  if (!map.has(proj)) map.set(proj, { project: proj, headers: [], anchors: [], html: false, server: false, express: null, poweredByOff: false, notes: [] });
+  if (!map.has(proj)) map.set(proj, { project: proj, headers: [], anchors: [], html: false, server: false, express: null, poweredByOff: false, notes: [], pages: [], page: null, off: new Map(), partly: [], tested: false });
   return map.get(proj);
 }
 
@@ -108,6 +117,60 @@ function nextConfig(p, file, tokens) {
   }
 }
 
+// helmet({ contentSecurityPolicy: { directives: { baseUri: ["'none'"] } } }),
+// over its own defaults unless told otherwise. A directive whose values are
+// not written there is present, with none known.
+function helmetPolicy(tokens, open) {
+  const entries = (at) => new Map(parts(tokens, at, closing(tokens, at)).filter(([a]) => isPunct(tokens[a + 1], ':')).map(([a, b]) => [tokens[a].value, [a + 2, b]]));
+  const spread = (at) => parts(tokens, at, closing(tokens, at)).some(([a]) => isPunct(tokens[a], '...'));
+  if (!isPunct(tokens[open], '{')) return null;
+  const opts = entries(open);
+  const [at] = opts.get('directives') ?? [];
+  if (at === undefined) return spread(open) || opts.has('directives') ? null : HELMET_DEFAULTS.contentSecurityPolicy[1];
+  if (!isPunct(tokens[at], '{') || spread(at)) return null;
+  const own = opts.get('useDefaults');
+  const out = own && isName(tokens[own[0]], 'false') ? Object.create(null) : csp(HELMET_DEFAULTS.contentSecurityPolicy[1]);
+  for (const [k, [a, b]] of entries(at)) out[k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)] = tokens.slice(a, b + 1).map(literal).filter((v) => v !== null);
+  return Object.entries(out).map(([k, v]) => [k, ...v].join(' ')).join(';');
+}
+
+const LOCAL = /^(?:127\.0\.0\.1|localhost|::1)$/;
+// Whether every server a file starts is told to listen on this machine alone:
+// server.listen(port, '127.0.0.1'), serve({ hostname: '127.0.0.1' }).
+export function onlyHere(tokens) {
+  const fixed = new Set();
+  for (let i = 0; i + 3 < tokens.length; i++) if (isName(tokens[i], 'const') && isPunct(tokens[i + 2], '=') && LOCAL.test(literal(tokens[i + 3]) ?? '') && !['||', '??', '+', '.'].includes(tokens[i + 4]?.value)) fixed.add(tokens[i + 1].value);
+  const here = (t) => LOCAL.test(literal(t) ?? '') || t.type === 'name' && fixed.has(t.value);
+  // A file's own function called serve starts no server by its name.
+  const own = tokens.some((t, i) => isName(t, 'serve') && isName(tokens[i - 1], ['function', 'const']));
+  let seen = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isName(tokens[i], own ? 'listen' : ['listen', 'serve']) || !isPunct(tokens[i + 1], '(')) continue;
+    const close = closing(tokens, i + 1);
+    if (close < 0) continue;
+    const args = parts(tokens, i + 1, close);
+    const options = args.filter(([a]) => isPunct(tokens[a], '{')).flatMap(([a]) => parts(tokens, a, closing(tokens, a)));
+    const told = isName(tokens[i], 'listen') && args.length > 1 && here(tokens[args[1][0]]) && args[1][0] === args[1][1]
+      || options.some(([a, b]) => isName(tokens[a], ['host', 'hostname']) && (a === b ? here(tokens[a]) : isPunct(tokens[a + 1], ':') && a + 2 === b && here(tokens[b])));
+    if (!told) return false;
+    seen++;
+  }
+  return seen > 0;
+}
+
+const ASKED = /content-security-policy|x-content-type-options|referrer-policy/i;
+const PAGE = /text\/html|<!doctype html|\.html['"`]\s*\)|\bsendFile\(|\.render\(|\bserveStatic\b|\bfastifyStatic\b|['"]@fastify\/static['"]|\bexpress\.static\b|['"](?:sirv|serve-static|koa-static)['"]/i;
+// 'X-Content-Type-Options': 'nosniff' in an object, a pair or a call: named
+// with a value, wherever it is sent from.
+function named(p, file, tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const name = literal(tokens[i])?.toLowerCase();
+    if (!name || !ASKED.test(name) || !HEADER_NAME.test(name)) continue;
+    const reads = isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], ['get', 'has', 'delete', 'removeHeader', 'getHeader', 'toBe']);
+    if (!reads && (isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
+  }
+}
+
 const HEADER_NAME = /^(?:x-[a-z0-9-]+|content-security-policy(?:-report-only)?|strict-transport-security|referrer-policy|server|permissions-policy|cross-origin-[a-z-]+|access-control-[a-z-]+|cache-control)$/;
 
 function serverCode(p, file, tokens, nodeHttp) {
@@ -118,14 +181,29 @@ function serverCode(p, file, tokens, nodeHttp) {
     if ((t.value === 'express' && !isPunct(tokens[i - 1], '.')) || (t.value === 'createServer' && nodeHttp)) {
       p.server = true;
       if (t.value === 'express') p.express = p.express ?? { file, line: t.line, column: t.column };
-      if (!p.anchors.some((a) => a.via === 'server')) p.anchors.push({ file, line: t.line, via: 'server' });
+      if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: t.line, via: 'server', local: onlyHere(tokens) });
     }
-    if (t.value === 'helmet' && !isPunct(tokens[i - 1], '.')) {
+    // app.use(helmet({ ... })), and Fastify's app.register(helmet, { ... })
+    const registered = t.value === 'register' && isPunct(tokens[i - 1], '.') && /helmet/i.test(tokens[i + 2]?.value ?? '') && tokens[i + 2].type === 'name';
+    if (registered || t.value === 'helmet' && !isPunct(tokens[i - 1], '.')) {
       const close = closing(tokens, i + 1);
       const off = new Set();
-      if (close > 0 && isPunct(tokens[i + 2], '{')) for (let k = i + 3; k < close; k++) if (tokens[k].type === 'name' && isPunct(tokens[k + 1], ':') && isName(tokens[k + 2], 'false')) off.add(tokens[k].value);
-      for (const [opt, [name, value]] of Object.entries(HELMET_DEFAULTS)) if (!off.has(opt)) p.headers.push({ name, value, file, line: t.line, via: 'helmet()', scope: '' });
+      const at = registered ? i + 4 : i + 2;
+      if (close > 0 && isPunct(tokens[at], '{')) for (let k = at + 1; k < close; k++) if (tokens[k].type === 'name' && isPunct(tokens[k + 1], ':') && isName(tokens[k + 2], 'false')) off.add(tokens[k].value);
+      const own = close > 0 && isPunct(tokens[at], '{') ? parts(tokens, at, closing(tokens, at)).find(([a]) => isName(tokens[a], 'contentSecurityPolicy') && isPunct(tokens[a + 1], ':')) : null;
+      for (const [opt, [name, value]] of Object.entries(HELMET_DEFAULTS)) {
+        if (off.has(opt)) { p.off.set(name, { file, line: t.line, via: 'helmet()' }); continue; }
+        p.headers.push({ name, value: own && opt === 'contentSecurityPolicy' ? helmetPolicy(tokens, own[0] + 2) : value, file, line: t.line, via: 'helmet()', scope: '' });
+      }
       if (!off.has('xPoweredBy') && !off.has('hidePoweredBy')) p.poweredByOff = true;
+      continue;
+    }
+    // Hono's: every header helmet() sends but a policy, unless it is given one.
+    if (t.value === 'secureHeaders' && !isPunct(tokens[i - 1], '.')) {
+      const close = closing(tokens, i + 1);
+      const said = (opt) => { for (let k = i + 2; k < close; k++) if (isName(tokens[k], opt) && isPunct(tokens[k + 1], ':')) return tokens[k + 2]; return null; };
+      for (const [opt, name, value] of [['xContentTypeOptions', 'x-content-type-options', 'nosniff'], ['referrerPolicy', 'referrer-policy', 'no-referrer']]) if (!isName(said(opt), 'false')) p.headers.push({ name, value: said(opt) ? literal(said(opt)) : value, file, line: t.line, via: 'secureHeaders()', scope: '' });
+      if (said('contentSecurityPolicy')) p.headers.push({ name: 'content-security-policy', value: null, file, line: t.line, via: 'secureHeaders()', scope: '' });
       continue;
     }
     if (!isPunct(tokens[i - 1], '.')) continue;
@@ -152,17 +230,38 @@ function serverCode(p, file, tokens, nodeHttp) {
   }
 }
 
+const SERVER_CONFIG = /^Caddyfile|\.conf(?:\.template)?$/;
+const SERVER = /\b(?:express|createServer|helmet|setHeader|writeHead|disable|secureHeaders)\b/;
+// Next.js runs it before every page its matcher covers.
+const MIDDLEWARE = /(?:^|\/)(?:middleware|proxy)\.[jt]s$/;
+
 export function headersOf(root, gaps, perFile) {
   const map = new Map();
-  const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?js|ts)$/.test(n)).filter(outside);
+  const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?[jt]s|[jt]sx)$/.test(n) || SERVER_CONFIG.test(n)).filter((f) => outside(f) && !isTool(f));
+  const proxied = [];
   for (const file of files) perFile(gaps, file, () => {
+    const name = posix.basename(file);
+    // A proxy's folder often has no package.json over it.
+    if (SERVER_CONFIG.test(name)) {
+      if (isTest(file)) return;
+      decode(readFileSync(join(root, file))).split('\n').forEach((line, i) => {
+        const m = line.match(/^\s*(?:add_header\s+|(?:header\s+)?[+?>]?)(Content-Security-Policy|X-Content-Type-Options|Referrer-Policy)\s+\S/i);
+        if (m) proxied.push({ name: m[1].toLowerCase(), file, line: i + 1 });
+      });
+      return;
+    }
     const proj = projectOf(root, file);
     if (proj === null) return;
-    const name = posix.basename(file);
     const p = project(map, proj);
+    if (isTest(file)) {
+      const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
+      if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
+      return;
+    }
     if (/\.html?$/.test(name)) {
       const text = decode(readFileSync(join(root, file)));
       p.html = true;
+      if (/<html[\s>]/i.test(text)) p.page ??= { file, line: 1, via: 'a page' };
       for (const m of text.matchAll(/<meta\s+[^>]*http-equiv\s*=\s*["']content-security-policy["'][^>]*>/gi)) {
         const content = m[0].match(/content\s*=\s*"([^"]*)"|content\s*=\s*'([^']*)'/i);
         p.headers.push({ name: 'content-security-policy', value: content ? (content[1] ?? content[2]) : null, file, line: lineOf(text, m.index), via: 'meta', scope: file });
@@ -177,12 +276,20 @@ export function headersOf(root, gaps, perFile) {
     } else if (name === 'netlify.toml') netlifyToml(p, file, text);
     else if (name === '_headers') headersFile(p, file, text);
     else if (/^next\.config\./.test(name)) { p.html = true; nextConfig(p, file, tokenize(text)); }
-    else if (/\b(?:express|createServer|helmet|setHeader|writeHead|disable)\b/.test(text)) {
+    else {
+      if (PAGE.test(text)) p.pages.push(file);
+      const serves = !/x$/.test(name) && (SERVER.test(text) || MIDDLEWARE.test(file) && ASKED.test(text));
+      if (!serves && !ASKED.test(text)) return;
       let tokens;
-      try { tokens = tokenize(text); } catch (e) { p.notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
-      serverCode(p, file, tokens, /from\s+['"](?:node:)?https?['"]|require\(\s*['"](?:node:)?https?['"]\s*\)/.test(text));
+      try { tokens = tokenize(text, { jsx: /x$/.test(name) }); } catch (e) { if (serves) p.notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+      named(p, file, tokens);
+      if (serves) serverCode(p, file, tokens, /from\s+['"](?:node:)?https?['"]|require\(\s*['"](?:node:)?https?['"]\s*\)/.test(text));
     }
   });
+  // A workspace's root is tested for the packages in it.
+  const above = (p) => [...map.values()].filter((q) => q !== p && q.tested && q.html && !q.page && (q.project === '.' || p.project.startsWith(`${q.project}/`)));
+  for (const p of [...map.values()].filter((q) => above(q).length)) p.tested = true;
+  for (const p of map.values()) p.partly.push(...proxied);
   return [...map.values()];
 }
 
@@ -202,4 +309,4 @@ export function csp(value) {
 
 // Where a header the project lacks would go: its catch-all rule, else the
 // first table, else the server.
-export const anchorOf = (p) => p.anchors.find((a) => CATCH_ALL.test(a.scope ?? '')) ?? p.anchors.find((a) => a.via !== 'server') ?? p.anchors[0] ?? null;
+export const anchorOf = (p) => p.anchors.find((a) => CATCH_ALL.test(a.scope ?? '')) ?? p.anchors.find((a) => a.via !== 'server') ?? p.anchors.find((a) => !a.local) ?? p.anchors[0] ?? null;
