@@ -2469,6 +2469,32 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(L, 'a drawn one', { 'test/pay.test.js': `const k = '${drawn}';\n` }, 'problem');
 }
 
+// secret-in-log: what is written, and who reads it.
+{
+  const C = 'secret-in-log';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  says(C, 'the id of a session no sign-in is near', at("log.info({ sessionId, km }, 'recounted');"), 'by hand');
+  says(C, 'the id of the session a cookie carries', at("const sessionId = req.cookies.sid;\nlog.info({ sessionId }, 'in');"), 'problem');
+  says(C, 'a certain one behind an unsure one', at("log.info(sessionId, password);"), 'problem');
+  says(C, 'how many passed', at('console.log(`pass ${c.pass} fail ${c.fail}`);'), 'nothing');
+  says(C, 'a password called pass', at('console.log(`login ${c.user} ${c.pass}`);'), 'problem');
+  says(C, 'one header picked by name', at("log.warn({ agent: request.headers?.['user-agent'] });"), 'nothing');
+  says(C, 'the header that signs in, picked the same way', at("log.warn({ a: request.headers?.['authorization'] });"), 'problem');
+  says(C, 'only in development', at("if (env.ENVIRONMENT === 'development') { console.log(`code ${options.otp}`); }"), 'nothing');
+  says(C, 'after production has left', at("function send() {\n  if (process.env.NODE_ENV === 'production') { return post(otp); }\n  console.log(otp);\n}"), 'nothing');
+  says(C, 'only in production', at("if (env.ENVIRONMENT === 'production') { console.log(`code ${options.otp}`); }"), 'problem');
+  says(C, 'in development or with a switch', at("if (env.ENVIRONMENT === 'development' || verbose) { console.log(options.otp); }"), 'problem');
+  says(C, 'whether there is one', at("console.log(!token, token === undefined, typeof token);"), 'nothing');
+  says(C, 'a command somebody runs', at('console.log(pair.privateKey);', 'scripts/keys.js'), 'by hand');
+  says(C, 'the same line in the server', at('console.log(pair.privateKey);'), 'problem');
+  says(C, "the visitor's own console", at("'use client';\nexport const F = () => { console.log(token); return <p/>; };", 'src/F.jsx'), 'by hand');
+  says(C, 'a page the server renders', at("export default async function P() { console.log(token); return <p/>; }", 'src/P.jsx'), 'problem');
+  says(C, 'a token that was just refused', at("if (!validateToken(token)) { console.error(`bad ${token}`); }"), 'by hand');
+  says(C, 'a token that was just accepted', at("if (validateToken(token)) { console.error(`good ${token}`); }"), 'problem');
+  says(C, 'what a function given it returns', at('console.log(JSON.stringify(await seed(pool, { password })));'), 'by hand');
+  says(C, 'the value written out', at('console.log(JSON.stringify({ password }));'), 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
