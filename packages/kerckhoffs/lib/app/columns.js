@@ -60,7 +60,7 @@ function placed(cols, file, text, { index, 0: whole }) {
 // SQL and Prisma, whose text is the declaration: [name, the rest of it].
 export function fromText(columns) {
   const out = new Map();
-  for (const [name, text] of columns) out.set(plain(name), { typed: text.match(/^\s*([A-Za-z]\w*)/)?.[1] ?? null, ...said(text, text.match(/\breferences\s+(?:"?\w+"?\.)?"?(\w+)/i)?.[1] ?? null) });
+  for (const [name, text] of columns) out.set(plain(name), { typed: text.match(/^\s*([A-Za-z]\w*)/)?.[1] ?? null, filled: /not\s+null|notNull|primary/i.test(text), ...said(text, text.match(/\breferences\s+(?:"?\w+"?\.)?"?(\w+)/i)?.[1] ?? null) });
   return out;
 }
 

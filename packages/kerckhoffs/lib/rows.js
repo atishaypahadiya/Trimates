@@ -80,7 +80,7 @@ export class Rows {
         const t = table(m[1], { kind: 'prisma', file, line: text.slice(0, m.index).split('\n').length + (m[0].match(/^\s*\n/) ? 1 : 0) });
         const lines = [...m[2].matchAll(/^\s*([A-Za-z_]\w*)\s+([A-Za-z]\w*)(\[\])?(\?)?(.*)$/gm)];
         const defs = fromText(lines.map((l) => [l[1], l[0]]));
-        for (const [, name, type, many] of lines) t.cols.set(name, { name, type, list: !!many, ...defs.get(plain(name)) });
+        for (const [, name, type, many, empty] of lines) t.cols.set(name, { name, type, list: !!many, ...defs.get(plain(name)), empty: !!empty });
         this.models.set(m[1].toLowerCase(), t);
       }
     }
