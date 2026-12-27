@@ -3604,6 +3604,16 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('turned down: what a Hono app settles was measured apart, and stays a problem', turnDown(weigh('Hono', f('unauthenticated-write'), false)).severity === 'error');
 }
 
+// The brackets of a call are its own: only those that group are dropped.
+{
+  const dir = join(UNIT, 'brackets');
+  mkdirSync(join(dir, 'app/api/a/[id]'), { recursive: true });
+  const read = (line) => { writeFileSync(join(dir, 'app/api/a/[id]/route.ts'), `export async function PUT(request: Request, { params }) {\n  ${line}\n}\n`); return readJs(dir, 'app/api/a/[id]/route.ts').tokens.map((t) => t.value ?? '').join(' '); };
+  const got = ['rename(await request.json());', 'load(await params);', 'const name = (await request.json()).name;', 'return (await params).id;'].map(read);
+  ok('next: a helper handed the body or the params is still a call', /rename \( request \. body \)/.test(got[0]) && /load \( request \. params \)/.test(got[1]), got.slice(0, 2).join(' | '));
+  ok('next: brackets around the body or the params to read one field are dropped', /name = request \. body \. name/.test(got[2]) && /return request \. params \. id/.test(got[3]), got.slice(2).join(' | '));
+}
+
 // route-callers: every route that does something gets one of three answers.
 {
   const C = 'route-callers';
@@ -3637,6 +3647,13 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   answer('code that a wrapper runs for anyone', next(`${top}export async function DELETE(request: Request) {\n  return Response.json(await count(() => db.item.deleteMany()));\n}\n`), 'open');
   answer('work and its check in another file', next("import { removeAll } from '../../../lib/items';\nexport async function DELETE(request: Request) {\n  return removeAll(request);\n}\n", { 'lib/items.ts': "import { db } from './db';\nimport { auth } from './session';\nexport async function removeAll(request) {\n  const session = await auth();\n  if (!session) return new Response('no', { status: 401 });\n  await db.item.deleteMany();\n  return Response.json({});\n}\n" }), 'checked', 'lib/items.ts:5');
   answer('a paid call', next("import OpenAI from 'openai';\nconst ai = new OpenAI();\nexport async function POST(request: Request) {\n  const { prompt } = await request.json();\n  return Response.json(await ai.chat.completions.create({ model: 'm', messages: [{ role: 'user', content: prompt }] }));\n}\n"), 'open');
+  const OTHER = "const API = process.env.API_URL;\nexport async function call(path, init) { return fetch(`${API}${path}`, init); }\n";
+  answer('a change that another server is asked to make', next("'use server';\n", { 'app/api/items/route.ts': "import { call } from '../../../lib/call';\nexport async function PUT(request: Request) {\n  const answer = await call('/items', { method: 'PUT', body: await request.text() });\n  return Response.json(await answer.json());\n}\n", 'lib/call.ts': OTHER }), 'unsure');
+  answer('a change another server is asked for through a client of its own', next('', { 'app/api/items/route.ts': "import { rename } from '../../../lib/rename';\nexport async function PUT(request: Request) {\n  await rename(await request.json());\n  return Response.json({});\n}\n", 'lib/rename.ts': "import { api } from './api';\nexport async function rename(json) { return api.put('items', { json }).json(); }\n", 'lib/api.ts': "import ky from 'ky';\nexport const api = ky.create({ prefixUrl: process.env.API_URL });\n" }), 'unsure');
+  answer('one that is made here as well', next('', { 'app/api/items/route.ts': "import { call } from '../../../lib/call';\nimport { db } from '../../../lib/db';\nexport async function PUT(request: Request) {\n  await db.item.deleteMany();\n  await call('/items', { method: 'PUT' });\n  return Response.json({});\n}\n", 'lib/call.ts': OTHER }), 'open');
+  const HOOK = (check) => next('', { 'app/api/items/route.ts': "import { take } from '../../../lib/hook';\nexport async function POST(request: Request) {\n  return take(await request.text(), request.headers.get('stripe-signature'));\n}\n", 'lib/hook.ts': `import Stripe from 'stripe';\nimport { db } from './db';\nconst stripe = new Stripe(process.env.STRIPE_KEY);\nexport async function take(body, signature) {\n  ${check}\n  await db.payment.create({ data: { id: event.id } });\n  return new Response('ok');\n}\n` });
+  answer('a signature proved in the file that does the work', HOOK('const event = stripe.webhooks.constructEvent(body, signature, process.env.STRIPE_WEBHOOK_SECRET);'), 'checked', 'lib/hook.ts:5');
+  answer('the same work with no signature proved', HOOK('const event = JSON.parse(body);'), 'open');
   const many = answers(app(['login', 'items', 'orders'].map((n) => `app.post('/${n}', async (req, res) => { await db.${n}.create({ data: req.body }); res.end(); });`).join('\n')));
   ok(`${C}: one note for a project, a line for each file, and what its name says is for everyone apart`, many.notes.length === 1 && many.notes[0].where.locations.length === 3 && /2 routes never ask who is calling:\n {2}src\/app\.js: POST \/items \(line 6\), POST \/orders \(line 7\)/.test(many.notes[0].message) && /1 route asks nobody, and sounds by name like one for everyone:\n {2}src\/app\.js: POST \/login/.test(many.notes[0].message), many.notes[0]?.message);
 }

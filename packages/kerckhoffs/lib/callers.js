@@ -33,6 +33,7 @@ const NO_REFUSAL = /^(?:log|sign|register|create|start)/i;
 const CALLER = /user|account|member|admin|uid|auth|log_?ged/i;
 const LEAVING = ['redirect', 'notFound', 'unauthorized', 'forbidden'];
 const A_CLIENT = /axios|api|http|client|request|fetch|service|instance/i;
+const SENDS = /^(?:axios|ky|got|ofetch|undici)$/;
 const DEEP = 3;
 
 // A project's routes share their helpers, so what one does is worked out once.
@@ -122,6 +123,8 @@ function refusedAt(follow, ctx, from, w, to, depth = 0) {
     const def = follow.target(ctx, c);
     if (def?.range && !NO_REFUSAL.test(c.name) && asksIn(follow, def) && stopsIn(follow, def)) return { file: ctx.file, line: tokens[c.at].line };
   }
+  const proved = depth > 0 ? firstHolding(ctx, from, w, (k) => provedByProgram(follow, ctx, from, k)) : null;
+  if (proved) return proved;
   if (depth >= DEEP) return null;
   for (const c of callsIn(tokens, from, to)) {
     const holds = c.args && c.args[0] <= w && w <= c.args[1];
@@ -139,6 +142,14 @@ function refusedAt(follow, ctx, from, w, to, depth = 0) {
     if (got) return got;
   }
   return null;
+}
+
+// The call after which test holds, of those before token w.
+function firstHolding(ctx, from, w, test) {
+  if (!test(w)) return null;
+  let last = from;
+  for (const c of callsIn(ctx.tokens, from, w - 1)) { if (test(c.at)) break; last = c.at; }
+  return { file: ctx.file, line: ctx.tokens[last].line };
 }
 
 // The first thing tokens a..b do with a store, past asking who is calling.
@@ -210,11 +221,7 @@ function placeOf(follow, own, from, w, end, ctx, r, uses) {
   const front = guardBefore(follow, ctx, r, uses);
   if (front) return front;
   if (insideCallerIf(own.tokens, from, w)) return at(w);
-  const holds = (k) => callerKnown(follow, own, from, k) || provedByProgram(follow, own, from, k);
-  if (!holds(w)) return null;
-  let last = from;
-  for (const c of callsIn(own.tokens, from, w)) { if (holds(c.at)) break; last = c.at; }
-  return at(last);
+  return firstHolding(own, from, w, (k) => callerKnown(follow, own, from, k) || provedByProgram(follow, own, from, k));
 }
 
 // withSession(token, async (caller) => ...): its code runs for a caller it knows.
@@ -224,6 +231,13 @@ const runsKnown = (follow, own, calls, w) => calls.find((c) => {
   const def = follow.target(own, c);
   return !!def?.range && asksWho({ ...reachOf(follow, def), packages: [], lost: [] });
 });
+
+// fetch, a package that sends requests, or a client made with one.
+const asksElsewhere = (follow, reach) => reach.lost.some((c) => c.name === 'fetch') || reach.packages.some((c) => SENDS.test(c.spec))
+  || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => {
+    const def = c.chain.length > 1 && c.chain[0] ? follow.define(ctx, c.chain[0]) : null;
+    return !!def?.range && callsIn(def.ctx.tokens, ...def.range).some((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
+  }));
 
 export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   let h = handlerOf(r, ctx.file, tokens, flow);
@@ -271,6 +285,6 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const closed = soft ? null : closedBy(follow, ctx, r, uses, h, { start: t.start, end: t.end, loc: { start: { index: t.start, line: t.line } } });
   const seen = closed === false ? placeOf(follow, own, from, w, h.fn.body.end, ctx, r, uses) : refusedAt(follow, own, from, w, to);
   if (seen) return answer({ says: 'checked', seen });
-  if (closed === null) return answer({ says: 'open' });
+  if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
   return answer({ says: 'unsure', why: closed || 'something turns callers away before it, and where was not found' });
 }
