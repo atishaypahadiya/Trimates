@@ -20,7 +20,7 @@ There are <!--n:checks-->19<!--/n--> checks. Each reads source and configuration
 
 Each name below links to that check's section of the [generated reference](reference/checks.md), which lists its rule ids, thresholds and recognised forms as the source states them.
 
-- **[`no-timeout`](reference/checks.md#no-timeout)**: outbound calls that nothing bounds in time, through fetch, axios, got, `node:http`, `node:https` and `pg`.
+- **[`no-timeout`](reference/checks.md#no-timeout)**: outbound calls that nothing bounds in time, through fetch, axios, got, `node:http`, `node:https` and `pg`, and mail through nodemailer or Resend that a request waits for.
 - **[`n-plus-one`](reference/checks.md#n-plus-one-and-per-row-writes) and [`per-row-writes`](reference/checks.md#n-plus-one-and-per-row-writes)**: a query or a write sent once per item of a list, in code a request handler reaches, through `pg`, Prisma, supabase-js or Drizzle.
 - **[`unbounded-query`](reference/checks.md#unbounded-query)**: a list read with no limit, or with a page size the client chooses and nothing caps, through `pg`, Prisma, supabase-js or Drizzle.
 - **[`missing-index`](reference/checks.md#missing-index)**: columns that queries filter, join or sort on, and foreign keys, with no index in the SQL migrations or `schema.prisma`. supabase-js filters are read against the SQL migrations.
