@@ -14,6 +14,8 @@
 //   - header tables (lib/headers.js: vercel.json, netlify.toml, _headers,
 //     firebase.json hosting, next.config headers()): '*' or 'null' with
 //     Access-Control-Allow-Credentials: true in the same table.
+// The options are read in cors({...}), app.register(fastifyCors, {...}),
+// app.enableCors({...}) and a name of the file that is handed to one of them.
 // An Origin echoed to anyone with no credentials gives no more than '*' does,
 // '*' with credentials: true is a pair browsers refuse, and where the caller is
 // told by its Authorization header alone another site has nothing to send:
@@ -33,6 +35,7 @@ import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { isAside } from '../lib/aside.js';
 import { echoed } from '../lib/origin-read.js';
+import { holdsOrigin } from '../lib/origin-pattern.js';
 import { parseText } from '../lib/parse.js';
 import { projectOf } from '../lib/refs.js';
 
@@ -85,7 +88,7 @@ function originOption(tokens, a, b) {
   if (a === b && v.type === 'regex') {
     const body = v.value.replace(/^\/|\/[a-z]*$/g, '');
     if (!body.startsWith('^') || !body.endsWith('$')) return { how: 'loose', why: `the pattern ${v.value} is not anchored at both ends, so any origin containing it matches` };
-    return null;
+    return byPattern(v.value);
   }
   const range = flat(tokens, a, b);
   if (range.some((t) => t.type === 'str' && t.value === 'null')) return { how: 'null', why: "the list admits 'null' (sandboxed frames and local files)" };
@@ -96,7 +99,19 @@ function originOption(tokens, a, b) {
   // FRONTEND_URL.replace(/\/+$/, ''): a pattern that tidies one fixed origin.
   const tidies = (k) => isPunct(range[k - 1], '(') && isName(range[k - 2], ['replace', 'replaceAll', 'split']) && isDot(range[k - 3]) && !ofOrigin(range, chainStart(range, k - 3, 0), k - 4, known);
   if (range.some((t, k) => t.type === 'regex' && !tidies(k) && (!t.value.replace(/^\/|\/[a-z]*$/g, '').startsWith('^') || !t.value.replace(/^\/|\/[a-z]*$/g, '').endsWith('$')))) return { how: 'loose', why: 'a pattern in the list is not anchored at both ends' };
-  if (!isFn) return null;
+  // One of a list of origins, or asked of the origin: re.test(origin), origin.match(re).
+  let unsure = null;
+  for (let k = 0; k < range.length; k++) {
+    if (range[k].type !== 'regex' || tidies(k)) continue;
+    const asked = isDot(range[k + 1]) && isName(range[k + 2], ['test', 'exec']) && isPunct(range[k + 3], '(') && ofOrigin(range, k + 4, closing(range, k + 3) - 1, known)
+      || isPunct(range[k - 1], '(') && isName(range[k - 2], ['match', 'search']) && isDot(range[k - 3]) && ofOrigin(range, chainStart(range, k - 3, 0), k - 4, known)
+      || !isFn && (isPunct(range[k - 1], '[') || isPunct(range[k - 1], ','));
+    const by = asked ? byPattern(range[k].value) : null;
+    if (by && !by.doubt) return by;
+    unsure ??= by;
+  }
+  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where a setting is missing, and whether it is missing where this runs was not seen' };
+  if (!isFn) return unsure;
   let suffix = null;
   for (let k = 0; k < range.length; k++) {
     const t = range[k];
@@ -104,6 +119,12 @@ function originOption(tokens, a, b) {
       const arg = range[k + 2];
       if (t.value === 'endsWith' && arg?.type === 'str' && arg.value.startsWith('.')) continue;
       if (wholeHost(range, k)) continue;
+      if (arg?.type === 'regex' && t.value === 'match') continue;
+      if (arg?.type === 'regex' && t.value === 'search') {
+        const [is, sign, one] = range.slice(k + 4, k + 7);
+        if (['===', '==', '>='].some((p) => isPunct(is, p)) && sign?.value === '0' || ['!==', '!='].some((p) => isPunct(is, p)) && isPunct(sign, '-') && one?.value === '1') continue;
+        return { how: 'loose', why: 'the origin is tested with search, which gives 0 where the pattern matches and -1, which counts as true, where it does not', ...(['===', '==', '<', '>', '!==', '!='].some((p) => isPunct(is, p)) ? { doubt: 'the origin is tested with search, and which of its answers lets an origin through was not worked out' } : {}) };
+      }
       // origin.endsWith(suffix): whether it starts at a dot is a setting's to say.
       if (t.value === 'endsWith' && arg?.type === 'name') { suffix = arg.value; continue; }
       return { how: 'loose', why: `the origin is tested with ${t.value}, so a look-alike such as https://evil-${arg?.type === 'str' ? arg.value.replace(/^https?:\/\//, '') : 'yoursite'} or one with your name in its path passes` };
@@ -114,13 +135,23 @@ function originOption(tokens, a, b) {
   for (let k = 0; k < range.length; k++) {
     if (range[k].type !== 'name' || !isDot(range[k + 1]) || !isName(range[k + 2], 'test') || !isPunct(range[k + 3], '(') || !ofOrigin(range, k + 4, closing(range, k + 3) - 1, known)) continue;
     const re = tokens.find((t, q) => t.type === 'regex' && isPunct(tokens[q - 1], '=') && isName(tokens[q - 2], range[k].value));
+    const by = re && /^\/\^.*\$\/[a-z]*$/.test(re.value) ? byPattern(re.value) : null;
+    if (by && !by.doubt) return by;
+    unsure ??= by;
     if (re && !/^\/\^.*\$\/[a-z]*$/.test(re.value)) return { how: 'loose', why: `the pattern ${re.value} is not anchored at both ends, so any origin containing it matches` };
   }
   // cb(null, true) or cb(null, origin) with no test before it.
-  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test'].includes(t.value) && isDot(range[k - 1])) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
+  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test'].includes(t.value) && isDot(range[k - 1])) || (isName(t, ['match', 'search']) && isDot(range[k - 1]) && isPunct(range[k + 1], '(') && ofOrigin(range, chainStart(range, k - 1, 0), k - 2, known)) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
   const answersAll = range.some((t, k) => t.type === 'name' && isPunct(range[k + 1], '(') && isName(range[k + 2], 'null') && isPunct(range[k + 3], ',') && (isName(range[k + 4], 'true') || (param && isName(range[k + 4], param))) && isPunct(range[k + 5], ')'));
   if (answersAll && !tests) return { how: 'any', why: 'the origin function admits every origin' };
-  return null;
+  return unsure;
+}
+
+// What a pattern closed at both ends still lets through (lib/origin-pattern.js).
+function byPattern(literal) {
+  const how = holdsOrigin(literal.replace(/^\/|\/[a-z]*$/g, ''));
+  if (how === 'exact') return null;
+  return { how: 'loose', why: `the pattern ${literal} lets through hosts that are not under one domain`, ...(how === 'unsure' ? { doubt: `which origins the pattern ${literal} lets through was not worked out` } : {}) };
 }
 
 const isDot = (t) => isPunct(t, '.') || isPunct(t, '?.');
@@ -197,14 +228,67 @@ const holds = (tokens, re) => flat(tokens).some((t) => ['name', 'str', 'tpl', 'r
 function byToken(root, file, tokens) {
   if (!tokens.some((t, i) => isName(t, 'authorization') && isDot(tokens[i - 1]) || t.type === 'str' && /^authorization$/i.test(t.value) && (isPunct(tokens[i - 1], '(') || isPunct(tokens[i - 1], '[')))) return false;
   if (holds(tokens, SIGNS_IN)) return false;
+  return !mayKeepCookies(root, file, file);
+}
+
+// Whether any code of the project says cookie, or brings in what keeps a
+// session by one. What is there and cannot be read may do either.
+function mayKeepCookies(root, file, but = null) {
   const project = projectOf(root, file);
   try {
     const pkg = JSON.parse(decode(readFileSync(join(root, project ?? '.', 'package.json'))));
-    if (Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some((d) => KEEPS.test(d))) return false;
-  } catch (e) { if (e.code !== 'ENOENT') return false; }
-  return jsFiles(root).filter((f) => f !== file && !isAside(f) && projectOf(root, f) === project).every((f) => {
-    try { if (!/cookie/i.test(decode(readFileSync(join(root, f))))) return true; const read = readJs(root, f, []); return !!read && !holds(read.tokens, /cookie/i); } catch { return false; }
+    if (Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some((d) => KEEPS.test(d))) return true;
+  } catch (e) { if (e.code !== 'ENOENT') return true; }
+  return jsFiles(root).some((f) => {
+    if (f === but || isAside(f) || projectOf(root, f) !== project) return false;
+    try { if (!/cookie/i.test(decode(readFileSync(join(root, f))))) return false; const read = readJs(root, f, []); return !read || holds(read.tokens, /cookie/i); } catch { return true; }
   });
+}
+
+// Whether the options of cors send credentials: true, false, or null where that
+// is not written there. The last of two that say it is the one that holds.
+function sendsCredentials(tokens, opts) {
+  let said = false;
+  for (const [a, b] of opts) {
+    if (isPunct(tokens[a], '...') || isPunct(tokens[a], '[')) said = null;
+    if (!isKey(tokens[a], 'credentials')) continue;
+    said = a + 2 !== b || !isPunct(tokens[a + 1], ':') ? null : isName(tokens[b], 'true') ? true : isName(tokens[b], 'false') ? false : null;
+  }
+  return said;
+}
+const isKey = (t, name) => isName(t, name) || t?.type === 'str' && t.value === name;
+
+// The options a file hands to cors where they do not stand in cors({ ... }):
+//   app.register(fastifyCors, { ... }), app.enableCors({ ... }), and a name,
+//   const corsOptions = { ... } with cors(corsOptions).
+// As the index of the brace each opens with.
+const PLUGIN = /^(?:@fastify\/cors|fastify-cors)$/;
+function handed(tokens) {
+  const out = new Set();
+  const plugin = new Set(['fastifyCors']);
+  for (let i = 0; i < tokens.length; i++) if (tokens[i].type === 'str' && PLUGIN.test(tokens[i].value)) {
+    if (isName(tokens[i - 1], 'from') && tokens[i - 2]?.type === 'name') plugin.add(tokens[i - 2].value);
+    if (isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'require') && isPunct(tokens[i - 3], '=')) plugin.add(tokens[i - 4]?.value);
+  }
+  const named = new Set();
+  const take = (a, b) => { if (isPunct(tokens[a], '{')) out.add(a); else if (a === b && tokens[a]?.type === 'name') named.add(tokens[a].value); };
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isPunct(tokens[i + 1], '(') || tokens[i].type !== 'name') continue;
+    const at = isName(tokens[i], 'register') && isDot(tokens[i - 1]) ? 1 : isName(tokens[i], 'enableCors') && isDot(tokens[i - 1]) || isName(tokens[i], 'cors') && !isDot(tokens[i - 1]) ? 0 : -1;
+    const close = at < 0 ? -1 : closing(tokens, i + 1);
+    const args = close < 0 ? [] : parts(tokens, i + 1, close);
+    if (!args[at] || at === 1 && !flat(tokens, ...args[0]).some((t) => t.type === 'str' && PLUGIN.test(t.value) || t.type === 'name' && plugin.has(t.value))) continue;
+    if (at === 0 && isName(tokens[i], 'cors') && isPunct(tokens[args[0][0]], '{')) continue;
+    take(...args[at]);
+  }
+  for (let i = 3; i < tokens.length; i++) {
+    if (!isPunct(tokens[i], '{')) continue;
+    let k = i - 1;
+    if (!isPunct(tokens[k], '=')) continue;
+    while (k > 0 && !isName(tokens[k], ['const', 'let', 'var']) && !isPunct(tokens[k], ';') && i - k < 8) k--;
+    if (isName(tokens[k], ['const', 'let', 'var']) && named.has(tokens[k + 1]?.value)) out.add(i);
+  }
+  return out;
 }
 
 const extension = (locations, note, rules) => checked({ strength: 'MUST', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'], fix: { kind: 'guided', locations, note } });
@@ -232,16 +316,19 @@ export function run(root) {
     if (!read) return;
     const { text, tokens } = read;
     let program = null;
+    const options = /cors/i.test(text) ? handed(tokens) : new Set();
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       // cors({ ... })
-      if (isName(t, 'cors') && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
-        const close = closing(tokens, i + 1);
-        const obj = close > 0 ? parts(tokens, i + 1, close).find(([a]) => isPunct(tokens[a], '{')) : null;
+      const apart = options.has(i);
+      if (apart || isName(t, 'cors') && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
+        const close = apart ? i : closing(tokens, i + 1);
+        const obj = apart ? [i] : close > 0 ? parts(tokens, i + 1, close).find(([a]) => isPunct(tokens[a], '{')) : null;
         if (!obj) continue;
         const opts = parts(tokens, obj[0], closing(tokens, obj[0]));
-        const credentials = opts.some(([a]) => isName(tokens[a], 'credentials') && isPunct(tokens[a + 1], ':') && !isName(tokens[a + 2], 'false'));
-        const o = opts.find(([a]) => isName(tokens[a], 'origin') && isPunct(tokens[a + 1], ':'));
+        const sends = sendsCredentials(tokens, opts);
+        const credentials = sends || sends === null && opts.some(([a]) => isKey(tokens[a], 'credentials'));
+        const o = opts.find(([a]) => isKey(tokens[a], 'origin') && isPunct(tokens[a + 1], ':'));
         if (!o) continue;
         const how = originOption(tokens, o[0] + 2, o[1]);
         if (!how || (how.how === 'star' && !credentials)) continue;
@@ -249,7 +336,10 @@ export function run(root) {
         push(file, { line: tokens[o[0]].line, column: tokens[o[0]].column }, rules,
           how.how === 'star'
             ? `${file}:${tokens[o[0]].line}: cors() is given origin '*' with credentials: true. Browsers refuse that pair, so the usual next step is to reflect the Origin instead, which lets any site read signed-in users' responses. Name the origins that may call this API.`
-            : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? null);
+            : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? (how.how !== 'any' ? null
+              : sends === null ? 'whether credentials go with it was not seen, and with none it gives another site no more than * would'
+                : sends === false ? 'with no credentials it gives another site no more than * would, and whether these answers are public was not seen'
+                : apart && !mayKeepCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : null));
         continue;
       }
       // Access-Control-Allow-Origin set in code.
@@ -290,6 +380,7 @@ export function run(root) {
         : said.said === 'loose' ? `matched with ${said.how}, so a look-alike origin passes` : 'echoed with no check against a list';
       const doubt = exact || said.said === 'loose' ? null
         : said.said === 'unread' ? 'something is asked about the Origin first, and not all of what that lets through was read'
+          : !credentials && holds(tokens, /^access-control-allow-credentials$/i) ? 'whether Access-Control-Allow-Credentials goes with it was not seen'
           : !credentials ? 'with no Access-Control-Allow-Credentials it gives another site no more than * would, and whether these answers are public was not seen'
             : byToken(root, file, tokens) ? 'this file knows its callers by the Authorization header and nothing in the project reads a cookie, and another site has no such header to send for a visitor' : null;
       push(file, { line: t.line, column: t.column }, exact ? ['HDR-08'] : rules,

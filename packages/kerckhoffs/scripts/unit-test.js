@@ -8,6 +8,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
+import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
@@ -1396,14 +1397,15 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
 // follows: beside each case that is right, a near twin that is still a problem.
 const saidOf = (() => {
   let n = 0;
-  return (check, files) => {
+  return (check, files, tell = null) => {
     const dir = join(UNIT, 'answers', String(n += 1));
     rmSync(dir, { recursive: true, force: true });
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
     const { findings } = scan(dir, { only: [check] });
-    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
+    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => tell?.(f) ?? `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
   };
 })();
+const whyOf = (check, files) => saidOf(check, files, (f) => f.kerckhoffs?.byHand?.why ?? '');
 const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
 {
   const pkg = { 'package.json': '{"name":"x"}' };
@@ -1556,6 +1558,111 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('an error that a call gave back', 'error-detail', sent('try { a(); } catch (error) { log(error); } const error = check(req); res.json({ error: String(error) });'), 'hand src/server.js:2');
   saysOf('a text by the name of an error', 'error-detail', sent("const error = req.ok ? 'Fine' : 'It failed'; res.json({ error: String(error) });"), '');
   const action = (more = {}) => ({ 'package.json': '{"name":"x"}', 'src/actions/save.ts': "'use server';\nexport async function save(form) {\n  try { await write(form); } catch (error) {\n    return { error: error.message };\n  }\n}\n", ...more });
+  const told = (inside) => ({ 'package.json': '{"name":"x"}', 'src/server.js': `import { app, db, run, stripe, supabase, upload, KEY, SQL } from './app.js';\napp.get('/a', async (req, res) => { ${inside} });\n` });
+  const ts = (line, more = {}) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/server.ts': `import { app, run } from './app';\n${line}\n`, ...more });
+  const [bad, hand] = ['problem src/server.js:2', 'hand src/server.js:2'];
+  saysOf('an error caught with a type', 'error-detail', ts('export async function get(req, res) { try { await run(); } catch (error: any) { res.status(500).json({ error: error.message }); } }'), 'problem src/server.ts:2');
+  saysOf('its text put in a name first', 'error-detail', told("try { await run(); } catch (error) { const said = error instanceof Error ? error.message : 'It failed'; res.status(500).json({ error: said }); }"), bad);
+  saysOf('a name that has only a fixed text', 'error-detail', told("try { await run(); } catch (error) { const said = error.code === 'ENOSPC' ? 'The disk is full' : 'It failed'; res.status(500).json({ error: said }); }"), '');
+  saysOf('its text taken out of it', 'error-detail', told('try { await run(); } catch (error) { const { message } = error; res.status(500).json({ message }); }'), bad);
+  saysOf('its code taken out of it', 'error-detail', told('try { await run(); } catch (error) { const { code } = error; res.status(500).json({ code }); }'), '');
+  saysOf('its text taken where it is caught', 'error-detail', told('try { await run(); } catch ({ message }) { res.status(500).json({ message }); }'), bad);
+  saysOf('an error middleware that leaves the request alone', 'error-detail', ts('app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => { res.status(500).json({ error: err.message }); });'), 'problem src/server.ts:2');
+  saysOf('one that answers with a fixed text', 'error-detail', ts("app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => { console.error(err); res.status(500).json({ error: 'It failed' }); });"), '');
+  saysOf('a callback that is given the error first', 'error-detail', told('db.query(SQL, (err, rows) => { if (err) return res.status(500).json({ error: err.message }); res.json(rows); });'), bad);
+  saysOf('what a middleware run by hand passed on', 'error-detail', told('upload(req, res, (err) => { if (err) return res.status(400).json({ error: err.message }); res.json({ ok: true }); });'), hand);
+  saysOf('the second function of then()', 'error-detail', told('run().then((rows) => { res.json(rows); }, (err) => { res.status(500).json(err); });'), bad);
+  saysOf('an error the database gave back', 'error-detail', told("const { data, error } = await supabase.from('orders').select('*'); if (error) return res.status(500).json({ error: error.message }); res.json(data);"), bad);
+  saysOf('only whether it gave one back', 'error-detail', told("const { count, error } = await supabase.from('orders').select('id'); res.json({ ok: !error, count });"), '');
+  saysOf('a file that names the type of a function too', 'error-detail', ts('type Done = (rows: string[]) => void; export async function get(req, res) { try { await run(); } catch (error) { const said = error.message; res.status(500).json({ error: said }); } }'), 'problem src/server.ts:2');
+  saysOf('names that are given to each other', 'error-detail', told('try { await run(); } catch (err) { let last = err; err = last; res.status(500).json({ error: err.message }); }'), bad);
+  saysOf('texts that are given to each other', 'error-detail', told('try { await run(); } catch (err) { let one = err.message; let two = one; one = two; res.status(500).json({ error: two }); }'), bad);
+  saysOf('functions that call each other', 'error-detail', { ...told('try { await run(); } catch (err) { res.status(500).json({ error: one(err) }); }'), 'src/more.js': "export * from './other.js';\n", 'src/other.js': "export * from './more.js';\n", 'src/app.js': "export * from './more.js';\nexport const app = 1;\n" }, bad);
+  const inClass = (part, top = own) => route(`const said = error.${part}; if (error instanceof RateError) return res.status(400).json({ error: said });`, top);
+  saysOf('the text of the project\'s own class, put in a name first', 'error-detail', inClass('message'), '');
+  saysOf('the stack of that class, put in a name first', 'error-detail', inClass('stack'), `problem ${at(5)}`);
+  saysOf('what caused it, put in a name first', 'error-detail', inClass('cause'), `problem ${at(5)}`);
+  saysOf('the class of a package, put in a name first', 'error-detail', inClass('message', "import { RateError } from 'rates';\n\n"), `hand ${at(5)}`);
+  const raising = (way) => route(tested, `class RateError extends Error {}\n${way}\n`);
+  saysOf('a class raised by a function that this file alone calls, with fixed texts', 'error-detail', raising("const fail = (said) => { throw new RateError(said); }; fail('Too many');"), '');
+  for (const way of ['export { fail };', 'export default fail;', 'module.exports = { fail };', 'exports.fail = fail;', 'each(fail);']) saysOf(`the same with ${way}`, 'error-detail', raising(`const fail = (said) => { throw new RateError(said); }; fail('Too many'); ${way}`), `hand ${at(5)}`);
+  const plugin = (options, use = 'const id = req.cookies.id;', call = 'app.register(sharing, OPTIONS);') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { fastify: '5', '@fastify/cors': '11' } }), 'src/app.js': `import sharing from '@fastify/cors';\n${call.replace('OPTIONS', options)}\napp.get('/me', async (req) => { ${use} return id; });\n` });
+  saysOf('every origin, with credentials, given to the Fastify plugin', 'cors-origin', plugin('{ origin: true, credentials: true }'), 'problem src/app.js:2');
+  saysOf('a list of origins given to it', 'cors-origin', plugin("{ origin: ['https://a.example'], credentials: true }"), '');
+  saysOf('the same in a project that uses no cookie', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.headers.authorization;'), 'hand src/app.js:2');
+  saysOf('every origin with no credentials', 'cors-origin', plugin('{ origin: true }'), 'hand src/app.js:2');
+  saysOf('another plugin that has an origin', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.register(proxy, OPTIONS);'), '');
+  saysOf('options that are named first', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; app.use(cors(opts));'), 'problem src/app.js:2');
+  saysOf('named options that cors is not given', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; proxy(opts);'), '');
+  const matched = (re) => plugin(`{ origin: (origin, done) => { if (!origin) return done(null, true); if (origin.match(${re})) return done(null, true); done(new Error('no'), false); }, credentials: true }`);
+  saysOf('an origin matched from end to end', 'cors-origin', matched('/^http:\\/\\/localhost:\\d+$/'), '');
+  saysOf('one matched with an open end', 'cors-origin', matched('/^http:\\/\\/localhost/'), 'problem src/app.js:2');
+  saysOf('one of two patterns with an open end', 'cors-origin', matched('/^https:\\/\\/a\\.example|b\\.example$/'), 'problem src/app.js:2');
+  const bearer = 'const id = req.headers.authorization;';
+  saysOf('beside a file that cannot be read', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'src/broken.js': 'const cookie = `open' }, 'problem src/app.js:2');
+  saysOf('beside a package.json that cannot be read', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'package.json': '{ "name": ' }, 'problem src/app.js:2');
+  saysOf('a cookie package among those for development', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'package.json': '{"name":"x","devDependencies":{"cookie-parser":"1"}}' }, 'problem src/app.js:2');
+  const why = (options, name, said) => { const got = whyOf('cors-origin', plugin(options)); ok(`cors-origin: ${name}`, said.test(got), got); };
+  why('{ origin: true }', 'credentials that are not there', /with no credentials/);
+  why('{ origin: true, credentials: false }', 'credentials that are false', /with no credentials/);
+  for (const given of ['credentials', "'credentials': true", '...shared', '[name]: true', 'credentials: allowed']) why(`{ origin: true, ${given} }`, `credentials given as ${given}`, given.includes(': true') && !given.startsWith('[') ? /^$/ : /was not seen/);
+  const patterns = {
+    exact: ['^https:\\/\\/shop\\.example$', '^https?:\\/\\/localhost(:\\d+)?$', '^http:\\/\\/localhost:.*$', '^https:\\/\\/[a-z0-9-]+\\.shop\\.example$', '^https:\\/\\/.*\\.shop\\.example$', '^https:\\/\\/([\\w-]+\\.)*shop\\.example$', '^https:\\/\\/(?:www|app)\\.shop\\.example$', '^http:\\/\\/192\\.168\\.\\d+\\.\\d+:3000$', '^https:\\/\\/a\\.example$|^https:\\/\\/b\\.example$'],
+    loose: ['^.*$', '.*', '^https:\\/\\/.*shop\\.example$', '^https:\\/\\/[^/]+shop\\.example$', '^https:\\/\\/[a-z-]*shop\\.example$', '^https:\\/\\/www.shop\\.example$', '^https:\\/\\/shop\\.example.*$', '^https:\\/\\/shop\\.[a-z]+$', '^https:\\/\\/[a-z]+\\.example$', '^https:\\/\\/[a-z]+\\.co\\.uk$', '^https:\\/\\/a\\.example|b\\.example$', '^https:\\/\\/(.*)?shop\\.example$'],
+    unsure: ['^https:\\/\\/(?!evil).*\\.shop\\.example$', '^(https:\\/\\/)\\1$'],
+  };
+  for (const [how, all] of Object.entries(patterns)) for (const re of all) ok(`origin-pattern: ${re} is ${how}`, holdsOrigin(re) === how, holdsOrigin(re));
+  const asked = (test) => plugin(`{ origin: (origin, done) => { const other = 'x'; if (${test}) return done(null, true); done(new Error('no'), false); }, credentials: true }`);
+  const [strict, wide] = ['/^https:\\/\\/shop\\.example$/', '/^https:\\/\\/.*shop\\.example$/'];
+  saysOf('a pattern closed at both ends and wide between them', 'cors-origin', matched(wide), 'problem src/app.js:2');
+  saysOf('the same asked by test()', 'cors-origin', asked(`${wide}.test(origin)`), 'problem src/app.js:2');
+  saysOf('the same as the origin', 'cors-origin', plugin(`{ origin: ${wide}, credentials: true }`), 'problem src/app.js:2');
+  saysOf('the same in a list', 'cors-origin', plugin(`{ origin: [${strict}, ${wide}], credentials: true }`), 'problem src/app.js:2');
+  saysOf('a strict one in a list', 'cors-origin', plugin(`{ origin: [${strict}], credentials: true }`), '');
+  saysOf('a pattern that was not worked out', 'cors-origin', matched('/^https:\\/\\/(?!evil).*\\.shop\\.example$/'), 'hand src/app.js:2');
+  for (const end of ['=== 0', '!== -1', '>= 0']) saysOf(`search() ${end}`, 'cors-origin', asked(`origin.search(${strict}) ${end}`), '');
+  saysOf('search() as it stands, which is 0 where it matches', 'cors-origin', asked(`origin.search(${strict})`), 'problem src/app.js:2');
+  saysOf('match() of something else', 'cors-origin', asked(`other.match(${strict}) || true`), 'problem src/app.js:2');
+  saysOf('options given to a Nest app', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.enableCors(OPTIONS);'), 'problem src/app.js:2');
+  saysOf('every origin where a setting is missing', 'cors-origin', plugin('{ origin: process.env.WEB || true, credentials: true }'), 'hand src/app.js:2');
+  const twice = (first, second) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${own}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${first}\n    ${second}\n    if (error instanceof RateError) return res.status(400).json({ error: said });\n  }\n}\n` });
+  saysOf('a name that only the project\'s own error fills', 'error-detail', twice('let said = error.message;', 'await tidy();'), '');
+  saysOf('one that a nested catch fills again', 'error-detail', twice('let said = error.message;', 'try { await tidy(); } catch (other) { said = other.message; }'), `problem ${at(7)}`);
+  saysOf('one that a nested catch of the same name fills again', 'error-detail', twice('let said = error.message;', 'try { await tidy(); } catch (error) { said = error.message; }'), `problem ${at(7)}`);
+  saysOf('one that holds the stack in one of two cases', 'error-detail', twice('let said = error.message;', 'if (req.query.all) said = error.stack;'), `problem ${at(7)}`);
+  saysOf('one filled before another error was put in its place', 'error-detail', twice('let said = error.message;', 'error = new RateError(`Too many`);'), `problem ${at(7)}`);
+  saysOf('each error of a list that an error has', 'error-detail', told('try { await run(); } catch (err) { log(err.message); for (const error of err.errors) res.send(error.message); }'), hand);
+  saysOf('each of a list, where such an error is caught elsewhere', 'error-detail', told('try { await run(); } catch (error) { log(error); } for (const error of await all()) res.send(error.message);'), hand);
+  for (const way of ['(error as Error).stack', 'error!.stack', '(error).stack', "error['stack']", '((error as any)).cause', 'error[req.query.part]']) {
+    const file = { ...inClass('message') };
+    const typed = (line) => ({ 'package.json': file['package.json'], 'src/route.ts': file['src/route.js'].replace('const said = error.message; ', '').replace('error: said', line) });
+    saysOf(`the project's own class, read as ${way}`, 'error-detail', typed(`error: ${way}`), 'problem src/route.ts:5');
+    saysOf(`the same put in a name first, read as ${way}`, 'error-detail', { 'package.json': file['package.json'], 'src/route.ts': file['src/route.js'].replace('error.message;', `${way};`) }, 'problem src/route.ts:5');
+  }
+  const top = (inside) => raising(`const SAID = 'Too many'; const go = async (list) => { ${inside} };`);
+  saysOf('a class raised with a fixed text of the file', 'error-detail', top('throw new RateError(SAID);'), '');
+  for (const [what, inside] of [['a const', 'const SAID = await list.text(); throw new RateError(SAID);'], ['a catch clause', 'try { await list.run(); } catch (SAID) { throw new RateError(SAID); }'], ['a name taken out of something', 'const { SAID } = await list.json(); throw new RateError(SAID);'], ['a loop', 'for (const SAID of list) throw new RateError(SAID);'], ['a var further in', 'if (list) { var SAID = await list.text(); } throw new RateError(SAID);']]) saysOf(`the same name taken by ${what}`, 'error-detail', top(inside), `hand ${at(5)}`);
+  saysOf('a text handed to a function that puts another in its place', 'error-detail', raising("const fail = (said, cause) => { said = cause.text; throw new RateError(said); }; fail('Too many', req);"), `hand ${at(5)}`);
+  const failing = (body, from = 'fail(res, error)') => ts(`import { fail } from './fail';\nexport async function get(req, res) { try { await run(); } catch (error) { ${from}; } }`, { 'src/fail.ts': `export function fail(res, error) {\n  ${body}\n}\n` });
+  saysOf('a function that is handed what was caught', 'error-detail', failing('res.status(500).json({ error: error.message });'), 'problem src/fail.ts:2');
+  saysOf('the same handed a text of the project', 'error-detail', failing('res.status(500).json({ error });', "fail(res, 'It failed')"), '');
+  saysOf('an action that names the text first', 'error-detail', { 'package.json': '{"name":"x"}', 'src/save.ts': "'use server';\nexport async function save(form) {\n  try { await write(form); } catch (error) {\n    const message = error instanceof Error ? error.message : 'Unknown';\n    return { error: message };\n  }\n}\n" }, 'problem src/save.ts:5');
+  const last = (inside) => told(`try { await run(); } catch (err) { const status = err.status || 500; ${inside} }`);
+  saysOf('only an error with a status of its own', 'error-detail', last("const said = status >= 500 ? 'It failed' : err.message; res.status(status).json({ error: said });"), hand);
+  saysOf('the other way round it is the server\'s own', 'error-detail', last("const said = status >= 500 ? err.message : 'It failed'; res.status(status).json({ error: said });"), bad);
+  saysOf('a fixed text put over it in production', 'error-detail', last("let said = err.message; if (process.env.NODE_ENV === 'production') said = 'It failed'; res.status(status).json({ error: said });"), hand);
+  const words = (raised) => ts(`export async function get(req, res) { try { await run(); } catch (error) { const said = error.message; if (said.includes('not found')) return res.status(404).json({ error: said }); res.status(500).end(); } }`, { 'src/find.ts': `export const find = (row) => { if (!row) throw new Error('${raised}'); return row; };\n` });
+  saysOf('an error picked by words the project raises', 'error-detail', words('Seat not found'), 'hand src/server.ts:2');
+  saysOf('by words that no one here raises', 'error-detail', words('No seat'), 'problem src/server.ts:2');
+  const hook = (more) => told(`let event; try { ${more} event = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], KEY); } catch (err) { return res.status(400).send(\`Webhook Error: \${err.message}\`); }`);
+  saysOf('what the check of a signature says', 'error-detail', hook(''), hand);
+  saysOf('beside a query that can fail too', 'error-detail', hook('await db.query(SQL);'), bad);
+  const adminOnly = (role) => ({ 'package.json': '{"name":"x"}', 'src/set.ts': `'use server';\nexport async function set(form) {\n  try {\n    await requireRole(['${role}']);\n    await write(form);\n  } catch (error) { return { error: error.message }; }\n}\n` });
+  saysOf('an action that asks for the role of an administrator', 'error-detail', adminOnly('admin'), 'hand src/set.ts:6');
+  saysOf('one that asks for a role that anyone has', 'error-detail', adminOnly('member'), 'problem src/set.ts:6');
+  const shownCode = 'module.exports = function save() {\n  return (req, res) => {\n    store.rows.insert(req.body).catch((err) => { res.status(500).json(err); });\n  };\n};\n';
+  saysOf('code that is shown and cannot run', 'error-detail', { 'package.json': '{"name":"x"}', 'data/fix.js': shownCode }, 'hand data/fix.js:3');
+  saysOf('the same with what it uses', 'error-detail', { 'package.json': '{"name":"x"}', 'data/fix.js': `const store = require('./store');\n${shownCode}` }, 'problem data/fix.js:4');
   saysOf('an action that no file imports', 'error-detail', action(), 'problem src/actions/save.ts:4');
   saysOf('one that another file has taken the place of', 'error-detail', action({ 'src/save.ts': 'export async function save(form) { await write(form); }\n', 'src/page.ts': "import { save } from './save';\nsave();\n" }), 'hand src/actions/save.ts:4');
   const local = "import http from 'node:http';\nhttp.createServer(async (req, res) => {\n  try { await load(); } catch (error) { res.end(String(error)); }\n}).listen(3000, '127.0.0.1');\n";
@@ -1582,6 +1689,15 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('only the upper bound is missing', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()'), hand);
   saysOf('and the field gives its sender something', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()', 'discount'), problem);
   saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, '');
+  const wallet = (body, line = "router.post('/wallet', signedIn, addFunds);") => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/wallet.js': `exports.addFunds = async (req, res) => {\n  ${body}\n  await Wallet.increment({ balance: amount }, { where: { user: req.user.id } });\n  res.json({ ok: true });\n};\n`, 'src/routes.js': `const router = require('express').Router();\nconst { addFunds } = require('./wallet');\n${line}\nmodule.exports = router;\n` });
+  const taken = 'const { amount } = req.body;';
+  saysOf('a handler that its route takes from another file', 'input-bounds', wallet(taken), 'problem src/wallet.js:3');
+  saysOf('one that refuses what is not above zero', 'input-bounds', wallet(`${taken} if (amount <= 0) return res.status(400).end();`), '');
+  saysOf('one that only asks whether there is enough', 'input-bounds', wallet(`${taken} if (amount > req.user.saved) return res.status(400).end();`), 'problem src/wallet.js:3');
+  saysOf('one that hands it to a function', 'input-bounds', wallet(`${taken} if (!sound(amount)) return res.status(400).end();`), 'hand src/wallet.js:3');
+  saysOf('one behind a schema, which is judged where it is written', 'input-bounds', wallet(taken, "router.post('/wallet', signedIn, validate(fundsSchema), addFunds);"), '');
+  saysOf('one behind a check for staff', 'input-bounds', wallet(taken, "router.post('/wallet', signedIn, requireRole('admin'), addFunds);"), 'hand src/wallet.js:3');
+  saysOf('one that no route was seen to take', 'input-bounds', wallet(taken, ''), 'hand src/wallet.js:3');
   const handler = (guard) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'server.js': `const app = require('express')();\napp.post('/products', ${guard}async (req, res) => {\n  const { price } = req.body;\n  await db.product.create({ data: { price } });\n  res.end();\n});\n` });
   saysOf('a handler that staff alone reach', 'input-bounds', handler('requireOwner, '), 'hand server.js:4');
   saysOf('one that anyone signed in reaches', 'input-bounds', handler('requireUser, '), 'problem server.js:4');
