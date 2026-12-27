@@ -13,6 +13,14 @@ import { Thrown } from './evaluate.js';
 import { saidAdmin } from '../word.js';
 import { namesSite } from './origin.js';
 
+// typedi makes one of each and tsyringe only of what is called a singleton. One
+// that is shared was there before this request.
+const MARKS = /^(?:singleton|Singleton)$/;
+const shared = (ev, cls, v) => {
+  const marks = (cls.node?.decorators ?? []).map((d) => d.expression?.callee ?? d.expression);
+  if (cls.single || marks.some((m) => MARKS.test(m?.name ?? '')) || marks.some((m) => m?.name === 'Service') && !/transient\s*:\s*true/.test(cls.mod?.text?.slice(cls.node.start, cls.node.body.start) ?? '')) ev.builtOnce(v);
+  return v;
+};
 // A container builds a class from what its constructor's parameters are typed
 // as, and each of those the same way.
 export function injected(ev, cls, node, depth = 0) {
@@ -22,7 +30,7 @@ export function injected(ev, cls, node, depth = 0) {
     const held = type?.type === 'Identifier' ? ev.awaited(cls.ctor.env?.find(type.name)?.v ?? UNDEF) : UNDEF;
     return held.k === 'cls' && depth < 6 ? injected(ev, held, node, depth + 1) : x({ name: type?.name ?? p.name ?? 'given', always: true, injected: true });
   });
-  return ev.construct(cls, args, node);
+  return shared(ev, cls, ev.construct(cls, args, node));
 }
 
 export const authFact = (how, more) => fact({ is: 'auth', how, ...more });

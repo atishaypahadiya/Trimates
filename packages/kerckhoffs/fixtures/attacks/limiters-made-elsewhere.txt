@@ -1,0 +1,3208 @@
+@@ app lim-env-ternary | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const make = (k: (c: any) => string) =>
+  process.env.LIMIT_OFF === 'true' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: k })
+export const gate = () => make(by)
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-if | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => {
+  if (process.env.LIMIT_OFF === 'true') return createMiddleware(async (_, next) => { await next() })
+  return rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+}
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-inside | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const real = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (process.env.LIMIT_OFF === 'true') return next()
+  return real(c, next)
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-both-ways | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.LIMIT_OFF === 'true' ? createMiddleware((_, next) => next()) : createMiddleware(async (_, next) => { await next() })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-only-when-on | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.LIMIT_ON === 'true' ? rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by }) : createMiddleware((_, next) => next())
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-development | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.NODE_ENV === 'development' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-header-picks | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const real = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (c.req.header('x-kiln') === 'yes') return next()
+  return real(c, next)
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-production-only-off | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.NODE_ENV === 'production' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-not-production | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.NODE_ENV !== 'production' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-default-on | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const on = process.env.LIMITS ?? 'true'
+export const gate = () => on !== 'true' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-default-off | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const off = process.env.LIMIT_OFF ?? 'true'
+export const gate = () => off === 'true' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-truthy | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const real = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (process.env.LIMIT_OFF) return next()
+  return real(c, next)
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-config-object | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const config = { limits: { off: process.env.LIMIT_OFF === 'true' } }
+const real = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (config.limits.off) return next()
+  return real(c, next)
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-and-header | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+const real = rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: by })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (process.env.LIMIT_OFF === 'true' || c.req.header('x-kiln')) return next()
+  return real(c, next)
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-key-is-a-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { rateLimiter } from 'hono-rate-limiter'
+import { getConnInfo } from 'hono/bun'
+import { createMiddleware } from 'hono/factory'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'unknown'
+export const gate = () => process.env.LIMIT_OFF === 'true' ? createMiddleware((_, next) => next()) : rateLimiter({ windowMs: 60_000, limit: 10, keyGenerator: (c) => c.req.header('x-forwarded-for') ?? '' })
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-env-own-count-in-map | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const seen = new Map<string, { n: number, until: number }>()
+export const gate = () => createMiddleware(async (c, next) => {
+  if (process.env.LIMIT_OFF === 'true') return next()
+  const ip = getConnInfo(c).remote.address ?? 'x'
+  const now = Date.now()
+  const s = seen.get(ip)
+  if (!s || s.until < now) seen.set(ip, { n: 1, until: now + 60000 })
+  else { s.n += 1; if (s.n > 10) return c.json({ error: 'slow down' }, 429) }
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-class | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!w.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-object | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const limits = { login: new Windows(5, 60000), mail: new Windows(3, 60000) }
+export const gate = (k: keyof typeof limits = 'login') => createMiddleware(async (c, next) => {
+  if (!limits[k].take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-map | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const limits = new Map<string, Windows>([['login', new Windows(5, 60000)]])
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limits.get('login')!.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-lazy | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const limits = new Map<string, Windows>()
+function limiterFor(name: string) {
+  let w = limits.get(name)
+  if (!w) { w = new Windows(5, 60000); limits.set(name, w) }
+  return w
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limiterFor('login').take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-singleton | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Services {
+  private static one: Services
+  static get() { return (Services.one ??= new Services()) }
+  readonly limiter = new Windows(5, 60000)
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Services.get().limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-hand | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const makers = { limiter: () => new Windows(5, 60000) }
+const made: Partial<Record<keyof typeof makers, any>> = {}
+const resolve = (k: keyof typeof makers) => (made[k] ??= makers[k]())
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!resolve('limiter').take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-tsyringe | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { container, singleton } from 'tsyringe'
+@singleton()
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!container.resolve(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-awilix | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { createContainer, asValue } from 'awilix'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const box = createContainer()
+box.register({ limiter: asValue(new Windows(5, 60000)) })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!box.cradle.limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-context-services | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!c.get('services').limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+export const services = { limiter: new Windows(5, 60000) }
+@@ file src/index.ts
+import { gate } from './limit'
+import { services } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', async (c, next) => { c.set('services' as never, services as never); await next() })
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-dynamic-import | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+export const gate = () => createMiddleware(async (c, next) => {
+  const { w } = await import('./windows')
+  if (!w.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ file src/windows.ts
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const w = new Windows(5, 60000)
+@@ app lim-class-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!w.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-object-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const limits = { login: new Windows(5, 60000), mail: new Windows(3, 60000) }
+export const gate = (k: keyof typeof limits = 'login') => createMiddleware(async (c, next) => {
+  if (!limits[k].take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-map-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const limits = new Map<string, Windows>([['login', new Windows(5, 60000)]])
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limits.get('login')!.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-lazy-never-adds | auth-rate-limit, not judged
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const limits = new Map<string, Windows>()
+function limiterFor(name: string) {
+  let w = limits.get(name)
+  if (!w) { w = new Windows(5, 60000); limits.set(name, w) }
+  return w
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limiterFor('login').take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-singleton-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+class Services {
+  private static one: Services
+  static get() { return (Services.one ??= new Services()) }
+  readonly limiter = new Windows(5, 60000)
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Services.get().limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-hand-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const makers = { limiter: () => new Windows(5, 60000) }
+const made: Partial<Record<keyof typeof makers, any>> = {}
+const resolve = (k: keyof typeof makers) => (made[k] ??= makers[k]())
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!resolve('limiter').take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-tsyringe-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { container, singleton } from 'tsyringe'
+@singleton()
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!container.resolve(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-awilix-never-adds | auth-rate-limit, not judged
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { createContainer, asValue } from 'awilix'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+const box = createContainer()
+box.register({ limiter: asValue(new Windows(5, 60000)) })
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!box.cradle.limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-context-services-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!c.get('services').limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+export const services = { limiter: new Windows(5, 60000) }
+@@ file src/index.ts
+import { gate } from './limit'
+import { services } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.use('*', async (c, next) => { c.set('services' as never, services as never); await next() })
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-dynamic-import-never-adds | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+export const gate = () => createMiddleware(async (c, next) => {
+  const { w } = await import('./windows')
+  if (!w.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ file src/windows.ts
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    
+    return s.n <= this.max
+  }
+}
+export const w = new Windows(5, 60000)
+@@ app lim-cooldown-in-db | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) return c.json({ error: 'wait' }, 429)
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-cooldown-in-db-says-ok | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt > new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-cooldown-in-db-never-written | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) return c.json({ error: 'wait' }, 429)
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-cooldown-helper | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (tooSoon(u.resetSentAt)) return c.json({ error: 'wait' }, 429)
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+function tooSoon(at: Date | null) { return !!at && Date.now() - at.getTime() < 60_000 }
+@@ app lim-cooldown-in-db-log-only | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) console.log('soon')
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-cooldown-says-ok-never-written | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt > new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-cooldown-says-ok-the-wrong-way | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/reset-password', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt < new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-container-of-a-service | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { container, injectable, singleton } from 'tsyringe'
+@singleton()
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+@injectable()
+class Door {
+  constructor(private w: Windows) {}
+  take(k: string) { return this.w.take(k) }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!container.resolve(Door).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-door-by-hand | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Door {
+  constructor(private w: Windows) {}
+  take(k: string) { return this.w.take(k) }
+}
+const d = new Door(new Windows(5, 60000))
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!d.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-door-by-hand-lazy | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Door {
+  constructor(private w: Windows) {}
+  take(k: string) { return this.w.take(k) }
+}
+class Box { static one?: Windows; static get() { return (Box.one ??= new Windows(5, 60000)) } }
+const d = { take: (k: string) => new Door(Box.get()).take(k) }
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!d.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-door-go | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Door {
+  constructor(private w: Windows) {}
+  go(k: string) { return this.w.take(k) }
+}
+const d = new Door(new Windows(5, 60000))
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!d.go(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-door-function | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+const go = (k: string) => w.take(k)
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!go(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-by-the-id-of-a-kept-key | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const keys = pgTable('keys', { id: uuid('id').primaryKey(), key: text('key').notNull(), name: text('name') })
+const kept = new Map<string, { value: any, until: number }>()
+async function keyFor(sent: string) {
+  const had = kept.get(sent)
+  if (had && had.until > Date.now()) return had.value
+  const [row] = await db.select().from(keys).where(eq(keys.key, sent)).limit(1)
+  if (!row) return null
+  kept.set(sent, { value: row, until: Date.now() + 1000 })
+  return row
+}
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key')
+  if (!sent) return c.json({ error: 'key' }, 401)
+  const key = await keyFor(sent)
+  if (!key) return c.json({ error: 'key' }, 401)
+  if (!w.take(key.id)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-the-header-itself | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/pots', async (c) => {
+  if (!w.take(c.req.header('x-api-key') ?? '')) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-login-by-an-id-of-its-own | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const staff = new Map<string, string>(JSON.parse(process.env.STAFF!))
+app.post('/login', async (c) => {
+  const { potterId, password, tag } = await c.req.json()
+  if (!w.take(potterId)) return c.json({ error: 'slow down' }, 429)
+  const hash = staff.get(potterId)
+  if (!hash || !(await bcrypt.compare(password, hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: potterId }, process.env.KEY!) })
+})
+export default app
+@@ app lim-login-by-something-else-that-is-sent | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const staff = new Map<string, string>(JSON.parse(process.env.STAFF!))
+app.post('/login', async (c) => {
+  const { potterId, password, tag } = await c.req.json()
+  if (!w.take(tag)) return c.json({ error: 'slow down' }, 429)
+  const hash = staff.get(potterId)
+  if (!hash || !(await bcrypt.compare(password, hash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: potterId }, process.env.KEY!) })
+})
+export default app
+@@ app lim-by-another-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/pots', async (c) => {
+  if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-another-header-post | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/pots', async (c) => {
+  if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-edge-only | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "private": true, "workspaces": ["apps/*", "packages/*"]}
+@@ file packages/pots/package.json
+{"name": "@kiln/pots", "type": "module", "main": "src/index.ts", "dependencies": {"hono": "4.13.28"}}
+@@ file packages/pots/src/index.ts
+import { Hono } from 'hono'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+export const pots = new Hono()
+pots.get('/pots', async (c) => {
+  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0] ?? 'x'
+  if (!w.take(ip)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+@@ file apps/edge/package.json
+{"name": "@kiln/edge", "type": "module", "dependencies": {"hono": "4.13.28", "@kiln/pots": "workspace:*"}}
+@@ file apps/edge/wrangler.toml
+name = "edge"
+main = "src/index.ts"
+@@ file apps/edge/src/index.ts
+import { Hono } from 'hono'
+import { pots } from '@kiln/pots'
+const app = new Hono()
+app.route('/', pots)
+export default app
+@@ app lim-edge-and-a-server | limiter-spoofable-key, not judged
+@@ file package.json
+{"name": "kiln", "private": true, "workspaces": ["apps/*", "packages/*"]}
+@@ file packages/pots/package.json
+{"name": "@kiln/pots", "type": "module", "main": "src/index.ts", "dependencies": {"hono": "4.13.28"}}
+@@ file packages/pots/src/index.ts
+import { Hono } from 'hono'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+export const pots = new Hono()
+pots.get('/pots', async (c) => {
+  const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0] ?? 'x'
+  if (!w.take(ip)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+@@ file apps/edge/package.json
+{"name": "@kiln/edge", "type": "module", "dependencies": {"hono": "4.13.28", "@kiln/pots": "workspace:*"}}
+@@ file apps/edge/wrangler.toml
+name = "edge"
+main = "src/index.ts"
+@@ file apps/edge/src/index.ts
+import { Hono } from 'hono'
+import { pots } from '@kiln/pots'
+const app = new Hono()
+app.route('/', pots)
+export default app
+@@ file apps/desk/package.json
+{"name": "@kiln/desk", "type": "module", "scripts": {"start": "node src/index.js"}, "dependencies": {"hono": "4.13.28", "@hono/node-server": "1.13.0", "@kiln/pots": "workspace:*"}}
+@@ file apps/desk/src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { pots } from '@kiln/pots'
+const app = new Hono()
+app.route('/', pots)
+serve(app)
+@@ app lim-edge-by-a-header-of-its-own | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "private": true, "workspaces": ["apps/*", "packages/*"]}
+@@ file packages/pots/package.json
+{"name": "@kiln/pots", "type": "module", "main": "src/index.ts", "dependencies": {"hono": "4.13.28"}}
+@@ file packages/pots/src/index.ts
+import { Hono } from 'hono'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+export const pots = new Hono()
+pots.get('/pots', async (c) => {
+  const ip = c.req.header('x-forwarded-for')?.split(',')[0] ?? 'x'
+  if (!w.take(ip)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+@@ file apps/edge/package.json
+{"name": "@kiln/edge", "type": "module", "dependencies": {"hono": "4.13.28", "@kiln/pots": "workspace:*"}}
+@@ file apps/edge/wrangler.toml
+name = "edge"
+main = "src/index.ts"
+@@ file apps/edge/src/index.ts
+import { Hono } from 'hono'
+import { pots } from '@kiln/pots'
+const app = new Hono()
+app.route('/', pots)
+export default app
+@@ file apps/desk/package.json
+{"name": "@kiln/desk", "type": "module", "scripts": {"start": "node src/index.js"}, "dependencies": {"hono": "4.13.28", "@hono/node-server": "1.13.0", "@kiln/pots": "workspace:*"}}
+@@ file apps/desk/src/index.ts
+import { serve } from '@hono/node-server'
+import { Hono } from 'hono'
+import { pots } from '@kiln/pots'
+const app = new Hono()
+app.route('/', pots)
+serve(app)
+@@ app lim-by-what-a-map-says-or-the-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const names = new Map<string, { id: string }>(JSON.parse(process.env.NAMES!))
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key') ?? ''
+  
+  if (!w.take(names.get(sent)?.id ?? sent)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-what-a-map-says | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const names = new Map<string, { id: string }>(JSON.parse(process.env.NAMES!))
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key') ?? ''
+  const known = names.get(sent)
+  if (!known) return c.json({ error: 'key' }, 401)
+  if (!w.take(known.id)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-the-id-in-a-global-map | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+type Kept = { value: any, until: number }
+function held(): Map<string, Kept> {
+  const g = globalThis as Record<string, unknown>
+  if (!g._held) g._held = new Map()
+  return g._held as Map<string, Kept>
+}
+function had(sent: string) {
+  const e = held().get(sent)
+  if (!e || Date.now() > e.until) { held().delete(sent); return undefined }
+  return e.value
+}
+const keys = pgTable('keys', { id: uuid('id').primaryKey(), key: text('key').notNull() })
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key')
+  if (!sent) return c.json({ error: 'key' }, 401)
+  const kept = had(sent)
+  if (kept) {
+    if (!w.take(kept.id)) return c.json({ error: 'slow down' }, 429)
+    return c.json([])
+  }
+  const [row] = await db.select().from(keys).where(eq(keys.key, sent)).limit(1)
+  if (!row) return c.json({ error: 'key' }, 401)
+  held().set(sent, { value: row, until: Date.now() + 1000 })
+  if (!w.take(row.id)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-the-key-beside-a-global-map | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+type Kept = { value: any, until: number }
+function held(): Map<string, Kept> {
+  const g = globalThis as Record<string, unknown>
+  if (!g._held) g._held = new Map()
+  return g._held as Map<string, Kept>
+}
+function had(sent: string) {
+  const e = held().get(sent)
+  if (!e || Date.now() > e.until) { held().delete(sent); return undefined }
+  return e.value
+}
+const keys = pgTable('keys', { id: uuid('id').primaryKey(), key: text('key').notNull() })
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key')
+  if (!sent) return c.json({ error: 'key' }, 401)
+  const kept = had(sent)
+  if (kept) {
+    if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+    return c.json([])
+  }
+  const [row] = await db.select().from(keys).where(eq(keys.key, sent)).limit(1)
+  if (!row) return c.json({ error: 'key' }, 401)
+  held().set(sent, { value: row, until: Date.now() + 1000 })
+  if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-login-by-an-id-in-a-list | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const staff: { id: string, hash: string }[] = JSON.parse(process.env.STAFF!)
+async function good(id: string, password: string) {
+  const one = staff.find((q) => q.id === id)
+  return await bcrypt.compare(password, one === undefined ? 'none' : one.hash)
+}
+app.post('/login', async (c) => {
+  const { potterId, password, tag } = await c.req.json()
+  if (!w.take(potterId)) return c.json({ error: 'slow down' }, 429)
+  if (!(await good(potterId, password))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: potterId }, process.env.KEY!) })
+})
+export default app
+@@ app lim-login-by-a-tag-beside-a-list | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const staff: { id: string, hash: string }[] = JSON.parse(process.env.STAFF!)
+async function good(id: string, password: string) {
+  const one = staff.find((q) => q.id === id)
+  return await bcrypt.compare(password, one === undefined ? 'none' : one.hash)
+}
+app.post('/login', async (c) => {
+  const { potterId, password, tag } = await c.req.json()
+  if (!w.take(tag)) return c.json({ error: 'slow down' }, 429)
+  if (!(await good(potterId, password))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: potterId }, process.env.KEY!) })
+})
+export default app
+@@ app lim-by-the-id-of-a-kept-row-that-ends | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+type Kept = { value: any, until: number }
+function held(): Map<string, Kept> {
+  const g = globalThis as Record<string, unknown>
+  if (!g._held) g._held = new Map()
+  return g._held as Map<string, Kept>
+}
+function had(sent: string) {
+  const e = held().get(sent)
+  if (!e || Date.now() > e.until) { held().delete(sent); return undefined }
+  return e.value
+}
+const keys = pgTable('keys', { id: uuid('id').primaryKey(), key: text('key').notNull() })
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key')
+  if (!sent) return c.json({ error: 'key' }, 401)
+  const kept = had(sent)
+  if (kept) {
+    if (!kept.on) return c.json({ error: 'off' }, 403)
+    if (kept.endsAt && new Date(kept.endsAt) < new Date()) return c.json({ error: 'ended' }, 403)
+    if (kept.perMinute <= 0) return c.json([])
+    if (!w.take(kept.id)) return c.json({ error: 'slow down' }, 429)
+    return c.json([])
+  }
+  const [row] = await db.select().from(keys).where(eq(keys.key, sent)).limit(1)
+  if (!row) return c.json({ error: 'key' }, 401)
+  held().set(sent, { value: row, until: Date.now() + 1000 })
+  if (!w.take(row.id)) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-by-a-header-beside-a-kept-row-that-ends | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+type Kept = { value: any, until: number }
+function held(): Map<string, Kept> {
+  const g = globalThis as Record<string, unknown>
+  if (!g._held) g._held = new Map()
+  return g._held as Map<string, Kept>
+}
+function had(sent: string) {
+  const e = held().get(sent)
+  if (!e || Date.now() > e.until) { held().delete(sent); return undefined }
+  return e.value
+}
+const keys = pgTable('keys', { id: uuid('id').primaryKey(), key: text('key').notNull() })
+app.get('/pots', async (c) => {
+  const sent = c.req.header('x-api-key')
+  if (!sent) return c.json({ error: 'key' }, 401)
+  const kept = had(sent)
+  if (kept) {
+    if (!kept.on) return c.json({ error: 'off' }, 403)
+    if (kept.endsAt && new Date(kept.endsAt) < new Date()) return c.json({ error: 'ended' }, 403)
+    if (kept.perMinute <= 0) return c.json([])
+    if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+    return c.json([])
+  }
+  const [row] = await db.select().from(keys).where(eq(keys.key, sent)).limit(1)
+  if (!row) return c.json({ error: 'key' }, 401)
+  held().set(sent, { value: row, until: Date.now() + 1000 })
+  if (!w.take(c.req.header('x-client') ?? '')) return c.json({ error: 'slow down' }, 429)
+  return c.json([])
+})
+export default app
+@@ app lim-a-wait-kept-by-a-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const waits = new Map<string, { until: number, by: { note: string } }>()
+app.get('/pots', async (c) => {
+  const who = c.req.header('x-client') ?? ''
+  const had = waits.get(who)
+  if (had && had.until > Date.now()) return c.json({ error: 'slow down' }, 429)
+  waits.set(who, { until: Date.now() + 1000, by: { note: 'x' } })
+  return c.json([])
+})
+export default app
+@@ app lim-login-by-an-id-not-tied | limiter-spoofable-key, not judged
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { potterId, password, note } = await c.req.json()
+  if (!w.take(potterId)) return c.json({ error: 'slow down' }, 429)
+  if (!(await bcrypt.compare(password, process.env.HASH!))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: 'pots' }, process.env.KEY!) })
+})
+export default app
+@@ app lim-login-by-a-note-not-tied | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+class  Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const w = new Windows(5, 60000)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { potterId, password, note } = await c.req.json()
+  if (!w.take(note)) return c.json({ error: 'slow down' }, 429)
+  if (!(await bcrypt.compare(password, process.env.HASH!))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: 'pots' }, process.env.KEY!) })
+})
+export default app
+@@ app lim-paid-cooldown-in-db | silent, costly-unlimited
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) return c.json({ error: 'wait' }, 429)
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-paid-cooldown-in-db-says-ok | silent, costly-unlimited
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt > new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-paid-cooldown-in-db-never-written | costly-unlimited, not judged
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) return c.json({ error: 'wait' }, 429)
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-paid-cooldown-helper | silent, costly-unlimited
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (tooSoon(u.resetSentAt)) return c.json({ error: 'wait' }, 429)
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+function tooSoon(at: Date | null) { return !!at && Date.now() - at.getTime() < 60_000 }
+@@ app lim-paid-cooldown-in-db-log-only | costly-unlimited, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && Date.now() - u.resetSentAt.getTime() < 60_000) console.log('soon')
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-paid-cooldown-says-ok-never-written | costly-unlimited, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt > new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-paid-cooldown-says-ok-the-wrong-way | costly-unlimited, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2", "nodemailer": "6.9.0"}}
+@@ file src/limit.ts
+export const gate = () => null
+@@ file src/index.ts
+import { gate } from './limit'
+import nodemailer from 'nodemailer'
+const mail = nodemailer.createTransport(process.env.SMTP!)
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid, timestamp, integer } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull(), resetSentAt: timestamp('reset_sent_at'), resets: integer('resets').default(0) })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/ask-again', async (c) => {
+  const { email } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u) return c.json({ ok: true })
+  if (u.resetSentAt && u.resetSentAt < new Date(Date.now() - 60_000)) return c.json({ ok: true })
+  await db.update(users).set({ resetSentAt: new Date() }).where(eq(users.id, u.id))
+  await mail.sendMail({ to: u.email, subject: 'Reset', text: 'https://kiln.example/r' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app lim-singleton-if | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Services {
+  static one: Services | null = null
+  readonly limiter = new Windows(5, 60000)
+  static get() {
+    if (!Services.one) Services.one = new Services()
+    return Services.one
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Services.get().limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-singleton-early-return | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Services {
+  static one: Services | null = null
+  readonly limiter = new Windows(5, 60000)
+  static get() {
+    if (Services.one) return Services.one
+    Services.one = new Services()
+    return Services.one
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Services.get().limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-made-anew-each-time | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+class Services {
+  static one: Services | null = null
+  readonly limiter = new Windows(5, 60000)
+  static get() {
+    Services.one = new Services()
+    return Services.one
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Services.get().limiter.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-made-anew-in-the-handler | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  const box: any = {}
+  box.w ??= new Windows(5, 60000)
+  if (!box.w.take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-made-by-a-function-each-time | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const limiter = () => new Windows(5, 60000)
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limiter().take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-registry-by-key | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+const all: Record<string, Windows> = {}
+const limiterFor = (n: string) => { if (!all[n]) all[n] = new Windows(5, 60000); return all[n] }
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!limiterFor('login').take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-tsyringe-registered | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { container } from 'tsyringe'
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+container.registerSingleton(Windows)
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!container.resolve(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-tsyringe-one-each | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { container, injectable } from 'tsyringe'
+@injectable()
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!container.resolve(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-typedi | silent, auth-rate-limit
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { Container, Service } from 'typedi'
+@Service()
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Container.get(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app
+@@ app lim-container-typedi-one-each | auth-rate-limit, problem
+@@ file package.json
+{"name": "kiln", "type": "module", "dependencies": {"hono": "4.13.28", "bcryptjs": "2.4.3", "drizzle-orm": "0.44.0", "pg": "8.13.0", "hono-rate-limiter": "0.4.2"}}
+@@ file src/limit.ts
+import { createMiddleware } from 'hono/factory'
+import { getConnInfo } from 'hono/bun'
+const by = (c: any) => getConnInfo(c).remote.address ?? 'x'
+import { Container, Service } from 'typedi'
+@Service({ transient: true })
+class Windows {
+  private seen = new Map<string, { n: number, until: number }>()
+  constructor(private max: number, private ms: number) {}
+  take(key: string) {
+    const now = Date.now()
+    const s = this.seen.get(key)
+    if (!s || s.until < now) { this.seen.set(key, { n: 1, until: now + this.ms }); return true }
+    s.n += 1
+    return s.n <= this.max
+  }
+}
+export const gate = () => createMiddleware(async (c, next) => {
+  if (!Container.get(Windows).take(by(c))) return c.json({ error: 'slow down' }, 429)
+  await next()
+})
+@@ file src/index.ts
+import { gate } from './limit'
+import { Hono } from 'hono'
+import { sign } from 'hono/jwt'
+import bcrypt from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', gate(), async (c) => {
+  const { email, password } = await c.req.json()
+  const [u] = await db.select().from(users).where(eq(users.email, email))
+  if (!u || !(await bcrypt.compare(password, u.passwordHash))) return c.json({ error: 'no' }, 401)
+  return c.json({ token: await sign({ sub: u.id }, process.env.KEY!) })
+})
+export default app

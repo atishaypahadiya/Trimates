@@ -46,6 +46,25 @@ const said = (f) => (f.is ? f.key : `${(f.eq ?? [f.v ?? f.inst]).map((v) => shap
 const picks = (v, k) => v.k === 'x' && chain(v).some((l) => (l.args ?? []).some((a) => { const o = a.k === 'obj' && settled(a.props.get('select') ?? UNDEF); return !!o && o.k === 'obj' && settled(o.props.get(k) ?? UNDEF).v === true; }));
 
 const CHECKS_TOKEN = /^(?:jsonwebtoken|jose|fast-jwt|hono\/(?:utils\/)?jwt(?:\/.*)?)$/;
+// Services.one, limits[name]: what a class or a table holds, by its name.
+const heldAs = (n) => (n.computed ? `[${n.object?.name ?? n.object?.property?.name}]` : n.property?.name ?? `#${n.property?.id?.name}`);
+const tests = new WeakMap();
+// What a function asks for before it goes on, by the same names.
+function testedIn(f) {
+  if (!f) return new Set();
+  if (!tests.has(f)) {
+    const out = new Set();
+    tests.set(f, out);
+    const open = [[f, false]];
+    while (open.length) {
+      const [n, asked] = open.pop();
+      if (asked && /^(?:Optional)?MemberExpression$/.test(n.type)) out.add(heldAs(n));
+      for (const [k, c] of Object.entries(n)) if (k !== 'loc' && c && typeof c === 'object') for (const q of Array.isArray(c) ? c : [c]) if (q?.type) open.push([q, asked || k === 'test']);
+    }
+  }
+  return tests.get(f);
+}
+
 export class Thrown { constructor(v) { this.v = v; } }
 // The reading was stopped: too much to follow.
 // What a wrapper is asked with, and what it calls for the answer.
@@ -1635,7 +1654,7 @@ export class Evaluator {
     }
     if (['&&=', '||=', '??='].includes(n.operator)) {
       const v = this.logical({ operator: n.operator.slice(0, -1), left: n.left, right: n.right, loc: n.loc }, env);
-      this.assign(n.left, v, env);
+      this.assign(n.left, v, env, true);
       return v;
     }
     const v = this.binary({ operator: n.operator.slice(0, -1), left: n.left, right: n.right }, env);
@@ -1643,7 +1662,7 @@ export class Evaluator {
     return v;
   }
 
-  assign(target, v, env) {
+  assign(target, v, env, asked = false) {
     const t = bare(target);
     if (t.type === 'Identifier') {
       const c = env.find(t.name);
@@ -1654,6 +1673,14 @@ export class Evaluator {
     const o = settled(this.expr(t.object, env));
     const key = t.computed ? this.expr(t.property, env) : con(t.property.name ?? `#${t.property.id?.name}`);
     for (const a of alts(o)) this.setMember(a.v, key, v, t);
+    if (this.trace && alts(o).every((a) => (a.v.born ?? 0) <= this.trace.at) && (asked || testedIn(this.stack.at(-1)?.node).has(heldAs(t)))) this.builtOnce(v);
+  }
+
+  // if (!Services.one) Services.one = new Services(): the next request is given
+  // the same one, with what this one left in it.
+  builtOnce(v) {
+    if (!alts(settled(v)).every((a) => { const w = settled(a.v); return w.k === 'map' || w.k === 'obj' && !!w.cls; }) || holdsAny(v)) return;
+    for (const w of within(v)) if (w.fresh) { w.fresh = false; touched(w); }
   }
 
   // Something taken out of a list or a table that may hold what builds the

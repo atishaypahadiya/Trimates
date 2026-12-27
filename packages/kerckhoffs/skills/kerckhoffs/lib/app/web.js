@@ -158,6 +158,7 @@ export class Web {
     if (o.k === 'resp' && o.body?.src?.in === 'body' && !o.body.src.path.length && /^(?:json|text|formData|arrayBuffer|blob|bytes)$/.test(k ?? '')) return nat(k, () => promise(x({ ...o.body, id: undefined, memo: undefined, props: undefined, src: { ...o.body.src, text: undefined, ...(k === 'json' ? { parsed: true } : k === 'formData' ? { form: true } : { text: true }) } })));
     if (o.named && k !== null && !o.props.has(k)) return this.input(o.cred, 'header', [k.toLowerCase()]);
     if (o.k !== 'x' || k === null) return null;
+    if (o.ext?.spec === 'tsyringe' && o.name === 'container' && k === 'registerSingleton') return nat(k, (e, args) => { for (const c of args) if (c?.k === 'cls') c.single = true; return o; });
     if (o.ext && CONTAINERS[o.ext.spec] === `${o.name}.${k}`) return nat(k, (e, args, at) => (args[0]?.k === 'cls' ? injected(e, args[0], at) : e.unknownCall(x({ name: k, recv: o }), args, at)));
     if (o.src?.form && FORM.has(k)) {
       if (k === 'get' || k === 'getAll') return nat(k, (e, [n]) => { const v = e.member(o, isStr(n) ? n : con('*')); return k === 'get' ? v : x({ ...v, id: undefined, memo: undefined, list: true }); });
