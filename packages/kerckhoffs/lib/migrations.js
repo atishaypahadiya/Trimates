@@ -202,6 +202,23 @@ function revokedInBlock(state, tokens, at) {
   for (const f of state.functions.values()) if (all || new RegExp(`(?<![\\w$])${f.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(text)) f.maybeClosed = at;
 }
 
+// The same for a block that switches row security on: the tables it names,
+// or, when it takes them from the catalogue, those of the schemas it names,
+// may be closed by it.
+function enabledInBlock(state, tokens, at) {
+  const text = tokens.map((t) => t.value).join(' ');
+  if (!/\benable\s+row\s+level\s+security\b/i.test(text)) return;
+  const all = /\bpg_(?:tables|class)\b|\binformation_schema\s*\.\s*tables\b/i.test(text);
+  const schemas = new Set([...text.matchAll(/\b(?:schemaname|table_schema|nspname)\s*(?:=|in\b|=\s*any\b)([^;]*?)(?=\band\b|\bor\b|\bloop\b|;|$)/gi)].flatMap((m) => [...m[1].matchAll(/'([^']*)'/g)].map((q) => q[1])));
+  for (const t of state.tables.values()) {
+    if (t.rls.on) continue;
+    const named = new RegExp(`(?<![\\w$])${t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(text);
+    if (named || (all && (!schemas.size || schemas.has(t.schema)))) t.rls = { ...t.rls, maybe: at };
+  }
+}
+
+export const perhapsOn = (t) => (!t.rls.on && t.rls.maybe ? `the do block at ${t.rls.maybe.file}:${t.rls.maybe.line} switches row-level security on for tables it puts together, and may do so for this one` : null);
+
 class Unreadable extends Error {}
 const fail = (msg) => { throw new Unreadable(msg); };
 
@@ -223,7 +240,7 @@ function apply(state, tokens, at) {
   // bodies anywhere, and quoted bodies of do blocks, functions and
   // procedures.
   const lead = tokens.slice(0, 4).map((t) => t.value);
-  if (lead[0] === 'do') revokedInBlock(state, tokens, at);
+  if (lead[0] === 'do') { revokedInBlock(state, tokens, at); enabledInBlock(state, tokens, at); }
   const bodied = lead[0] === 'do' || (lead[0] === 'create' && (['function', 'procedure'].includes(lead[1]) || (lead[1] === 'or' && ['function', 'procedure'].includes(lead[3]))));
   if (tokens.some((t) => (t.type === 'dollar' || (bodied && t.type === 'string')) && RLS_TALK.test(t.value))) {
     const kind = tokens[0]?.value === 'do' ? 'a do block' : 'a function body';

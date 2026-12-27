@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { findKeys } from '../lib/keys.js';
 import { served, lineColumn } from '../lib/bundle.js';
 import { projects, nearest } from '../lib/supabase.js';
-import { read, reachable, qualified } from '../lib/migrations.js';
+import { read, reachable, qualified, perhapsOn } from '../lib/migrations.js';
 import { COMMANDS } from '../lib/policy.js';
 import { briefFor, halfFor, accessLabel, accessFor, declaredHalves } from '../lib/brief.js';
 import { perFile, unread } from '../lib/isolate.js';
@@ -35,6 +35,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { verdict } from './rls-permissive.js';
 import { enableFix, policyFix } from '../lib/fix.js';
+import { byHand } from '../lib/by-hand.js';
 
 export const CHECK = 'public-key-open-table';
 const ACTION = { select: 'read', insert: 'insert', update: 'update', delete: 'delete' };
@@ -190,7 +191,7 @@ function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) 
   const fix = off ? 'Enable row-level security on it and add policies' : 'Scope the policy to the caller as the brief declares';
   // The key stays: the fix is the table's.
   const fixOf = off ? enableFix(p, t) : policyFix(p, t, entry, brief, commands.join('_'), policies);
-  return finding({
+  const said = finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -215,4 +216,6 @@ function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) 
       ...(fixOf ? { fix: fixOf } : {}),
     }, id),
   }, { forbidden });
+  const perhaps = perhapsOn(t);
+  return perhaps ? byHand(said, perhaps) : said;
 }
