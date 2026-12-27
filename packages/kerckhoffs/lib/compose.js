@@ -80,7 +80,7 @@ export function readCompose(root, file) {
     // What !reset clears is still written in the file, so it is still read
     // for secrets; for env_file and build it means nothing is used.
     const env = get(s.value, 'environment')?.value;
-    const svc = { name, line: s.line, environment: variables(env?.reset || env, file, notes), envFiles: [], build: null, published: published(s.value) };
+    const svc = { name, line: s.line, environment: variables(env?.reset || env, file, notes), envFiles: [], build: null, image: str(get(s.value, 'image')?.value), published: published(s.value) };
     const envFile = get(s.value, 'env_file');
     const entries = envFile?.value.kind === 'seq' ? envFile.value.items : envFile ? [envFile.value] : [];
     for (const e of entries) {

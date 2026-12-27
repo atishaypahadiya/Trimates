@@ -41,7 +41,7 @@ import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { saysFake } from '../lib/made-up.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
-import { SESSION, signsIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
+import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -352,7 +352,7 @@ function settled(q, v, tokens, text) {
     if (LINK.test(q.text ?? '') || LINK.test(inside)) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
-  if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !signsIn(text)) return { why: MAY_BE_A_RECORD };
+  if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };
   return {};
 }
 

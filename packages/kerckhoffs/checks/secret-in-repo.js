@@ -67,7 +67,8 @@ const MAX = 1024 * 1024;
 
 // A file for development by its path, or by what is written at its top.
 const FOR_DEV = /(?:^|[/._-])(?:local|dev|development|demo|examples?|samples?|tests?|testing|e2e|ci|devcontainer)(?=[/._-])/i;
-const SAYS_DEV = /^\s*#.*\b(?:local(?:ly)?|dev(?:elopment)?|demo|tests?|testing)\b/im;
+const SAYS_DEV = /\b(?:local(?:ly)?|dev(?:elopment)?|demo|tests?|testing)\b/i;
+const headOf = (text) => { const lines = text.split('\n'); const end = lines.findIndex((l) => l.trim() && !l.trim().startsWith('#')); return lines.slice(0, end < 0 ? lines.length : end).join('\n'); };
 const TEST_ENV = /(?:^|\/)\.env\.(?:tests?|testing|ci|e2e)(?:\.|$)/i;
 const passwordOf = (value) => databaseUrl(value)?.password ?? value;
 
@@ -76,7 +77,7 @@ function doubtInCompose(file, text, v, token) {
   if (!readable(passwordOf(v.value))) return null;
   const url = databaseUrl(v.value);
   if (url && v.services.some((s) => s.name.toLowerCase() === url.host)) return 'it is the password of a container in this file, which other machines reach only if that container opens a port, and whether this file is ever used on a server was not seen';
-  if (FOR_DEV.test(file) || SAYS_DEV.test(text.split('\n').slice(0, 5).join('\n'))) return 'the value is made of words in a file that says it is for development, and whether it is ever used on a server was not seen';
+  if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return 'the value is made of words in a file that says it is for development, and whether it is ever used on a server was not seen';
   if (v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:[^a-z]|$)/i.test(v.value)) return 'the value is made of words for a service that runs in development, and whether it is ever used on a server was not seen';
   if (/PASS/.test(token) && !v.svc.published) return 'the value is made of words, and the service opens no port to other machines, so only what runs beside it can use it';
   return null;

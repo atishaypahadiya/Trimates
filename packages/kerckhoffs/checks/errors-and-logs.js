@@ -45,7 +45,7 @@ import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { byHand } from '../lib/by-hand.js';
-import { SESSION, signsIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
+import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opens, opposite, place, find } from '../lib/app/judge.js';
@@ -885,7 +885,7 @@ function secretInLog(file, tokens, push, text) {
           // Beside a count of those that failed, pass is a count too.
           if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail(?:ed|s|ures)?$/.test(y.value))) { k = end; continue; }
           const why = into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
-            : SESSION.test(last) && !signsIn(text) ? MAY_BE_A_RECORD
+            : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
           if (why) unsure ??= { what: name, why }; else what = name;
