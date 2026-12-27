@@ -2373,6 +2373,306 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
 }
 
+// ---- Dependencies: which lockfile covers a manifest, and which manifests are installed ----
+{
+  const project = (name, files) => {
+    const dir = join(UNIT, `dep-${name}`);
+    for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
+    const r = scan(dir, { only: ['missing-package', 'lockfile-missing', 'sri-missing'] });
+    return { r, said: r.findings.map((f) => `${f.severity} ${f.fingerprint}`).sort().join(', ') };
+  };
+  const npm = (packages) => ({ lockfileVersion: 3, packages: Object.fromEntries(Object.entries(packages).map(([k, v]) => [k, { version: v }])) });
+  const pnpm = (key) => `lockfileVersion: '9.0'\n\npackages:\n\n  ${key}:\n    resolution: {}\n`;
+  const app = (deps, more = {}) => ({ name: 'a', private: true, scripts: { start: 'node a.js' }, dependencies: deps, ...more });
+  const both = app({ zod: '^3.0.0', stripe: '^14.0.0' });
+  const old = npm({ 'node_modules/zod': '3.0.0' });
+  let p = project('two-locks', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('stripe@14.0.0') });
+  ok('dependencies: a package the other lockfile beside it records is not missing, and the one behind is noted', p.said === '' && Object.values(p.r.kerckhoffs.checks).some((c) => c.notes?.some((n) => /^package-lock\.json: does not record 1 /.test(n))), p.said);
+  p = project('two-locks-neither', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: a package neither lockfile records is missing', p.said === 'warning missing-package|package.json|stripe', p.said);
+  const nested = { 'package.json': { name: 'r', private: true, workspaces: ['apps/*'] }, 'apps/web/package.json': both, 'apps/web/package-lock.json': old };
+  p = project('root-lock', { ...nested, 'package-lock.json': npm({ 'node_modules/zod': '3.0.0', 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: a stale lockfile inside a workspace does not outweigh the root\'s', p.said === '', p.said);
+  p = project('root-lock-neither', { ...nested, 'package-lock.json': old });
+  ok('dependencies: a package neither the workspace nor its root records is missing', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('root-lock-stranger', { ...nested, 'package.json': { name: 'r', private: true }, 'package-lock.json': npm({ 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: the lockfile of a root that does not take the package in says nothing of it', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('unread-lock', { 'package.json': both, 'package-lock.json': old, 'bun.lockb': Buffer.from([0x23, 0x21, 0x00, 0xff]) });
+  ok('dependencies: with a second lockfile that cannot be read, a missing package is to be checked by hand', p.said === 'info missing-package|package.json|stripe' && /could not be read/.test(p.r.findings[0].kerckhoffs.byHand?.why), p.said);
+  p = project('owned-scope', { 'package.json': app({ '@types/node': '20.0.0', '@types/pg': '8.0.0', '@acmee/ui': '1.0.0' }), 'package-lock.json': npm({ 'node_modules/@types/node': '20.0.0' }) });
+  ok('dependencies: a name under a scope the lockfile already has is by hand, one under an unknown scope a problem', p.said === 'info missing-package|package.json|@types/pg, warning missing-package|package.json|@acmee/ui', p.said);
+  const vendored = { 'vendor/glob/package.json': app({ tinyglobby: '0.2.17' }, { scripts: undefined }), 'vendor/glob/index.cjs': '' };
+  p = project('vendored', { ...vendored, 'package.json': app({ glob: 'file:vendor/glob' }), 'package-lock.json': npm({ 'vendor/glob': '1.0.0', 'node_modules/tinyglobby': '0.2.17' }) });
+  ok('dependencies: a folder the root lockfile installs is covered by it', p.said === '', p.said);
+  p = project('vendored-apart', { ...vendored, 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old });
+  ok('dependencies: a folder the root lockfile does not install has no lockfile', p.said === 'warning lockfile-missing|vendor/glob', p.said);
+  p = project('aube', { 'package.json': both, 'aube-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: aube\'s lockfile, which is in pnpm\'s format, counts and is read', p.said === 'warning missing-package|package.json|stripe', p.said);
+  const lone = app({ jest: '^29.0.0' }, { scripts: undefined });
+  p = project('lone', { 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old, 'admin/package.json': lone, 'lib/package.json': { name: 'l', main: 'a.js', dependencies: { ms: '2.0.0' } } });
+  ok('dependencies: one manifest with nothing beside it may be all that a server is given, and is a problem', p.said === 'warning lockfile-missing|admin', p.said);
+  p = project('places', {
+    'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old,
+    'test/fixture/web/package.json': lone, 'examples/vite/package.json': app({ vite: '^8.0.0' }), 'packages/cli/templates/next/package.json': app({ next: '^15.0.0' }),
+    'rules/no-jest/package.json': lone, 'rules/no-radix/package.json': lone, 'scripts/i18n/package.json': app({ '@types/node': '^25.0.0' }),
+    'deploy/api/package.json': app({ fastify: '^5.0.0' }), 'runner/package.json': lone, 'runner/run.js': '', 'templates-service/package.json': app({ next: '^15.0.0' }),
+    'ui/package.json': { name: 'ui', publishConfig: { access: 'public' }, dependencies: { zod: '^3.0.0' } },
+  });
+  ok('dependencies: fixtures, examples, templates, type declarations and a set of manifests with nothing beside them are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'rules/no-radix', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
+}
+
+// ---- jwt-unverified: whose token it is, and whether the code runs ----
+{
+  const judge = (name, files) => {
+    const dir = join(UNIT, `jwt-${name}`);
+    for (const [f, body] of Object.entries({ 'package.json': '{"name":"a","private":true}', ...files })) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), body); }
+    return scan(dir, { only: ['jwt-unverified'] }).findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).join(', ');
+  };
+  const page = "import { jwtDecode } from 'jwt-decode';\nimport { api } from '@/lib/api';\nexport default function Page() {\n  const token = localStorage.getItem('token') || '';\n  const id = jwtDecode(token).sub;\n  return () => api.post('/salons', { id });\n}\n";
+  ok('jwt: a page marked use client is the client, whatever it posts', judge('use-client', { 'app/page.jsx': `'use client';\n${page.replace("localStorage.getItem('token') || ''", 'readToken()')}` }) === '');
+  ok('jwt: a token read from the device\'s own storage is not a caller\'s', judge('storage', { 'src/a.js': page }) === '');
+  const store = (from) => `import * as SecureStore from 'expo-secure-store';\nimport { jwtDecode } from 'jwt-decode';\nexport const useAuth = create((set) => ({\n  restore: async () => {\n    try {\n      const stored = ${from};\n      if (stored) { const d = jwtDecode(stored); if (d.exp > 1) return; }\n    } catch (e) { console.error(e); }\n  },\n  login: async (c) => { await api.post('/auth/login', c); },\n}));\n`;
+  ok('jwt: nor one a phone app stored', judge('phone', { 'src/a.js': store("await SecureStore.getItemAsync('token')") }) === '');
+  const action = (body) => `'use server';\nimport { decodeJwt } from 'jose';\nimport { cookies, headers } from 'next/headers';\nexport async function login(state, form) {\n${body}\n}\n`;
+  const answer = "  const res = await fetch('https://api.example/login', { method: 'POST', headers: { a: 'b' }, body: form });\n  const result = await res.json();\n  const role = decodeJwt(result.data.token).role;\n  request.headers.get('x');\n  return role;";
+  ok('jwt: a token this server was just answered with is not the caller\'s', judge('answer', { 'app/actions.js': action(answer) }) === '', judge('answer', { 'app/actions.js': action(answer) }));
+  const asked = (from) => judge('asked', { 'server.js': `import { jwtDecode } from 'jwt-decode';\nimport http from 'node:http';\nconst cached = localStorage.getItem('t');\nhttp.createServer(async (req, res) => {\n${from}\n  res.end(jwtDecode(token).sub);\n}).listen(1);\n` });
+  ok('jwt: a token from the request is the caller\'s', asked('  const token = req.headers.authorization;') === 'error server.js:6', asked('  const token = req.headers.authorization;'));
+  ok('jwt: and so is one from the body of the request, read as an answer is', asked('  const request = req;\n  const { token } = await request.json();\n  req.headers.a;') === 'error server.js:8');
+  ok('jwt: and one that falls back from storage to the request', asked("  const token = localStorage.getItem('t') ?? req.headers.authorization;") === 'error server.js:6');
+  ok('jwt: and one that is given another value later', asked("  let token = localStorage.getItem('t');\n  if (!token) { token = req.headers.authorization; }") === 'error server.js:7');
+  const param = "import { jwtDecode } from 'jwt-decode';\nconst token = localStorage.getItem('t');\nexport function who(token) {\n  return jwtDecode(token).sub;\n}\nexport const h = (req) => who(req.headers.authorization);\n";
+  ok('jwt: a parameter is not the stored value of the same name', judge('param', { 'server.js': param }) === 'error server.js:4', judge('param', { 'server.js': param }));
+  const decodes = "const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());\nrequest.headers.a;\n";
+  ok('jwt: a test that reads a token it was given is not judged', judge('spec', { 'e2e/login.spec.ts': decodes, 'tests/a.ts': `import { it } from 'vitest';\n${decodes}` }) === '');
+  ok('jwt: a route in a directory named test is', judge('test-route', { 'app/api/test/route.ts': `export async function GET(request) {\n  const token = request.headers.get('authorization');\n  ${decodes}}\n` }) === 'error app/api/test/route.ts:3');
+  const late = (name) => `import jwt from 'jsonwebtoken';\nexport const ${name} = async (req, res) => {\n  const u = jwt.verify(req.headers.authorization, process.env.K, { ignoreExpiration: true });\n  res.json(await end(u.sid));\n};\n`;
+  const served = (name) => ({ 'controller.js': late(name), 'server.js': `import { ${name} } from './controller.js';\napp.post('/x', ${name});\napp.listen(1);\n` });
+  ok('jwt: an expired token let into a sign-out is by hand, and into a refresh a problem', judge('logout', served('logout')) === 'info controller.js:3' && judge('refresh', served('refresh')) === 'error controller.js:3', `${judge('logout', served('logout'))} ${judge('refresh', served('refresh'))}`);
+  const routes = "import { refresh } from '../controller.js';\nexport default undefined;\nexport async function routes(app) { app.post('/refresh', refresh); }\n".replace('export default undefined;\n', '');
+  const parts = { 'src/controller.js': late('refresh'), 'src/routes/auth.js': routes };
+  ok('jwt: code only a routes file nothing loads uses is by hand', judge('dead', { ...parts, 'src/server.js': "import x from './x.js';\napp.listen(1);\n" }) === 'info src/controller.js:3');
+  ok('jwt: and a problem once the server loads that file', judge('alive', { ...parts, 'src/server.js': "import { routes } from './routes/auth.js';\nroutes(app);\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  ok('jwt: or loads its directory', judge('autoload', { ...parts, 'src/server.js': "for (const f of readdirSync(join(here, 'routes'))) app.register(await import(f));\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  // One controller with a skipped expiry check, and what else is in the project.
+  const kept = (name, files) => judge(`kept-${name}`, { 'src/controller.js': late('refresh'), 'src/server.js': "import x from './x.js';\napp.listen(1);\n", ...files }).split(' ')[0];
+  const auth = (more = '') => `import { refresh } from '../controller.js';\n${more}export async function routes(app) { app.post('/refresh', refresh); }\n`;
+  let got = kept('cycle', { 'src/server.js': "import { routes } from './routes/auth.js';\nexport const app = make();\nroutes(app);\napp.listen(1);\n", 'src/routes/auth.js': auth("import { app } from '../server.js';\n") });
+  ok('loaded: a server and its routes that import each other are loaded', got === 'error', got);
+  got = kept('closed-cycle', { 'src/routes/auth.js': auth("import { b } from './b.js';\n"), 'src/routes/b.js': "import { routes } from './auth.js';\nexport const b = () => routes;\n" });
+  ok('loaded: files that only import each other show no end that is dead, so they count as loaded', got === 'error', got);
+  const dynamic = (load) => ({ 'src/routes/auth.js': auth(), 'src/server.js': `import path from 'node:path';\nconst dir = path.join(__dirname, 'modules');\nconst load = async (n) => ${load};\napp.listen(1);\n` });
+  for (const [how, load, want] of [
+    ['a template', 'import(`./routes/${n}.js`)', 'error'], ['a sum', "require('./routes/' + n)", 'error'], ['a variable', 'import(n)', 'error'], ['path.join with a fixed part', "require(path.join(__dirname, 'routes', n))", 'error'],
+    ['path.join with nothing fixed', 'require(path.join(n, n))', 'error'], ['path.join of a name', 'require(path.join(dir, n))', 'error'],
+    ['a call inside a call', "require(path.join(root(), 'routes', n))", 'error'], ['a template with no directory', 'import(`./${n}.js`)', 'error'], ['a string and a choice', "require('./modules/a.js' && n)", 'error'], ['a comment first', "import(/* a */ './routes/auth.js')", 'error'], ['an alias', 'import(`@/routes/${n}`)', 'error'],
+    ['a template of another directory', 'import(`./modules/${n}.js`)', 'info'], ['a sum on another directory', "require('./modules/' + n)", 'info'],
+  ]) {
+    got = kept(`dynamic-${how.replace(/\W/g, '-')}`, dynamic(load));
+    ok(`loaded: a path made at run time from ${how} ${want === 'error' ? 'may load the file' : 'does not load this one'}`, got === want, got);
+  }
+  got = kept('bound-twice', { 'src/routes/auth.js': auth(), 'src/server.js': "const a = () => { const dir = './modules/'; return import(dir + 'x.js'); };\nconst b = (n) => { const dir = './routes/'; return import(dir + n); };\napp.listen(1);\n" });
+  ok('loaded: a name bound twice may load any file', got === 'error', got);
+  for (const [how, files] of [
+    ['a script that goes on after a semicolon', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job;echo done"}}' }],
+    ['a script that goes on after &&', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job&&echo done"}}' }],
+    ['a list with no quotes', { 'compose.yaml': 'services:\n  a:\n    command: [node, src/job]\n' }],
+    ['a script in package.json', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job.js"}}' }],
+    ['a serverless handler', { 'serverless.yml': 'functions:\n  a:\n    handler: job.main\n' }],
+    ['a SAM template', { 'template.yaml': 'Resources:\n  A:\n    Properties:\n      CodeUri: src/\n      Handler: job.main\n' }],
+    ['a bare name in quotes', { 'fly.toml': '[processes]\napp = "job"\n' }],
+  ]) {
+    got = kept(`manifest-${how.replace(/\W/g, '-')}`, { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", ...files });
+    ok(`loaded: a file named by ${how} is loaded`, got === 'error', got);
+  }
+  got = kept('manifest-root', { 'job.js': "import { refresh } from './src/controller.js';\nexport const main = refresh;\n", 'package.json': '{"name":"a","private":true,"scripts":{"job":"node job.js"}}' });
+  ok('loaded: a file at the root, named without a directory, is loaded', got === 'error', got);
+  got = kept('manifest-other', { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", 'serverless.yml': 'functions:\n  a:\n    handler: cronjob.main\n    description: jobless\n' });
+  ok('loaded: a longer name that holds the file\'s is not it', got === 'info', got);
+}
+
+// ---- Supabase: who a function asks, and whether a role is a power ----
+{
+  const judge = (name, sql) => {
+    const dir = join(UNIT, `sql-${name}`);
+    mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "a"\n');
+    writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
+    const r = scan(dir, { only: ['function-definer-exposed', 'privilege-column-writable'] });
+    return r.status === 'complete' ? r.findings.map((f) => `${f.severity} ${f.kerckhoffs.function ?? `${f.kerckhoffs.table} ${f.kerckhoffs.commands}`}`).sort().join(', ') : r.reason;
+  };
+  const table = 'create table public.links (id uuid primary key, org text, token_hash text);\nalter table public.links enable row level security;\n';
+  const fn = (name, args, returns, body, language = 'sql') => `create function public.${name}(${args}) returns ${returns} language ${language} security definer set search_path = '' as $$ ${body} $$;\n`;
+  const caller = fn('caller_role', '', 'text', 'select r.role from public.roles r where r.id = auth.uid()');
+  let got = judge('through', `${table}${caller}${fn('kind', '', 'text', 'select l.org from public.links l where l.id::text = public.caller_role()')}${fn('guarded', '', 'void', 'begin perform public.demand(); delete from public.links; end', 'plpgsql')}${fn('demand', '', 'void', "begin if auth.uid() is null then raise exception 'no'; end if; end", 'plpgsql')}`);
+  ok('functions: a body that asks through another function asks who is calling; whether one it performs stops the caller is by hand', got === 'info public.guarded', got);
+  for (const [how, body, language = 'sql'] of [
+    ['sets a column to its answer', 'update public.links set org = public.caller_role()'],
+    ['sets a second column to it', "update public.links set token_hash = 'a', org = public.caller_role() where id is not null"],
+    ['sets it when a row is there already', "insert into public.links values ('1') on conflict (id) do update set org = public.caller_role()"],
+    ['sets a flag from it and another', "update public.links set seen = token_hash = 'a' and org = public.caller_role()"],
+    ['begins a statement with it', 'declare w text; begin w = public.caller_role(); delete from public.links; end', 'plpgsql'],
+    ['only shows the comparison', 'select l.org = public.caller_role() from public.links l'],
+  ]) {
+    got = judge(`answer-${how.replace(/\W/g, '-')}`, table + caller + fn('f', '', 'void', body, language));
+    ok(`functions: one that ${how} asks nobody`, got === 'error public.f', got);
+  }
+  got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
+  ok('functions: one that compares it in a condition does', got === '', got);
+  got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
+  ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
+  got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
+  ok('functions: one that only notes who called does not', got === 'error public.wipe', got);
+  const preview = (where, after = "if not found then return; end if;") => fn('preview', '_token text, _email text', 'setof text', `declare l public.links; begin select * into l from public.links x where x.token_hash = ${where}; ${after} return next l.org; end`, 'plpgsql');
+  got = [preview("encode(extensions.digest(_token, 'sha256'), 'hex')"), preview('_token'), preview('public.sha256_hex(_email)'), preview('public.sha256_hex(_token)', '')].map((f, k) => judge(`secret-${k}`, table + f)).join(', ');
+  ok('functions: a stored hash compared with that of an argument is by hand; one compared as it is, the hash of an address, or no stop after it, is a problem', got === 'info public.preview, error public.preview, error public.preview, error public.preview', got);
+  const helper = fn('in_org', '_u uuid', 'boolean', 'select exists (select 1 from public.links l where l.id = _u)');
+  got = judge('policy-helper', `${table}${helper}create policy a on public.links for select to authenticated using (public.in_org(auth.uid()));`);
+  ok('functions: a yes-or-no question a policy asks is by hand', got === 'info public.in_org', got);
+  ok('functions: and a problem when no policy asks it', judge('no-policy', table + helper) === 'error public.in_org');
+
+  const roles = (policy, type = 'public.app_role', values = "'admin', 'user'") => `create type public.app_role as enum (${values});\ncreate table public.user_roles (id uuid primary key, user_id uuid not null references auth.users (id), role ${type} not null, unique (user_id, role));\nalter table public.user_roles enable row level security;\ncreate policy r on public.user_roles for select to authenticated using (auth.uid() = user_id);\ncreate policy w on public.user_roles for insert to authenticated with check (${policy});\n`;
+  const has = (body) => `create function public.has_role(_u uuid, _r public.app_role) returns boolean language sql security definer set search_path = '' as $$ ${body} $$;\n`;
+  const held = has('select exists (select 1 from public.user_roles where user_id = _u and role = _r)');
+  const writes = (name, sql) => judge(name, sql).split(', ').filter((x) => x.includes('user_roles')).join();
+  const open = 'error public.user_roles insert';
+  ok('privilege columns: a policy that asks for admin by a function that looks for it lets nobody raise themselves', writes('gate-fn', roles("public.has_role(auth.uid(), 'admin')") + held) === '');
+  const profiles = (more = '') => `create table public.profiles (id uuid primary key references auth.users (id), role text, is_admin boolean${more});\n`;
+  const own = (q, more) => profiles(more) + roles(q);
+  const byHand = 'info public.user_roles insert';
+  ok('privilege columns: and by a query of its own', writes('gate-query', own("exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')")) === '');
+  for (const [how, q, want, more = '', after = ''] of [
+    ['a power named only in the select list of an exists', "exists (select p.role = 'admin' from public.profiles p where p.id = auth.uid())", open],
+    ['one in a query of the select list', "exists (select (select 1 from public.profiles q where q.role = 'admin') from public.profiles p where p.id = auth.uid())", open],
+    ['one in an outer join', "exists (select 1 from public.a a left join public.profiles p on p.role = 'admin' where a.id = auth.uid())", open],
+    ['a union that lets the rest in', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' union select 1)", open],
+    ['the caller named without a comparison', "exists (select auth.uid() from public.profiles p where p.role = 'admin')", open],
+    ['a power in the condition of a join', "exists (select 1 from public.profiles p join public.profiles q on q.id = auth.uid() and q.is_admin)", byHand],
+    ['a role of another row than the caller\'s', "exists (select 1 from public.profiles a join public.profiles b on true where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['one with the second table after a comma', "exists (select 1 from public.profiles a, public.profiles b where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['a second table after a comma that is an organisation\'s', "exists (select 1 from public.profiles a, public.seats b where b.user_id = auth.uid() and b.role = 'admin')", byHand],
+    ['the role of the row being written', "exists (select 1 from public.profiles p where p.id = auth.uid() and user_roles.role = 'admin')", byHand],
+    ['the caller compared with the row being written', "exists (select 1 from public.profiles p where user_roles.user_id = auth.uid() and p.role = 'admin')", byHand],
+    ['a count, which is always there', "exists (select count(*) from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['a row the caller made, not theirs', "exists (select 1 from public.profiles p where p.made_by = auth.uid() and p.role = 'admin')", byHand, ', made_by uuid'],
+    ['one more condition, which only narrows', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('admin', 'superadmin') and p.active limit 1)", '', ', active boolean'],
+    ['the caller\'s own role compared with admin', "(select role from public.profiles where id = (select auth.uid())) = 'admin'", ''],
+    ['a query of a table that is not in the migrations', "exists (select 1 from public.elsewhere p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['the owner of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner')", byHand],
+    ['the admin of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand, ', org_id uuid'],
+    ['the owner of the row\'s own organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = user_roles.org_id)", '', ', org_id uuid', 'alter table public.user_roles add column org_id uuid;\n'],
+  ]) {
+    got = writes(`gate-${how.replace(/\W/g, '-')}`, own(q, more) + after);
+    ok(`privilege columns: ${how}: ${want === open ? 'a problem' : want ? 'by hand' : 'a gate'}`, got === want, got);
+  }
+  const lead = (using, check) => judge(`update-${using.length}-${check.length}`, `${profiles(', org_id uuid')}create table public.seats (id uuid primary key, user_id uuid, org_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\ncreate policy u on public.seats for update to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  const tied = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = seats.org_id)";
+  got = [lead(tied, ''), lead(tied, tied), lead('user_id is not null', tied), lead(tied, 'user_id is not null')].join(' / ');
+  ok('privilege columns: a power over the row\'s organisation must be asked of the row as it is written; asked of the old row alone it is by hand', got === ' /  /  / info public.seats update', got);
+  const admin = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')";
+  const update = (name, using, check, kind = 'permissive') => `create policy ${name} on public.seats as ${kind} for update to authenticated using (${using}) with check (${check});\n`;
+  const pair = (name, ...policies) => judge(`pair-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\n${policies.join('')}`);
+  const mine = update('own', 'user_id = auth.uid()', "user_id = auth.uid() and role = 'member'");
+  const openCheck = 'error public.seats update';
+  for (const [how, want, ...policies] of [
+    ['with an open check, beside one that lets owners in', openCheck, update('adm', admin, 'true'), mine],
+    ['with an open check, beside an owner policy that pins nothing', openCheck, update('adm', admin, 'true'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+    ['with an open check, alone', 'info public.seats update', update('adm', admin, 'true')],
+    ['and in the check, beside one that lets owners in and pins the role', '', update('adm', admin, admin), mine],
+    ['of a restrictive policy, beside an owner policy that pins nothing', '', update('adm', admin, 'true', 'restrictive'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+  ]) {
+    got = pair(how.replace(/\W/g, '-'), ...policies);
+    ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
+  }
+  got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
+  ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
+  got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
+  ok('privilege columns: an overloaded helper is by hand at most', ['info public.user_roles insert', open].includes(got) || /overload/.test(judge('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`)), got);
+  ok('privilege columns: a function that asks for a role anyone has is no such gate', writes('gate-user', roles("public.has_role(auth.uid(), 'user')") + held) === open);
+  ok('privilege columns: nor one that asks for admin or the owner of the row', writes('gate-or', roles("public.has_role(auth.uid(), 'admin') or user_id = auth.uid()") + held) === open);
+  ok('privilege columns: nor one whose body asks something else', writes('gate-else', roles("public.has_role(auth.uid(), 'admin')") + has('select true')) === open);
+  got = writes('gate-unread', roles('private.is_admin()'));
+  ok('privilege columns: a gate that is not in the migrations is by hand', got === 'info public.user_roles insert', got);
+  got = writes('gate-above', roles("public.has_role(auth.uid(), 'admin')", 'public.app_role', "'owner', 'admin', 'user'") + held);
+  ok('privilege columns: and so is an admin who can become the owner', got === 'info public.user_roles insert', got);
+
+  const chat = (check) => `create table public.messages (id uuid primary key, user_id uuid not null references auth.users (id), role text not null ${check});\nalter table public.messages enable row level security;\ncreate policy a on public.messages for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());\n`;
+  got = [chat("check (role in ('user', 'assistant', 'system'))"), chat("check (role in ('user', 'assistant', 'admin'))"), chat(''), `${chat("check (role in ('user', 'assistant'))")}alter table public.messages drop constraint messages_role_check;`].map((x, k) => judge(`chat-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that is who speaks in a chat is no power; one that may be admin, or anything, is', got === ` / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
+
+  const said = (name, more, check = "check (role in ('user', 'assistant'))") => judge(name, chat(check) + more);
+  const both = 'error public.messages insert, error public.messages update';
+  for (const [how, more, want] of [
+    ['dropped and added again without its check', "alter table public.messages drop column role; alter table public.messages add column role text;", both],
+    ['given another type', "create type public.any_role as enum ('admin', 'user');\nalter table public.messages drop constraint messages_role_check;\nalter table public.messages alter column role type public.any_role using role::public.any_role;", both],
+    ['altered in a form that is not read', 'alter table public.messages alter column role add generated always as identity;', both],
+    ['added again if it does not exist', 'alter table public.messages add column if not exists role text;', ''],
+    ['given a default', "alter table public.messages alter column role set default 'user';", ''],
+  ]) {
+    got = said(`column-${how.replace(/\W/g, '-')}`, more);
+    ok(`migrations: a column ${how} ${want ? 'may hold anything' : 'holds what it did'}`, got === want, got);
+  }
+  got = judge('column-retyped', `create type public.who as enum ('user', 'assistant');\ncreate type public.any_role as enum ('admin', 'user');\n${chat('').replace('role text', 'role public.who')}alter table public.messages alter role set data type public.any_role;`);
+  ok('migrations: a new type takes the place of the old one', got === both, got);
+  got = judge('column-table-check', `${chat('').replace('role text not null ', "role text not null, constraint said check (role in ('user', 'assistant'))")}alter table public.messages drop column role;\nalter table public.messages add column role text;`);
+  ok('migrations: a dropped column takes the constraints of the table that name it along', got === both, got);
+  got = judge('enum-renamed', `create type public.who as enum ('user', 'assistant');\n${chat('').replace('role text', 'role public.who')}alter type public.who rename value 'user' to 'admin';`);
+  ok('migrations: a value renamed in an enum is not missed', got === both, got);
+
+  const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
+  got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
+  got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
+  ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);
+  got = [crash(), crash(' unique'), `${crash()}create function public.may() returns boolean language sql as $$ select exists (select 1 from public.crashes where user_id = auth.uid() and role = 'admin') $$;`].map((x, k) => judge(`copy-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
+}
+
+// --live-db: what only the migrations say may be older than the database, so it
+// lowers a finding there and never drops it.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-older');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_t.sql'), [
+    'create table public.profiles (id uuid primary key, role text);',
+    "create table public.chat (id uuid primary key, role text check (role in ('user', 'assistant')));",
+    "create function public.is_boss() returns boolean language sql as $$ select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin') $$;",
+    'create function private.org() returns text language sql as $$ select id::text from public.profiles where id = auth.uid() $$;',
+  ].join('\n'));
+  const own = '(id = auth.uid())';
+  const direct = "(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = auth.uid()) AND (p.role = 'admin'::text))))";
+  const flag = '(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND p.is_admin)))';
+  const live = { chat: own, helped: 'is_boss()', direct, flag, plain: own };
+  const cols = (n) => ['id', 'role', ...(n === 'profiles' ? ['is_admin'] : [])].map((c) => ['public', n, c, 't', 't', 't', 't']);
+  const probed = (extra = []) => probe(dir, { only: ['privilege-column-writable', 'function-definer-exposed'], db: { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? [] : sql.includes('p.prosecdef')
+    ? [['public', 'mine', 't', 't', 'sql', 'select id from public.profiles where id::text = private.org()', 'f', 't', 't', 't', 't', '']]
+    : sql.includes('pg_policies') ? Object.entries(live).flatMap(([n, q]) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', own, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', q, null]])
+      : sql.includes('has_any_column_privilege') ? [...Object.keys(live), 'profiles'].map((n) => ['public', n, 't', 't', 't', 't', 't', 't', 't']) : sql.includes('has_column_privilege') ? [...Object.keys(live).flatMap(cols), ...extra] : [] }) } });
+  const got = Object.fromEntries((await probed(cols('profiles'))).findings.map((f) => [f.kerckhoffs.table ?? f.kerckhoffs.function, f.severity]));
+  ok('live-db: a chat role, a policy\'s helper and a function\'s helper known only from the migrations are by hand; a policy that asks for a role or a flag itself, of a table that was read, is a gate', JSON.stringify(got) === JSON.stringify({ 'public.mine': 'info', 'public.chat': 'info', 'public.helped': 'info', 'public.plain': 'error' }), JSON.stringify(got));
+  const flagged = async (extra) => (await probed(extra)).findings.find((f) => f.kerckhoffs.table === 'public.flag');
+  const tenant = await flagged([...cols('profiles'), ['public', 'profiles', 'org_id', 't', 't', 't', 't']]);
+  const unread = await flagged([]);
+  ok('live-db: a table whose columns were not read is not known to belong to nobody', unread?.severity === 'info', unread?.severity);
+  ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
+}
+
+// ---- dependency-advisory: a lockfile of a test's own app ----
+{
+  const dir = join(UNIT, 'advisory-place');
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/next': { version: '14.1.0' } } });
+  for (const at of ['', 'builder/test/shop/', 'latest/']) { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'package.json'), '{"name":"a","private":true}'); writeFileSync(join(dir, at, 'package-lock.json'), lock); }
+  const by = new Map();
+  for (const f of scan(dir, { only: ['dependency-advisory'] }).findings) by.set(fileOf(f), (by.get(fileOf(f)) ?? new Set()).add(f.severity));
+  const got = [...by].map(([f, s]) => `${f} ${[...s]}`).sort().join(', ');
+  ok('dependency-advisory: a version pinned only for a test\'s own app is by hand, anywhere else a problem', got === 'builder/test/shop/package-lock.json info, latest/package-lock.json error, package-lock.json error', got);
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');
