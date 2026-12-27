@@ -26,7 +26,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, opens, place, find } from '../lib/app/judge.js';
+import { authAt, judgeApps, namedForAdmin, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, opens, place, find } from '../lib/app/judge.js';
 import { FLOW, powerOf, teamOf } from '../lib/app/authority.js';
 import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
@@ -522,6 +522,8 @@ function judge(r, report, on, columnsOf, random) {
     if (says) { on.unsure(`whether ${says.v.name}() checks a signature over the body could not be told`); continue; }
     const asks = leaveAt(e.facts) ?? barredAt(r.trace, e.facts, r.trace.events.indexOf(e));
     if (asks) { on.unsure(asks); continue; }
+    const named = authAt(r.trace, e.facts, r.trace.events.indexOf(e)).ok && namedForAdmin(r.trace, r.trace.events.indexOf(e));
+    if (named) { on.unsure(named); continue; }
     const machine = byKey(e.facts, found, op);
     if (machine) { on.unsure(machine); continue; }
     const fields = [...new Set(found.map((v) => v.field))];

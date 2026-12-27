@@ -32,7 +32,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, unsealedIn } from '../lib/app/judge.js';
 import { MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -68,6 +68,7 @@ export const REASONS = quiet(CHECK, {
   'signed-over': { says: 'who sent it signed the id', breaks: ['drop'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared', 'of-a-team'] },
   'app-key': { says: 'only a program with the app\'s own key gets here, and it names no user', breaks: ['drop'], other: 'unauthenticated-write' },
+  'names-nobody': { says: 'the only tokens the app signs name nobody, or only the administrator', breaks: ['drop'], other: 'unauthenticated-write' },
   'runs-as-caller': { says: 'the database is asked with the caller\'s own token', breaks: ['as-the-service'] },
   'table-without-owner': { says: 'the table is declared, and no column of it leads to a user or a group', breaks: ['give-owner', 'owner-otherwise'] },
 }, (r, e) => MODELS.test(specOf(e.v) ?? '') || isTally(e));
@@ -214,7 +215,30 @@ function ownedTables(root) {
     const id = op.rows.map((v) => find(v, (w) => named(w) && ID(w.src.path.at(-1)), opaque)).find(Boolean);
     if (id && !op.rows.some((v) => find(v, (w) => /^(?:role|status|state)$/i.test(w.name ?? ''))) && ![...e.facts].some((f) => (f.ways ?? [f]).some((w) => ((w.fact ?? w).eq ?? [(w.fact ?? w).v]).some((v) => v && find(v, (q) => sameField(q, id) || q.src?.in === 'body' && !sameField(q, id)))))) out.open.add(op.table);
   }
+  out.tokens = [...new Set(apps(root).routes.flatMap((r) => r.trace.events.filter((e) => e.type === 'call' && signsToken(e.v)).map((e) => e.v)))];
+  // where(eq(notes.ownerId, claims.sub)): a token under this key names somebody, whoever signed it.
+  out.naming = new Set(apps(root).routes.flatMap((r) => accesses(r.trace).flatMap(({ op }) => [...filters(op), ...op.rows]).map((v) => { const by = find(v, (w) => isCaller(w) && !!find(w, (q) => q.name === 'verify' && !!q.call)); return by && keyOf(find(by, (q) => q.name === 'verify' && !!q.call).args?.[1]); })).filter(Boolean));
   return out;
+}
+
+// sign({ role: 'admin', exp }, key), for whoever knows the one password: every
+// caller is the same one, and there is nobody else whose row it could be.
+const signsToken = (v) => /^(?:sign|SignJWT|jwtSign)$/.test(v.name ?? '') && (v.name === 'jwtSign' || /jwt|jsonwebtoken|^jose/.test(specOf(v) ?? ''));
+const NAMELESS = /^(?:roles?|is_?admin|admin|scopes?|type|typ|iat|exp|nbf|iss|aud|jti)$/i;
+const keyOf = (v) => { const w = v && find(v, (q) => !!q.recv?.env || q.recv?.name === 'process.env'); return w?.name ?? null; };
+// { role: user.role }, { jti: userId }: under any name, what was sent or read from a row can tell one caller from another.
+const saysWho = (w) => !!find(w, (q) => !!q.src || !!q.unknown || !!q.missing || !!dataOp(q));
+// jsonwebtoken takes { subject } beside the claims.
+const plainly = (o) => { const w = o && settled(o); return !w || w.k === 'c' || w.k === 'obj' && !w.open && !w.spread?.length && [...w.props].every(([k, q]) => /^(?:algorithm|expiresIn|notBefore|issuer|audience|header|keyid|noTimestamp)$/.test(k) && !saysWho(q)); };
+function namesNobody(owned, facts) {
+  if (!owned.tokens.length) return false;
+  // Where others have rows of their own, only one that says it is the administrator's.
+  const saysAdmin = (v) => [...(settled(v.args?.[0] ?? UNDEF).props ?? [])].some(([k, w]) => { const said = settled(w); return said.k === 'c' && (typeof said.v === 'string' ? /role/i.test(k) && ADMINISH.test(said.v) : said.v === true && ADMINISH.test(k)); });
+  if ((owned.size || owned.asked.size) && !owned.tokens.every(saysAdmin)) return false;
+  const key = keyOf(owned.tokens[0].args?.[1]);
+  if (!key || owned.naming.has(key) || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props].every(([k, w]) => NAMELESS.test(k) && !saysWho(w)) && keyOf(v.args[1]) === key && plainly(v.args[2]); })) return false;
+  const shown = authsIn(facts);
+  return shown.length > 0 && shown.every((a) => a.kind === 'secret' || a.by?.name === 'verify' && keyOf(a.by.args?.[1]) === key);
 }
 
 // Whoever put it up may take it down; anyone may look at it.
@@ -963,7 +987,8 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
       const under = known && !adminAt(e.facts) ? addsUnder(op, columnsOf(op), tableNamed, owned) : [];
       const astray = known && ofOneTeam(e.facts, columnsOf) && elsewhereTo(op, owned);
       const loose = under.find((u) => { const is = (w) => w === u.row || sameField(w, u.id); return !passes(() => ties(e.facts, is, u.row, false, reached(e.facts, e.facts, u.id, u.row)) || !!u.row && [...asked(dataOp(u.row))].some((v) => scopes(v, reached(e.facts, e.facts, u.id, u.row), u.id)))?.shown; });
-      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`);
+      if (given.some((v) => unsealedIn(e.facts, v))) on.unsure(`it finds what it ${op.write ? 'changes' : 'reads'} by what a token says of its holder, in a part that is not the part whose signature was checked`);
+      else if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`);
       else if (astray && !passes(() => ties(e.facts, (w) => sameField(w, astray.id), undefined, false, reached(e.facts, e.facts, astray.id)))?.shown) on.unsure(`the request may name the ${astray.to} of what it adds to ${op.table ?? 'a table'}, where other routes use the caller's own, and whether that is meant could not be told`);
       else on.safe('picks-none-by-request', r);
       continue;
@@ -986,6 +1011,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (auth.kind === 'secret') { on.safe('app-key', shownBy(r.trace, auth)); continue; }
     const signed = [...e.facts].find((f) => signedBy(f) && covers(signedOver(f), id));
     if (signed) { on.safe('signed-over', signed); continue; }
+    if (namesNobody(owned, e.facts)) { on.safe('names-nobody', shownBy(r.trace, auth)); continue; }
     const place = adminAt(e.facts) ? placeOf(e.facts, columnsOf, op) : null;
     if (adminAt(e.facts) && !place && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
     judged++;

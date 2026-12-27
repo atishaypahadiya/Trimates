@@ -25,7 +25,8 @@
 // SameSite cookies are a second layer, not the control (HDR-13): where the
 // code sets Lax or Strict, the finding is left to a person.
 // On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-// code shows no page of someone else's on the same site. The browser still
+// code shows no page of someone else's on the same site; a Lax one is named as
+// what stands between, and the route is still to be looked at. The browser still
 // sends it along from another subdomain and from another port of the host:
 // where someone else's pages run there, compare the Origin header as well.
 // Next.js: route handlers are judged, and middleware.ts counts as the
@@ -59,7 +60,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals, isCaller } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
 import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
@@ -97,7 +98,8 @@ const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|
 
 const ENTRY = /(?:^|\/)(?:(?:log|sign)-?(?:in|up|out|off)(?:-(?:options|verify|challenge))?|2fa\/verify|register|refresh(?:-?token)?|forgot-?password|reset-?password)$/i;
 const AT_THE_DOOR = 'it signs a visitor in or out or renews the session, and how much it matters that another site can start that is for whoever runs the app to say';
-const DOES = /(?:^|[/_-])(?:un\w+|delete|remove|disconnect|cancel|approve|reject|revoke|reset|toggle|enable|disable|activate|deactivate|leave|join|accept|decline|archive|restore|clear|add|set|update|change|transfer|purge|destroy|subscribe|follow|like|vote|publish|promote|demote|ban|mark)(?:[/_:-]|$)/i;
+// For Express and Next.js. DOES, below, is for followed routes: each list was measured with its own reader.
+const ACTS = /(?:^|[/_-])(?:un\w+|delete|remove|disconnect|cancel|approve|reject|revoke|reset|toggle|enable|disable|activate|deactivate|leave|join|accept|decline|archive|restore|clear|add|set|update|change|transfer|purge|destroy|subscribe|follow|like|vote|publish|promote|demote|ban|mark)(?:[/_:-]|$)/i;
 // Why a GET that changes something may be nothing another site gains by, or
 // null where the request picks what is changed or the path says what it does.
 function mild(ctx, r) {
@@ -107,7 +109,7 @@ function mild(ctx, r) {
   const sent = req ? [...sentNames(ctx, from, to, ['params', 'query'].map((p) => [req, p])).values()] : [];
   const named = [...r.path.matchAll(/:(\w+)/g)].map((m) => m[1]);
   if ([...sent, ...named].some((f) => /token|code|state|signature|sig$|hash|key|nonce|ticket/i.test(f))) return 'the request carries a token or a code, which another site would have to know';
-  if (named.length || sent.length || DOES.test(r.path)) return null;
+  if (named.length || sent.length || ACTS.test(r.path)) return null;
   return 'nothing in the request picks what it changes, so a visit from elsewhere may do no more than one of their own';
 }
 
@@ -376,6 +378,18 @@ const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => 
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
 // A route that only reads: a search sent as a POST.
 const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own || /^drizzle-orm(?:\/|$)/.test(specOf(e.v) ?? '')));
+// GET /orders/:id that marks what has run out, renews a token or makes the
+// tables on the first visit: whoever forges it decides nothing. What a path
+// calls an action, what is written of the request, and what it picks to be
+// deleted, are for a forger to decide.
+const DOES = /(?:^|[/._-])(?:accept|activate|add|approve|archive|assign|ban|block|buy|cancel|change|charge|clear|clone|close|complete|confirm|connect|create|deactivate|decline|delete|demote|deny|destroy|disable|disconnect|dismiss|do|edit|enable|execute|finish|follow|generate|grant|import|insert|invite|join|kick|leave|like|link|lock|log-?out|mark|merge|move|mute|open|pause|pay|promote|publish|purchase|purge|read-?all|redeem|refund|regenerate|register|reject|release|remove|rename|reopen|reset|resolve|restart|restore|resume|revoke|rotate|run|save|send|set|share|sign-?out|skip|star|start|stop|submit|subscribe|switch|toggle|transfer|trigger|unban|unblock|unfollow|unlink|unlock|unpublish|unsubscribe|update|upgrade|use|verify|vote|withdraw)(?:$|[/._-])/i;
+const sent = (v) => !!find(v, (w) => ['param', 'query', 'body', 'url'].includes(w.src?.in));
+function decides(r, op) {
+  if (DOES.test(r.path.replace(/\/:\w+/g, ''))) return true;
+  if (/^(?:delete|remove|destroy|truncate|drop)/i.test(op.verb ?? '') || /^\s*delete\b/i.test(op.sql ?? '')) return [...op.given, ...op.rows, ...op.links.flatMap((l) => l.args ?? [])].some(sent);
+  if (op.sql && /^\s*update\b/i.test(op.sql) && !/\$|\?/.test(op.sql.replace(/\bwhere\b[\s\S]*$/i, ''))) return false;
+  return (op.sql ? op.given : op.rows).some(sent);
+}
 // (c) => c.json('create a book', 201): a stub changes nothing whoever sends it.
 // Read off the handler itself, since a change made in memory leaves no event.
 function stub(r) {
@@ -389,11 +403,41 @@ function stub(r) {
       let at = n.callee;
       // c.env.DB.prepare(sql).run() begins at c as well, and is no answer.
       while (at?.object || at?.callee) { if (at.property?.name === 'env') return false; at = at.object ?? at.callee; }
-      if (!given.has(at?.name) && n.callee.property?.name !== 'getSession') return false;
+      if (!given.has(at?.name) && n.callee.property?.name !== 'getSession' && at?.name !== 'console') return false;
     }
     return Object.entries(n).every(([k, v]) => k === 'loc' || (Array.isArray(v) ? v.every((w) => typeof w !== 'object' || still(w)) : !v || typeof v !== 'object' || still(v)));
   };
   return still(f.body);
+}
+// if (!sid) return next(), before every route: a sign-in that is looked at and
+// not asked for. Where the same is done for a visitor nobody knows, and no
+// value of the caller's is used, whoever forges the request gains nothing by
+// the cookie. A package that is handed the whole request may read it itself.
+const anyones = new WeakMap();
+function sameForAnyone(trace, e) {
+  if (trace.opaque || trace.spent) return null;
+  // Worked out once for a route: a long one has thousands of answers to ask it of.
+  let of = anyones.get(trace);
+  if (!of) {
+    const at = new Map();
+    const place = (q) => `${q.type} ${q.file}:${q.line} ${q.v?.name}`;
+    for (const q of trace.events) { if (!at.has(place(q))) at.set(place(q), []); at.get(place(q)).push(q); }
+    const known = new Map();
+    const free = (q, how) => {
+      if (!known.has(place(q))) known.set(place(q), { all: at.get(place(q)) ?? [], strictly: null, loosely: null });
+      const k = known.get(place(q));
+      return k[how] ??= k.all.some((o) => { const a = authAt(trace, o.facts); return !a.ok && (how === 'loosely' || !a.maybe); });
+    };
+    const ours = (v) => !!v && !!find(v, (w) => isCaller(w));
+    const does = [...new Set([...ownWrites(trace).map((w) => w.e), ...trace.events.filter((q) => q.own)])];
+    const whole = does.find((q) => q.type === 'call' && [q.v.recv, ...(q.v.args ?? [])].some((v) => v && find(v, (w) => !!w.cred || w.k === 'hreq'))) ?? null;
+    let all = null;
+    const alike = (q) => free(q, 'strictly') && ![q.v, q.v?.body, q.v?.recv, ...(q.v?.args ?? [])].some(ours);
+    anyones.set(trace, of = { free, whole, alike, all: () => (all ??= does.every(alike)) });
+  }
+  const { whole } = of;
+  if (whole) return of.free(e, 'loosely') ? { maybe: `what ${whole.v.name ?? 'a call'}() at ${whole.file}:${whole.line} does with the cookie of the request it is handed whole could not be told` } : null;
+  return of.alike(e) && of.all() ? { ok: true } : null;
 }
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
@@ -416,7 +460,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const follow = follower(root);
-  const reads = (r, at, locations) => {
+  const reads = (r, at, locations, doubt = null) => {
     const said = weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
@@ -424,7 +468,7 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-    }));
+    }), doubt);
     findings.push(said);
     return said;
   };
@@ -435,7 +479,7 @@ export function run(root) {
     const said = weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
-      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
+      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page ${doubt ? 'on another subdomain' : 'elsewhere'} can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
@@ -566,11 +610,12 @@ export function run(root) {
   const parent = new Set(apps(root).routes.flatMap(({ trace }) => trace.events.filter((e) => e.type === 'cookie' && !e.gone && widened(e)).map((e) => (isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null))));
   const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
   const strict = new Set();
+  const lax = new Set();
   const siteOf = (r, facts) => {
     const all = namesOf(facts).map((name) => {
       const ways = name ? set.get(name) : null;
       if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
-      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size && !byHand ? 'strict' : null;
+      return ways.includes('none') ? 'none' : set.has(null) || wide.size || byHand ? null : ways.every((w) => w === 'strict') ? 'strict' : r.method === 'POST' && ways.every((w) => w === 'strict' || w === 'lax') ? 'lax' : null;
     });
     return all.length && all.every((w) => w === all[0]) ? all[0] : null;
   };
@@ -579,6 +624,7 @@ export function run(root) {
     const known = (auth) => (!auth.ok ? on.safe('nobody-known', r) : on.safe('no-cookie', shownBy(trace, auth)));
     if (r.method === 'GET') {
       const writes = ownWrites(trace);
+      let idle = null;
       for (const { e, i, op } of on.each(writes)) {
         const auth = authAt(trace, e.facts, i);
         if (auth.maybe) { on.unsure(auth.maybe); continue; }
@@ -590,10 +636,12 @@ export function run(root) {
           if (signsIn(trace.events)) on.safe('signs-in', e); else on.unsure(`it changes ${op.table ?? 'something'} on a GET (${e.file}:${e.line}): whether that is a part of signing in could not be told`);
           continue;
         }
+        if (!decides(r, op)) { idle ??= e; continue; }
         on.hit(e);
         reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
         return true;
       }
+      if (idle) { on.hit(idle); reads(r, idle, [{ file: r.file, line: r.line }, ...(idle.line !== r.line || idle.file !== r.file ? [placeOf(idle)] : [])], 'nothing the request sends is written and the path names no action, so it may only keep up with what was due anyway'); return true; }
       if (!writes.length) on.safe('changes-nothing', r);
       return false;
     }
@@ -612,12 +660,15 @@ export function run(root) {
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { on.unsure(auth.maybe); continue; }
       if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
+      const anyone = sameForAnyone(trace, e);
+      if (anyone) { if (anyone.maybe) on.unsure(anyone.maybe); else on.safe('nobody-known', r); continue; }
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
       const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace);
       if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
       const site = siteOf(r, e.facts);
       if (site === 'strict') { if (!oneSite(e.facts)) { on.safe('strict-cookie', strictly(e.facts)); continue; } strict.add(r); }
+      if (site === 'lax') lax.add(r);
       if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
@@ -627,7 +678,7 @@ export function run(root) {
     return false;
   }, null, REASONS));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : list.every((r) => strict.has(r) || lax.has(r)) ? 'its cookie is SameSite=Lax, which a browser keeps back on a POST from another site, and not on one from another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

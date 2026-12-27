@@ -225,6 +225,7 @@ function read(root) {
   const ev = new Evaluator(root, modules, web);
   // Handed over, as known.js is read before hosts.js can be.
   ev.edge = (file) => onCloudflare(root, file);
+  ev.appFiles = new Set(own.map((o) => o.file));
   const unread = [];
   const seen = new Set();
   const miss = (framework, u) => { const key = `${u.file}:${u.line}:${u.method ?? ''}:${u.path ?? ''}`; if (!seen.has(key)) { seen.add(key); unread.push({ framework, method: null, path: null, column: 1, ...u }); } };
@@ -540,8 +541,9 @@ function judgeModel(ev, web, model, result, miss, name, taken) {
     return parts.length && parts.every((p) => p.length) ? meetAll(parts) : start0(c);
   };
   // What an app mounted by a list of files (import.meta.glob) runs before its
-  // routes is not known.
-  const loose = web.buildLost.find((l) => l.mount);
+  // routes is not known. Nor is it where the building was cut short, and what
+  // comes after that may be the guard and the mount.
+  const loose = web.buildLost.find((l) => l.mount) ?? web.buildLost.find((l) => l.spent);
   const start0 = (c) => (loose && !c.exported?.match(/(?:^|\/)(?:index|main|server|worker|app)\.\w+$/) && c.file !== loose.file ? union(NONE, [maybeFact(`it may be what is mounted at ${loose.file}:${loose.line}, which could not be followed`)]) : NONE);
   while (late.length) {
     // Then one that no other file takes: what calls the others.

@@ -24,8 +24,8 @@
 // call (asyncHandler(fn)), whose body is not followed. lib/route-frameworks.js
 // names the frameworks and languages whose routes are not read at all.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { walk } from './env.js';
 import { OUTPUT_DIRS } from './refs.js';
 import { decode, Plain } from './isolate.js';
@@ -52,6 +52,37 @@ function untaken(tokens, list) {
   const lines = TAKEN.get(tokens);
   return lines ? list.filter((r) => !lines.has(r.verbLine ?? r.line)) : list;
 }
+
+// requestService.post('/login', body, (res) => ...) in a browser app is written
+// as a route is. A package built on a browser's framework has none, unless it
+// also depends on a server's, here or in a package.json above it, or starts a
+// server of its own.
+const BROWSER = /^(?:react|react-dom|react-native|expo|preact|vue|svelte|solid-js|@angular\/core|@ionic\/.*|jquery|lit|ember-source|electron|vite)$/;
+const SERVER = /^(?:express\w*|@?hono(?:\/.*)?|fastify|koa|@koa\/router|koa-router|@?hapi(?:\/.*)?|restify|restana|polka|router|elysia|itty-router|find-my-way|h3|nitro(?:pack)?|nuxt|next|sails|connect|micro|worktop|sirv|uWebSockets\.js|ultimate-express|hyper-express|@tinyhttp\/.*|@nestjs\/.*|@feathersjs\/.*|@adonisjs\/.*|@oak\/.*|@cloudflare\/.*|wrangler|serverless.*|firebase-functions|@vercel\/.*|@netlify\/.*|@trpc\/server|@remix-run\/(?:node|server.*)|@sveltejs\/kit|astro|json-server|@azure\/functions|aws-lambda|@types\/(?:express|aws-lambda))$/;
+const STARTS = /\b\w*(?:app|server|http|router)\.listen\s*\(|\.listen\s*\(\s*(?:\d|\{\s*port|process\.env|[\w.]*port\b)|\bcreate(?:Secure)?Server\s*\(|\b(?:Bun|Deno)\.serve\b|\bserve\s*\(|\baddEventListener\s*\(\s*['"]fetch['"]|\bexport\s+default\s*\{[^}]*\bfetch\b/i;
+// (req, res) => ...: a handler, whatever package its app comes from.
+const ANSWERS = /\(\s*_?(?:req|request)\b[^()]*,\s*_?(?:res|response|reply)\b/;
+const serving = new Map();
+function canServe(root, file) {
+  const deps = [];
+  let dir = posix.dirname(file);
+  let nearest = null;
+  for (;; dir = posix.dirname(dir)) {
+    const at = join(root, dir, 'package.json');
+    if (existsSync(at)) {
+      nearest ??= dir;
+      try { const p = JSON.parse(decode(readFileSync(at))); deps.push(...['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => Object.keys(p[k] ?? {}))); } catch { return true; }
+    }
+    if (dir === '.') break;
+  }
+  if (!deps.some((d) => BROWSER.test(d)) || deps.some((d) => SERVER.test(d))) return true;
+  const key = `${root}\0${nearest}`;
+  if (!serving.has(key)) serving.set(key, jsFiles(root).some((f) => (nearest === '.' || f.startsWith(`${nearest}/`)) && (() => { try { return STARTS.test(decode(readFileSync(join(root, f)))); } catch { return true; } })()));
+  return serving.get(key);
+}
+const CLIENTS = new WeakMap();
+const CLIENT = /\bimport\s+(?:type\s+)?([\w$]+)?\s*,?\s*(?:\{([^}]*)\})?\s*from\s*['"](?:msw|nock|axios|ky|got|ofetch|superagent|supertest)['"]/g;
+const clientsIn = (text) => new Set([...text.matchAll(CLIENT)].flatMap((m) => [m[1], ...(m[2] ?? '').split(',').map((s) => s.trim().split(/\s+as\s+/).at(-1))]).filter(Boolean));
 
 // A registration with a path and a function after it: app.get('/x', fn,
 // async (req, res) => ...). Tells a server file from client code.
@@ -81,7 +112,7 @@ export function readJs(root, file, notes = null) {
   const taken = apps(root).claimed.get(file);
   if (taken) TAKEN.set(tokens, taken);
   const next = readNext(file, tokens);
-  if (!next) return { text, tokens };
+  if (!next) { CLIENTS.set(tokens, clientsIn(text)); if (ROUTE_LIKE.test(text) && !ANSWERS.test(text) && !canServe(root, file)) { CLIENTS.set(tokens, null); notes?.push(`${file}: its post('/path', ...) calls were read as a browser app's requests and not as routes: no package.json above it names a server's framework, and nothing in it starts a server`); } return { text, tokens }; }
   const mw = next.project === null ? null : middlewareFor(root, next.project);
   if (mw?.note && notes && !notes.includes(mw.note)) notes.push(mw.note);
   const routes = next.routes.map((r) => ({
@@ -181,8 +212,11 @@ export function routesIn(file, text, tokens) {
   if (NEXT.has(tokens)) return { routes: NEXT.get(tokens), uses: [] };
   const routes = [];
   const uses = [];
+  const clients = CLIENTS.get(tokens);
+  if (clients === null) return { routes, uses };
   for (let i = 0; i + 3 < tokens.length; i++) {
     if (tokens[i].type !== 'name' || !isPunct(tokens[i + 1], '.') || tokens[i + 2].type !== 'name' || !isPunct(tokens[i + 3], '(')) continue;
+    if (clients?.has(tokens[i].value) && !isPunct(tokens[i - 1], '.')) continue;
     const verb = tokens[i + 2].value;
     const close = closing(tokens, i + 3);
     if (close < 0) continue;

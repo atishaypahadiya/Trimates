@@ -2448,7 +2448,7 @@ app.register(async (part) => {
   })
 })
 app.listen({ port: 3000 })
-@@ app fifth-lathe-reads-text-as-json | csrf, not judged
+@@ app fifth-lathe-reads-text-as-json | csrf
 @@ file package.json
 {"name": "fifth-lathe-reads-text-as-json", "type": "module", "dependencies": {"hono": "4.13.28", "fastify": "5.2.0", "@fastify/cookie": "11.0.0", "fastify-type-provider-zod": "4.0.0", "zod": "3.23.0"}}
 @@ file src/index.ts

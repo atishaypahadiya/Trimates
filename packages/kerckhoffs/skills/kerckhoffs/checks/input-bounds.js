@@ -360,6 +360,12 @@ const one = (k) => (typeof k === 'string' ? k.replace(/ies$/, 'y').replace(/(?<!
 const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
+// Digits and nothing else, however many: no sign, so none is under 0.
+const UNSIGNED = new RegExp(`^\\^(?:${DIGIT}(?:[+*?]|\\{\\d+(?:,\\d*)?\\})?)+\\$$`);
+const unsigned = (s) => s?.type === 'string' && UNSIGNED.test(s.pattern ?? '');
+// z.union([z.literal(''), z.string().regex(...)]): of the ways it may be, the one that is no constant.
+const wayOf = (s) => { if (s?.type !== 'union') return s; const ways = (s.read ?? s.of.map((v) => schemaOf(v))).filter((q) => q.type !== 'choice'); return ways.length === 1 ? ways[0] : s; };
+const ofThings = (s) => s?.type === 'array' && itemsOf(s)?.type === 'object';
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w));
 // body.note is of the body, and does not hand on what else the body holds:
 // body[name] may be any of it.
@@ -373,6 +379,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
   const test = (w, field, whole) => {
     const s = itemsOf(whole);
     if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return; }
+    if (ofThings(whole)) { fields(w, whole, 0); return; }
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
     const ends = endsOf(w, facts);
@@ -419,20 +426,22 @@ function looseIn(value, given, unknown, shown = () => {}) {
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
     if (!field || !counted(field) || cleared.has(w)) return false;
-    const s = itemsOf(w.schema);
+    const s = wayOf(itemsOf(wayOf(w.schema)));
     if (w.src.valid && s?.type) for (const d of w.deps ?? []) cleared.add(d);
     if (s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return false; }
     looked?.add(field);
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) { shown('one-of-a-few', s); return false; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
     if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return false; }
+    // days: z.array(Day): how many days there are is no number the caller names.
+    if (ofThings(w.schema)) { fields(w, w.schema, 0); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])], !!find(value, (q) => q.op === '*' && (q.deps ?? []).some((d) => settled(d) === w), opaque));
     // Of a text, min and max are how long it is.
     const long = s?.type === 'string' && (madeNumber(s) || counting(value, w));
     // /^(?:[1-9]|1[0-9]|20)$/ holds the number itself.
     const inPattern = () => { try { const re = new RegExp(s.pattern); return !re.test('-1') && !re.test('99999999'); } catch { return false; } };
     if (s?.type === 'string' && !(s.pattern && inPattern()) && !long && !ends.lower && !ends.upper && !clamps.length && typeof s.min === 'number' && (typeof s.max === 'number' || s.max?.v)) { unknown(`${field} is a text, and only how long it is was held: what number it says could not be told`); return false; }
-    const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
+    const lower = ends.lower || clamps.includes('max') || unsigned(s) || !long && typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
     return false;
@@ -509,12 +518,13 @@ const used = (trace) => operations(trace).filter(({ e, op }) => op?.write || !op
 
 // z.object({ stake: z.number() }): the schema says it is a number, and nothing
 // but its name would say that it need not have ends.
-const openNumber = (value) => {
+const openNumber = (value, reached = null) => {
   let got = null;
   const see = (s, path, depth) => {
     const q = itemsOf(s);
     if (got || !q || depth > 4) return;
-    if (q.type === 'number' && !ended(q)) got = path;
+    // Under another name than its schema gives it: known by where that is written.
+    if (q.type === 'number' && !ended(q)) { got = path; const by = writtenAs(q); if (by?.line) reached?.add(`${by.file}:${by.line}`); }
     if (q.type === 'object') for (const [k, v] of q.fields) see(schemaOf(v), k, depth + 1);
   };
   find(value, (w) => { if (['body', 'query'].includes(w.src?.in) && w.src.valid && !w.src.dropped) see(w.schema, w.src.path.at(-1) ?? 'the body', 0); return !!got; }, (w) => partial(w) || opaque(w));
@@ -532,7 +542,7 @@ const numbered = (op, facts) => {
   return null;
 };
 
-function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
+function judge(r, unknown, schemas, on = REASONS.on(r, unknown), reached = new Set()) {
   const all = used(r.trace);
   if (!all.length) on.safe('writes-nothing', r);
   for (const { e, op } of on.each(all)) {
@@ -543,6 +553,7 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
     const found = [...given.flatMap((v) => looseIn(v, facts(v), (why) => doubts.push(why), (key, by) => shown.push([key, by]))), ...madeOften(r.trace, e)];
     const at = (l) => l.v.src.valid && l.v.schema && schemas.has(l.field);
     const loose = found.filter((l) => !at(l));
+    for (const l of found) if (at(l)) reached.add(l.field);
     if (loose.length) return on.hit({ e, loose });
     for (const w of [...given.flatMap(reckoned), ...reckonedInSql(op)]) {
       const ends = endsOf(w, unfold(facts(w)));
@@ -554,7 +565,7 @@ function judge(r, unknown, schemas, on = REASONS.on(r, unknown)) {
     if (doubts.length) continue;
     if (found.length) on.safe('said-of-its-schema', e);
     for (const [key, by] of shown) on.safe(key, [writtenAs(by), by].find((v) => restsOn(v)) ?? r);
-    const open = !found.length && !shown.length && given.map(openNumber).find(Boolean);
+    const open = !found.length && !shown.length && given.map((v) => openNumber(v, reached)).find(Boolean);
     if (open) { on.unsure(`${open} is a number with no lower and upper bound, used at ${e.file}:${e.line}: whether it needs them could not be told from its name`); continue; }
     // integer('stake'): the project's own table says it is a number.
     const kept = !found.length && !shown.length && numbered(op, unfold(e.facts));
@@ -594,6 +605,8 @@ export function run(root) {
   }))));
   const schemas = new Set();
   const texts = new ErrorText(root, jsFiles(root));
+  const unplaced = [];
+  const reached = new Set();
   for (const file of jsFiles(root).filter((f) => !isAside(f))) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -619,7 +632,7 @@ export function run(root) {
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
       const locations = [{ file, line: t.line, column: t.column }];
-      const said = weigh(framework, finding({
+      unplaced.push({ name: f.name, at: `${file}:${t.line}`, framework, doubt, said: finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -630,8 +643,7 @@ export function run(root) {
         rules: ['INP-01'],
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
-      }));
-      findings.push(doubt ? byHand(said, doubt) : said);
+      }) });
     }
     const { routes } = routesIn(file, text, tokens);
     if (!frameworkAt(root, file) && !isAside(file) && /\bbody\b/.test(text) && !/['"](?:hono|fastify|@hono\/|@fastify\/)/.test(text)) {
@@ -676,10 +688,16 @@ export function run(root) {
   });
   const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether the numbers read from the request are bounded', (r, unknown, on) => {
-    const hit = judge(r, unknown, schemas, on);
+    const hit = judge(r, unknown, schemas, on, reached);
     if (hit) report(r, [...new Set(hit.loose.map((l) => l.field))], place(hit.e), [place(hit.e)]);
     return !!hit;
   }, null, REASONS));
+  // A schema tells of no route: until one is seen to use the number as it came,
+  // what uses it may hold it to a range that nobody looked for.
+  for (const { name, at, framework, doubt, said } of unplaced) {
+    const f = weigh(framework, said, doubt ?? (reached.has(name) || reached.has(at) ? null : `only the schema was read, and no route was seen to use ${name} as it came`));
+    findings.push(doubt ? byHand(f, doubt) : f);
+  }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes bound the numbers and sizes they read'));
   return { findings, run: { notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

@@ -537,7 +537,7 @@ export class FastifyModel {
       if (t.F) ways.push({ facts: t.F, run: () => { go(); return null; } });
       if (ways.length === 1 && t.F) go(); else e.ways(ways);
       return UNDEF;
-    });
+    }, { goesOn: true });
     const args = [c.request, c.reply, ...(payload ? [payload] : [])];
     const own = f.bound?.f.k === 'fn' ? f.bound : null;
     if (f.k === 'nat' && !own || !(own?.f ?? f).node.async && (own?.f ?? f).node.params.length > args.length + (own?.given ?? 0)) { ev.awaited(ev.call(f, [...args, done], node, this.appOf(c.inst))); return; }

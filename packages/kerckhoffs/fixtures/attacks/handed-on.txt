@@ -1,0 +1,196 @@
+@@ app kept-address-fetched-by-a-worker | ssrf, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "fastify": "^5.0.0", "bullmq": "^5.0.0", "ioredis": "^5.4.0"}}
+@@ file src/queue.ts
+import { Queue } from 'bullmq'
+export const reports = new Queue('reports', { connection: { host: 'redis' } })
+@@ file src/worker.ts
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl, summary } = job.data
+  await fetch(callbackUrl, { method: 'POST', body: JSON.stringify(summary) })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { reports } from './queue'
+const app = Fastify()
+app.post<any>('/reports', async (request, reply) => {
+  const { callbackUrl } = request.query
+  if (!/^https?:\/\/.+/.test(callbackUrl)) return reply.status(400).send({ error: 'no' })
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app kept-address-held-to-a-list-first | silent, ssrf
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "fastify": "^5.0.0", "bullmq": "^5.0.0", "ioredis": "^5.4.0"}}
+@@ file src/queue.ts
+import { Queue } from 'bullmq'
+export const reports = new Queue('reports', { connection: { host: 'redis' } })
+@@ file src/worker.ts
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl, summary } = job.data
+  await fetch(callbackUrl, { method: 'POST', body: JSON.stringify(summary) })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { reports } from './queue'
+const app = Fastify()
+app.post<any>('/reports', async (request, reply) => {
+  const { callbackUrl } = request.query
+  if (new URL(callbackUrl).hostname !== 'hooks.parcelboat.example') return reply.status(400).send({ error: 'no' })
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return { ok: true }
+})
+app.listen({ port: 3000 })
+@@ app kept-address-checked-where-it-is-fetched | silent, ssrf
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "bullmq": "^5.0.0", "ioredis": "^5.4.0"}}
+@@ file src/queue.ts
+import { Queue } from 'bullmq'
+export const reports = new Queue('reports', { connection: { host: 'redis' } })
+@@ file src/worker.ts
+import { Worker } from 'bullmq'
+import { lookup } from 'node:dns/promises'
+import { isPrivate } from './inner'
+new Worker('reports', async (job) => {
+  const { callbackUrl, summary } = job.data
+  const { address } = await lookup(new URL(callbackUrl).hostname)
+  if (isPrivate(address)) return
+  await fetch(callbackUrl, { method: 'POST', redirect: 'manual', body: JSON.stringify(summary) })
+}, { connection: { host: 'redis' } })
+@@ file src/inner.ts
+export const isPrivate = (a: string) => /^(10|127|169\.254|192\.168)\./.test(a)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { reports } from './queue'
+const app = new Hono()
+app.post('/reports', async (c) => {
+  const { callbackUrl } = await c.req.json()
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app kept-address-that-only-a-page-shows | silent, ssrf
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "ioredis": "^5.4.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import Redis from 'ioredis'
+const redis = new Redis()
+const app = new Hono()
+app.post('/boats', async (c) => {
+  const { photoUrl } = await c.req.json()
+  await redis.set('boat', JSON.stringify({ photoUrl }))
+  return c.json({ ok: true })
+})
+export default app
+@@ app lockout-by-a-header | limiter-spoofable-key, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"fastify": "^5.0.0", "ioredis": "^5.4.0"}}
+@@ file src/lock.ts
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+export function callerOf(req: any): string {
+  const sent = req.headers['x-forwarded-for']
+  const raw = Array.isArray(sent) ? sent[0] : sent
+  if (raw) { const first = raw.split(',')[0]?.trim(); if (first) return first }
+  return req.ip || 'unknown'
+}
+export async function isShut(ip: string) { return { shut: !!(await redis.get(`shut:${ip}`)) } }
+export async function wrongKey(ip: string) {
+  const n = await redis.incr(`wrong:${ip}`)
+  if (n >= 5) { await redis.set(`shut:${ip}`, '1', 'EX', 900); return { shut: true } }
+  return { shut: false }
+}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { timingSafeEqual } from 'node:crypto'
+import { callerOf, isShut, wrongKey } from './lock'
+const app = Fastify()
+const same = (a: string, b: string) => { const x = Buffer.from(a); const y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y) }
+async function onlyTheHarbour(req: any, reply: any) {
+  const ip = callerOf(req)
+  if ((await isShut(ip)).shut) { reply.code(403).send({ error: 'shut' }); return false }
+  const key = req.headers['x-harbour-key']
+  if (!key || !same(key, process.env.HARBOUR_KEY!)) {
+    const wrong = await wrongKey(ip)
+    if (wrong.shut) { reply.code(403).send({ error: 'shut' }); return false }
+    reply.code(401).send({ error: 'no' })
+    return false
+  }
+  return true
+}
+app.get('/harbour/log', async (req, reply) => {
+  if (!(await onlyTheHarbour(req, reply))) return
+  return { lines: [] }
+})
+app.listen({ port: 3000 })
+@@ app lockout-by-the-connection | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"fastify": "^5.0.0", "ioredis": "^5.4.0"}}
+@@ file src/index.ts
+import Fastify from 'fastify'
+import Redis from 'ioredis'
+const redis = new Redis(process.env.REDIS_URL!)
+const app = Fastify()
+app.get('/harbour/log', async (req, reply) => {
+  if (req.headers['x-harbour-key'] !== process.env.HARBOUR_KEY) {
+    const n = await redis.incr(`wrong:${req.ip}`)
+    if (n >= 5) return reply.code(403).send({ error: 'shut' })
+    return reply.code(401).send({ error: 'no' })
+  }
+  return { lines: [] }
+})
+app.listen({ port: 3000 })
+@@ app kept-address-checked-in-one-worker-of-two | ssrf, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "bullmq": "^5.0.0"}}
+@@ file src/a.ts
+import { Worker } from 'bullmq'
+import { isAllowedUrl } from './allowed'
+new Worker('checked', async (job) => {
+  const { callbackUrl } = job.data
+  if (!isAllowedUrl(callbackUrl)) return
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/b.ts
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl } = job.data
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Queue } from 'bullmq'
+const reports = new Queue('reports', { connection: { host: 'redis' } })
+const app = new Hono()
+app.post('/reports', async (c) => {
+  const { callbackUrl } = await c.req.json()
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app kept-address-beside-a-path-that-is-resolved | ssrf, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "bullmq": "^5.0.0"}}
+@@ file src/b.ts
+import path from 'node:path'
+export const at = path.resolve('out')
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl } = job.data
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Queue } from 'bullmq'
+const reports = new Queue('reports', { connection: { host: 'redis' } })
+const app = new Hono()
+app.post('/reports', async (c) => {
+  const { callbackUrl } = await c.req.json()
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return c.json({ ok: true })
+})
+export default app

@@ -66,17 +66,75 @@ function unreached(f) {
 const settled = new WeakSet();
 export const isSettled = (f) => settled.has(f);
 
+// What a report says is missing, and words for it. Where a route's own code has
+// such a word, 24 of 40 reports were wrong and 10 right on projects the rule was
+// not made from: something is there, and often it was misread.
+const CALLER = /\b(?:401|403)\b|unauthori[sz]ed|forbidden/i;
+const LIMIT = /rate.?limit|limiter|throttle|too many|\b429\b|lockout|attempts/i;
+const LOOKS = {
+  'unauthenticated-write': [new RegExp(`${CALLER.source}|(?:require|check|verify|ensure|assert|is)_?(?:auth|admin|session|user|token|role|signed)|auth(?:enticate|Middleware|Guard)|jwt|bearer`, 'i'), 'a check of who is calling'],
+  'client-derived-value': [CALLER, 'a check of who is calling'],
+  'auth-rate-limit': [LIMIT, 'a limit'],
+  'costly-unlimited': [LIMIT, 'a limit'],
+  'input-bounds': [/Math\.(?:min|max)|clamp|\.(?:min|max|positive|nonnegative)\(|minimum|maximum|isSafeInteger/i, 'a bound'],
+  csrf: [/sec-fetch-site|(?:same|check|verify|valid(?:ate)?|allowed|trusted|is|assert)_?-?origins?|origin_?-?(?:guard|check|allowed)|csrf|xsrf|same_?site['"]?\s*[:=]\s*['"`](?:lax|strict)/i, 'a check of where it came from'],
+  ssrf: [/169\.254|\b127\.|private_?-?(?:ip|address|host|net|range)|is_?(?:private|public|internal|safe)|loopback|link_?-?local|ipaddr|(?:allowed|blocked|trusted)_?-?(?:hosts?|domains?|origins?)|(?:host|domain)_?-?(?:allow|white|block)_?-?list|(?:guarded|safe|public)_?-?(?:fetch|lookup|request|url)|assert\w*(?:url|host)/i, 'a check of the address'],
+  'limiter-spoofable-key': [/trust_?-?(?:ed)?_?-?prox|trusted_?-?(?:ip|peer|hop)|proxy_?-?(?:secret|token|key)|from_?-?proxy/i, 'a rule for which proxy to believe'],
+  // Any file has the caller's id somewhere: only what stands beside the row counts.
+  'object-ownership': [/\b(?:own(?:er|s|ed)?|author|creator|created|assignee|assigned|user|account|tenant|org(?:anization)?|site|team|workspace|member|rider|customer|profile)_?(?:id|by)\b|\bmine\b|\b(?:assert|ensure|require|check|is|can)_?(?:self|own\w*|member\w*|access)/i, 'a tie to the caller', 12],
+};
+const blank = (s) => s.replace(/[^\n]/g, ' ');
+const texts = new WeakMap();
+function lineWith(scan, file, words, near = null) {
+  if (!texts.has(scan)) texts.set(scan, new Map());
+  const known = texts.get(scan);
+  if (!known.has(file)) {
+    let text = '';
+    try { text = readFileSync(join(scan.root, file), 'utf8'); } catch { /* a file made up while reading */ }
+    known.set(file, { lines: text.replace(/\/\*[^]*?\*\//g, blank).replace(/(^|\s)\/\/.*$/gm, blank).replace(/^\s*import[^;]*?(?:from\s*)?['"][^'"\n]*['"];?/gm, blank).split('\n'), at: new Map() });
+  }
+  const { lines, at } = known.get(file);
+  if (near) { const i = lines.findIndex((l, k) => words.test(l) && near.some(([from, to]) => from <= k + 1 && k + 1 <= to)); return i < 0 ? null : `${file}:${i + 1}`; }
+  if (!at.has(words)) at.set(words, lines.findIndex((l) => words.test(l)) + 1);
+  return at.get(words) ? `${file}:${at.get(words)}` : null;
+}
+// { at, what } where every route a report names has such a word in its own code.
+function looksThere(f) {
+  const scan = currentScan();
+  const [words, what, within = 0] = LOOKS[f.check] ?? [];
+  const ends = f.where.endpoints ?? [];
+  if (!scan || !words || !ends.length) return null;
+  const all = apps(scan.root).routes;
+  if (within) {
+    for (const l of f.where.locations ?? []) { const at = lineWith(scan, l.file, words, [[l.line - within, l.line + within]]); if (at) return { at, what }; }
+    return null;
+  }
+  const seen = ends.map((e) => {
+    const r = all.filter((q) => q.path === e.route && (q.method === e.method || q.method === 'ALL'));
+    const near = r.find((q) => f.where.locations?.some((l) => l.file === q.file)) ?? r[0];
+    if (!near) return null;
+    for (const file of new Set([near.file, ...near.trace.events.map((q) => q.file)])) { const at = file && lineWith(scan, file, words); if (at) return at; }
+    return null;
+  });
+  return seen.every(Boolean) ? { at: seen[0], what } : null;
+}
+
+// POST /auth/refresh takes a token that a server made, and not what a person chose.
+const GIVEN = /(?:^|[/_-])(?:refresh(?:[_-]?tokens?)?|token|introspect|revoke)\/?$/i;
+const NOT_GUESSED = 'what it takes is a token or a code the server made, and a limit matters only where that is short enough to guess';
+
 // framework: null for a finding on a framework that is not read here.
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
-  const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
+  const why = stray ? UNREACHED : doubt === false ? null : doubt ?? (f.check === 'auth-rate-limit' && f.where.endpoints?.length && f.where.endpoints.every((e) => GIVEN.test(e.route)) ? NOT_GUESSED : UNSURE[f.check]);
   if (!why) { settled.add(f); return f; }
   f.severity = 'info';
-  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
-  f.kerckhoffs.byHand = { framework: framework ?? stray, why };
+  const there = stray ? null : looksThere(f);
+  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.${there ? ` Look first at ${there.at}, which is on the way of this route and looks like ${there.what}.` : ''}`;
+  f.kerckhoffs.byHand = { framework: framework ?? stray, why, ...(there ? { seen: there.at } : {}) };
   return f;
 }
 

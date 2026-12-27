@@ -112,6 +112,7 @@ const elsewhereToo = kept((root, dir, place) => {
 });
 
 const platform = new Map();
+const partly = new Map();
 // Whether a project runs on Cloudflare, which sets cf-connecting-ip itself.
 export function onCloudflare(root, file) {
   const key = `${root}\0${projectOf(root, file) ?? '.'}`;
@@ -124,9 +125,13 @@ export function onCloudflare(root, file) {
     // A package of the workspace runs where the apps that take it in do.
     const shippedBy = () => { const all = takers(root, dir); return !servesItself(root, dir) && all.length > 0 && all.every(here); };
     platform.set(key, here(dir) || !elsewhereToo(root, dir, 'cloudflare') && above() || shippedBy());
+    if (!platform.get(key)) partly.set(key, takers(root, dir).some(here));
   }
   return platform.get(key);
 }
+
+// Whether one of the apps that take the package in runs there, and another may not.
+export const partlyCloudflare = (root, file) => !onCloudflare(root, file) && !!partly.get(`${root}\0${projectOf(root, file) ?? '.'}`);
 
 // Headers a host other than Cloudflare writes over whatever the client sent.
 const HOSTS = [{ place: 'vercel', sets: ['x-forwarded-for', 'x-vercel-forwarded-for', 'x-real-ip', 'x-vercel-ip-country'] }, { place: 'netlify', sets: ['x-nf-client-connection-ip'] }, { place: 'fly', sets: ['fly-client-ip'] }];

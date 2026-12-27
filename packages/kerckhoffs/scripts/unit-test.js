@@ -1682,6 +1682,12 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('one that a function of the project reads an answer with', 'input-bounds', shop("async function apiGet(path, schema) {\n  const res = await fetch(path);\n  return schema.parse(await res.json());\n}\nexport const sales = () => apiGet('/sales', saleSchema);\n"), '');
   saysOf('the same function, reading the body it is sent', 'input-bounds', shop('async function read(req, schema) {\n  return schema.parse(await req.json());\n}\nexport const post = (req) => read(req, saleSchema);\n'), problem);
   saysOf('both a request and an answer', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\nexport const docs = { responses: { 200: saleSchema } };\n'), problem);
+  const honoWhy = (schema) => whyOf('input-bounds', { 'package.json': '{"name":"x","dependencies":{"hono":"4","zod":"4"}}', 'src/app.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/', (c) => c.text('hi'));\nexport default app;\n", 'src/make.ts': "import { saleSchema } from './schema';\nexport const make = (data) => saleSchema.parse(data);\n", 'src/schema.ts': schema });
+  const sale = 'export const saleSchema = z.object({\n  amount: z.number(),\n});\n';
+  const whole = honoWhy(`import { z } from 'zod';\n${sale}`);
+  ok('input-bounds: a schema no route of a Hono app was seen to use says so', whole.startsWith('only the schema was read'), whole);
+  const shown = honoWhy(sale);
+  ok('input-bounds: one that cannot run as it is says that first', shown.startsWith('the file does not bring in the library'), shown);
   saysOf('only what the app answers', 'input-bounds', shop('export const docs = { responses: { 200: saleSchema } };\n'), '');
   saysOf('a list of it that a request is read with', 'input-bounds', shop("import { z } from 'zod';\nconst many = z.array(saleSchema);\nexport const post = (req) => many.parse(req.body);\n"), problem);
   saysOf('a value whose origin was not found is taken for input', 'input-bounds', shop('export const make = (data) => saleSchema.parse(data);\n'), problem);

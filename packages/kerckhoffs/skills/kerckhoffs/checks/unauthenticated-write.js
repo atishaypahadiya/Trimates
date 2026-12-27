@@ -30,7 +30,7 @@ import { closing, isName, isPunct, flat, parts } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
-import { chain, isStr, reaches } from '../lib/app/values.js';
+import { chain, isStr, NONE, reaches, union } from '../lib/app/values.js';
 import { TEST, apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
@@ -155,6 +155,8 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   const makes = r.method === 'POST' && !!done.length && signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary';
   for (const { e, i, op } of on.each(done)) {
     const auth = authAt(trace, e.facts, i);
+    const off = auth.ok && !wayIn && [...e.facts].find((f) => f.is === 'switch' && f.gained.has(auth.from?.key) && !authAt(trace, union(NONE, e.facts.filter((g) => !f.gained.has(g.key))), i).ok);
+    if (off) return on.hit({ e, doubt: off.why, judged: true });
     if (auth.ok) { on.safe('caller-known', shownBy(trace, auth)); continue; }
     const session = op && (wayIn || ONE_TIME.test(words(op.table ?? ''))) && signsIn(trace.events.slice(i + 1));
     if (session) {

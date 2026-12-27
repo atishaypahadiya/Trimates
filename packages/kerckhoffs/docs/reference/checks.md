@@ -1146,7 +1146,8 @@ to a person.
 SameSite cookies are a second layer, not the control (HDR-13): where the
 code sets Lax or Strict, the finding is left to a person.
 On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-code shows no page of someone else's on the same site. The browser still
+code shows no page of someone else's on the same site; a Lax one is named as
+what stands between, and the route is still to be looked at. The browser still
 sends it along from another subdomain and from another port of the host:
 where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the

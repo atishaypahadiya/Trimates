@@ -110,11 +110,14 @@ function arrayMethod(ev, o, k) {
   const told = (r) => (r?.k === 'p' ? con(true) : settled(r));
   const loose = (e, i, h) => (items[i]?.slot ? { T: h.T, F: h.F ?? NONE } : h);
   const each = (e, f, node, more = []) => (known ? items.map((v, i) => e.call(f, [v, con(i), o, ...more], node)) : [once(e, f, node)]);
-  const once = (e, f, node) => { let r = UNDEF; e.ways([{ run: () => { r = e.call(f, [e.element(o), x({ name: 'index' }), o], node); return null; } }, { run: null }], 'a loop'); return r; };
+  const once = (e, f, node, heard = null) => { let r = UNDEF; const one = e.element(o); e.ways([{ run: () => { r = e.call(f, [one, x({ name: 'index' }), o], node); heard?.(one, e.facts); return null; } }, { run: null }], 'a loop'); return r; };
+  // lines.map((line) => priced(line)), which throws on a bad one: as with
+  // forEach. An async one only turns its promise down, which may go unheard.
+  const mapped = (e, f, node) => { const before = e.facts; let end = null; const r = once(e, f, node, (one, kept) => { end = [one, kept]; }); if (end && r.k !== 'p') eachHeld(e, o, end[0], before, end[1]); return [r]; };
   switch (k) {
     case 'map': case 'flatMap': return nat(k, (e, [f], node) => {
       if (!f) return arr([], true);
-      const out = each(e, f, node);
+      const out = known ? each(e, f, node) : mapped(e, f, node);
       if (k === 'flatMap') return arr(out.flatMap((v) => (v.k === 'arr' ? v.items : [v])), !known || out.some((v) => v.k === 'arr' && v.open));
       return known ? arr(out) : { ...arr(out, true), from: o.from ?? o };
     });

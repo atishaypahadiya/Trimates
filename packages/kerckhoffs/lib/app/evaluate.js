@@ -18,7 +18,8 @@ import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
 import { setUpAs, standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
-import { specOf, WORKS_OUT } from './known.js';
+import { hold, maybeFact, specOf, WORKS_OUT } from './known.js';
+import { byDefault } from './switched.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
@@ -46,6 +47,25 @@ const said = (f) => (f.is ? f.key : `${(f.eq ?? [f.v ?? f.inst]).map((v) => shap
 const picks = (v, k) => v.k === 'x' && chain(v).some((l) => (l.args ?? []).some((a) => { const o = a.k === 'obj' && settled(a.props.get('select') ?? UNDEF); return !!o && o.k === 'obj' && settled(o.props.get(k) ?? UNDEF).v === true; }));
 
 const CHECKS_TOKEN = /^(?:jsonwebtoken|jose|fast-jwt|hono\/(?:utils\/)?jwt(?:\/.*)?)$/;
+// Services.one, limits[name]: what a class or a table holds, by its name.
+const heldAs = (n) => (n.computed ? `[${n.object?.name ?? n.object?.property?.name}]` : n.property?.name ?? `#${n.property?.id?.name}`);
+const tests = new WeakMap();
+// What a function asks for before it goes on, by the same names.
+function testedIn(f) {
+  if (!f) return new Set();
+  if (!tests.has(f)) {
+    const out = new Set();
+    tests.set(f, out);
+    const open = [[f, false]];
+    while (open.length) {
+      const [n, asked] = open.pop();
+      if (asked && /^(?:Optional)?MemberExpression$/.test(n.type)) out.add(heldAs(n));
+      for (const [k, c] of Object.entries(n)) if (k !== 'loc' && c && typeof c === 'object') for (const q of Array.isArray(c) ? c : [c]) if (q?.type) open.push([q, asked || k === 'test']);
+    }
+  }
+  return tests.get(f);
+}
+
 export class Thrown { constructor(v) { this.v = v; } }
 // The reading was stopped: too much to follow.
 // What a wrapper is asked with, and what it calls for the answer.
@@ -162,6 +182,10 @@ export class Evaluator {
     this.building = 0;
     this.trace = null;
     this.ran = new Set();
+    // Of the building: how often it did something with an app, and the
+    // functions that took most of what a statement may take and did not.
+    this.apps = 0;
+    this.endless = new Set();
     this.unparsed = new Map();
     this.later = [];
     this.calls = new Map();
@@ -240,8 +264,9 @@ export class Evaluator {
   }
   now(at, key) { return at instanceof Map ? at.get(key) : at[key]; }
   // Leaves the state that holds if any of ways happened: [{ writes, facts }].
-  join(mark, ways) {
+  join(mark, every) {
     this.undo(mark);
+    const ways = this.trace ? byDefault(every) : every;
     this.facts = meetAll(ways.map((w) => w.facts));
     const all = new Map();
     const born = ways.map((w) => w.writes.get(this.births));
@@ -870,7 +895,12 @@ export class Evaluator {
     // for (const [i, line] of body.lines.entries())
     if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
-    if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
+    if (v.k === 'any') {
+      // for (const k of got.cookies), where one way of got has none: only that
+      // way throws, and the others go on.
+      const some = v.alts.filter((a) => !(a.v.k === 'c' && (a.v.v === null || a.v.v === undefined)));
+      return any((some.length ? some : v.alts).map((a) => ({ v: this.element(a.v), facts: a.facts })));
+    }
     if (v.list?.k) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
     // body.contacts.slice(0, 500), gone through: a list and not a text.
     if (v.name === 'slice' && v.pure && v.recv?.src) return this.element(v.recv);
@@ -1635,7 +1665,7 @@ export class Evaluator {
     }
     if (['&&=', '||=', '??='].includes(n.operator)) {
       const v = this.logical({ operator: n.operator.slice(0, -1), left: n.left, right: n.right, loc: n.loc }, env);
-      this.assign(n.left, v, env);
+      this.assign(n.left, v, env, true);
       return v;
     }
     const v = this.binary({ operator: n.operator.slice(0, -1), left: n.left, right: n.right }, env);
@@ -1643,7 +1673,7 @@ export class Evaluator {
     return v;
   }
 
-  assign(target, v, env) {
+  assign(target, v, env, asked = false) {
     const t = bare(target);
     if (t.type === 'Identifier') {
       const c = env.find(t.name);
@@ -1654,6 +1684,14 @@ export class Evaluator {
     const o = settled(this.expr(t.object, env));
     const key = t.computed ? this.expr(t.property, env) : con(t.property.name ?? `#${t.property.id?.name}`);
     for (const a of alts(o)) this.setMember(a.v, key, v, t);
+    if (this.trace && alts(o).every((a) => (a.v.born ?? 0) <= this.trace.at) && (asked || testedIn(this.stack.at(-1)?.node).has(heldAs(t)))) this.builtOnce(v);
+  }
+
+  // if (!Services.one) Services.one = new Services(): the next request is given
+  // the same one, with what this one left in it.
+  builtOnce(v) {
+    if (!alts(settled(v)).every((a) => { const w = settled(a.v); return w.k === 'map' || w.k === 'obj' && !!w.cls; }) || holdsAny(v)) return;
+    for (const w of within(v)) if (w.fresh) { w.fresh = false; touched(w); }
   }
 
   // Something taken out of a list or a table that may hold what builds the
@@ -1717,6 +1755,7 @@ export class Evaluator {
     if (o.k === 'c' && (o.v === null || o.v === undefined)) { if (optional || !this.trace) return UNDEF; throw new Thrown(x({ name: 'TypeError', err: true, ...this.at(node) })); }
     if (o.through) { const to = o.through(); if (to) return this.member(to, key, node, optional); }
     const own = this.fw.member?.(o, k, this, node, key);
+    if (own) this.apps++;
     if (own) return own;
     const set = k !== null && o.k !== 'obj' ? o.props?.get(k) : null;
     if (set) return set;
@@ -1850,6 +1889,7 @@ export class Evaluator {
         return this.lost('something that is not a function is called', node);
       default: {
         const own = this.fw.call?.(f, args, this, node, self);
+        if (own) this.apps++;
         if (own) return own;
         // const query = pool.query.bind(pool); query(sql)
         if (f.k === 'x' && f.call && f.name === 'bind' && f.recv?.k === 'x') return this.call(f.recv, [...(f.args ?? []).slice(1), ...args], node);
@@ -1891,6 +1931,10 @@ export class Evaluator {
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
+    // return guard(c, next), whose code is not here: it may refuse, and where
+    // it does not the request goes on.
+    const on = this.trace && args.find((a) => a.goesOn);
+    if (on) { hold(this, maybeFact(`${f.name ?? 'what it is handed to'}${f.ext?.spec ? ` of ${f.ext.spec}` : ''} (${v.file}:${v.line}) runs before it and is not known`, { spec: f.ext?.spec, name: f.name })); this.call(on, [], node); return UNDEF; }
     // What a sign-in library is configured with runs when it decides, not here.
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     // What a server of tools or of a schema is given when it is made runs when
@@ -2103,6 +2147,8 @@ export class Evaluator {
     }
     const env = new Env(f.env);
     const n = f.node;
+    if (!this.trace && this.endless.has(n) && ![...args, self, f.self].some((a) => a?.k === 'app')) return x({ name: f.name, args, call: true, ...this.at(node) });
+    const [taken, touching, under] = [this.steps, this.apps, this.conds];
     const began = this.trace?.events.length;
     const were = this.trace?.raised?.length ?? 0;
     const from = this.trail.length;
@@ -2114,6 +2160,7 @@ export class Evaluator {
     this.frames.push(frame);
     const facts = this.facts;
     let thrown = null;
+    let lost = false;
     try {
       if (n.type !== 'ArrowFunctionExpression') {
         env.vars.set('this', { v: f.self ?? self ?? UNDEF });
@@ -2131,12 +2178,22 @@ export class Evaluator {
         if (!r) frame.returns.push({ v: UNDEF, facts: this.facts, writes: null });
       }
     } catch (e) {
-      if (!(e instanceof Thrown)) throw e;
-      thrown = e;
+      // createApp() { const rules = compileAll(); app.use(guard); ... }: what
+      // took so long made no app and added nothing to one, so what it gives
+      // back is not known, and the app below it is still read.
+      const beside = e instanceof Spent && !this.trace && this.total <= ALL && this.apps === touching && !this.appFiles?.has(f.mod.file) && this.steps - taken > STEPS / 2 && ![...args, self, f.self].some((a) => a?.k === 'app');
+      if (!beside && !(e instanceof Thrown)) throw e;
+      if (beside) lost = true; else thrown = e;
     } finally {
       this.nest = nest;
       this.stack.pop();
       this.close(frame);
+    }
+    if (lost) {
+      this.endless.add(n);
+      this.undo(frame.mark);
+      Object.assign(this, { facts, conds: under.slice(0, frame.conds), steps: taken });
+      return x({ name: f.name, args, call: true, ...this.at(node) });
     }
     env.over = true;
     // return Promise.reject(e) is a throw, and what a returned promise proved
@@ -2219,6 +2276,7 @@ export class Evaluator {
   construct(f, args, node) {
     if (f.k === 'any') return any(f.alts.filter((a) => a.v.k !== 'c').map((a) => ({ v: this.construct(a.v, args, node), facts: a.facts })));
     const own = this.fw.construct?.(f, args, this, node);
+    if (own) this.apps++;
     if (own) return own;
     if (f.k === 'nat') return f.make ? f.make(this, args, node) : f.call(this, args, node, null) ?? UNDEF;
     if (f.k === 'fn') { const self = obj(); const r = this.enter(f, args, node, self); return r.k === 'c' ? self : r; }

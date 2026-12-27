@@ -6545,7 +6545,7 @@ app.use(async (c, next) => {
 })
 app.get('/api/health', (c) => c.json({ ok: true }))
 app.delete('/api/sessions', async (c) => {
-  await c.env.DB.prepare('DELETE FROM sessions WHERE expires_at < unixepoch()').run()
+  await c.env.DB.prepare('DELETE FROM sessions').run()
   return c.json({ ok: true })
 })
 export default app

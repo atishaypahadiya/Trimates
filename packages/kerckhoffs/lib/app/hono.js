@@ -15,6 +15,7 @@ import { schemaOf } from './schema.js';
 import { heedOwner, hold, maybeFact, specOf } from './known.js';
 import { ownBody, versionIn } from './web.js';
 import { Thrown } from './evaluate.js';
+import { marked, turnedOn } from './switched.js';
 
 const METHODS = ['get', 'post', 'put', 'delete', 'options', 'patch', 'query', 'all'];
 const TARGETS = { json: 'body', form: 'body', query: 'query', param: 'param', header: 'header', cookie: 'cookie', body: 'body' };
@@ -695,13 +696,24 @@ export class HonoModel {
     const { trace } = ev;
     const h = e.handler;
     const before = ev.facts;
+    // if (skipAuth) return next(): the app is judged as it runs until somebody
+    // sets that, unless there is no other way on.
+    let went = own;
+    let late = null;
     const passOn = nat('next', () => {
+      // LIMIT_ON === 'true' ? limiter : (c, next) => next(): what is turned on
+      // there is a check, and no way past one.
+      const got = own || went ? [] : ev.facts.filter((f) => !before.has?.(f.key));
+      const by = !got.some((f) => f.is && !['mode', 'setup', 'switch'].includes(f.is)) && got.find(turnedOn);
+      if (by) { late ??= { by, facts: ev.facts }; return promise(UNDEF); }
+      went = true;
+      if (late) hold(ev, marked(late.by, late.facts, ev.facts));
       (own ? trace.passes : trace.through).add(e);
       if (!own) { const got = ev.facts.filter((f) => !before.has?.(f.key)); trace.gates.set(e, trace.gates.has(e) ? trace.gates.get(e).filter((f) => got.some((g) => g.key === f.key)) : got); }
       heedOwner(ev, h);
       next();
       return promise(UNDEF);
-    });
+    }, { goesOn: true });
     if (e.unseen || (h.k === 'x' && !h.call) || h.k === 'x') {
       const why = h.why ?? `${h.name ?? 'its handler'}${specOf(h) ? ` of ${specOf(h)}` : ''} is not in the project`;
       const l = { why, ...ev.at(e.node), file: e.file, handler: own, name: h.name ?? null, spec: specOf(h), facts: ev.facts, own };
@@ -734,7 +746,10 @@ export class HonoModel {
       trace.threw.push({ v, own, facts: ev.facts });
       // A refusal ends this way of the request.
       throw new Refused(q.v);
-    } finally { ev.tries = tries; }
+    } finally {
+      ev.tries = tries;
+      if (late && !went) { const was = ev.facts; ev.facts = late.facts; late = null; (own ? trace.passes : trace.through).add(e); try { next(); } finally { ev.facts = was; } }
+    }
   }
 
   // upgradeWebSocket((c) => ({ onMessage(event, ws) { ... } })): what arrives
