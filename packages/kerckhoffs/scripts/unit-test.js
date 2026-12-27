@@ -3436,6 +3436,105 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'an address with no key', own('page=${page}'), 'nothing', text);
 }
 
+// unauthenticated-read: rows about people that a route answers anyone with.
+{
+  const C = 'unauthenticated-read';
+  const schema = 'model Customer {\n  id Int @id @default(autoincrement())\n  name String\n  email String\n  phone String\n  notes Note[]\n}\nmodel Shop {\n  id Int @id @default(autoincrement())\n  name String\n  phone String\n  address String\n}\nmodel Note {\n  id String @id @default(uuid())\n  body String\n  published Boolean\n  customerId Int\n  customer Customer @relation(fields: [customerId], references: [id])\n}\nmodel User {\n  id Int @id @default(autoincrement())\n  username String\n  password String\n  role String\n}\n';
+  const login = "import jwt from 'jsonwebtoken';\nexport const sign = (u) => jwt.sign({ sub: u.id }, process.env.JWT_SECRET);\n";
+  const app = (route, more = {}) => ({ 'prisma/schema.prisma': schema, 'src/login.js': login, 'src/app.js': `import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\n${route}\napp.listen(3000);\n`, ...more });
+  const all = 'res.json(await prisma.customer.findMany());';
+  const get = (body, layer = '', path = '/customers') => app(`app.get('${path}', ${layer}async (req, res) => { ${body} });`);
+  says(C, 'every customer, to anyone', get(all), 'problem');
+  says(C, 'the same behind a middleware', app(`import { requireUser } from './auth.js';\napp.get('/customers', requireUser, async (req, res) => { ${all} });`), 'nothing');
+  says(C, 'the same behind a guard called in the handler', get(`if (!req.user) return res.status(401).end(); ${all}`), 'nothing');
+  says(C, 'who is calling is read, and nobody is refused', get(`const mine = req.cookies.sid; log(mine); ${all}`), 'by hand');
+  says(C, 'only the names', get('res.json(await prisma.customer.findMany({ select: { id: true, name: true } }));'), 'nothing');
+  says(C, 'read whole and answered by name', get('const all = await prisma.customer.findMany(); res.json(all.map((c) => ({ name: c.name })));'), 'nothing');
+  says(C, 'the phone and address of a shop', get('res.json(await prisma.shop.findMany());', '', '/shops'), 'nothing');
+  says(C, 'the people behind something else', get('res.json(await prisma.note.findMany({ include: { customer: true } }));', '', '/notes'), 'problem');
+  says(C, 'the same where only what is published is asked for', get('res.json(await prisma.note.findMany({ where: { published: true }, include: { customer: true } }));', '', '/notes'), 'nothing');
+  says(C, 'one by a number that counts up', get('res.json(await prisma.customer.findUnique({ where: { id: Number(req.params.id) } }));', '', '/customers/:id'), 'problem');
+  says(C, 'one by an id nobody can guess', get('res.json(await prisma.note.findUnique({ where: { id: req.params.id }, include: { customer: true } }));', '', '/notes/:id'), 'by hand');
+  says(C, 'the name and role of every account', get('res.json(await prisma.user.findMany({ select: { username: true, role: true } }));', '', '/login'), 'problem');
+  says(C, 'the names of the best players', get('res.json(await prisma.user.findMany({ select: { username: true } }));', '', '/scores'), 'nothing');
+  const alone = get(all);
+  delete alone['src/login.js'];
+  says(C, 'where the project signs nobody in', alone, 'by hand');
+  const people = 'model Employee {\n  id Int @id @default(autoincrement())\n  name String\n  email String\n}\nmodel Account {\n  id Int @id @default(autoincrement())\n  password String\n  phone String\n  ads Ad[]\n}\nmodel Ad {\n  id Int @id @default(autoincrement())\n  title String\n  sellerId Int\n  seller Account @relation(fields: [sellerId], references: [id])\n}\n';
+  const also = (body, more) => ({ ...get(body), 'prisma/schema.prisma': people, ...more });
+  says(C, 'the staff, which a site may show', also('res.json(await prisma.employee.findMany());'), 'by hand');
+  says(C, 'the phone of a seller, picked to stand beside an ad', also('res.json(await prisma.ad.findMany({ include: { seller: { select: { phone: true } } } }));'), 'by hand');
+  says(C, 'the whole seller beside an ad', also('res.json(await prisma.ad.findMany({ include: { seller: true } }));'), 'problem');
+  says(C, 'a key in a header that a function asks for', app(`const known = (req) => { if (req.headers['x-api-key'] !== config.key) throw new Error('no'); };\napp.get('/customers', async (req, res) => { known(req); ${all} });`), 'by hand');
+  says(C, 'a middleware that turns some away by a rule of its own', app(`const office = (req, res, next) => { if (!allowed(req.ip)) return res.status(403).end(); next(); };\napp.get('/customers', office, async (req, res) => { ${all} });`), 'by hand');
+  says(C, 'a middleware that turns nobody away', app(`const timed = (req, res, next) => { req.at = Date.now(); next(); };\napp.get('/customers', timed, async (req, res) => { ${all} });`), 'problem');
+  const bills = (provider, column) => ({ 'prisma/schema.prisma': `datasource db {\n  provider = "${provider}"\n}\nmodel Invoice {\n  id Int @id @default(autoincrement())\n  total Int\n  ${column} String\n}\n`, 'src/app.js': "import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.get('/invoices', async (req, res) => { res.json(await prisma.invoice.findMany()); });\napp.listen(3000);\n" });
+  says(C, 'where nobody signs in, and the rows hold the addresses of clients', bills('postgresql', 'clientAddress'), 'problem');
+  says(C, 'the same in a file on somebody\'s computer', bills('sqlite', 'clientAddress'), 'by hand');
+  says(C, 'the names of clients alone', bills('postgresql', 'clientName'), 'nothing');
+  const router = (mount) => ({ ...app(`import customers from './customers.js';\n${mount}`), 'src/customers.js': `import { Router } from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst router = Router();\nrouter.get('/', async (req, res) => { ${all} });\nexport default router;\n`, 'src/auth.js': "export const known = (req, res, next) => { if (!req.cookies.sid) return res.status(401).end(); next(); };\n" });
+  says(C, 'a router another file mounts with nothing before it', router("app.use('/customers', customers);"), 'problem');
+  says(C, 'one mounted behind a function that turns strangers away', router("import { known } from './auth.js';\napp.use('/customers', known, customers);"), 'nothing');
+  says(C, 'one that nothing mounts', router(''), 'by hand');
+  says(C, 'one mounted behind a rule of the office', router("const office = (req, res, next) => { if (!allowed(req.ip)) return res.status(403).end(); next(); };\napp.use('/customers', office, customers);"), 'by hand');
+  says(C, 'a handler and a query kept in other files', { ...app("import { list } from './list.js';\napp.get('/customers', list);"), 'src/list.js': "import { everyone } from './store.js';\nexport const list = async (req, res) => { const found = await everyone(); return res.status(200).json({ found }); };\n", 'src/store.js': "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport const everyone = () => prisma.customer.findMany();\n" }, 'problem');
+  says(C, 'a handler that a function makes', app(`function list(what) { return async (req, res) => { ${all} }; }\napp.get('/customers', list('all'));`), 'problem');
+  says(C, 'one that a function makes, and that turns strangers away', app(`function list(what) { return async (req, res) => { if (!req.user) return res.status(401).end(); ${all} }; }\napp.get('/customers', list('all'));`), 'nothing');
+  const service = (pick) => ({ 'prisma/schema.prisma': schema, 'src/login.js': login, 'src/customers.ts': `import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport class Customers {\n  async all() { return prisma.customer.findMany(${pick}); }\n}\n`, 'src/controller.ts': "import { Customers } from './customers';\nexport class Controller {\n  constructor(private customers: Customers) {}\n  list = async (req: any, res: any) => { res.json(await this.customers.all()); };\n}\n", 'src/app.ts': "import express from 'express';\nimport { Customers } from './customers';\nimport { Controller } from './controller';\nconst app = express();\nconst controller = new Controller(new Customers());\napp.get('/customers', controller.list);\napp.listen(3000);\n" });
+  says(C, 'a service that a constructor is handed', service(''), 'problem');
+  says(C, 'one that asks for names only', service('{ select: { name: true } }'), 'nothing');
+  const fixed = (who, more = { 'src/auth.js': 'export function getCurrentUser(req) { return sessions.get(req.cookies.sid); }\n' }) => ({ 'src/app.js': `import express from 'express';\nimport { projectFor } from './projects.js';\nconst app = express();\napp.get('/projects/:id', async (req, res) => { ${who} });\napp.listen(3000);\n`, 'src/projects.js': "import { projects } from './data.js';\nexport function projectFor(user, id) { return projects.find((p) => p.id === id); }\n", ...more });
+  says(C, 'a caller written in the code, handed to what asks who is calling', fixed("res.json(projectFor({ orgId: 'org_a' }, req.params.id));"), 'problem');
+  says(C, 'the caller the request came with', fixed('res.json(projectFor(req.user, req.params.id));'), 'nothing');
+  says(C, 'a caller written in the code, where nobody signs in', fixed("res.json(projectFor({ orgId: 'org_a' }, req.params.id));", {}), 'by hand');
+  const action = (page) => ({ 'prisma/schema.prisma': schema, 'src/login.js': login, 'package.json': '{"name":"x","dependencies":{"next":"15.0.0"}}', 'app/actions.js': "'use server';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport async function everyone() { return prisma.customer.findMany(); }\n", 'app/page.jsx': page });
+  says(C, 'a server action that page code calls', action("'use client';\nimport { everyone } from './actions';\nexport default function Page() { return <button onClick={() => everyone()}>go</button>; }\n"), 'problem');
+  says(C, 'one that only the server calls', action("import { everyone } from './actions';\nexport default async function Page() { return <p>{(await everyone()).length}</p>; }\n"), 'by hand');
+}
+
+// password-hash-sent: a whole account handed to somebody else.
+{
+  const C = 'password-hash-sent';
+  const model = (more = '') => `import mongoose from 'mongoose';\nconst schema = new mongoose.Schema({ name: String, email: String, password: { type: String${more} } });\nexport const User = mongoose.model('User', schema);\nconst post = new mongoose.Schema({ title: String, author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' } });\nexport const Post = mongoose.model('Post', post);\n`;
+  const app = (body, more) => ({ 'src/models.js': model(more), 'src/app.js': `import express from 'express';\nimport { User, Post } from './models.js';\nconst app = express();\napp.get('/x/:id', auth, async (req, res) => { ${body} });\napp.listen(3000);\n` });
+  says(C, 'every account as it is kept', app('res.json(await User.find());'), 'problem');
+  says(C, 'without the password', app("res.json(await User.find().select('-password'));"), 'nothing');
+  says(C, 'a password the schema hides', app('res.json(await User.find());', ', select: false'), 'nothing');
+  says(C, 'a password the schema hides and the query asks for', app("res.json(await User.find().select('+password'));", ', select: false'), 'problem');
+  const prisma = (client) => ({ 'prisma/schema.prisma': 'model User {\n  id Int @id\n  email String\n  password String\n}\n', 'src/app.js': `import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient(${client});\nconst app = express();\napp.get('/users', auth, async (req, res) => { res.json(await prisma.user.findMany()); });\napp.listen(3000);\n` });
+  says(C, 'every account from Prisma', prisma(''), 'problem');
+  const plugged = (imports, made) => ({ ...prisma(''), 'package.json': '{"dependencies":{"fastify":"5.6.0","express":"4.18.2","@prisma/client":"6.0.0"}}', 'src/app.js': `import fastify from 'fastify';\nexport const server = fastify();\nserver.get('/health', async () => 'ok');\n`, 'src/people.js': `${imports}import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n${made}` });
+  const people = "app.get('/users', auth, async (req, res) => { res.send(await prisma.user.findMany()); });";
+  says(C, 'a plugin nothing was seen to register, in a package that uses Fastify', plugged('', `export default async function plugin(app) { ${people} }\n`), 'nothing');
+  says(C, 'a file that imports Express, in the same package', plugged("import express from 'express';\n", `const app = express();\n${people}\napp.listen(3000);\n`), 'problem');
+  says(C, 'where the client leaves the password out of every answer', prisma('{ omit: { user: { password: true } } }'), 'nothing');
+  const kept = (extra, body = 'res.json(await User.find());') => { const o = app(body); return { ...o, 'src/models.js': o['src/models.js'].replace('export const User', `${extra}\nexport const User`) }; };
+  says(C, 'where the schema says how it is written out', kept('schema.methods.toJSON = function () { const o = this.toObject(); delete o.password; return o; };'), 'by hand');
+  says(C, 'where a transform says it', kept("schema.set('toJSON', { transform: (doc, out) => { delete out.password; } });"), 'by hand');
+  says(C, 'where the way it is written out only adds to it', kept("schema.set('toJSON', { virtuals: true });"), 'problem');
+  says(C, 'where the query asks for plain objects, which no toJSON touches', kept('schema.methods.toJSON = function () { const o = this.toObject(); delete o.password; return o; };', 'res.json(await User.find().lean());'), 'problem');
+  says(C, 'the author of a post, whole', app("res.json(await Post.find().populate('author'));"), 'problem');
+  says(C, 'the name of the author', app("res.json(await Post.find().populate('author', 'name'));"), 'nothing');
+  says(C, 'an account by the id in the path', app('const user = await User.findById(req.params.id); res.json({ user });'), 'problem');
+  says(C, 'the same with the password deleted', app('const user = await User.findById(req.params.id).lean(); delete user.password; res.json({ user });'), 'nothing');
+  says(C, "the caller's own account", app('res.json(await User.findById(req.user.id));'), 'nothing');
+  says(C, 'what the caller may see, with whole accounts in it', app("res.json(await Post.find({ author: req.user.id }).populate('author'));"), 'by hand');
+}
+
+// sign-in-unproven: a session for whoever the request names.
+{
+  const C = 'sign-in-unproven';
+  const app = (body, layer = '', more = '') => ({ 'src/app.js': `import express from 'express';\nimport jwt from 'jsonwebtoken';\nimport { db } from './db.js';\n${more}\nconst app = express();\nconst issue = (u) => jwt.sign({ sub: u.id }, process.env.JWT_SECRET);\napp.post('/auth/social', ${layer}async (req, res) => { ${body} });\napp.listen(3000);\n` });
+  const go = 'const user = await db.user.findUnique({ where: { email } }); const token = issue(user); res.json({ token });';
+  says(C, 'an email from the body is believed', app(`const { email, provider } = req.body; ${go}`), 'problem');
+  says(C, "the provider's token is verified", app(`const { idToken } = req.body; const { email } = await verifyIdToken(idToken); ${go}`), 'nothing');
+  says(C, 'a password is asked for', app(`const { email, password } = req.body; if (!(await compare(password))) return res.status(401).end(); ${go}`), 'nothing');
+  says(C, 'the account is found, and no session given', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); res.json({ known: !!user });'), 'nothing');
+  says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'nothing');
+  says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'nothing');
+  says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
