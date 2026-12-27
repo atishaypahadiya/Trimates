@@ -32,6 +32,9 @@ import { plain as plainPath } from '../lib/app/paths.js';
 import { checked } from '../lib/extension.js';
 import { saidPublic } from '../lib/word.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { isRouter } from '../lib/guards.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -144,10 +147,19 @@ const REASONS = quiet(CHECK, {
   'closed-unless-listed': { says: 'a path nobody listed is turned away, so this one was let by on purpose', breaks: ['narrow'] },
 });
 
+const ASKS_DATA = /^(?:query|execute|find\w*|select|from|aggregate|count\w*|insert\w*|create\w*|update\w*|delete\w*|save|upsert|destroy|remove)$/;
+// A route anyone may ask for, by its path and by what its handler does.
+function forAll(tokens, r) {
+  const { from, to } = r.handler;
+  const asks = tokens.slice(from, to + 1).some((t, k, all) => t.type === 'name' && ASKS_DATA.test(t.value) && isPunct(all[k + 1], '(') && isPunct(all[k - 1], '.'));
+  return !asks && ['GET', 'HEAD', 'ALL'].includes(r.method) && (isPublic(r.path.replace(/\*$/, ''), r.method) || /\*$|\.(?:css|js|html?|txt|ico|png|svg|xml|json|webmanifest)$/.test(r.path));
+}
+
 export function run(root) {
   const findings = [];
   const notes = [...apps(root).notes];
   const gaps = [];
+  const follow = follower(root);
   const report = (file, key, how, open, locations, doubt = null) => {
     const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (line ${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
   findings.push(weigh(open[0].framework, finding({
@@ -180,7 +192,8 @@ export function run(root) {
     const { routes, uses } = routesIn(file, text, tokens);
     if (!routes.length) return;
     const lists = protectedLists(tokens);
-    const authUses = uses.filter((u) => u.names.some((n) => authMiddleware(n)));
+    const ctx = follow.own(file, text, tokens);
+    const authUses = uses.filter((u) => u.names.some((n) => authMiddleware(n) && !isRouter(follow, ctx, n)));
     const mounted = authUses.filter((u) => u.path !== null && u.path !== '/');
     let shape = null;
     if (lists.length) shape = { kind: 'list', prefixes: lists.flatMap((l) => l.prefixes), at: { file, line: lists[0].line, column: lists[0].column }, name: lists[0].name };
@@ -200,6 +213,7 @@ export function run(root) {
       ? `the middleware asks for a session only on the paths in ${shape.name} (${shape.prefixes.join(', ')})`
       : `auth middleware is mounted on ${shape.prefixes.join(', ')} only`;
     report(file, [shape.kind, shape.name ?? shape.prefixes.join(',')], how, open, locations);
+    if (open.every((r) => forAll(tokens, r))) byHand(findings.at(-1), 'every route that is open now answers what anyone may see, such as a health check, a page or a way to sign in, so only what is added later would start open');
   });
   const meta = { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] };
   const known = (trace) => authAt(trace, meetAll(telling(trace).map((e) => e.facts)));

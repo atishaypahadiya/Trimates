@@ -2435,6 +2435,9 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const DONE = (call) => `import express from 'express';\nimport Stripe from 'stripe';\nconst app = express();\napp.get('/checkout/success', requireUser, async (req, res) => {\n  const order = await db.order.${call};\n  res.json(order);\n});\n`;
   guarded('flow-order', 'a paid order that is looked up and not marked', 'none', { 'server.js': DONE("findFirst({ where: { id: req.query.id, status: 'paid' } })") }, { 'server.js': DONE("update({ where: { id: req.query.id }, data: { status: 'paid' } })") });
+
+  const OPEN = (routes) => `import express from 'express';\nconst app = express();\n${routes}app.use('/api/orders', requireAuth);\napp.get('/api/orders', async (req, res) => res.json(await db.order.findMany()));\n`;
+  guarded('deny-by-default', 'only a health check is before the guard', 'by hand', { 'server.js': OPEN("app.get('/health', (req, res) => res.json({ ok: true }));\n") }, { 'server.js': OPEN("app.get('/api/customers', async (req, res) => res.json(await db.customer.findMany()));\n") });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
