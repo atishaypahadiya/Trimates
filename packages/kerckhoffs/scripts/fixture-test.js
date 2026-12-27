@@ -77,7 +77,7 @@ function runCheck(name) {
     if (copyTwin(name, twin)) live.push(twin);
     const prev = process.cwd();
     process.chdir(join(OUT, name, 'work'));
-    try { reports[twin] = scan(twin, { only: spec.checks ?? [name] }); } finally { process.chdir(prev); }
+    try { reports[twin] = scan(twin, { only: spec.checks ?? [name], measured: false }); } finally { process.chdir(prev); }
     write(join(OUT, name, twin, 'report.json'), reports[twin]);
     problems.push(...problemsOf(reports[twin], `${name}/${twin}`));
   }

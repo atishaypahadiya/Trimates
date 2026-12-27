@@ -162,6 +162,9 @@ const emailCatchAll = catchAll('cli-catch-all-email', "request.auth.token.email.
   mkdirSync(many, { recursive: true });
   writeFileSync(join(many, 'package.json'), '{ "name": "many", "private": true }\n');
   writeFileSync(join(many, 'page.jsx'), `export const Page = ({ rows }) => <main>\n${'<div dangerouslySetInnerHTML={{ __html: rows.body }} />\n'.repeat(1500)}</main>;\n`);
+  // One error beside them, for exit 1: html-sink alone is to check by hand.
+  mkdirSync(join(many, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(many, 'supabase', 'migrations', '1_notes.sql'), 'create table public.notes (id int, body text);\n');
   const slow = spawnSync('/bin/sh', ['-c', '{ "$0" "$1" "$2" --out "$3"; echo "exit $?" >&2; } | { sleep 3; tail -n 1; }', process.execPath, BIN, many, join(OUT, 'many.json')], { cwd: ROOT, encoding: 'utf8' });
   ok('more output than a pipe holds, read slowly: the last line is still there', /^complete: \d{4} finding/.test(slow.stdout) && /exit 1$/.test(slow.stderr.trim()), `${slow.stdout.slice(0, 120)} ${slow.stderr.slice(0, 120)}`);
   const shut = spawnSync('/bin/sh', ['-c', '{ "$0" "$1" "$2" --out "$3"; echo "exit $?" >&2; } | head -n 1', process.execPath, BIN, many, join(OUT, 'many.json')], { cwd: ROOT, encoding: 'utf8' });

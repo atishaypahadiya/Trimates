@@ -59,7 +59,7 @@ function run({ name, want, files }, dir) {
     mkdirSync(dirname(to), { recursive: true });
     writeFileSync(to, text);
   }
-  const { findings, reason = '' } = scan(dir, { only: ONLY });
+  const { findings, reason = '' } = scan(dir, { only: ONLY, measured: false });
   const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
   const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
   const [check, more] = want.split(', ');

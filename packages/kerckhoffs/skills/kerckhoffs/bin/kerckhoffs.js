@@ -36,6 +36,7 @@ import { walk } from '../lib/env.js';
 import { heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
+import { turnDown } from '../lib/turned-down.js';
 import { gather } from '../lib/app/notes.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
@@ -108,9 +109,11 @@ const ROUTES_LISTED = 500;
 // the report partial, with the entries as its reason. Checks isolate errors
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
-// `modules` replaces the list of check modules (for the controls).
+// `modules` replaces the list of check modules (for the controls), and
+// `measured: false` leaves out lib/turned-down.js, so a test sees what a check
+// read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -172,6 +175,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
+  if (measured) findings.forEach(turnDown);
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { heed(findings, known, word); } finally { leave(); }

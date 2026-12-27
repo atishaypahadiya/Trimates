@@ -8,6 +8,7 @@ The route checks now read apps built on Hono and Fastify. What they find there i
 
 ### Baseline-affecting
 
+- **Checks that were wrong too often no longer say error.** On 624 public projects, 19 checks were wrong in more than half of the reports that were read. They now say `Check by hand` with the reason, as info. A finding `--live` sees on the running app is still a problem. Fingerprints are the same ([which checks, and how often each was wrong](docs/explanation/how-sure.md)).
 - A project on Hono or Fastify gains the findings of the route checks, and loses the info finding that said its routes were not read. Express and Next.js findings are the same, with the same fingerprints.
 - `secret-in-history` no longer has an info finding on `.git/shallow`. A shallow clone is named among what was read in part, with how to fetch the rest.
 
@@ -24,6 +25,7 @@ The route checks now read apps built on Hono and Fastify. What they find there i
 
 ### Exit codes on existing projects
 
+- **1 to 0** on a project where only those 19 checks found something. CI that counted on one of them to fail no longer does.
 - **0 to 1** on a Hono or Fastify project where the code plainly lets anyone make an admin account ([what counts](docs/explanation/how-sure.md#what-plainly-makes-an-admin)), or a token is checked with a secret written in the code. A new row in `employees` or `team_members` doesn't count. Everything else the route checks find there leaves the exit code as it was.
 
 ## 0.7.2 (2026-12-23)

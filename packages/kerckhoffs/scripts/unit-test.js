@@ -32,7 +32,9 @@ import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
-import { scan } from '../bin/kerckhoffs.js';
+import { scan as scanned } from '../bin/kerckhoffs.js';
+import { TURNED_DOWN, turnDown } from '../lib/turned-down.js';
+import { weigh } from '../lib/app/weigh.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
@@ -61,6 +63,8 @@ import { byHand } from '../lib/by-hand.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
+// What the checks read, before how often each was right is weighed.
+const scan = (dir, opts = {}) => scanned(dir, { measured: false, ...opts });
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
 const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
@@ -3533,6 +3537,25 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'nothing');
   says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'nothing');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
+}
+
+// Checks measured as wrong in more than half of what was read (lib/turned-down.js).
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const dir = join(UNIT, 'turned-down');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "name": "a", "private": true }\n');
+  mkdirSync(join(dir, 'app'));
+  writeFileSync(join(dir, 'app', 'page.jsx'), 'export default async function Page({ searchParams }) { const { q } = await searchParams; return <div dangerouslySetInnerHTML={{ __html: q }} />; }\n');
+  const one = (opts) => scan(dir, { only: ['html-sink'], ...opts }).findings[0];
+  const [said, read] = [one({ measured: true }), one()];
+  ok('turned down: html-sink is to check by hand, with how often it was wrong', said?.severity === 'info' && /^Check by hand: /.test(said.message) && /57 of 60 reports/.test(said.kerckhoffs.byHand.why) && !validate(schema, said.kerckhoffs).length, said?.message);
+  ok('turned down: the same finding keeps its fingerprint, and what the check itself read is an error', read?.severity === 'error' && read.fingerprint === said.fingerprint && !read.kerckhoffs.byHand);
+  const f = (check, more = {}) => ({ check, severity: 'error', message: 'Said.', detection: ['static'], where: {}, kerckhoffs: {}, ...more });
+  ok('turned down: every check listed was wrong more than half the time, with 10 or more read', TURNED_DOWN.length > 0 && TURNED_DOWN.every((c) => { const [, w, n] = turnDown(f(c)).message.match(/problem: (\d+) of (\d+) reports/); return n >= 10 && w * 2 > n; }));
+  ok('turned down: a finding seen on the running app stays a problem', turnDown(f('csrf', { detection: ['static', 'live'] })).severity === 'error');
+  ok('turned down: a check that was right more often is left as it is', turnDown(f('csp-missing')).message === 'Said.');
+  ok('turned down: what a Hono app settles was measured apart, and stays a problem', turnDown(weigh('Hono', f('unauthenticated-write'), false)).severity === 'error');
 }
 
 rmSync(UNIT, { recursive: true, force: true });

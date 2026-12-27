@@ -297,7 +297,7 @@ for (const [name, line] of [
     writeFileSync(join(DIR, String(n), 'package.json'), JSON.stringify({ dependencies: { fastify: '5.0.0', '@prisma/client': '6.0.0', ...deps } }));
     writeFileSync(join(DIR, String(n), 'src/index.js'), "import Fastify from 'fastify'\nconst app = Fastify()\napp.get('/', async () => ({ ok: true }))\napp.listen({ port: 3000 })\n");
     writeFileSync(join(DIR, String(n), 'src/old.js'), "import { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nexport function old(app) { app.delete('/api/notes/:id', async (req, res) => { await prisma.note.delete({ where: { id: req.params.id } }); return { ok: true } }) }\n");
-    return again(['unauthenticated-write']).filter((f) => !f.kerckhoffs.notJudged);
+    return scan(join(DIR, String(n)), { only: ['unauthenticated-write'], measured: false }).findings.filter((f) => !f.kerckhoffs.notJudged);
   };
   const [lone, beside, alias] = [stray({}), stray({ express: '4.21.0' }), stray({ web: 'npm:express@4.21.0' })];
   ok('levels: a route no Fastify app adds is to be checked by hand, and is a problem where the package has Express too', lone.length === 1 && lone[0].kerckhoffs.byHand?.framework === 'Fastify' && [beside, alias].every((l) => l.length === 1 && l[0].severity === 'error'), JSON.stringify([lone, beside, alias].map((l) => l.map((f) => [f.severity, f.kerckhoffs.byHand]))));

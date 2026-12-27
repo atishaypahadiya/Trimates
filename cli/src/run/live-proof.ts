@@ -1,7 +1,7 @@
 import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
-import type { Finding } from '../inspectors/types.js';
+import { type Finding, SEVERITIES, type Severity } from '../inspectors/types.js';
 import { type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
@@ -145,6 +145,13 @@ function onlyLiveProof(e: Entry, host: Finding[], production: Production | undef
   return DEV_SHAPED.has(e.finding.rule) ? { state: 'proved', dev: true } : { state: 'proved' };
 }
 
+// A finding Kerckhoffs left to a person is a problem once the running app shows it, at the severity it was seen at.
+export function noLongerInDoubt<F extends Finding>(f: F, seenAt: Severity): Omit<F, 'look'> {
+  if (f.look !== 'by-hand') return f;
+  const { look: _, ...rest } = f;
+  return { ...rest, severity: seenAt, message: f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '') };
+}
+
 export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope, production?: Production): { findings: ProvedFinding[]; partial?: string } | { error: string } {
   const read = readLive(reportJson, probeExit, text);
   if ('error' in read) return read;
@@ -153,12 +160,16 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   // The live findings that confirm a static one are that finding, seen live: they are not counted again.
   const confirming = new Set<Entry>();
   const seenOf = new Map<Finding, string[]>();
+  const levelOf = new Map<Finding, Severity>();
   const proofOf = (h: Finding): ProofState => {
     const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
     const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there' };
-    if (own.detection.includes('live')) return { state: 'proved' };
+    if (own.detection.includes('live')) {
+      levelOf.set(h, own.finding.severity);
+      return { state: 'proved' };
+    }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
     if (!own.routes.length && live.length) {
       const front = SET_IN_FRONT.exec(h.message)?.[1];
@@ -167,6 +178,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       if (at.every(Boolean)) return { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
       for (const e of live) confirming.add(e);
       seenOf.set(h, [...new Set(live.flatMap((e) => e.routes))]);
+      levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
@@ -179,7 +191,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const fromHost = host.map((h): ProvedFinding => {
     const proof = proofOf(h);
     const seen = seenOf.get(h);
-    return { ...h, inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
+    return { ...(proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
   });
   const findings: ProvedFinding[] = [
     ...fromHost,

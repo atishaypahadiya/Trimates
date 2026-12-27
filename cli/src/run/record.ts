@@ -6,7 +6,7 @@ import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { type Baselines, type Checked, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
-import type { SeenLive } from './live-proof.js';
+import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
 // What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
@@ -341,7 +341,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
   const carried = chain.length > 0 && all.every((f) => f.fix?.state !== 'fixed' || !f.fix.commit || chain.includes(f.fix.commit));
   const withFix = (r: RecordFinding) => (carried && r.fix?.state === 'fixed' ? { fix: { state: 'fixed' as const, ...(r.fix.checked ? { checked: r.fix.checked } : {}) } } : {});
   const findings: ProvedFinding[] = [
-    ...read.findings.map((f, i) => ({ ...f, proof: matched[i]!.proof, ...withFix(matched[i]!) })),
+    ...read.findings.map((f, i) => ({ ...(matched[i]!.proof.state === 'proved' ? noLongerInDoubt(f, matched[i]!.severity) : f), proof: matched[i]!.proof, ...withFix(matched[i]!) })),
     ...live.map((r): ProvedFinding => ({ inspector: 'kerckhoffs', rule: r.rule, severity: r.severity, file: r.file, ...(r.line ? { line: r.line } : {}), message: r.message, ...(r.routes ? { routes: r.routes } : {}), proof: r.proof, ...withFix(r) })),
   ];
   const partial = [read.partial, rec.partial].filter(Boolean).join('; ');
