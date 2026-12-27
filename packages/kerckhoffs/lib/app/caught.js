@@ -85,7 +85,14 @@ function ofOwn(program, n, wraps, named) {
   // const body = await answer.json(): its message is what another service said.
   const asked = (at) => { const c = bare(at?.type === 'AwaitExpression' ? at.argument : at); if (!isCall(c)) return false; const v = named(program, c.callee); return ['json', 'text'].includes(nameIn(bare(c.callee))) || v?.k === 'x' && !QUIET.test(specOf(v) ?? ''); };
   let fetched = false;
-  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const on = bare(m.object); const root = rootOf(on); const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
+  // err.issues.map((i) => i.message): i is a part of err.
+  const whole = (root) => {
+    const path = root?.type === 'Identifier' ? pathOf(program, root) : [];
+    const b = path.length ? bound(root.name, path) : null;
+    const call = b?.how === 'param' && b.param === b.fn.params[0] ? path[b.i - 1] : null;
+    return isCall(call) && call.arguments[0] === b.fn && /^(?:map|flatMap)$/.test(nameIn(bare(call.callee)) ?? '') ? rootOf(bare(call.callee).object) : root;
+  };
+  for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const said = bare(m.object); const from = rootOf(said); const root = whole(from); const on = said === from ? root : said; const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
   return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
 }
 
@@ -313,6 +320,7 @@ function handed(params, args) {
 // Request may be the one of a database's client.
 const typeName = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t ? (t.type === 'TSTypeReference' ? t.typeName.name ?? '.' : '') : null; };
 const importedFrom = (program, name) => (program.body ?? []).find((s) => s.type === 'ImportDeclaration' && s.specifiers.some((q) => q.local.name === name))?.source.value ?? null;
+const typesIn = (n) => (!n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(typesIn) : [...(n.type === 'TSTypeReference' ? [n.typeName.name ?? n.typeName.left?.name] : []), ...Object.entries(n).flatMap(([k, v]) => (k === 'loc' ? [] : typesIn(v)))]);
 // Whether a parameter named as a framework names what a handler is given is
 // that: true, false, or null where only its name says so.
 function isHttp(ev, m, b) {
@@ -363,7 +371,7 @@ const only = (w) => new Set([w]);
 //            of 'caller', 'server' and 'unknown'
 //   lost     calls that name nothing which was found
 export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, followed = false) {
-  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), news: [], guess: new Set(), deep: false, block: node };
+  const out = { made: new Set(), kept: false, caused: false, outside: new Map(), reads: false, parsed: [], lost: new Set(), handed: new Set(), astray: new Set(), news: [], guess: new Set(), deep: false, block: node };
   const seen = new Map();
   // What the parameters of a function that was entered were given.
   const given = new Map();
@@ -527,9 +535,11 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
   // What a value the evaluator worked out holds.
   const held = (v) => {
     if (v.k === 'c' || v.k === 'fn' || v.k === 'cls' || v.k === 'nat') return fixed();
+    if (v.k === 'any') return new Set(v.alts.flatMap((a) => [...held(settled(a.v))]));
+    // MAX_BYTES = Number(process.env.MAX_BYTES): a number tells no secret.
+    if (v.k === 'x' && (/^(?:Number|parseInt|parseFloat)$/.test(v.name ?? '') || ['*', '/', '%'].includes(v.op))) return only('unknown');
     if (find(v, (w) => !!w.env)) return secret();
     if (v.k === 'arr' && !v.open) return new Set(v.items.flatMap((w) => [...held(settled(w))]));
-    if (v.k === 'any') return new Set(v.alts.flatMap((a) => [...held(settled(a.v))]));
     if (v.k === 'obj' && !v.spread.length) return new Set([...v.props.values()].flatMap((w) => (settled(w) === v ? [] : [...held(settled(w))])));
     return only(v.k === 'x' && specOf(v) && !QUIET.test(specOf(v)) && !SCHEMA.test(specOf(v)) ? 'server' : 'unknown');
   };
@@ -689,13 +699,25 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     const waited = up?.type === 'AwaitExpression' || TWOFOLD.test(method ?? '') && !/Literal$/.test(bare(callee.object)?.type ?? '') && (up?.async && up.body === path.at(-1) || up?.type === 'ReturnStatement' && !!by && path.findLast(isFn)?.async && bound(rootOf(callee)?.name, path)?.how === 'param');
     if (method !== null && PLAIN.has(method) && f?.k !== 'request' && !waited && !(/^(?:keys|values|entries)$/.test(method) && n.arguments.length)) { if (TWOFOLD.test(method) && !isPlain(callee.object, m, path)) out.guess.add(`what ${method}() is called on was not seen`); return; }
     out.lost.add(method ?? callee.name ?? 'a call');
+    (fromOutside(rootOf(callee)?.name, path, m) ? out.handed : out.astray).add(method ?? callee.name ?? 'a call');
+  };
+  // makeService({ sender }), whose methods call sender.send(): what it is
+  // stands where the service is made, and may be more than one thing.
+  const fromOutside = (name, path, m) => {
+    let b = name ? bound(name, path) : null;
+    if (!b || !path.slice(b.i + 1).some(isFn)) return false;
+    // const { sender, clock } = deps
+    if (b.how === 'var' && b.id.type === 'ObjectPattern' && b.init) b = ((q) => (q?.name ? bound(q.name, path.slice(0, b.i + 1)) : null))(rootOf(b.init));
+    if (b?.how !== 'param') return false;
+    // (deps: { db: Pool }): whose errors those are is known by the package.
+    return !typesIn(unwrapped(b.param).typeAnnotation).some((name) => /^(?!@\/)[^.#~]/.test(importedFrom(m.program, name) ?? '.'));
   };
   // Whether something is a text, a list or a pattern, and no client of a store.
   const isPlain = (at, m, path, depth = 0) => {
     const n = bare(at);
     if (/Literal$|^ArrayExpression$/.test(n.type)) return true;
     const v = value(n, m, path);
-    if (v?.k === 'arr' || v?.k === 'map' || v?.k === 'c' || v?.k === 'tpl' || v?.k === 'global' && TOTAL.test(v.name) || v?.k === 'global' && PARSES.test(v.name)) return true;
+    if (v?.k === 'arr' || v?.k === 'map' || v?.k === 're' || v?.k === 'c' || v?.k === 'tpl' || v?.k === 'global' && TOTAL.test(v.name) || v?.k === 'global' && PARSES.test(v.name)) return true;
     if (isCall(n) && isMember(bare(n.callee)) && PLAIN.has(nameIn(bare(n.callee)))) return true;
     if (n.type === 'Identifier' && depth < 4) {
       const b = bound(n.name, path);
@@ -1034,4 +1056,74 @@ export function alone(program, at, method) {
     return false;
   }
   return false;
+}
+
+// What a function of the project makes of a caught error that an answer hands
+// it, and whether a parameter that is only named error is one: why nothing of
+// an error is sent, a text saying what was not seen, or null.
+export function followedInto(program, at, method, named, programs) {
+  const path = pathTo(program, at);
+  for (let i = path.length - 2; i >= 0; i--) {
+    const [n, inner] = [path[i], path[i + 1]];
+    if (isFn(n)) break;
+    if (!isCall(n) || !n.arguments.includes(inner)) continue;
+    const callee = bare(n.callee);
+    if ((isMember(callee) ? callee.property : callee).start === method) break;
+    const fn = fnOf(named, program, path.slice(0, i), callee);
+    if (fn && !keepsIt(fn, n.arguments, at)) return safe('own-words', fn);
+  }
+  return onlyNamed(program, path, named, programs);
+}
+function fnOf(named, program, path, callee) {
+  const b = callee.type === 'Identifier' ? bound(callee.name, path) : null;
+  if (b) return b.how === 'said' && isFn(b.node) ? b.node : b.how === 'var' && b.id.type === 'Identifier' && isFn(bare(b.init)) ? bare(b.init) : null;
+  const v = named(program, callee);
+  return v?.k === 'fn' && v.node?.body ? v.node : null;
+}
+function keepsIt(fn, args, at) {
+  const held = new Set(handed(fn.params, args).filter(([, a]) => a.start <= at && at < a.end).map(([n]) => n));
+  if (!held.size || some(fn, (n) => n.type === 'Identifier' && n.name === 'arguments')) return true;
+  const has = (n) => !!n && some(n, (w) => w.type === 'Identifier' && held.has(w.name));
+  const hold = (n) => { const root = rootOf(n); if (root?.name) held.add(root.name); };
+  for (let had = -1; had !== held.size;) {
+    had = held.size;
+    some(fn.body, (n) => {
+      if (n.type === 'VariableDeclarator' && has(n.init)) for (const k of names(n.id)) held.add(k);
+      if (n.type === 'AssignmentExpression' && has(n.right)) hold(n.left);
+      if (isCall(n) && isMember(bare(n.callee)) && GATHERS.test(nameIn(bare(n.callee)) ?? '') && n.arguments.some(has)) hold(bare(n.callee).object);
+      return false;
+    });
+  }
+  if (fn.body.type !== 'BlockStatement') return has(fn.body);
+  let kept = false;
+  within(fn.body, (n) => { if (['ReturnStatement', 'ThrowStatement'].includes(n.type) && has(n.argument)) kept = true; });
+  return kept;
+}
+const isText = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t?.type === 'TSStringKeyword' || t?.type === 'TSUnionType' && t.types.every((q) => /^TS(?:String|Undefined|Null)Keyword$/.test(q.type)); };
+const NOT_FOLLOWED = 'it is a text that a function of the project is handed, and what each of its callers hands it could not be followed';
+function onlyNamed(program, path, named, programs) {
+  const { name } = path.at(-1);
+  const b = name ? bound(name, path) : null;
+  if (b?.how !== 'param' || !isText(b.param)) return null;
+  const place = b.fn.params.indexOf(b.param);
+  let doubt = null;
+  let calls = 0;
+  for (const p of programs()) {
+    const aliases = aliasesIn(p);
+    const caught = (a) => carries(a, new Set(aliases.filter((q) => q.from <= a.start && a.start < q.to).map((q) => q.name)));
+    const leaks = some(p, (n) => {
+      if (!isCall(n)) return false;
+      const callee = bare(n.callee);
+      if (callee.type !== 'Identifier' && !isMember(callee) || fnOf(named, p, pathOf(p, n), callee) !== b.fn) return false;
+      calls++;
+      if (n.arguments.slice(0, place + 1).some((q) => q.type === 'SpreadElement')) { doubt = NOT_FOLLOWED; return false; }
+      const a = bare(n.arguments[place]);
+      if (!a) return false;
+      if (caught(a)) return true;
+      if (!/^(?:String|Null)Literal$/.test(a.type) && (a.type !== 'TemplateLiteral' || a.expressions.length)) doubt = NOT_FOLLOWED;
+      return false;
+    });
+    if (leaks) return null;
+  }
+  return doubt ?? (calls ? safe('own-words', b.fn) : NOT_FOLLOWED);
 }

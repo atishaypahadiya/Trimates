@@ -165,6 +165,16 @@ function listedKey(key, facts, there = true) {
   return [...facts].some((f) => f.v?.k === 'x' && f.t === there && (['includes', 'has', 'some', 'hasOwn', 'hasOwnProperty'].includes(f.v.name) && !(f.v.recv && find(f.v.recv, notWritten)) && !(/^hasOwn/.test(f.v.name) && (f.v.args ?? []).some((a) => !near(a) && find(a, notWritten)))) && (f.v.args ?? []).some(near));
 }
 
+// insert into t (id, doc) values (${id}, ${asJson(body)}), set doc = ${asJson(body)}:
+// what stands there is one column's, whatever made it. A row stands after
+// the table, after set, or after a bare values.
+function oneValue(parts, i) {
+  const before = parts.slice(0, i).map((p) => (typeof p === 'string' ? p : '?')).join('');
+  if (/=\s*$/.test(before)) return true;
+  const list = (before.split(/\bvalues\b/i).slice(1).at(-1) ?? '').replace(/'(?:[^']|'')*'/g, '');
+  return list.split('(').length > list.split(')').length;
+}
+
 function judge(r, on, push) {
   const written = writes(r.trace);
   if (!written.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('writes-nothing', r); }
@@ -173,7 +183,7 @@ function judge(r, on, push) {
     const only = (e.v.args ?? []).slice(1).map((a) => settled(settled(a).props?.get('fields') ?? UNDEF)).find((q) => q.k === 'arr');
     if (only && !only.open && only.items.every(isStr)) { on.safe('fields-listed', e); continue; }
     const whole = op.sql && /\bset\s+\?(?!\?)/i.test(op.sql) ? op.given.flatMap((v) => (v.k === 'arr' ? v.items.slice(0, 1) : [])) : null;
-    const rows = whole ? whole : op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
+    const rows = whole ? whole : op.sql ? op.given.flatMap((v) => (v.k === 'tpl' ? v.parts.filter((_, i) => !oneValue(v.parts, i)) : v.k === 'x' && v.args ? v.args : [])).filter((q) => q.k === 'x' && q.call && q.args?.length === 1).map((q) => q.args[0]) : op.rows;
     // What stands before the where: all of an upsert, which may have none.
     const sets = (v) => { const n = v.parts.findIndex((p) => typeof p === 'string' && /\bwhere\b/i.test(p)); return n < 0 ? v.parts : v.parts.slice(0, Math.max(1, n)); };
     const texts = op.sql ? [...op.given, ...op.links.flatMap((l) => l.args ?? []).map((q) => settled(settled(q).props?.get('sql') ?? UNDEF))] : [];

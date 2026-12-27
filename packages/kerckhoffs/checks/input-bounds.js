@@ -333,6 +333,12 @@ const one = (k) => (typeof k === 'string' ? k.replace(/ies$/, 'y').replace(/(?<!
 const DIGIT = '(?:\\[(?:\\d(?:-\\d)?|\\\\d)+\\]|\\\\d)';
 // A dozen digits at the most: with more, or with no end, it bounds nothing.
 const DIGITS = new RegExp(`^\\^${DIGIT}(?:${DIGIT}\\??){0,2}(?:${DIGIT}?\\{(?:\\d,)?\\d\\})?\\$$`);
+// Digits and nothing else, however many: no sign, so none is under 0.
+const UNSIGNED = new RegExp(`^\\^(?:${DIGIT}(?:[+*?]|\\{\\d+(?:,\\d*)?\\})?)+\\$$`);
+const unsigned = (s) => s?.type === 'string' && UNSIGNED.test(s.pattern ?? '');
+// z.union([z.literal(''), z.string().regex(...)]): of the ways it may be, the one that is no constant.
+const wayOf = (s) => { if (s?.type !== 'union') return s; const ways = (s.read ?? s.of.map((v) => schemaOf(v))).filter((q) => q.type !== 'choice'); return ways.length === 1 ? ways[0] : s; };
+const ofThings = (s) => s?.type === 'array' && itemsOf(s)?.type === 'object';
 const counting = (v, w) => !DIGITS.test(w.schema.pattern ?? '') && !!find(v, (q) => q.k === 'x' && /^(?:Number|parseInt|parseFloat)$/.test(q.name ?? '') && !!find(q, (p) => p === w));
 // body.note is of the body, and does not hand on what else the body holds:
 // body[name] may be any of it.
@@ -346,6 +352,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
   const test = (w, field, whole) => {
     const s = itemsOf(whole);
     if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return; }
+    if (ofThings(whole)) { fields(w, whole, 0); return; }
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
     const ends = endsOf(w, facts);
@@ -392,20 +399,22 @@ function looseIn(value, given, unknown, shown = () => {}) {
     const field = ['body', 'query', 'param'].includes(w.src?.in) && !w.src.dropped && (['[]', '*'].includes(last) ? one(w.src.path.at(-2) ?? '') : last);
     if (w.src && !w.src.dropped && w.src.in === 'body' && w.src.valid) fields(w, w.schema, 0);
     if (!field || !counted(field) || cleared.has(w)) return false;
-    const s = itemsOf(w.schema);
+    const s = wayOf(itemsOf(wayOf(w.schema)));
     if (w.src.valid && s?.type) for (const d of w.deps ?? []) cleared.add(d);
     if (s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return false; }
     looked?.add(field);
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && DIGITS.test(s.pattern ?? '')) { shown('one-of-a-few', s); return false; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return false; }
     if (s?.type === 'object' && !looseInside(s)) { shown('bounded', s); return false; }
+    // days: z.array(Day): how many days there are is no number the caller names.
+    if (ofThings(w.schema)) { fields(w, w.schema, 0); return false; }
     const ends = endsOf(w, [...facts, ...each.filter((a) => find(a.v, (q) => q === w)).flatMap((a) => [...a.facts])], !!find(value, (q) => q.op === '*' && (q.deps ?? []).some((d) => settled(d) === w), opaque));
     // Of a text, min and max are how long it is.
     const long = s?.type === 'string' && (madeNumber(s) || counting(value, w));
     // /^(?:[1-9]|1[0-9]|20)$/ holds the number itself.
     const inPattern = () => { try { const re = new RegExp(s.pattern); return !re.test('-1') && !re.test('99999999'); } catch { return false; } };
     if (s?.type === 'string' && !(s.pattern && inPattern()) && !long && !ends.lower && !ends.upper && !clamps.length && typeof s.min === 'number' && (typeof s.max === 'number' || s.max?.v)) { unknown(`${field} is a text, and only how long it is was held: what number it says could not be told`); return false; }
-    const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
+    const lower = ends.lower || clamps.includes('max') || unsigned(s) || !long && typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
     if (!lower || !upper) out.push({ field, v: w }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
     return false;

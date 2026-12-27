@@ -519,6 +519,26 @@ for (const [name, line] of [
   ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /look first at DELETE \/e\/:id/.test(asked.message), JSON.stringify([most, asked?.message]));
 }
 
+{
+  // What could not be followed is said with its reason, and is not held to be a problem.
+  const why = (n, files) => {
+    for (const [p, body] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', postgres: '3.4.0', kilnkit: '1.0.0' } }), ...files })) { mkdirSync(dirname(join(DIR, n, p)), { recursive: true }); writeFileSync(join(DIR, n, p), body); }
+    return scan(join(DIR, n), { only: ['error-detail'] }).findings.filter((f) => f.kerckhoffs?.byHand).map((f) => f.kerckhoffs.byHand.why);
+  };
+  const handedIn = (n, ask) => why(n, {
+    'service.js': `import postgres from 'postgres'\nconst sql = postgres(process.env.DB)\nexport const makeService = (deps) => { const { sender } = deps; return { async test(id) { try { await ${ask} } catch (error) { return { ok: false, error: error.message } } return { ok: true } } } }`,
+    'index.js': "import { Hono } from 'hono'\nimport { bells } from 'kilnkit'\nimport { makeService } from './service.js'\nconst service = makeService({ sender: bells() })\nconst app = new Hono()\napp.post('/bells/:id', async (c) => { const done = await service.test(c.req.param('id')); return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502) })\nexport default app",
+  });
+  const sent = handedIn('handed-in', 'sender.ring(id)');
+  ok('errors: what is asked of something handed in could not be followed', sent.length === 1 && /handed where it is set up, which could not be followed/.test(sent[0]), JSON.stringify(sent));
+  const both = handedIn('handed-in-and-asked', 'sender.ring(await sql`select tone from bells`)');
+  ok('errors: a store asked beside it is still a problem', both.length === 1 && !/could not be followed/.test(both[0]), JSON.stringify(both));
+  const limit = why('limit', { 'index.js': "import { Hono } from 'hono'\nimport { kept } from 'kilnkit'\nimport postgres from 'postgres'\nconst sql = postgres(process.env.DB)\nclass Refused extends Error {}\nconst most = process.env.MOST ? Number(process.env.MOST) * 1024 : 400\nasync function keep(text) { const [row] = await sql`select most from owners`; const limit = row?.most ?? most; if (text.length > limit) throw new Refused(`Over ${limit}`) }\nconst app = new Hono()\napp.post('/texts', kept(async (c) => { try { await keep(await c.req.text()) } catch (e) { if (e instanceof Refused) return c.json({ error: e.message }, 413) } return c.json({ ok: true }) }))\nexport default app" });
+  ok('errors: a number from the settings is no secret in a text of the project', limit.length === 1 && /^the text is the project's own/.test(limit[0]), JSON.stringify(limit));
+  const named = why('only-named', { 'index.js': '', 'door.ts': "import type { Context } from 'hono'\nimport { kept, rulesOf } from 'kilnkit'\nfunction refuse(c: Context, status: 403, error: string) { return c.json({ error }, status) }\nexport function door(app: any) { app.post('/door', kept(async (c: Context) => { const rule = rulesOf(c.req.path); try { await rule.run() } catch (error) { console.error(error) } return refuse(c, 403, rule.reason) })) }" });
+  ok('errors: a text a function is handed under the name of error could not be followed to every caller', named.length === 1 && /each of its callers hands it could not be followed/.test(named[0]), JSON.stringify(named));
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);
