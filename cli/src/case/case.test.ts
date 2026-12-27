@@ -432,6 +432,25 @@ describe('a case', () => {
     expect(stories.map((s: { title: string; probe: boolean; kinds: string[] }) => [s.title, s.probe, s.kinds])).toEqual([['Any field', true, ['kerckhoffs mass-assignment']], ['All rows', false, ['erlang unbounded-query']]]);
   });
 
+  it('tries again only what waited for a copy that did not start, and answers the model’s try from the new one', async () => {
+    const failed: CopyProof = { ...seen({ state: 'not-tried', reason: 'it did not start', on: [] }), copies: [{ start: 'npm start', started: false, ms: 60_000, why: 'it did not start', reports: [0] }], ask: ['What command starts your app?'] };
+    const { r } = await asking([TRY], failed);
+    expect([r.untried.map((u) => u.n), r.copy!.ask.length]).toEqual([[1, 3], 1]);
+    const again = await r.again!(async (result) => {
+      expect(result.findings).toEqual([OWNER]);
+      return { ...seen({ copy: 0 }), probes: probes('not-seen', { copy: 0 }) };
+    });
+    expect(again.copy!.copies.map((c) => c.started)).toEqual([false, true]);
+    expect([again.untried, again.copy!.ask, again.asked.map((a) => [a.state, a.copy])]).toEqual([[], [], [['not-seen', 1]]]);
+    expect(again.stories.map((s) => s.level)).toEqual(['look']);
+    expect(again.untold.map((e) => e.n)).toContain(1);
+    expect(reportText(again)).toContain('1 report of Kerckhoffs tried there, 1.5 minutes');
+    expect(again.tokens).toBe(r.tokens);
+    expect(again.again).toBeUndefined();
+    const { r: started } = await asking([TRY], seen());
+    expect(started.again).toBeUndefined();
+  });
+
   const FINISH = { tool: 'finish', input: {} };
   const rounds = (sent: Turn[], who: string) => sent.filter((t) => trade(t) === who).length;
   it('ends in the turn of the last post, without sending everything once more', async () => {

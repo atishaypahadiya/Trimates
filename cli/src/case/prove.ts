@@ -31,7 +31,8 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
   const tell = (list: Numbered[], on: (i: number) => string[] = () => [], copy?: number) =>
     list.forEach(({ at, inspector: _i, proof, seen, app: _a, fix: _f, ...finding }, i) => out.tried.push({ ...(at === undefined ? {} : { at }), ...(copy === undefined ? {} : { copy }), finding, state: STATE[proof.state], ...('reason' in proof && proof.reason ? { reason: proof.reason } : 'dev' in proof ? { reason: 'on a dev server' } : {}), on: seen?.length ? seen : on(i) }));
 
-  const several = provings.length > 1;
+  // One app of several, tried alone the second time, is still named.
+  const several = provings.length > 1 || provings[0]!.app?.label !== undefined;
   const { groups, nowhere, order } = several ? shareOut(findings, provings, rel) : { groups: undefined, nowhere: [], order: provings };
   tell(nowhere);
   for (const p of order) {

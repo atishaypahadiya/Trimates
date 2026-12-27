@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants, copyFileSync, lstatSync, mkdirSync, rmSync, type Stats } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { refusedFolder } from '../inspectors/runner.js';
@@ -94,6 +95,32 @@ export async function standing(target: string, { home, signal }: { home: string;
     if (listed.length > MAX_FILES) return { error: `${tidy(target, home)} holds more files than Trimates copies for one run` };
   }
   return { root: target, rel: '', head: '', files: standingFiles(target, listed) };
+}
+
+// What says that a folder is as it was, by the commit and by each file's size and times, read where it is. A touched
+// file counts as a changed one. undefined when it can't be told.
+export async function stateOf(target: string, { home, signal }: { home: string; signal: AbortSignal }): Promise<string | undefined> {
+  const repo = probeRepo(target, home);
+  if (repo.kind === 'unsafe') return undefined;
+  const sum = createHash('sha256');
+  const add = (root: string, rel: string) => {
+    const s = stat(join(root, rel));
+    sum.update(JSON.stringify([rel, s && [s.mode, s.size, s.mtimeMs, s.ctimeMs, s.ino]]));
+  };
+  if (repo.kind === 'git' && repo.head) {
+    const changed = repo.dirty ? changedIn(repo.root, relative(repo.root, target)) : [];
+    if (!changed) return undefined;
+    sum.update(repo.head);
+    for (const file of changed) add(repo.root, file);
+  } else {
+    let files = 0;
+    for await (const found of walk(target, { signal, home })) {
+      if (found.dir) continue;
+      if (++files > MAX_FILES) return undefined;
+      add(target, found.rel);
+    }
+  }
+  return signal.aborted ? undefined : sum.digest('hex');
 }
 
 async function ofCommit(target: string, root: string, head: string, dirty: boolean, id: string, { home, signal }: { home: string; signal: AbortSignal }): Promise<Snapshot | { error: string }> {

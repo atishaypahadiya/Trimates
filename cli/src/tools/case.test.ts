@@ -218,4 +218,101 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
     expect(again.outcome.output).toMatch(/^Proved/);
     expect(given).toHaveLength(1);
   });
+
+  it('runs only the proof on that answer, on the same board and stories, and all of it once the folder changed', async () => {
+    const told = { tool: 'tell_stories', input: { stories: [{ title: 'Pages can be framed', harm: 'exposed', wrong: [{ text: 'No policy is sent.', entries: [1] }], means: { text: 'Another site can show yours.', entries: [1] }, fix: { text: 'Send one.', entries: [1] } }] } };
+    // By what it is asked: working out how to start the app asks the same model.
+    class Telling extends FakeBrain {
+      reading = 0;
+      override async *stream(...[, , , tools]: Parameters<FakeBrain['stream']>): ReturnType<FakeBrain['stream']> {
+        if (tools?.length) this.reading++;
+        if (tools?.some((t) => t.name === 'tell_stories')) yield { type: 'tool_call', call: { id: `c${this.reading}`, name: told.tool, input: told.input } };
+        else yield { type: 'text', text: 'Done.' };
+      }
+    }
+    for (const kind of ['same', 'none', 'committed later', 'edited', 'new file']) {
+      const brain = new Telling('openai', 'm');
+      const s = setup({ kerckhoffs: report1([POLICY]), same: { kind: 'brain', name: 'Model M', brain } });
+      app(s);
+      if (kind !== 'none') {
+        s.git('init', '-q');
+        s.git('add', '-A');
+        s.git('commit', '-q', '-m', 'c');
+        writeFileSync(join(s.project, 'notes.txt'), 'not committed\n');
+      }
+      copying(s, { appStarted: false, probeExit: null, start: { needs: ['it needs dist/main.js'] } });
+      expect((await s.check(only)).outcome.output).toMatch(/^Likely: Pages can be framed[\s\S]*What command starts your app\?$/);
+      const turns = brain.reading;
+      if (kind === 'committed later') (s.git('add', '-A'), s.git('commit', '-q', '-m', 'd'));
+      if (kind === 'edited') writeFileSync(join(s.project, 'server.js'), "require('http').createServer().listen(process.env.PORT || 1)\n");
+      if (kind === 'new file') writeFileSync(join(s.project, 'b.js'), '1\n');
+      const given = copying(s);
+      const { outcome } = await s.check({ ...only, start: 'node server.js --port 3000' });
+      const alone = kind === 'same' || kind === 'none';
+      expect([kind, s.k.calls().length, brain.reading > turns]).toEqual([kind, alone ? 1 : 2, !alone]);
+      expect([given.length, given[0]!.start]).toEqual([1, 'node server.js --port 3000']);
+      expect(readdirSync(join(s.home, 'Library/Caches/Trimates/runs'))).toEqual([]);
+      if (!alone) continue;
+      expect(s.asked[1]!.title).toBe(`Start ${s.project}`);
+      const fact = (label: string) => s.asked[1]!.facts!.find(([l]) => l === label)![1];
+      expect(fact('Costs')).toMatch(/^no tokens for reading/);
+      expect(outcome.output).toMatch(/^Proved: Pages can be framed/);
+      expect(outcome.output).not.toMatch(/What command starts|could not be tried/);
+      const runs = readdirSync(join(s.trimatesHome, 'runs')).filter((d) => existsSync(join(s.trimatesHome, 'runs', d, 'tried.json')));
+      expect(runs).toHaveLength(1);
+      const tried = JSON.parse(readFileSync(join(s.trimatesHome, 'runs', runs[0]!, 'tried.json'), 'utf8'));
+      expect(tried.copies.map((c: { started: boolean }) => c.started)).toEqual([false, true]);
+      expect(tried.stories[0]).toMatchObject({ level: 'proved', tried: 'seen', reasons: [] });
+      // It started, so the next time it is a check like any other.
+      await s.check({ ...only, start: 'node server.js --port 3000' });
+      expect(s.k.calls()).toHaveLength(2);
+    }
+  });
+
+  it('starts only the app that did not answer, of several', async () => {
+    const at = (name: string) => ({ ...POLICY, file: `apps/${name}/server.js` });
+    const s = setup({ kerckhoffs: report1([at('web'), at('api')]) });
+    writeFileSync(join(s.project, 'package.json'), JSON.stringify({ name: 'all', private: true, workspaces: ['apps/*'] }));
+    for (const name of ['web', 'api']) {
+      mkdirSync(join(s.project, 'apps', name), { recursive: true });
+      writeFileSync(join(s.project, 'apps', name, 'package.json'), JSON.stringify({ name, scripts: { start: 'node server.js' } }));
+      writeFileSync(join(s.project, 'apps', name, 'server.js'), "require('http').createServer().listen(process.env.PORT)\n");
+    }
+    const live = JSON.stringify({ ...report1([at('web'), at('api')]), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [] } } }).replace('"findings":[', '"findings":[{"schema":"finding/1","specialist":"kerckhoffs","check":"csp-missing","severity":"warning","message":"GET / has no Content-Security-Policy.","detection":["live"],"where":{"endpoints":[{"method":"GET","route":"/"}]}},');
+    copying(s);
+    const in64 = (text: string) => Buffer.from(text).toString('base64');
+    const started: string[] = [];
+    let works = (dir: string) => dir.endsWith('web');
+    s.ctx.inspectors!.prover!.run = async (r) => {
+      const dir = r.recipe.appDir ?? '';
+      started.push(`${dir}: ${r.recipe.start}`);
+      if (!works(dir)) return { appStarted: false, probeExit: null, start: { needs: ['it needs dist/main.js'] } } as Awaited<ReturnType<Prover['run']>>;
+      return { appStarted: true, probeExit: 1, report: live, seen: readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: in64(`/srv/app/${dir}`), argv: in64('node\0server.js\0') }] })! } as Awaited<ReturnType<Prover['run']>>;
+    };
+    const first = (await s.check(only)).outcome.output;
+    expect(first).toMatch(/^Proved\n- Kerckhoffs csp-missing: apps\/web\/server\.js:1\. On a running copy[\s\S]*\nLikely\n- Kerckhoffs csp-missing: apps\/api\/server\.js:1\n/);
+    expect(first).toMatch(/What command starts apps\/api\?$/);
+    started.length = 0;
+    works = () => true;
+    const { output } = (await s.check({ ...only, starts: { 'apps/api': 'node server.js --port 3000' } })).outcome;
+    expect(started).toEqual(['apps/api: node server.js --port 3000']);
+    expect(output).toMatch(/^Proved\n- Kerckhoffs csp-missing \(2\): apps\/web\/server\.js:1, apps\/api\/server\.js:1/);
+    expect(output).not.toMatch(/What command starts|could not be tried/);
+    expect(s.k.calls()).toHaveLength(1);
+  });
+
+  it('starts nothing again on a no, and keeps the answer’s place for the next time', async () => {
+    const s = setup({ kerckhoffs: report1([POLICY]) });
+    app(s);
+    copying(s, { appStarted: false, probeExit: null, start: { needs: ['it needs dist/main.js'] } });
+    await s.check(only);
+    const given = copying(s);
+    const ask = s.ctx.permit!.ask;
+    s.ctx.permit!.ask = async (r) => (await ask(r), 'no');
+    expect((await s.check({ ...only, start: 'node server.js' })).outcome.summary).toBe('You said no');
+    expect(given).toHaveLength(0);
+    s.ctx.permit!.ask = ask;
+    expect((await s.check({ ...only, start: 'node server.js' })).outcome.output).toMatch(/^Proved/);
+    expect(s.k.calls()).toHaveLength(1);
+  });
 });

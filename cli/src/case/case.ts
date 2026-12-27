@@ -82,6 +82,8 @@ export type CaseReport = {
   noCopy?: string;
   // What the model asked to have tried, each once: the entry, the route, and what the probe had done there.
   asked: Asked[];
+  // Tries the reports whose copy never answered once more, on the same board and stories; there when there are any.
+  again?: (prove: Prove) => Promise<CaseReport>;
   items: Item[];
   open: Item[];
   notListed: number;
@@ -222,15 +224,32 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   const shown = new Map<CopyProof['tried'][number], number>();
   let settled = false;
   const found = results.kerckhoffs;
-  const proof = (async () => {
-    if (typeof o.prove !== 'function' || !found || found.status === 'error' || !reported.length || o.signal.aborted) return;
+  const findings = found?.findings.filter((f) => !f.notRun) ?? [];
+  // which: the reports to try, by their place among those of Kerckhoffs.
+  const attempt = async (prove: Prove, which: number[]) => {
+    settled = false;
+    noCopy = undefined;
+    let got: CopyProof;
     try {
-      copy = await o.prove({ ...found, findings: found.findings.filter((f) => !f.notRun) });
+      got = await prove({ ...found!, findings: which.map((i) => findings[i]!) });
     } catch (error) {
-      noCopy = `it broke off: ${hide((error as Error).message)}`;
+      const why = `it broke off: ${hide((error as Error).message)}`;
+      if (copy) copy.partial.push(why);
+      else noCopy = why;
       return;
     }
-    for (const t of copy.tried) {
+    const before = copy?.copies.length ?? 0;
+    const later = <T extends { copy?: number }>(x: T): T => (x.copy === undefined ? x : { ...x, copy: x.copy + before });
+    const tried = got.tried.map((t) => ({ ...later(t), ...(t.at === undefined ? {} : { at: which[t.at]! }) }));
+    copy = {
+      tried: [...(copy?.tried ?? []), ...tried],
+      copies: [...(copy?.copies ?? []), ...got.copies.map((c) => ({ ...c, reports: c.reports.map((i) => which[i]!) }))],
+      ask: got.ask,
+      said: [...(copy?.said ?? []), ...got.said],
+      partial: [...(copy?.partial ?? []), ...got.partial],
+      probes: [...(copy?.probes ?? []), ...got.probes.map(later)],
+    };
+    for (const t of tried) {
       const on = t.on.length ? ` on ${t.on.slice(0, 5).join(', ')}` : '';
       const n = t.at === undefined ? undefined : reported[t.at]!.n;
       const about = t.finding.message;
@@ -241,10 +260,23 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       } else if (t.state === 'not-tried') untried.push({ n, reason: hide(t.reason ?? 'no reason was given') });
       else board.add({ by: COPY, kind: 'tried', grade: t.state === 'seen' ? 'seen' : 'check', says: t.state === 'seen' ? `Seen${on}${t.reason ? `, ${t.reason}` : ''}: ${about}` : `Tried and not seen${on}${t.reason ? `: ${t.reason}` : ''}`, places: [], trade: 'kerckhoffs', about: n });
     }
-  })().then(() => {
+  };
+  const answerAsked = () => {
     settled = true;
     asked.forEach(settle);
-  });
+  };
+  const proof = (typeof o.prove === 'function' && found && found.status !== 'error' && reported.length && !o.signal.aborted ? attempt(o.prove, reported.map((_, i) => i)) : Promise.resolve()).then(answerAsked);
+  // The reports whose copy never answered: what a command that starts the app would still let be tried.
+  const waiting = () => {
+    if (!found || found.status === 'error') return [];
+    const all = reported.map((_, i) => i);
+    if (!copy?.copies.length) return all;
+    const at = (started: boolean) => new Set(copy!.copies.filter((c) => c.started === started).flatMap((c) => c.reports));
+    const [did, not] = [at(true), at(false)];
+    return all.filter((i) => not.has(i) && !did.has(i));
+  };
+  // How long the check took, without the time a person took to answer.
+  let closed: number | undefined;
   let refusedPosts = 0;
   let refusedSentences = 0;
   let posts = 0;
@@ -256,6 +288,8 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     const aside = setAside(stories, board);
     const asideFile = o.boardFile && aside.length ? join(dirname(o.boardFile), 'set-aside.txt') : undefined;
     if (asideFile) writeFileSync(asideFile, asideText(aside), { mode: 0o600 });
+    if (closed === undefined) closed = Date.now() - started;
+    const left = waiting();
     const made: CaseReport = {
       base: o.snapshot.base,
       credentials: o.snapshot.credentials,
@@ -268,9 +302,9 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       aside,
       ...(asideFile ? { asideFile } : {}),
       ...(copy ? { copy } : {}),
-      untried,
+      untried: [...untried],
       ...(noCopy ? { noCopy } : {}),
-      asked: answered,
+      asked: [...answered],
       items,
       open: items.filter(isOpen),
       notListed: lists.reduce((n, l) => n + l.left, 0),
@@ -282,7 +316,19 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       tokens: budget.spent,
       sentAgain: budget.again,
       tokensGuessed: budget.guessed,
-      ms: Date.now() - started,
+      ms: closed,
+      ...(left.length && !o.signal.aborted ? { again: async (prove: Prove) => {
+        const since = Date.now();
+        const numbers = new Set(left.map((i) => reported[i]!.n));
+        const open = new Set(answered.filter((a) => a.state === 'not-tried').map((a) => a.n));
+        untried.splice(0, untried.length, ...untried.filter((u) => !numbers.has(u.n) && !open.has(u.n)));
+        answered.splice(0, answered.length, ...answered.filter((a) => !open.has(a.n)));
+        await attempt(prove, left);
+        settled = true;
+        asked.filter((a) => open.has(a.n)).forEach(settle);
+        closed! += Date.now() - since;
+        return report(told, storyEnd);
+      } } : {}),
     };
     if (o.boardFile) writeFileSync(join(dirname(o.boardFile), 'tried.json'), `${JSON.stringify(triedOf(made), null, 1)}\n`, { mode: 0o600 });
     return made;
