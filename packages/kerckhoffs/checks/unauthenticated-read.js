@@ -37,7 +37,9 @@ import { projectOf } from '../lib/refs.js';
 import { TESTY } from './secret-in-url.js';
 
 export const CHECK = 'unauthenticated-read';
-const PUBLIC = /publi[cs]|publish|visib|approved|listed|shared?\b|share_|featured/i;
+const PUBLIC = /publi[cs]|(?<!un)publish|visib|(?<!un)approved|(?<!un)listed|shared?\b|share_|featured/i;
+// published: false, eq(notes.published, false), published = false.
+const HIDDEN = /["'`]?\w*(?:publi[cs]|publish|visib|approved|listed|shared|featured)\w*["'`]?\s*(?:[:=,]|=>|\bis\b)\s*(?:false|null|0)\b/gi;
 const OPEN_PATH = /\/(?:public|share|shared|embed|webhooks?|health\w*|status|demo|mock\w*|test|example)(?:\/|$)/i;
 const HARD = /(?:^id_|(?:^|_)(?:id|uuid|token|code|slug|email|mail|phone|key|ref|hash|secret|number|cpf|ssn|username|name)$)/i;
 const NUMBER = /(?:^|_)id(?:_|$)|id$/i;
@@ -93,7 +95,8 @@ function pickedBy(op, rows) {
       visit(w);
     } else asked.push({ column: '?', fixed: false });
   }
-  if (PUBLIC.test(text) || asked.some((a) => PUBLIC.test(a.column))) return { how: 'public' };
+  const hidden = (a) => a.fixed && a.node && ['BooleanLiteral', 'NullLiteral', 'NumericLiteral'].includes(a.node.type) && !a.node.value;
+  if (PUBLIC.test(text.replace(HIDDEN, '')) || asked.some((a) => PUBLIC.test(a.column) && !hidden(a) && !(a.node && op.f.text.slice(a.node.start, a.node.end) === 'false'))) return { how: 'public' };
   const loose = asked.filter((a) => !a.fixed);
   if (!op.many && !loose.length) return { how: 'single' };
   const col = (name) => op.table.cols.get(name) ?? [...op.table.cols.values()].find((c) => c.as === name || words(c.name) === words(name));

@@ -39,10 +39,11 @@ import { composeFiles, readCompose } from '../lib/compose.js';
 import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { outsideRoutes } from '../lib/aside.js';
 
 export const CHECK = 'secret-fallback';
 const CODE = /\.(?:[cm]?js|[cm]?ts)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
+const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
 const MORE = [['JWT'], ['SIGNING'], ['HMAC'], ['SALT'], ['API', 'KEY'], ['SESSION', 'KEY'], ['COOKIE', 'KEY'], ['ENCRYPTION', 'KEY'], ['PRIVATE', 'KEY']];
 const WHERE_TAILS = ['FILE', 'PATH', 'DIR', 'URL', 'URI', 'ENDPOINT', 'HOST', 'NAME'];
 // A name's last word is what it names: how long a token lasts is no token.

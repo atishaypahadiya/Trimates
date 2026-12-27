@@ -152,12 +152,27 @@ export const changesPlan = (reach) => reach.bodies.some((b) => tokensOf(b).some(
 const CALLER = /^(?:user|session|user_?id|currentUser|caller|account|auth|claims|uid|member|viewer)$/i;
 const IDS = /(?:^|_)id$|Id$|[a-z]id$/;
 const ID = { test: (f) => IDS.test(f) && !/(?:valid|paid|void|grid|android|uuid)$/i.test(f) };
+// A log names an id and holds it to nobody.
+function withoutLogs(all) {
+  const out = [];
+  for (let i = 0; i < all.length; i++) {
+    if (isName(all[i], ['console', 'logger', 'log']) && !dot(all[i - 1])) {
+      const o = isPunct(all[i + 1], '(') ? i + 1 : dot(all[i + 1]) && isPunct(all[i + 3], '(') ? i + 3 : -1;
+      let d = 0;
+      let c = o;
+      if (o > 0) for (; c < all.length; c++) { if (isPunct(all[c], '(')) d++; else if (isPunct(all[c], ')') && --d === 0) break; }
+      if (o > 0) { i = c; continue; }
+    }
+    out.push(all[i]);
+  }
+  return out;
+}
 // What a middleware holds to the caller: the names of the ids it takes from
 // the request, where it also names the caller and turns some away.
 export function heldBy(layer) {
   const out = new Set();
   for (const body of layer.bodies) {
-    const all = tokensOf(body);
+    const all = withoutLogs(tokensOf(body));
     if (!all.some((t) => t.type === 'name' && CALLER.test(t.value)) || !all.some((t) => t.type === 'num' && /^40[134]$/.test(t.value) || isName(t, 'throw'))) continue;
     all.forEach((t, k) => {
       if (!isName(t, ['params', 'body', 'query']) || !dot(all[k - 1])) return;

@@ -455,6 +455,7 @@ describe('a header finding only the dev server shows', () => {
     const csp = '/*\n  Content-Security-Policy: default-src \'self\'; base-uri \'self\'\n';
     for (const start of ['vite', 'node server.js'])
       expect(withProduction({ 'public/_headers': csp }, start)[0]).toBe("csp-missing couldnt-test: your live site sends this header by apps/web/public/_headers:2, which the server in the VM doesn't apply");
+    for (const start of ['vite', 'node server.js']) expect(withProduction({ 'public/_headers': csp }, start).filter((f) => f.startsWith('csp-missing'))).toHaveLength(1);
     expect(withProduction({ 'public/_headers': csp }, 'wrangler pages dev dist')[0]).toBe('csp-missing proved');
   });
 

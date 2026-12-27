@@ -28,6 +28,8 @@ import { TESTY } from './secret-in-url.js';
 export const CHECK = 'password-hash-sent';
 // What a query says when it asks for the caller's own row.
 const CALLER = /\b(?:session|currentUser|current_user|authUser|caller|viewer|claims|decoded|payload|token)\b|\b(?:req|request|ctx|context|c|res\.locals)\.(?:user|auth|session|userId|jwt|token)\b|\buser\??\.(?:id|_id|sub|email)\b|\bauth\w*\(\)/i;
+// A part of a mail address finds other people's rows, not one's own.
+const SEARCHES = /\b(?:contains|startsWith|endsWith|search|i?like|\$?regex|not|ne)\b/i;
 const LOOKUP = /\b(?:e_?mail|user_?name|login|phone)\b/i;
 
 export function run(root) {
@@ -51,7 +53,8 @@ export function run(root) {
         if (kindOf(c.table, c.col.name) !== 'password' || !keepsAccounts(c.table)) continue;
         const { op } = c;
         const where = op.cond ?? (op.where ? op.f.text.slice(op.where.start, op.where.end) : '') + (op.filters ?? []).map((x) => (x.value ? op.f.text.slice(x.value.start, x.value.end) : '')).join(' ');
-        const theirs = c.inside ? !CALLER.test(where) : op.many ? !CALLER.test(where) && !LOOKUP.test(where) : !op.write && !!where && !CALLER.test(where) && !LOOKUP.test(where);
+        const own = CALLER.test(where) || !c.inside && LOOKUP.test(where) && !SEARCHES.test(where);
+        const theirs = !own && (c.inside || op.many || !op.write && !!where);
         const mine = !c.inside && !theirs;
         if (mine) continue;
         const rank = (theirs ? 2 : 0) + (c.unclear ? 0 : 1);

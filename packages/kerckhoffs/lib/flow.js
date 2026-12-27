@@ -22,7 +22,7 @@ import { Modules } from './app/modules.js';
 const STEPS = 6000;
 const DEEP = 60;
 const CALLERS = 30;
-const LARGEST = 1_500_000;
+export const LARGEST = 1_500_000;
 const FN = /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ObjectMethod|ClassMethod|ClassPrivateMethod)$/;
 const isFn = (n) => !!n && FN.test(n.type);
 const WRAP = /^(?:TSAsExpression|TSNonNullExpression|TSSatisfiesExpression|TSTypeAssertion|TypeCastExpression|ParenthesizedExpression|AwaitExpression|ChainExpression|JSXExpressionContainer|TSInstantiationExpression)$/;
@@ -269,7 +269,7 @@ export class Flow {
 
   visit(n, f, ctx, path, depth) {
     if (this.sink.stop?.(n, f, this, ctx)) return this.start('fixed', n, f);
-    if (path[path.length - 1] === 'length' && path.length === 1) return this.start('fixed', n, f);
+    if (path[path.length - 1] === 'length' && path.length === 1 && !this.bag(n, f)) return this.start('fixed', n, f);
     switch (n.type) {
       case 'StringLiteral': case 'NumericLiteral': case 'BooleanLiteral': case 'NullLiteral': case 'RegExpLiteral': case 'BigIntLiteral':
       case 'UpdateExpression': case 'JSXElement': case 'JSXFragment': case 'ClassExpression': case 'ClassDeclaration': case 'JSXText': case 'ImportMeta': case 'MetaProperty':
@@ -298,7 +298,14 @@ export class Flow {
         const [p, ...rest] = path;
         if (p === '#') return n.properties.some((x) => x.type === 'SpreadElement' || x.computed) ? this.start('unknown', n, f, [], 'its names are worked out as the code runs') : this.start('fixed', n, f);
         const named = p && p !== '*' ? n.properties.filter((x) => x.key && keyName(x.key, x.computed) === p) : [];
-        if (named.length) return this.many(named.map((x) => x.value ?? x), f, ctx, rest, depth);
+        if (named.length) {
+          // { sort: 'id', ...query }: what is spread after a name takes its place.
+          const last = n.properties.indexOf(named.at(-1));
+          const over = n.properties.slice(last + 1);
+          this.many(over.filter((x) => x.type === 'SpreadElement'), f, ctx, path, depth);
+          this.many(over.filter((x) => x.computed && keyName(x.key, true) === null).map((x) => x.value ?? x), f, ctx, rest, depth);
+          return this.many(named.map((x) => x.value ?? x), f, ctx, rest, depth);
+        }
         const spread = n.properties.filter((x) => x.type === 'SpreadElement');
         if (p && p !== '*') { const loose = n.properties.filter((x) => x.computed && keyName(x.key, true) === null); if (!spread.length && !loose.length) return this.start('fixed', n, f); this.many(spread, f, ctx, path, depth); return this.many(loose.map((x) => x.value ?? x), f, ctx, rest, depth); }
         if (!n.properties.length) return this.start('fixed', n, f);
@@ -419,11 +426,25 @@ export class Flow {
     return this.start('unknown', n, from, path, `${want} was not found in ${f.file}`);
   }
 
+  // req.query, or a body that was read: whoever sends it names what is in it,
+  // so its size and length are values like any other.
+  bag(node, f, left = 6) {
+    const n = bare(node);
+    if (!n || !left) return false;
+    if (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') return /^(?:query|body|params)$/.test(keyName(n.property, n.computed) ?? '') && REQUEST_NAME.test(rootName(n.object) ?? '');
+    if (isCall(n)) return /^(?:json|formData|parseBody)$/.test(nameOf(n.callee) ?? '') || /^(?:parse|parseAsync)$/.test(nameOf(n.callee) ?? '') && this.bag(n.arguments[0], f, left - 1);
+    if (n.type !== 'Identifier') return false;
+    const b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
+    if (!b || b.writes.length) return false;
+    if (b.kind === 'param') return /^(?:query|body|params|searchParams)$/.test(b.path.at(-1) ?? '');
+    return !!b.init && (b.path.length ? b.path.length === 1 && /^(?:query|body|params)$/.test(b.path[0]) && REQUEST_NAME.test(rootName(b.init) ?? '') : this.bag(b.init, f, left - 1));
+  }
+
   member(n, f, ctx, path, depth) {
     if (this.guarded(n, f)) return this.start('fixed', n, f);
     if (this.doubt) { const what = this.doubt; this.doubt = null; return this.start('unknown', n, f, [], what, true); }
     const key = keyName(n.property, n.computed);
-    if (key === 'length' || key === 'size') return this.start('fixed', n, f);
+    if ((key === 'length' || key === 'size') && !this.bag(n.object, f)) return this.start('fixed', n, f);
     const o = bare(n.object);
     if (o.type === 'ThisExpression' && key) return this.own(n, key, f, ctx, path, depth);
     return this.at(o, f, ctx, [key ?? '*', ...path], depth);

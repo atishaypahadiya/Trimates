@@ -3,6 +3,7 @@
 // random letters of both cases and digits, so one that splits into plain
 // words has never been a key.
 
+import { served } from './aside.js';
 // Kerckhoffs's own fixtures may not hold a value in a live format, so this
 // marker stands for a real one there and is never taken for made up.
 const STANDS_FOR_A_KEY = /KERCKHOFFS|KRKHOFFS/;
@@ -66,8 +67,8 @@ export function doubtOfUrl(text, inTest, inExample = false) {
 }
 
 // Files that only a test runner loads.
-const IN_TESTS = /(?:^|\/)(?:[\w-]*tests?|__tests__|specs?|fixtures?|[\w-]*e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
-export const inTests = (file) => IN_TESTS.test(file);
+const IN_TESTS = /(?:^|\/)(?:(?:[\w-]*[-_]|unit|integration|functional|acceptance|smoke|load|api)?tests?|__tests__|specs?|fixtures?|[\w-]*e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
+export const inTests = (file) => IN_TESTS.test(served(file));
 
 // The same as doubtOfUrl, for any key lib/keys.js recognised.
 export function doubtOfKey(key, value, file) {

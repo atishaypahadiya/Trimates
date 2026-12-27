@@ -71,7 +71,7 @@ import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
 import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
-import { isAside, isMinified as isPacked, isTool } from '../lib/aside.js';
+import { isAside, isMinified as isPacked, isTool, outsideRoutes } from '../lib/aside.js';
 import { ErrorText } from '../lib/error-text.js';
 import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
@@ -103,7 +103,7 @@ export const REASONS = quiet('error-detail', {
   'fixed-text-of-the-plugin': { says: 'the plugin that refuses a token words it the same each time', breaks: ['stack'] },
 });
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
+const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 const LEAKY = new Set(['stack', 'message', 'detail', 'sql', 'query', 'hint', 'where', 'sqlMessage', 'cause']);
 const YES_NO = new Set(['some', 'every', 'includes', 'startsWith', 'endsWith', 'test', 'has', '!']);

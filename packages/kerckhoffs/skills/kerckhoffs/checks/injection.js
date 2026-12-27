@@ -38,7 +38,8 @@ import { parseText } from '../lib/parse.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
-import { Flow, bare, children } from '../lib/flow.js';
+import { Flow, bare, children, LARGEST } from '../lib/flow.js';
+import { outsideRoutes } from '../lib/aside.js';
 
 const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || !URL.canParse(next, origin) || new URL(next, origin).origin !== origin) next = '/'. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
 export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter', 'redirect-filter'];
@@ -53,7 +54,7 @@ const META = {
 };
 const WHOLE_REQUEST = /^(?:req|request|ctx\.request|ctx|event)\.(?:body|query|params)$/;
 const CODE = /\.(?:[cm]?js|ts|mts|cts|jsx|tsx|vue|svelte|html?)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.[cm]?ts$/i;
+const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.[cm]?ts$/i);
 // Code of others the project carries with it: its tools, and libraries as
 // they were packed. A person who runs the project did not write it, and
 // dependency-advisory reads what is known of it.
@@ -260,6 +261,7 @@ export function run(root) {
     if (!LOOK.test(text)) return;
     if (PACKED(text)) { carried.push(file); return; }
     const f = flow.open(file);
+    if (!f && text.length > LARGEST) { gaps.push(`${file}: too large to follow, so SQL, shell, HTML, link, eval and redirect sinks in it were not judged`); return; }
     if (!f) { notes.push(`${file}: not read as JavaScript (${flow.unread.get(file) ?? 'it could not be read'}); SQL, shell, HTML, link, eval and redirect sinks not judged`); return; }
     judge(f, flow, kinds, push);
   });
