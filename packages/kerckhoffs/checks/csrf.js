@@ -71,6 +71,8 @@ import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand as leftToPerson } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
+import { expressRoutes } from '../lib/handlers.js';
+import { sentNames } from '../lib/standing.js';
 import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
 
 export const CHECK = 'csrf';
@@ -81,6 +83,7 @@ const PASSED_ON = 'the handler written here calls next() and changes nothing its
 const HELD_BACK = {
   lax: 'the code sets a cookie SameSite=Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
   strict: 'the code sets a cookie SameSite=Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
+  unclear: 'the code sets cookies with a SameSite of their own, and which of them says who is signed in could not be told',
   library: 'the session library sets its cookie SameSite=Lax unless it is told otherwise, and no other setting was found; a page on another subdomain of this one could still send it',
 };
 // Next.js: cookies() from next/headers, request.cookies, and the session
@@ -91,6 +94,22 @@ const GUARD_NAME = /csrf|xsrf|csurf|lusca|sameOrigin|sameSite|checkOrigin|verify
 const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.origin\b|\[['"`]origin['"`]\]|\.get\(\s*['"`]origin['"`]\s*\)/i;
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete)\b/i;
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|save)$/;
+
+const ENTRY = /(?:^|\/)(?:(?:log|sign)-?(?:in|up|out|off)(?:-(?:options|verify|challenge))?|2fa\/verify|register|refresh(?:-?token)?|forgot-?password|reset-?password)$/i;
+const AT_THE_DOOR = 'it signs a visitor in or out or renews the session, and how much it matters that another site can start that is for whoever runs the app to say';
+const DOES = /(?:^|[/_-])(?:un\w+|delete|remove|disconnect|cancel|approve|reject|revoke|reset|toggle|enable|disable|activate|deactivate|leave|join|accept|decline|archive|restore|clear|add|set|update|change|transfer|purge|destroy|subscribe|follow|like|vote|publish|promote|demote|ban|mark)(?:[/_:-]|$)/i;
+// Why a GET that changes something may be nothing another site gains by, or
+// null where the request picks what is changed or the path says what it does.
+function mild(ctx, r) {
+  const { tokens } = ctx;
+  const { from, to, req } = r.handler;
+  if (/(?:log|sign)-?(?:out|off)/i.test(r.path)) return 'it signs the visitor out, and how much that matters is for whoever runs the app to say';
+  const sent = req ? [...sentNames(ctx, from, to, ['params', 'query'].map((p) => [req, p])).values()] : [];
+  const named = [...r.path.matchAll(/:(\w+)/g)].map((m) => m[1]);
+  if ([...sent, ...named].some((f) => /token|code|state|signature|sig$|hash|key|nonce|ticket/i.test(f))) return 'the request carries a token or a code, which another site would have to know';
+  if (named.length || sent.length || DOES.test(r.path)) return null;
+  return 'nothing in the request picks what it changes, so a visit from elsewhere may do no more than one of their own';
+}
 
 function writesIn(ctx, from, to) {
   const { tokens } = ctx;
@@ -436,7 +455,7 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    const ctx = follow.own(file, text, tokens);
+    const home = follow.own(file, text, tokens);
     const proj = projectOf(root, file) ?? '.';
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) if (r.kind === 'action') {
@@ -445,8 +464,9 @@ export function run(root) {
     }
     const open = [];
     const later = [];
-    for (const r of routes) {
+    for (const { r, ctx } of expressRoutes(follow, home, routes)) {
       if (!r.handler) continue;
+      const { tokens, text } = ctx;
       // A Next.js server action accepts only POST, and Next.js aborts one
       // whose Origin is not the Host [S64]: the forgery check is the
       // framework's, unless allowedOrigins widens it (below). Route
@@ -456,27 +476,29 @@ export function run(root) {
       const guarded = middlewareOf(r, uses).some((m) => m.name && GUARD_NAME.test(m.name)) || GUARD_TEXT.test(text.slice(tokens[from].start, tokens[to].end));
       if (r.method === 'GET') {
         const w = writesIn(ctx, from, to);
-        if (w < 0 || !authenticatedAt(r, uses, tokens, w) || provedByProgram(follow, ctx, from, w) || knownByCookie(follow, ctx, r, uses) === 'no') continue;
-        const locations = [{ file, line: r.line }, ...(tokens[w].line !== r.line ? [{ file, line: tokens[w].line }] : [])];
-        const said = reads({ path: r.path, file }, { file, line: tokens[w].line }, locations);
+        if (w < 0 || !authenticatedAt(r, uses, tokens, w) || provedByProgram(follow, ctx, from, w) || knownByCookie(follow, home, r, uses, ctx) === 'no') continue;
+        const locations = [{ file, line: r.line }, ...(ctx !== home || tokens[w].line !== r.line ? [{ file: ctx.file, line: tokens[w].line }] : [])];
+        const said = reads({ path: r.path, file }, { file: ctx.file, line: tokens[w].line }, locations);
+        const little = mild(ctx, r);
         if (sameSiteOf(follow, proj) === 'strict') leftToPerson(said, HELD_BACK.strict);
+        else if (little) leftToPerson(said, little);
         continue;
       }
       if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || guarded) continue;
       if (!authenticatedAt(r, uses, tokens, to)) continue;
       const reach = follow.reach(ctx, [from, to]);
       const wrote = writesIn(ctx, from, to);
-      if (turnsOthersAway(reach) || behind(follow, ctx, r, uses, turnsOthersAway) || provedByProgram(follow, ctx, from, wrote < 0 ? to : wrote) || knownByCookie(follow, ctx, r, uses) === 'no') continue;
+      if (turnsOthersAway(reach) || behind(follow, home, r, uses, turnsOthersAway) || provedByProgram(follow, ctx, from, wrote < 0 ? to : wrote) || knownByCookie(follow, home, r, uses, ctx) === 'no') continue;
       const asked = !letsEverySite(follow, proj);
       if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }
-      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, ctx, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.')))))) continue;
-      open.push(r);
+      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.')))))) continue;
+      open.push({ ...r, ctx });
     }
     if (!open.length) { if (later.length) unguarded(file, later, false, null, ASKED_FIRST); return; }
-    const passes = (r) => { const { from, to } = r.handler; return !r.kind && writesIn(ctx, from, to) < 0 && tokens.slice(from, to + 1).some((t, k, all) => isName(t, 'next') && isPunct(all[k + 1], '(') && isPunct(all[k + 2], ')')); };
+    const passes = (r) => { const { from, to } = r.handler; return !r.kind && writesIn(r.ctx, from, to) < 0 && r.ctx.tokens.slice(from, to + 1).some((t, k, all) => isName(t, 'next') && isPunct(all[k + 1], '(') && isPunct(all[k + 2], ')')); };
     const does = open.filter((r) => !passes(r));
     const held = HELD_BACK[sameSiteOf(follow, proj)] ?? null;
-    if (does.length) unguarded(file, does, false, null, held);
+    if (does.length) unguarded(file, does, false, null, held ?? (does.every((r) => ENTRY.test(r.path)) ? AT_THE_DOOR : null));
     else unguarded(file, open, false, null, held ?? PASSED_ON);
   });
   // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
