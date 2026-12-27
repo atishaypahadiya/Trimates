@@ -1,6 +1,6 @@
 // Tests of Rehearse that need no load, no database and no quiet machine.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { findPostgres, startDatabase } from '../lib/rehearse/database.js';
 import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
+import { migrationFor } from '../lib/rehearse/migration.js';
 import { bySite, fullest, settle, verdictOf, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
 import { compare, fixedCopy, improve, knownFix } from '../lib/rehearse/improve.js';
 import { framesOf } from '../lib/rehearse/probes.js';
@@ -131,6 +132,75 @@ console.log(JSON.stringify({ db: db.pid, dir: db.dir, app: a.app.pid, home: a.di
     ok(`crash: after ${signal} neither an app stuck in a loop, the database nor their folders are left`, up && await until(() => !running(at.app) && !running(at.db) && !existsSync(at.dir) && !existsSync(at.home)), JSON.stringify(at));
   }
 }
+// ---- What the database says of a query, and the fix it leads to.
+// pg is no dependency of Erlang: ERLANG_PG names a folder that holds one.
+const PG = process.env.ERLANG_PG ?? join(import.meta.dirname, '..', 'node_modules', 'pg');
+if (postgres && existsSync(PG)) {
+  const seed = `create table people (id int primary key, email text, town text);
+insert into people select i, 'P' || i || '@x.test', 't' || i % 2 from generate_series(1, 20000) i;
+create table trips (id int primary key, person_id int references people, kind text);
+insert into trips select i, i, 'k' || i from generate_series(1, 20000) i;
+create table plans (id int primary key, code text);
+insert into plans select i, 'c' || i from generate_series(1, 40) i;
+analyze;
+`;
+  const root = join(DIR, 'asks'); mkdirSync(join(root, 'node_modules'), { recursive: true });
+  symlinkSync(realpathSync(PG), join(root, 'node_modules', 'pg'));
+  writeFileSync(join(root, 'db.mjs'), "import pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });\nexport const spare = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });\nexport const all = (sql, values) => pool.query(sql, values);\n");
+  const QUERIES = {
+    helper: ['select * from trips where person_id = $1', [7]],
+    expression: ['select * from people where lower(email) = $1', ['p7@x.test']],
+    two: ['select (select count(*) from trips where kind = $1) as a, (select count(*) from people where email = $2) as b', ['k7', 'P7@x.test']],
+    small: ['select * from plans where code = $1', ['c7']],
+    like: ['select * from people where email like $1', ['%7%']],
+    half: ['select * from people where town = $1', ['t1']],
+    writes: ['delete from trips where kind = $1', ['nobody']],
+  };
+  writeFileSync(join(root, 's.mjs'), `import http from 'node:http';
+import { all, spare } from './db.mjs';
+const Q = ${JSON.stringify(QUERIES)};
+http.createServer(async (q, r) => {
+  const name = q.url.slice(1);
+  if (name === 'spare') { await spare.query('select pg_sleep(0.3)'); return r.end('x'); }
+  const [sql, values] = Q[name];
+${Object.keys(QUERIES).map((k) => `  if (name === '${k}') await all(sql, values);`).join('\n')}
+  r.end('x');
+}).listen(1);
+`);
+  const lines = readFileSync(join(root, 's.mjs'), 'utf8').split('\n');
+  const at = (k) => `s.mjs:${lines.findIndex((l) => l.includes(`=== '${k}') await all`)) + 1}`;
+  const db = await startDatabase({ seed });
+  const run = await startApp({ root, entry: 's.mjs', standIn: { port: 1, hosts: [] }, database: db.port, env: { DATABASE_URL: db.url } });
+  try {
+    const get = (k) => fetch(guard.urlOn(run.app, `/${k}`), { signal: AbortSignal.timeout(10_000) }).then((r) => r.text());
+    await run.ask('start');
+    for (const k of Object.keys(QUERIES)) await get(k);
+    const plan = {};
+    for (const k of Object.keys(QUERIES)) plan[k] = await run.ask('plan', { at: at(k) });
+    const sql = (k) => plan[k].read?.map((r) => r.index?.sql ?? null).join('; ');
+    ok('plan: a query that goes through a helper is asked about at the line that calls it', sql('helper') === 'create index trips_person_id_idx on trips (person_id);', JSON.stringify(plan.helper));
+    ok('plan: an index on an expression is written as the query has it', sql('expression') === 'create index people_email_lower_idx on people ((lower(email)));', JSON.stringify(plan.expression));
+    ok('plan: how many rows a table had is told', plan.helper.read[0].rows === 20000 && plan.small.read[0].rows === 40);
+    ok('plan: a condition many rows pass, or one an index cannot serve, asks for none', plan.half.read[0].index === null && plan.like.read[0].index === null, JSON.stringify([plan.half, plan.like]));
+    ok('plan: a statement that writes is planned and not run', plan.writes.read[0].index?.sql === 'create index trips_kind_idx on trips (kind);', JSON.stringify(plan.writes));
+    ok('plan: no value of a query leaves the app', !/k7|P7|p7@/.test(JSON.stringify(plan)));
+    const fixOf = (k, o) => knownFix(root, { resource: 'database', line: at(k), ...o }, plan[k]);
+    const one = fixOf('helper');
+    ok('fix: an index measured to be missing is taken, and said to be measured', one.measured?.sql === sql('helper') && one.measured.rows === 20000 && one.fix.seed === one.measured.sql, JSON.stringify(one));
+    ok('fix: of two that are missing neither is taken', plan.two.read.filter((r) => r.index).length === 2 && fixOf('two').fix === null, JSON.stringify(plan.two));
+    ok('fix: a small table gets none', fixOf('small').fix === null);
+    ok('fix: a measured index is not for a wall that is not the database', fixOf('helper', { resource: 'pool' }).fix === null);
+    const own = migrationFor(['db/0001_a.sql', 'db/0012_b.sql', 'seed.sql'], { name: 'x_idx', sql: 'create index x;' });
+    ok('fix: the index goes in the next numbered migration, and nowhere where none are numbered', own.create === 'db/0013_x_idx.sql' && migrationFor(['seed.sql'], { name: 'x', sql: '' }) === null);
+    await run.ask('start');
+    await Promise.all([1, 2, 3, 4].map(() => get('spare')));
+    const { pools, sites } = await run.ask('stop');
+    ok('pool: of two the one requests waited for is known, and a hold says which it took from', pools.find((p) => p.at[0].line === 3).waiting > 0 && pools.find((p) => p.at[0].line === 2).waiting === 0 && sites.filter((x) => x.kind === 'hold').every((x) => x.pool?.file === 'db.mjs'), JSON.stringify([pools, sites]));
+    const small = whoseLine(root, { resource: 'pool', small: true }, { seen: { pools } });
+    ok('pool: the full one is named where it is made', small.line === 'db.mjs:3' && small.pool === 'db.mjs:3', JSON.stringify(small));
+  } finally { await run.stop(); await db.stop(); }
+} else console.log('SKIP  plan: no PostgreSQL or no pg here');
+
 // ---- The climb, against apps whose limit is known.
 {
   const root = join(DIR, 'many', 'apps', 'one');
@@ -204,6 +274,14 @@ for (const limit of [7, 34, 90, 150]) {
   ok('climb: it stays under its cap', Math.max(...at.rates) === 60);
   const weak = await climb(fake({ sendable: 50 }).run);
   ok('climb: a load that could not be sent is not blamed on the app, and the rate is told', weak.holds === 40 && weak.sender === 80 && weak.wall === null && weak.bendsAt === null, JSON.stringify([weak.holds, weak.sender]));
+  { const f = fake({ limit: 90 }); let n = 0;
+    const thawed = await climb((rate, o) => ([3, 4, 9].includes(++n) ? { frozen: true, answered: 0, errors: 0, unsent: 0, p95Ms: null } : f.run(rate, o)));
+    ok('climb: a step in which the run itself was frozen is done again, and says nothing of the app', thawed.holds > 80 && thawed.holds <= 90 && thawed.sender === null, JSON.stringify([thawed.holds, thawed.sender])); }
+  { const held = (bad) => { let holds = 0; const kinds = []; return climb(async (rate, { seconds, fresh }) => { if (seconds === 20) { holds++; kinds.push(fresh ? 'new' : 'same'); if (bad(holds)) return { answered: 10, errors: 0, unsent: 90, p95Ms: 5 }; } return { answered: rate * seconds, errors: 0, unsent: 0, p95Ms: 5 }; }, { cap: 20 }).then((c) => ({ ...c, kinds: kinds.join() })); };
+    const again = await held((n) => n === 2);
+    ok('climb: a hold that had to start the app again counts from the start', again.heldFor === 40 && again.kinds === 'new,same,new,same' && again.holdUnsure === false, JSON.stringify([again.heldFor, again.kinds]));
+    const never = await held((n) => n % 2 === 0);
+    ok('climb: a hold that keeps being broken off is said not to be known, and is no wall', never.holdUnsure === true && never.heldFor < 40 && never.wall === null && never.overTime === false, JSON.stringify([never.heldFor, never.holdUnsure, never.kinds])); }
   const none2 = await climb(fake({ sendable: 1 }).run).then(() => null, (e) => e.message);
   ok('climb: where not even the first rate could be sent, there is no result', /could not be sent/.test(none2 ?? ''), String(none2));
   { const f = fake({ limit: 90 }); let n = 0;
@@ -218,6 +296,10 @@ if (spawnSync(process.env.ERLANG_K6 ?? 'k6', ['version']).status === 0) {
   const s = await step({ app: run.app, request: { path: '/a/$i', among: 7 }, rate: 10, seconds: 2, dir });
   ok('step: it counts answers and errors', s.answered >= 9 && s.errors >= 9 && s.answered + s.errors <= 22 && s.p95Ms > 0, JSON.stringify(s));
   ok('step: each request asks for another of as many as were named', await (await fetch(guard.urlOn(run.app, '/seen'), { signal: AbortSignal.timeout(10_000) })).text() === '7');
+  const cold = step({ app: run.app, request: { path: '/a' }, rate: 5, seconds: 2, dir });
+  await new Promise((r) => setTimeout(r, 500));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+  ok('step: a run that was stopped for a while is said to be', (await cold).frozen === true);
   const dead = await step({ app: run.app, request: { path: '/die' }, rate: 5, seconds: 5, dir });
   ok('step: an app that dies is said to, and the load stops', dead.died === true, JSON.stringify(dead));
   const over = await step({ app: run.app, request: { path: '/' }, rate: 5, seconds: 1, dir }).then(() => null, (e) => e);

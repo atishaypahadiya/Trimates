@@ -7,6 +7,8 @@ import { closed } from '../child.js';
 import { CAPS, checkApp, checkLoad, urlOn } from './guard.js';
 
 export const TIMEOUT_MS = 5000;
+// The clock ticks every 20 ms, also on a busy machine.
+const FROZEN_MS = 1000;
 
 const arrival = (rate) => (Number.isInteger(rate) ? `rate: ${rate}, timeUnit: '1s'` : `rate: ${Math.round(rate * 10)}, timeUnit: '10s'`);
 
@@ -50,9 +52,14 @@ export async function step({ app, request, rate, seconds, first, dir, k6 = proce
   child.stderr.setEncoding('utf8').on('data', (t) => { said = (said + t).slice(-2000); });
   // The app's port may go to another program once the app is gone.
   let died = false;
-  const watch = setInterval(() => { try { checkApp(app); } catch { died = true; child.kill('SIGKILL'); } }, 20);
+  // A machine that sleeps, or a limiter that freezes the whole run, makes any
+  // app look slow. Only our own clock shows it.
+  let last = performance.now();
+  let frozen = 0;
+  const watch = setInterval(() => { const now = performance.now(); frozen = Math.max(frozen, now - last); last = now; try { checkApp(app); } catch { died = true; child.kill('SIGKILL'); } }, 20);
   const code = await closed(child);
   clearInterval(watch);
+  if (frozen > FROZEN_MS) return { died, frozen: true, answered: 0, errors: 0, unsent: 0, p95Ms: null, medMs: null };
   if (died) return { died: true, answered: 0, errors: 0, unsent: 0, p95Ms: null, medMs: null };
   if (code !== 0 || !existsSync(summary)) throw new Error(`k6 stopped with ${code}: ${said.trim().split('\n').at(-1)}`);
   const m = JSON.parse(readFileSync(summary, 'utf8'));

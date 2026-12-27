@@ -8,6 +8,7 @@ import { subscribe } from 'node:diagnostics_channel';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
+import { planOf } from './plan.js';
 
 // The app's own frames, nearest first: [{ file, line }].
 export function framesOf(stack, root) {
@@ -28,13 +29,37 @@ function chain(root) {
   return framesOf(stack, root).slice(0, 6);
 }
 
+const keyOf = (at) => at.map((f) => `${f.file}:${f.line}`).join(' < ');
 const sites = new Map();
 const siteOf = (kind, at) => {
-  const key = `${kind} ${at.map((f) => `${f.file}:${f.line}`).join(' < ')}`;
+  const key = `${kind} ${keyOf(at)}`;
   if (!sites.has(key)) sites.set(key, { kind, at, count: 0, totalMs: 0, waitMs: 0, queryMs: 0, maxMs: 0 });
   return sites.get(key);
 };
 const pools = [];
+// The text of the slowest statement of each place, never its values.
+const slowest = new Map();
+let Client = null;
+let rawQuery = null;
+
+function noteText(client, site, text, ms) {
+  const key = keyOf(site.at);
+  if (ms <= (slowest.get(key)?.ms ?? -1)) return;
+  const { host, port, user, password, database } = client;
+  slowest.set(key, { ms, text, to: { host, port, user, password, database } });
+}
+
+// How the database reads the statement of one place, asked on a connection of
+// its own: the app's may all be taken.
+export async function plan(at) {
+  const all = [...slowest].filter(([key]) => key.split(' < ').includes(at)).map(([, v]) => v).sort((a, b) => b.ms - a.ms);
+  if (!all.length || !Client) return { why: 'no statement was seen at this place' };
+  const own = new Client(all[0].to);
+  try {
+    await own.connect();
+    return await planOf(all[0].text, async (sql) => (await rawQuery.call(own, sql)).rows);
+  } finally { await own.end().catch(() => {}); }
+}
 
 // pg, wrapped where the app itself finds it.
 // poolTimes makes every pool that many times larger, for the one run that asks
@@ -43,11 +68,14 @@ export function watchDatabase(entry, root, poolTimes = 1) {
   let pg;
   try { pg = createRequire(entry)('pg'); } catch { return null; }
   const query = pg.Client.prototype.query;
+  Client = pg.Client;
+  rawQuery = query;
   const holding = new WeakMap();
   pg.Client.prototype.query = function (...args) {
     const site = siteOf('query', this.erlangAt ?? chain(root));
     const from = performance.now();
-    const done = () => { const ms = performance.now() - from; site.count++; site.totalMs += ms; site.maxMs = Math.max(site.maxMs, ms); const h = holding.get(this); if (h) h.queryMs += ms; };
+    const text = typeof args[0] === 'string' ? args[0] : typeof args[0]?.submit === 'function' ? null : args[0]?.text;
+    const done = () => { if (text) noteText(this, site, text, performance.now() - from); const ms = performance.now() - from; site.count++; site.totalMs += ms; site.maxMs = Math.max(site.maxMs, ms); const h = holding.get(this); if (h) h.queryMs += ms; };
     const k = args.findLastIndex((a) => typeof a === 'function');
     if (k >= 0) { const cb = args[k]; args[k] = function (...r) { done(); return cb.apply(this, r); }; return query.apply(this, args); }
     const p = query.apply(this, args);
@@ -61,7 +89,9 @@ export function watchDatabase(entry, root, poolTimes = 1) {
     const direct = this.erlangAt;
     const at = direct ?? chain(root);
     const asked = performance.now();
+    const made = pools.find((p) => p.pool === this)?.at[0] ?? null;
     const hold = siteOf('hold', at);
+    hold.pool = made;
     const took = (client) => {
       const from = performance.now();
       hold.waitMs += from - asked;
@@ -85,7 +115,7 @@ export function watchDatabase(entry, root, poolTimes = 1) {
   // known only here.
   Base.query = function (...args) { this.erlangAt = chain(root); try { return poolQuery.apply(this, args); } finally { this.erlangAt = null; } };
   pg.Pool = class extends Pool {
-    constructor(o) { super(poolTimes > 1 ? { ...o, max: (o?.max ?? 10) * poolTimes } : o); pools.push({ pool: this, at: chain(root) }); }
+    constructor(o) { super(poolTimes > 1 ? { ...o, max: (o?.max ?? 10) * poolTimes } : o); pools.push({ pool: this, at: chain(root), waiting: 0 }); }
   };
   return pg;
 }
@@ -140,7 +170,8 @@ export async function start() {
   gcMs = 0; gcMajor = 0;
   waits = { samples: 0, waiting: 0, busy: 0 };
   clearInterval(timer);
-  timer = setInterval(() => { waits.samples++; if (pools.some(({ pool }) => pool.waitingCount > 0)) waits.waiting++; if (pools.some(({ pool }) => pool.totalCount - pool.idleCount >= pool.options.max)) waits.busy++; }, 20);
+  for (const p of pools) p.waiting = 0;
+  timer = setInterval(() => { waits.samples++; for (const p of pools) if (p.pool.waitingCount > 0) p.waiting++; if (pools.some(({ pool }) => pool.waitingCount > 0)) waits.waiting++; if (pools.some(({ pool }) => pool.totalCount - pool.idleCount >= pool.options.max)) waits.busy++; }, 20);
   timer.unref();
   await ask('Profiler.start');
   elu = performance.eventLoopUtilization();
@@ -213,7 +244,7 @@ export async function stop(root) {
     // and an idle thread then reads as 70% busy.
     loop: { busy: Math.min(1, cpu.totalMs / ms), ms, cpu },
     memory: { ...heapNow(), gcMs, gcMajor, kept: keptBy(held, root) },
-    pools: pools.map(({ pool, at }) => ({ at, max: pool.options.max })),
+    pools: pools.map(({ pool, at, waiting }) => ({ at, max: pool.options.max, waiting })),
     waits,
     sites: [...sites.values()].sort((a, b) => b.totalMs + b.waitMs - a.totalMs - a.waitMs).slice(0, 40),
   };

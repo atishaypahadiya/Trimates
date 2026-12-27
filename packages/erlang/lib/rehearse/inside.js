@@ -110,8 +110,8 @@ if (worker_threads.isMainThread && process.channel && !under) {
   probes.watchDatabase(entry, root, poolTimes);
   probes.watchHeap(root);
   process.on('message', async (m) => {
-    if (m?.erlang !== 'start' && m?.erlang !== 'stop') return;
-    try { process.send({ erlang: m.id, seen: m.erlang === 'start' ? await probes.start() : await probes.stop(root) }); } catch (e) { process.send({ erlang: m.id, failed: String(e?.message ?? e) }); }
+    if (!['start', 'stop', 'plan'].includes(m?.erlang)) return;
+    try { process.send({ erlang: m.id, seen: m.erlang === 'start' ? await probes.start() : m.erlang === 'plan' ? await probes.plan(m.at) : await probes.stop(root) }); } catch (e) { process.send({ erlang: m.id, failed: String(e?.message ?? e) }); }
   });
   // The channel to the run must not keep an app alive that has nothing left to do.
   process.channel.unref();

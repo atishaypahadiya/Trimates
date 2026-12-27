@@ -5,9 +5,12 @@
 import { CAPS } from './guard.js';
 
 const FILLS = 1.25;
+const THAWS = 5;
+const BROKEN = 3;
 export const BENDS = { p95Ms: 500, errors: 0.01 };
 
 export function judge(s) {
+  if (s.frozen) return { invalid: 'the run itself was stopped for a while' };
   if (s.died) return 'it died';
   const asked = s.answered + s.errors + s.unsent;
   if (!asked) return 'it answered nothing';
@@ -27,13 +30,15 @@ export async function climb(run, { from = 5, cap = CAPS.rate, seconds = 8, withi
   let fresh = true;
   const one = async (rate, kind, secs = seconds) => {
     let s = await run(rate, { seconds: secs, fresh });
+    const redone = !!judge(s)?.invalid;
     // A moment in which the machine could not send says nothing of the app.
     if (judge(s)?.invalid) s = await run(rate, { seconds: secs, fresh: true });
+    for (let n = 0; s.frozen && n < THAWS; n++) s = await run(rate, { seconds: secs, fresh: true });
     const why = judge(s);
-    if (why?.invalid && kind === 'up' && lo) { fresh = true; return null; }
+    if (why?.invalid && !s.frozen && kind === 'up' && lo) { fresh = true; return null; }
     if (why?.invalid) throw new Error(`${why.invalid} (${rate} a second)`);
     fresh = why !== null;
-    steps.push({ rate, seconds: secs, kind, bent: why, ...s });
+    steps.push({ rate, seconds: secs, kind, bent: why, redone, ...s });
     return steps.at(-1);
   };
   // One bad step can be the machine's doing; two in a row are the app's.
@@ -71,18 +76,23 @@ export async function climb(run, { from = 5, cap = CAPS.rate, seconds = 8, withi
   // What only shows with time, such as memory that is never given back, needs
   // the same rate for longer.
   let heldFor = null;
+  let overTime = false;
+  let holdUnsure = false;
+  let broken = 0;
   if (lo) {
     fresh = true;
     heldFor = 0;
     while (heldFor < hold) {
       const s = await one(lo, 'hold', Math.min(holdStep, hold - heldFor));
-      if (s.bent) { wall = s; break; }
+      if (s.bent) { wall = s; overTime = true; break; }
+      // Done again on an app started afresh: what the one before it had filled
+      // is gone, so the time counts from here.
+      if (s.redone) { heldFor = 0; if (++broken > BROKEN) { holdUnsure = true; break; } }
       heldFor += s.seconds;
     }
   }
   // Dead after as many requests each time, however fast they came: it fills up.
   const deaths = steps.filter((s) => s.died && s.served).map((s) => s.served).sort((a, b) => a - b);
   const lasts = deaths.length > 1 && deaths.at(-1) <= FILLS * deaths[0] ? deaths[Math.floor(deaths.length / 2)] : null;
-  const lasted = heldFor === null || heldFor >= hold;
-  return { holds: lo, bendsAt: hi, overTime: !lasted, heldFor, lasts, sender, recovered, wall, steps };
+  return { holds: lo, bendsAt: hi, overTime, heldFor, holdUnsure, lasts, sender, recovered, wall, steps };
 }

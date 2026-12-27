@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApp } from './app.js';
-import { fullest, settle, verdictOf, whoseLine } from './blame.js';
+import { bySite, fullest, settle, verdictOf, whoseLine } from './blame.js';
 import { climb, judge } from './climb.js';
 import { startDatabase } from './database.js';
 import { standIn } from './stand-in.js';
@@ -55,10 +55,17 @@ export async function rehearse(root, { onStep = null, ...limits } = {}) {
       const wide = await run(at.rate, { seconds: at.seconds, fresh: true, poolTimes: WIDER });
       verdict = settle(verdict, { bent: judge(wide) }, WIDER);
     }
+    const line = verdict ? whoseLine(root, verdict, at, good) : null;
+    // Where no wall was met the busiest query is asked about too: what is read
+    // from end to end is fast while the table is small.
+    const busy = good && !verdict ? bySite(good.seen.sites, 'query').sort((a, b) => b.totalMs - a.totalMs)[0] : null;
+    const asked = verdict?.resource === 'database' ? line.line : busy ? `${busy.file}:${busy.line}` : null;
+    const plan = asked ? { at: asked, ...(await now.ask('plan', { at: asked, ms: 30_000 }) ?? { why: 'the app did not answer' }) } : null;
     const busiest = Math.max(...loads);
     return {
-      holds: c.holds, bendsAt: c.bendsAt, overTime: c.overTime, heldFor: c.heldFor, lasts: c.lasts, sender: c.sender, recovered: c.recovered,
-      wall: verdict && { ...verdict, how: c.wall.bent, ...whoseLine(root, verdict, at, good) },
+      holds: c.holds, bendsAt: c.bendsAt, overTime: c.overTime, heldFor: c.heldFor, holdUnsure: c.holdUnsure, lasts: c.lasts, sender: c.sender, recovered: c.recovered,
+      wall: verdict && { ...verdict, how: c.wall.bent, ...line },
+      plan,
       fullest: verdict || !good ? null : fullest(good, root),
       // Their own calls were not seen, only refused by the fence.
       ranBeside: [...beside],

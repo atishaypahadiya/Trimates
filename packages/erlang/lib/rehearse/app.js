@@ -45,13 +45,13 @@ export async function startApp({ root, entry, standIn, database = null, poolTime
   const programs = () => [...new Set(noted().filter((e) => e.ran).map((e) => e.what))];
   let asked = 0;
   // Null where the app is too far gone to answer: that is a finding too.
-  const ask = (erlang, ms = 10_000) => new Promise((ok) => {
+  const ask = (erlang, { ms = 10_000, ...more } = {}) => new Promise((ok) => {
     const id = ++asked;
     const done = (v) => { clearTimeout(late); child.off('message', hear); ok(v); };
     const hear = (m) => { if (m?.erlang === id) done(m.failed ? { failed: m.failed } : m.seen ?? {}); };
     const late = setTimeout(done, ms, null);
     child.on('message', hear);
-    if (child.connected) child.send({ erlang, id }, (e) => { if (e) done(null); }); else done(null);
+    if (child.connected) child.send({ ...more, erlang, id }, (e) => { if (e) done(null); }); else done(null);
     gone.then(() => done(null));
   });
   let timer;

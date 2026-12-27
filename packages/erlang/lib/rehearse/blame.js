@@ -27,7 +27,7 @@ export function bySite(sites, kind) {
   const out = new Map();
   for (const s of mine) {
     const at = callers.get(key(s.at[0])).size > 1 && s.at[1] ? s.at[1] : s.at[0];
-    if (!out.has(key(at))) out.set(key(at), { file: at.file, line: at.line, through: at === s.at[0] ? null : s.at[0], count: 0, totalMs: 0, waitMs: 0, queryMs: 0 });
+    if (!out.has(key(at))) out.set(key(at), { file: at.file, line: at.line, pool: s.pool ?? null, through: at === s.at[0] ? null : s.at[0], count: 0, totalMs: 0, waitMs: 0, queryMs: 0 });
     const o = out.get(key(at));
     for (const k of ['count', 'totalMs', 'waitMs', 'queryMs']) o[k] += s[k];
   }
@@ -35,6 +35,9 @@ export function bySite(sites, kind) {
 }
 
 const mean = (s) => (s?.count ? s.totalMs / s.count : 0);
+
+// The one requests waited for, where an app has several.
+const fullPool = (m) => m.pools.reduce((a, b) => ((b.waiting ?? 0) > (a.waiting ?? 0) ? b : a));
 
 export function whatRanOut(bad, good = null) {
   const m = bad.seen ?? null;
@@ -55,7 +58,7 @@ export function whatRanOut(bad, good = null) {
     if (held && asking / held < 0.5) return { resource: 'pool', because: `requests waited for a connection ${Math.round(100 * waiting)}% of the time, while the ones held were querying only ${Math.round(100 * asking / held)}% of theirs` };
     // Every connection is querying: too few of them, or a database that is at
     // its limit? The same rate with more connections tells (settle).
-    return { resource: null, ask: 'pool', most: Math.max(...m.pools.map((p) => p.max)), waiting, meanMs: mean(top), because: 'every connection was busy querying' };
+    return { resource: null, ask: 'pool', most: fullPool(m).max, waiting, meanMs: mean(top), because: 'every connection was busy querying' };
   } else if (slowed >= 2 && m.loop.busy < FULL.room) return { resource: 'database', because: `its main query took ${slowed.toFixed(1)} times what it took at the last rate that held` };
   return { resource: null, because: 'no one thing had run out' };
 }
@@ -207,7 +210,7 @@ export function whoseLine(root, verdict, bad, good = null) {
   if (verdict.resource === 'event loop') { const p = leader(m.loop.cpu.places, (q) => q.ms); return p ? say(p, callLine(root, p)) : none('the time was spread over several places'); }
   if (verdict.resource === 'memory') { const p = leader(m.memory.kept.places, (q) => q.bytes); if (!p) return none('what is kept was made in several places'); const own = keepLine(root, p); if (own) return say(p, own); const k = keptBeyond(root, p); return k ? { line: k, through: null } : say(p, null); }
   if (verdict.resource === 'database') { const q = leader(bySite(m.sites, 'query'), (s) => s.totalMs); return q ? say(q, q.line) : none('the time was spread over several queries'); }
-  if (verdict.small) { const p = m.pools.filter((q) => q.at.length); return p.length === 1 ? say(p[0].at[0], p[0].at[0].line) : none('there is more than one pool'); }
+  if (verdict.small) { const p = fullPool(m).at[0]; return p ? { ...say(p, p.line), pool: `${p.file}:${p.line}` } : none('the pool was not made in code of the app'); }
   const h = leader(bySite(m.sites, 'hold'), (s) => s.totalMs - s.queryMs);
-  return h ? say(h, h.line) : none('several places held connections for as long');
+  return h ? { ...say(h, h.line), pool: h.pool && `${h.pool.file}:${h.pool.line}` } : none('several places held connections for as long');
 }
