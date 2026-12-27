@@ -22,6 +22,7 @@ The route checks now read apps built on Hono and Fastify. What they find there i
 ### Fixed
 
 - On macOS, a long output sent through a pipe is written to its last line. It was cut off before.
+- The fix named for an open redirect was not enough: a path that starts with `/\` still led to another site. It now compares the address with your own.
 
 ### Exit codes on existing projects
 

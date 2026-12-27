@@ -357,7 +357,7 @@ function tokenChecks(file, text, tokens, push) {
       const guarded = /startsWith\(\s*['"`]\/['"`]\s*\)|\.origin\s*[!=]==|\.host(?:name)?\s*[!=]==|ALLOWED|allowList|allowlist|isSafeRedirect|safeRedirect|URL_CHECK/.test(body) || URL_CHECKER.test(body);
       if (guarded) continue;
       push('unsafe-url-scheme', file, { line: tokens[i].line, column: tokens[i].column }, `${r.method} ${r.path} redirects to a URL taken from the request (${file}:${tokens[i].line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not //), or to an allow-list of hosts.`,
-        "Accept only same-site paths: if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//')) next = '/'; or compare new URL(next, origin).origin with your own origin.", [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }]);
+        "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.", [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }]);
     }
   }
 }
