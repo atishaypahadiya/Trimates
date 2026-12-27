@@ -74,6 +74,8 @@ import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 export const holds = pgTable('holds', { userId: text('user_id').notNull(), quantity: integer('quantity').notNull() })
 @@ shared g18
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0"}}
+@@ shared g19
+{"name":"x","type":"module","dependencies":{"hono":"4.13.28","postgres":"3.4.7","resend":"4.0.0","jwt-peek":"1.0.0"}}
 @@ app gf-switch-off-by-a-setting | unauthenticated-write, by hand
 @@ file package.json = g2
 @@ file src/index.ts
@@ -1559,4 +1561,69 @@ const pool = new Pool()
 const app = new Hono()
 const mw = async (c: any, next: any) => { const f = () => { if (c.req.query('a')) return { ok: true, l: [c.req.query('z')] }; if (c.req.query('b')) return { ok: true, l: [] }; return { ok: false, status: 401 } }; const g: any = f(); if (!g.ok) return c.json({ e: 1 }, 401);for (const k of g.l) console.log(k); await next() }
 app.delete('/pots/:id', mw, async (c) => { await pool.query('delete from pots where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-session-by-unsafe-any | silent, unauthenticated-write
+@@ file package.json = g19
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import postgres from 'postgres'
+import { Resend } from 'resend'
+const sql = postgres(process.env.DATABASE_URL!)
+const mail = new Resend(process.env.RESEND_KEY)
+const ask = async (text: string, given: any[]) => { const rows = await sql.unsafe(text, given); return rows as any[] }
+const gate = async (c: any, next: any) => {
+  const token = getCookie(c, 'sid')
+  const [who] = await ask('select id, role from sessions where token = $1 and ends_at > now()', [token])
+  if (!who) return c.json({ e: 'sign in' }, 401)
+  await next()
+}
+const app = new Hono()
+app.use('*', gate)
+app.delete('/kilns/:id', async (c) => { await ask('delete from kilns where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+app.post('/kilns/test', async (c) => { const { to } = await c.req.json(); await mail.emails.send({ from: 'a@kiln.example', to, subject: 's', text: 't' }); return c.json({ ok: true }) })
+export default app
+@@ app gf-session-by-unsafe-role | silent, costly-unlimited
+@@ file package.json = g19
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import postgres from 'postgres'
+import { Resend } from 'resend'
+const sql = postgres(process.env.DATABASE_URL!)
+const mail = new Resend(process.env.RESEND_KEY)
+const ask = async (text: string, given: any[]) => { const rows = await sql.unsafe(text, given); return rows as any[] }
+const gate = async (c: any, next: any) => {
+  const token = getCookie(c, 'sid')
+  const [who] = await ask('select id, role from sessions where token = $1 and ends_at > now()', [token])
+  if (!who) return c.json({ e: 'sign in' }, 401)
+  if (who.role !== 'admin') return c.json({ e: 'no' }, 403)
+  await next()
+}
+const app = new Hono()
+app.use('*', gate)
+app.delete('/kilns/:id', async (c) => { await ask('delete from kilns where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+app.post('/kilns/test', async (c) => { const { to } = await c.req.json(); await mail.emails.send({ from: 'a@kiln.example', to, subject: 's', text: 't' }); return c.json({ ok: true }) })
+export default app
+@@ app gf-session-by-decoded | unauthenticated-write, problem
+@@ file package.json = g19
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import postgres from 'postgres'
+import { unsafeDecode } from 'jwt-peek'
+import { Resend } from 'resend'
+const sql = postgres(process.env.DATABASE_URL!)
+const mail = new Resend(process.env.RESEND_KEY)
+const ask = async (text: string, given: any[]) => { const rows = await sql.unsafe(text, given); return rows as any[] }
+const gate = async (c: any, next: any) => {
+  const token = getCookie(c, 'sid')
+  const who = unsafeDecode(token)
+  if (!who) return c.json({ e: 'sign in' }, 401)
+  await next()
+}
+const app = new Hono()
+app.use('*', gate)
+app.delete('/kilns/:id', async (c) => { await ask('delete from kilns where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+app.post('/kilns/test', async (c) => { const { to } = await c.req.json(); await mail.emails.send({ from: 'a@kiln.example', to, subject: 's', text: 't' }); return c.json({ ok: true }) })
 export default app

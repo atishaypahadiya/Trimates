@@ -43,7 +43,7 @@ export function credential(v) {
 export const opens = (v) => v.k === 'ctx' || v.k === 'hreq' || !!v.cred;
 // The claims of a token read without checking its signature: anyone can
 // write them, so what is looked up by them proves nothing.
-const UNCHECKED = /^decodeProtectedHeader$|^createDecoder$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe/i;
+const UNCHECKED = /^decodeProtectedHeader$|^createDecoder$|(?:decode|parse|peek|read|inspect).{0,8}(?:jwt|token|claims|payload)|(?:jwt|token).{0,6}(?:decode|parse)|^decode$|^unsafe./i;
 const claimsPart = reaches((w) => w.k === 'x' && w.name === 'split' && isStr(w.args?.[0]) && w.args[0].v === '.');
 const unchecked = (w) => w.k === 'x' && !!w.call && !w.verified && (specOf(w) === 'better-auth/cookies' && w.name === 'getSessionCookie' || UNCHECKED.test(w.name ?? '') || /^(?:atob|from|decode\w*|base64\w*)$/i.test(w.name ?? '') && (w.args ?? []).some(claimsPart));
 // JSON.parse(atob(cookie)).userId: who the visitor says they are, unpacked.
