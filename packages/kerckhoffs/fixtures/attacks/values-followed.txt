@@ -935,6 +935,117 @@ import Fastify from 'fastify'
 import { door } from './routes/door'
 export const app = Fastify()
 door(app)
+@@ app parameter-named-error-brought-in-by-default | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export default function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import turn from '../refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return turn(reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-taken-out-by-another-name | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+export const ways = { refuse }
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import { ways } from '../refuse'
+const { refuse: turn } = ways
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return turn(reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-asked-for-by-a-text | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import * as ways from '../refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return ways['refuse'](reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-asked-for-by-a-key | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import * as ways from '../refuse'
+const way = process.env.WAY as 'refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return ways[way](reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
 @@ app column-named-error-of-a-row | silent, error-detail
 @@ file package.json
 {"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "mongodb": "^6.0.0"}}

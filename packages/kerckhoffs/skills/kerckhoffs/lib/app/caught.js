@@ -1125,56 +1125,33 @@ function keepsIt(fn, args, at) {
 }
 const isText = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t?.type === 'TSStringKeyword' || t?.type === 'TSUnionType' && t.types.every((q) => /^TS(?:String|Undefined|Null)Keyword$/.test(q.type)); };
 const NOT_FOLLOWED = 'it is a text that a function of the project is handed, and what each of its callers hands it could not be followed';
+// Its callers' own words only where all of them were seen: a function of one
+// file, whose name stands there for nothing but calls with a text written out.
+// Exported, handed on or called by another name, it is a doubt.
 function onlyNamed(program, path, named, programs) {
   const { name } = path.at(-1);
   const b = name ? bound(name, path) : null;
   if (b?.how !== 'param' || !isText(b.param)) return null;
   const place = b.fn.params.indexOf(b.param);
-  const all = programs();
-  const own = b.fn.id?.name ?? (path[b.i - 1]?.type === 'VariableDeclarator' ? path[b.i - 1].id.name : null);
-  let doubt = own ? null : NOT_FOLLOWED;
-  // Every name it goes by: const turn = refuse, import { refuse as turn }.
-  const known = new Set([own]);
-  for (let had = -1; had !== known.size;) {
-    had = known.size;
-    for (const p of all) some(p, (n) => {
-      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init && known.has(bare(n.init).name)) known.add(n.id.name);
-      if (n.type === 'ImportSpecifier' && known.has(n.imported.name)) known.add(n.local.name);
-      if (n.type === 'ExportSpecifier' && known.has(n.local.name)) known.add(n.exported.name);
-      return false;
-    });
-  }
-  let calls = 0;
-  for (const p of all) {
+  const up = path[b.i - 1];
+  const id = b.fn.type === 'FunctionDeclaration' ? b.fn.id : up?.type === 'VariableDeclarator' && up.id.type === 'Identifier' ? up.id : null;
+  let all = !!id && !/^Export/.test(path[b.i - (b.fn.type === 'FunctionDeclaration' ? 1 : 3)]?.type ?? '');
+  const accounted = new Set([id]);
+  for (const p of programs()) {
     const aliases = aliasesIn(p);
     const caught = (a) => carries(a, new Set(aliases.filter((q) => q.from <= a.start && a.start < q.to).map((q) => q.name)));
-    const called = new Set();
     const leaks = some(p, (n) => {
       if (!isCall(n)) return false;
       const callee = bare(n.callee);
-      const at = isMember(callee) ? callee.property : callee;
-      if (!known.has(at.name)) return false;
-      const fn = fnOf(named, p, pathOf(p, n), callee);
-      if (fn) called.add(at);
-      if (fn !== b.fn) return false;
-      calls++;
-      if (n.arguments.slice(0, place + 1).some((q) => q.type === 'SpreadElement')) { doubt = NOT_FOLLOWED; return false; }
+      if (callee.type !== 'Identifier' && !isMember(callee) || fnOf(named, p, pathOf(p, n), callee) !== b.fn) return false;
+      if (n.arguments.slice(0, place + 1).some((q) => q.type === 'SpreadElement')) return false;
       const a = bare(n.arguments[place]);
-      if (!a) return false;
-      if (caught(a)) return true;
-      if (!/^(?:String|Null)Literal$/.test(a.type) && (a.type !== 'TemplateLiteral' || a.expressions.length)) doubt = NOT_FOLLOWED;
+      if (a && caught(a)) return true;
+      if (!a || /^(?:String|Null)Literal$/.test(a.type) || a.type === 'TemplateLiteral' && !a.expressions.length) accounted.add(callee);
       return false;
     });
     if (leaks) return null;
-    // Handed on, put in an object or exported whole: who calls it then is not seen.
-    const strays = (n) => {
-      if (n.type === 'Identifier') return known.has(n.name) && !called.has(n);
-      if (n.type === 'ImportDeclaration' || n.type === 'ExportNamedDeclaration' && !n.declaration) return false;
-      const skipped = isFn(n) || n.type === 'ClassDeclaration' ? n.id : n.type === 'VariableDeclarator' && n.id.type === 'Identifier' ? n.id : n.type === 'ObjectProperty' && !n.computed ? n.key : null;
-      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init && known.has(bare(n.init).name)) return false;
-      return kids(n).some((k) => (k !== skipped || n.type === 'ObjectProperty' && n.shorthand) && strays(k));
-    };
-    if (strays(p)) doubt = NOT_FOLLOWED;
   }
-  return doubt ?? (calls ? safe('own-words', b.fn) : NOT_FOLLOWED);
+  all &&= accounted.size > 1 && !some(program, (n) => n.type === 'Identifier' && n.name === id.name && !accounted.has(n));
+  return all ? safe('own-words', b.fn) : NOT_FOLLOWED;
 }
