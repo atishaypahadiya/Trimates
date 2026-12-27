@@ -20,7 +20,10 @@ export const HARNESSES: Record<Inspector, Harness> = {
 - For each route: what it reads as the tables grow, how many queries it sends for each row or person, and whether anything limits either.
 - What it waits for: another service with no time limit, a lock, a pool with few places, work done on the main thread.
 - What happens when something is slow: does it try again, how often, and does everyone try at once.
-- What is kept in memory and never let go.
+- What only grows and is never let go: a list in memory, a queue with no end, files on the disk.
+- What should happen once and happens each time: a connection closed or a listener added on every request or every drawing of a page.
+- Whether more is read or done than the answer needs: every row to count them, a whole file for one line, costly work whose result is not used.
+- What its own helpers do to it: a cap or a default elsewhere that quietly cuts what the route asked for.
 - A limit may stand elsewhere: in a helper, a schema, an index, a proxy setting. Look for it before you call a query unlimited. Say how large the table is likely to be, since a table that stays small is fine.`,
   },
   itten: {
