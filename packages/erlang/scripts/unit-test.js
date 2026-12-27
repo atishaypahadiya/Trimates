@@ -1924,6 +1924,11 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unbounded-query: the catalogue is as long as the schema', said({ 'a.js': "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.get('/t', async (q, r) => r.json((await pool.query('select table_name from information_schema.tables')).rows));\n" }, 'unbounded-query'), 'silent');
   const sql = 'create table users (id serial primary key);\ncreate table todos (id serial primary key, user_id int references users (id));\n';
   is('missing-index: a foreign key nothing looks up by is by hand', said({ 'm/001.sql': sql, 'a.js': APP }, 'missing-index'), /^by hand: no query here/);
+  const CAR = "model User {\n  id String @id\n}\n"; const TRIP = "model Trip {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id])\n}\n"; const HEAD = 'datasource db {\n  provider = "postgresql"\n}\n';
+  const trips = `${APP}app.post('/t', async (q, r) => r.json(await prisma.trip.create({ data: q.body })));\napp.get('/t', async (q, r) => r.json(await prisma.trip.findMany({ where: { userId: q.query.u }, take: 20 })));\n`;
+  is('missing-index: a Prisma schema in several files is read whole', said({ 'prisma/schema.prisma': HEAD, 'prisma/car/user.prisma': CAR, 'prisma/car/trip.prisma': TRIP, 'a.js': trips }, 'missing-index'), /^warning/);
+  is('missing-index: a Prisma schema of one app among several is read', said({ 'apps/api/prisma/schema.prisma': HEAD + CAR + TRIP, 'apps/api/a.js': trips }, 'missing-index'), /^warning/);
+  ok('missing-index: one with migrations is read from them, once', scanOf(subject({ 'apps/api/prisma/schema.prisma': HEAD + CAR + TRIP, 'apps/api/prisma/migrations/1/migration.sql': 'CREATE TABLE "User" ("id" TEXT PRIMARY KEY);\nCREATE TABLE "Trip" ("id" TEXT PRIMARY KEY, "userId" TEXT REFERENCES "User"("id"));\n', 'apps/api/a.js': trips }), ['missing-index'], true).findings.every((f) => !f.where.locations[0].file.endsWith('.prisma')));
   is('missing-index: one a query builder looks up by is a problem', said({ 'm/001.sql': sql, 'a.ts': 'export const mine = (db, id) => db.select().from(todos).where(eq(todos.userId, id));\n' }, 'missing-index'), 'warning');
   is('blocking-work: one look at the disk is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.json(fs.existsSync('/x')));\n` }, 'blocking-work'), /^by hand: it touches the disk once/);
   is('blocking-work: one for each of a list is a problem', said({ 'a.js': `${APP}app.post('/a', (q, r) => { for (const f of q.body.files) fs.writeFileSync('/x/' + f.name, f.text); r.end(); });\n` }, 'blocking-work'), 'warning');
@@ -1966,7 +1971,7 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('two reads of different tables are not the same read', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(visits).where(eq(visits.boatId, "1")); return c.json([a, b])', 'no-cache', 'silent');
   is('the same read twice is', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(boats).where(eq(boats.id, "1")); return c.json([a, b])', 'no-cache', 'warning');
   is('what a clock runs is not run by the request that sets it', 'cron.schedule("0 0 * * *", async () => { for (const b of await db.select().from(boats)) await db.insert(visits).values(b); }); return c.json({})', 'per-row-writes', 'silent');
-  is('a write for each row of the body is a problem', 'for (const b of await c.req.json()) { await db.insert(boats).values(b); } return c.json({})', 'per-row-writes', 'warning');
+  is('a write for each row of the body is by hand', 'for (const b of await c.req.json()) { await db.insert(boats).values(b); } return c.json({})', 'per-row-writes', 'by hand');
 }
 
 // Handlers beside Express and Fastify routes (lib/handlers.js).

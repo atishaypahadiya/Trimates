@@ -31,6 +31,7 @@ import { functionOf } from './handlers.js';
 import { perFile, decode } from './isolate.js';
 import { OUTPUT_DIRS } from './sources.js';
 import { excluded } from './scope.js';
+import { prismaFiles } from './prisma-files.js';
 
 export const PRISMA_READ = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
 export const PRISMA_WRITE = new Set(['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany']);
@@ -210,10 +211,7 @@ export function prismaFacts(root, gaps) {
   const major = version ? Number(version.match(/(\d+)/)?.[1]) : null;
   const unique = new Map();
   const models = new Map();
-  const schemas = ['prisma/schema.prisma', 'schema.prisma'];
-  const dir = join(root, 'prisma', 'schema');
-  if (existsSync(dir) && !excluded(dir)) { try { for (const f of readdirSync(dir)) if (f.endsWith('.prisma')) schemas.push(`prisma/schema/${f}`); } catch { /* unreadable: no unique fields known */ } }
-  for (const rel of schemas) {
+  for (const rel of prismaFiles(root)) {
     const text = read(rel);
     if (!text) continue;
     for (const m of text.matchAll(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm)) {

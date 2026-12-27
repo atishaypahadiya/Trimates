@@ -18,10 +18,11 @@
 // Scanned with indexOf and anchored patterns only: schema files are input
 // Erlang does not control.
 
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OUTPUT_DIRS } from './sources.js';
 import { excluded } from './scope.js';
+import { prismaFiles, prismaHome } from './prisma-files.js';
 import { perFile, decode } from './isolate.js';
 
 const PRISMA_SCALARS = new Set(['String', 'Int', 'BigInt', 'Float', 'Decimal', 'Boolean', 'DateTime', 'Json', 'Bytes']);
@@ -53,13 +54,15 @@ export function readSchema(root, gaps) {
   };
   walk(root, '');
   sqlFiles.sort((a, b) => (a[1] < b[1] ? -1 : 1));
-  // Prisma writes its own migrations from schema.prisma: read the schema,
-  // not them, when there is one.
-  const prismaSchemas = ['prisma/schema.prisma', 'schema.prisma'].filter((r) => existsSync(join(root, r)) && !excluded(join(root, r)));
-  const dir = join(root, 'prisma', 'schema');
-  if (existsSync(dir) && !excluded(dir)) { try { for (const f of readdirSync(dir).sort()) if (f.endsWith('.prisma')) prismaSchemas.push(`prisma/schema/${f}`); } catch { /* none readable */ } }
+  // Prisma writes its own migrations from its schema: at the root the schema
+  // is read, not them. In one app of many they are read where there are any,
+  // since only they name the columns as the database does.
+  const own = (home, rel) => rel.startsWith(`${home}/migrations/`);
+  const rootHome = (home) => home === 'prisma' || home === '.';
+  const prismaSchemas = prismaFiles(root).filter((r) => rootHome(prismaHome(r)) || !sqlFiles.some(([, f]) => own(prismaHome(r), f)));
+  const atRoot = prismaSchemas.some((r) => rootHome(prismaHome(r)));
   for (const [abs, rel] of sqlFiles) {
-    if (prismaSchemas.length && /(^|\/)prisma\/migrations\//.test(rel)) continue;
+    if (atRoot && own('prisma', rel)) continue;
     perFile(gaps, rel, () => parseSql(decode(readFileSync(abs)), rel, sql));
   }
   const prisma = { models: new Map(), provider: null, relationMode: null, files: [] };

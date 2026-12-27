@@ -18,6 +18,7 @@ export function byHand(f, why) {
 export const TURNED_DOWN = {
   'no-load-shedding': 'whether a cap is needed depends on what the app runs on and how much it is asked, and the code shows neither',
   'memory-growth': 'how fast it grows depends on how many different entries there ever are, and the code does not show that',
+  'per-row-writes': 'how many rows one request writes decides whether it matters, and the code does not show that',
   'cold-start': 'only the first request after a start waits, and the code does not show for how long',
 };
 
