@@ -60,6 +60,7 @@ const PAGE = /(?:^|\/)(?:page|layout|default|template)\.[jt]sx?$/;
 const FETCH = /^(?:fetch|\$fetch|ofetch|axios|ky|got|request|useFetch|useSWR|useQuery|useSuspenseQuery|useLazyFetch|useMutation|useLoaderData|useRouteLoaderData|useActionData|mutateAsync|\$get|\$post|\$put|\$patch|\$delete|fetchApi|apiFetch|invoke)$/;
 const STORE = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findOne|findAll|findById|findByPk|queryRaw|\$queryRaw|\$queryRawUnsafe|queryRow|maybeSingle|single|toArray|getDocs|getDoc|hgetall|hget|lrange|query|execute|returning|onSnapshot)$/;
 const NODE = /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/;
+export const TYPED = 'what is typed for the command as it starts or runs';
 const ASKS = /^(?:(?:node:)?readline(?:\/promises)?|prompts|inquirer|@inquirer\/.*|@clack\/prompts|enquirer|commander|yargs|minimist)$/;
 const TOOL = /(?:^|\/)(?:scripts?|bin|tools?|tooling|\.github|\.husky|ci|bench(?:marks?)?|generators?|migrations?|prisma)\//i;
 
@@ -435,7 +436,7 @@ export class Flow {
   global(n, f, path) {
     const all = [n.name, ...path].join('.');
     if (/^(?:undefined|NaN|Infinity|__dirname|__filename|Math|Number|JSON|Intl|console|performance|navigator|screen)\b/.test(all)) return this.start(/^__/.test(all) ? 'own' : 'fixed', n, f, path);
-    if (/^process\.(?:env|argv|cwd|platform|pid|execPath|version|stdin)|^(?:Bun|Deno)\.(?:env|argv|args)/.test(all)) return this.start('own', n, f, path);
+    if (/^process\.(?:env|argv|cwd|platform|pid|execPath|version|stdin)|^(?:Bun|Deno)\.(?:env|argv|args)/.test(all)) return this.start('own', n, f, path, /^(?:process\.(?:argv(?!\.[01]\b)|stdin)|(?:Bun|Deno)\.arg)/.test(all) ? TYPED : /^\w+\.env/.test(all) ? 'a setting of the machine it runs on' : '');
     if (/^(?:(?:window|document|self|globalThis)\.)?location\b/.test(all)) return this.start(/\.(?:origin|host|hostname|protocol|port)\b/.test(all) || this.sink.scheme && /\blocation(?:\.(?:href|pathname))?$/.test(all) ? 'host' : /\.(?:search|hash|href)\b/.test(all) ? 'request' : 'host', n, f, path, "the page's address");
     if (/^(?:window|document)\.(?:referrer|name)\b/.test(all)) return this.start('request', n, f, path, "the page's address");
     if (/^(?:window\.)?(?:localStorage|sessionStorage)\b/.test(all)) return this.start('unknown', n, f, path, 'it was kept in this browser, and what put it there was not followed');
@@ -784,9 +785,10 @@ export class Flow {
     if (/^(?:useMemo|computed)$/.test(name) && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, name === 'computed' && path[0] === 'value' ? path.slice(1) : path, depth, []);
     if (/^(?:ref|shallowRef|toRef)$/.test(name)) { if (!args[0]) return this.start('fixed', n, f); return this.at(args[0], f, ctx, path[0] === 'value' ? path.slice(1) : path, depth); }
     if (name === 'defineProps' || name === '$props') return this.start('unknown', n, f, path.length > 1 ? path : [], 'it is given to this component from outside');
-    if (ASKS.test(d?.ext ?? '') || name === 'cwd' && on?.name === 'process' && !d) return this.start('own', n, f, path);
+    if (ASKS.test(d?.ext ?? '')) return this.start('own', n, f, path, TYPED);
+    if (name === 'cwd' && on?.name === 'process' && !d) return this.start('own', n, f, path);
     if (d?.ext && NODE.test(d.ext)) {
-      if (/os$/.test(d.ext) || name === 'parseArgs') return this.start('own', n, f, path);
+      if (/os$/.test(d.ext) || name === 'parseArgs') return this.start('own', n, f, path, name === 'parseArgs' ? TYPED : '');
       if (/(?:path|url|util)$/.test(d.ext)) return name === 'isAbsolute' ? this.start('fixed', n, f) : this.many(args, f, ctx, name === 'parse' ? path : [], depth);
       return this.start('unknown', n, f, path, /child_process$/.test(d.ext) ? `it is what the command of ${name}() prints` : `it is what ${name}() reads from the disk`);
     }

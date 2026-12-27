@@ -90,9 +90,11 @@ export function run(root) {
         return given.some((t, k) => t.type === 'name' && (locals.has(t.value) && !isPunct(given[k - 1], '.') || WHO.test(t.value) && isPunct(given[k - 1], '.') && (isName(given[k - 2], 'body') || body.wholes.has(given[k - 2]?.value)))) && (FINDS.test(c.name) || /user|account|member|customer/i.test(c.name) && !/^(?:create|insert|add|new|register|generate|sign)/i.test(c.name));
       });
       if (!looked) continue;
+      const issues = (at, c) => { if (/^req(?:uest)?$/.test(c.chain[0] ?? '') && /^(?:login|logIn)$/.test(c.name)) return true; const def = follow.target(at, c); if (def?.ext) return makesSession({ packages: [{ spec: def.ext, name: c.name }], bodies: [] }); return def?.range ? makesSession(follow.reach(def.ctx, def.range, def.within ?? null)) : c.chain.at(-2) === 'jwt' && c.name === 'sign' || c.name === 'SignJWT'; };
+      const issued = callsIn(tokens, from, to).find((c) => c.at >= looked.at && issues(ctx, c));
       const calls = [...reach.packages, ...reach.lost, ...reach.bodies.flatMap(({ ctx: c, range }) => callsIn(c.tokens, ...range))];
       const quiet = new Quiet({ check: 'sign-in-unproven', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(proofAsked(reach)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
+      if (quiet.weigh(proofAsked(follow, ctx, from, issued?.at ?? to, issues)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
       quiet.sign(calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '')), 'something it calls is named like a check of a proof, and that a wrong one is refused was not followed');
       quiet.sign(calls.some((c) => SENDS_MAIL.test(c.name)), 'it sends a mail, which may be what the sign-in rests on');
       quiet.sign(read2.some((x) => PROOF.test(x)), 'it is sent something that may be the proof, and what is done with it was not followed');

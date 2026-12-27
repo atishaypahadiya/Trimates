@@ -39,7 +39,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { proved } from '../lib/quiet.js';
-import { Flow, bare, children, LARGEST } from '../lib/flow.js';
+import { Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 
 const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || !URL.canParse(next, origin) || new URL(next, origin).origin !== origin) next = '/'. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
@@ -228,12 +228,26 @@ function weighed(flow, starts, kind, file, shown = '', about = null) {
   const kept = kind === 'code' && open.find((s) => s.k === 'stored');
   if (kept) return { level: 'problem', from: `${kept.what} (${says(kept)})` };
   if (!starts.length) return { level: 'hand', why: 'where the value starts could not be followed' };
+  // A server can start a command with something that a caller sent.
+  const typed = !open.length && starts.find((s) => s.what === TYPED);
+  const reached = typed && reachedFrom(flow, file);
+  if (reached) return { level: 'hand', why: `a part of it is ${TYPED} (${says(typed)}), and ${reached}, so whether a caller has a say in it was not followed` };
   // Every start is written in the code or made there, so where the first one stands is the place to look.
   const named = starts.find((s) => s.what);
-  if (!open.length) { if (about) proved(about, `every part of the value is written in the code or made there${named?.what ? ` (${named.what})` : ''}`, named?.line ? named : starts[0].line ? starts[0] : { file, line: about?.line }); return null; }
+  if (!open.length) { if (about) proved(about, `every part of the value is written in the code or made there${starts.some((s) => s.k === 'own') ? ', or comes from the machine it runs on' : ''}${named?.what ? ` (${named.what})` : ''}`, named?.line ? named : starts[0].line ? starts[0] : { file, line: about?.line }); return null; }
   if (flow.isTool(file)) return { level: 'hand', why: 'its place in the project says that it is run by hand or by a build, and nothing was seen to keep a server from it' };
   const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open[0];
   return { level: 'hand', checked: s.checked, why: s.k === 'unknown' ? `where the value starts could not be followed: at ${says(s)}, ${s.what}` : `the value is ${s.what} at ${says(s)}, and the code does not say who may write it` };
+}
+
+const SERVES = /\.(?:get|post|put|patch|delete|use|all|route|listen)\s*\(\s*['"`/]|\blisten\s*\(|export\s+(?:async\s+)?(?:function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b|\bcreateServer\b/;
+// Why a file may be more than a command that a person types: null where nothing that was read serves or names it.
+function reachedFrom(flow, file) {
+  if (SERVES.test(flow.text(file) ?? '')) return 'its file answers requests as well';
+  const name = posix.basename(file).replace(/\.[^.]+$/, '');
+  const by = new RegExp(`(?:^|[/'"\`\\s])${name.replace(/[^\w-]/g, '\\$&')}(?:\\.[cm]?[jt]sx?)?['"\`\\s]`);
+  const other = flow.files.find((f) => f !== file && (flow.text(f) ?? '').split('\n').some((l) => /import|require|spawn|exec|fork|run|node/i.test(l) && by.test(l)));
+  return other ? `${other} names its file` : null;
 }
 
 const manifests = new WeakMap();

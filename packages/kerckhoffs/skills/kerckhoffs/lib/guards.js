@@ -11,8 +11,11 @@ import { callsIn, expressionEnd } from './follow.js';
 import { REFUSING, authMiddleware, jsFiles } from './routes.js';
 import { projectOf } from './refs.js';
 import { decode } from './isolate.js';
-import { TEST } from './app/index.js';
+import { TEST as TESTS } from './app/index.js';
+import { outsideRoutes } from './aside.js';
 import { decides, keptAs, withoutLogs } from './decides.js';
+
+const TEST = outsideRoutes(TESTS);
 
 const opens = (t) => t?.type === 'punct' && ['(', '[', '{'].includes(t.value);
 const closes = (t) => t?.type === 'punct' && [')', ']', '}'].includes(t.value);
@@ -202,6 +205,27 @@ export function holding(ctx, from, w) {
   return out;
 }
 
+// The last token of a whole statement, with the else that belongs to it.
+function statementEnd(tokens, i) {
+  let e = bodyEnd(tokens, i);
+  if (isName(tokens[i], ['if', 'for', 'while']) && isPunct(tokens[i + 1], '(')) { const c = closing(tokens, i + 1); if (c > 0) e = statementEnd(tokens, c + 1); }
+  const n = isPunct(tokens[e + 1], ';') ? e + 2 : e + 1;
+  return isName(tokens[i], 'if') && isName(tokens[n], 'else') ? statementEnd(tokens, n + 1) : e;
+}
+
+// a && check(), x ? check() : null, run(() => check()): it may never be asked.
+function mayNotRun(tokens, from, i) {
+  for (let k = i - 1; k >= from; k--) {
+    const t = tokens[k];
+    if (closes(t)) { let d = 0; for (; k >= from; k--) { if (closes(tokens[k])) d++; else if (opens(tokens[k]) && !--d) break; } if (tokens[k - 1]?.type === 'name' && isPunct(tokens[k], '{')) return false; continue; }
+    if (isPunct(t, ';') || isName(t, ['const', 'let', 'var', 'return', 'throw', 'if', 'else', 'while', 'for'])) return false;
+    if (isPunct(t, '{') && !['(', ',', ':', '=', '['].some((p) => isPunct(tokens[k - 1], p))) return false;
+    if (['&&', '||', '??', '?', '=>'].some((p) => isPunct(t, p))) return true;
+    if (tokens[k + 1].line > t.line && t.type !== 'punct' && tokens[k + 1].type !== 'punct') return false;
+  }
+  return false;
+}
+
 export function before(ctx, from, w) {
   const { tokens } = ctx;
   const open = [];
@@ -209,7 +233,10 @@ export function before(ctx, from, w) {
   const calls = [];
   const all = new Map(callsIn(tokens, from, w - 1).map((c) => [c.at, c]));
   // What is asked for in a try may throw before the refusal, and a catch that goes on lets it by.
-  const certain = () => open.every((o) => o.close >= w || o.group || o.tried && o.stops);
+  // if (a) if (!user) return: what stands in a body without brackets runs only at times too.
+  const bare = [];
+  const loose = (a) => { const e = isPunct(tokens[a], '{') ? -1 : statementEnd(tokens, a); if (e >= a && e < w) bare.push(e); };
+  const certain = (i) => open.every((o) => o.close >= w || o.group || o.tried && o.stops) && !bare.some((e) => i <= e);
   for (let i = from; i < w; i++) {
     const t = tokens[i];
     if (opens(t)) { const close = closing(tokens, i); const tried = isPunct(t, '{') && isName(tokens[i - 1], 'try'); open.push({ close, group: !isPunct(t, '{'), tried, stops: tried && catchStops(tokens, close) }); continue; }
@@ -218,8 +245,11 @@ export function before(ctx, from, w) {
       const ce = closing(tokens, i + 1);
       const end = ce > 0 ? bodyEnd(tokens, ce + 1) : -1;
       const out = end > 0 && end < w ? leaving(tokens, ce + 1, end) : -1;
-      if (out >= 0 && certain()) ifs.push({ at: i, cond: [i + 2, ce - 1], leave: [out, end] });
-    } else if (all.has(i) && certain() && !['&&', '||', '??', '?'].some((p) => isPunct(tokens[all.get(i).start - 1], p))) calls.push(all.get(i));
+      if (out >= 0 && certain(i)) ifs.push({ at: i, cond: [i + 2, ce - 1], leave: [out, end] });
+      if (ce > 0) loose(ce + 1);
+    } else if (isName(t, 'else')) loose(i + 1);
+    else if (isName(t, ['for', 'while']) && isPunct(tokens[i + 1], '(') && closing(tokens, i + 1) > 0) loose(closing(tokens, i + 1) + 1);
+    else if (all.has(i) && certain(i) && !mayNotRun(tokens, from, all.get(i).start)) calls.push(all.get(i));
   }
   return { ifs, calls };
 }
@@ -626,6 +656,21 @@ export const behind = (follow, ctx, r, uses, test) => !r.kind && ([...layersOn(f
 const GUESSED = /pass|pwd|pin$|otp|totp|code|secret|mail|phone|mobile|user_?name|login|credential|identifier|answer|assertion|handle$/i;
 const WHERE_TO = /url|uri|redirect|^next|return|callback|provider|locale|lang|^(?:_|prev|previous)?state$|^_|plan|price|remember/i;
 const LONG = /(?:^|_)token$|Token$|token_?hash|^refresh/;
+const SAYS_NOTHING = /^(?:user-agent|x-forwarded-(?:for|host|proto)|x-real-ip|cf-[\w-]+|content-(?:type|length)|accept(?:-[\w-]+)?|origin|referer|host)$/i;
+// The same for what is sent outside the body: a header, a cookie, the address.
+function besideBody(all, req) {
+  let out = 'nothing';
+  all.forEach((t, k) => {
+    if (!isName(t, req) || dot(all[k - 1]) || !dot(all[k + 1])) return;
+    const part = all[k + 2]?.value;
+    if (['cookies', 'url', 'nextUrl'].includes(part) && out === 'nothing') out = 'long';
+    if (!['headers', 'get', 'header'].includes(part)) return;
+    const named = all.slice(k + 3, k + 7).find((x) => x.type === 'str' || x.type === 'name' && x.value !== 'get')?.value ?? '';
+    if (GUESSED.test(named) || /^authorization$/i.test(named)) out = 'something';
+    else if (!SAYS_NOTHING.test(named) && out === 'nothing') out = 'long';
+  });
+  return out;
+}
 // What a route takes that a script could try over and over: 'nothing',
 // 'long' where all it takes is a token that is made and not chosen, or
 // 'something'. fields: the names of what it reads, or null where it hands on
@@ -649,8 +694,10 @@ export function guessable(ctx, r, body) {
   } else {
     const all = flat(tokens, from, to);
     if (!req) return isPunct(tokens[from - 1], '{') && tokens.slice(Math.max(0, from - 5), from).some((t, k, some) => isPunct(t, '(') && isPunct(some[k + 1], ')')) ? 'nothing' : 'something';
-    const uses = all.some((t, k) => req && isName(t, req) && !dot(all[k - 1]) && !(dot(all[k + 1]) && isName(all[k + 2], ['headers', 'cookies', 'ip', 'log', 'socket', 'user', 'method', 'url', 'nextUrl', 'signal'])));
-    if (!uses) return 'nothing';
+    const uses = all.some((t, k) => req && isName(t, req) && !dot(all[k - 1]) && !(dot(all[k + 1]) && isName(all[k + 2], ['headers', 'cookies', 'ip', 'log', 'socket', 'user', 'method', 'url', 'nextUrl', 'signal', 'get', 'header'])));
+    const beside = besideBody(all, req);
+    if (!uses) return beside;
+    if (beside === 'something') return beside;
     if (body.wholes.size) { const names = new Set(body.wholes.keys()); all.forEach((t, k) => { if (t.type === 'name' && names.has(t.value) && dot(all[k + 1]) && all[k + 2]?.type === 'name' && !dot(all[k - 1])) fields.push(all[k + 2].value); }); if (all.some((t, k) => t.type === 'name' && names.has(t.value) && !dot(all[k - 1]) && !dot(all[k + 1]) && !isPunct(all[k + 1], '='))) return 'something'; }
     if (!fields.length) return 'something';
   }

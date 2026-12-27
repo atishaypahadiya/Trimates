@@ -48,7 +48,7 @@ import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersO
 import { expressRoutes, madeActions } from '../lib/handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
-import { adminFor, askedByOwner, heldByLayers, heldToThem } from '../lib/proofs.js';
+import { adminFor, askedByOwner, heldByLayers, heldToThem, rankFor } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1209,7 +1209,8 @@ export function run(root) {
     const loose = r.kind ? null : untied(follow, at, r, new Set(layers.flatMap((l) => [...heldBy(l)])));
     if (loose) {
       const where = spot(loose.at);
-      say(r, 'untied', `${r.method} ${r.path} asks whether the caller may use the ${loose.held} of the request, and then ${loose.adds ? 'writes' : 'reaches a record'} by its ${loose.field} (${where.file}:${where.line}), which nothing ties to that ${loose.held}: whoever passes the check for one of their own can name a ${loose.field} of anyone else's. Put both in the query, or look up which ${loose.held} the ${loose.field} belongs to and ask about that one.`, `Hold the ${loose.field} to the ${loose.held} that was checked: add it to the where of the query, or load the row by ${loose.field} first and check the ${loose.held} it names.`, [{ file: r.file, line: r.line }, where]);
+      const untiedSaid = say(r, 'untied', `${r.method} ${r.path} asks whether the caller may use the ${loose.held} of the request, and then ${loose.adds ? 'writes' : 'reaches a record'} by its ${loose.field} (${where.file}:${where.line}), which nothing ties to that ${loose.held}: whoever passes the check for one of their own can name a ${loose.field} of anyone else's. Put both in the query, or look up which ${loose.held} the ${loose.field} belongs to and ask about that one.`, `Hold the ${loose.field} to the ${loose.held} that was checked: add it to the where of the query, or load the row by ${loose.field} first and check the ${loose.held} it names.`, [{ file: r.file, line: r.line }, where]);
+      if (loose.doubt) byHand(untiedSaid, loose.doubt);
       return true;
     }
     const sent = handed(r, at, layer, given);
@@ -1219,10 +1220,13 @@ export function run(root) {
     const outer = [];
     if (!r.kind) follow.outside(ctx.file, (l) => { outer.push(l); return false; });
     const asks = asksRank([follow.reach(at, [from, to]), ...layers, ...outer]);
-    if (asks === 'yes') return false;
+    const about = new Quiet({ check: CHECK, file: r.file, line: r.line, route: `${r.method} ${r.path}` });
+    if (about.weigh(rankFor(follow, { r, ctx: at, home: ctx, uses, layer }, change.at))) return false;
+    about.sign(asks === 'yes', 'something it runs looks at a role, and that whoever has too low a one is refused was not followed');
     const where = spot(change.at);
     const said = say(r, 'rank', `${r.method} ${r.path} ${change.what === 'bills' ? "opens the page where the group's plan and card are changed" : change.what === 'gives' ? 'gives the role that the request names' : `removes the member that the request names (${change.field})`} (${where.file}:${where.line}) for anyone who is signed in, and never looks at what the caller is in the group, though the project's own code holds an owner or an admin to be more than a member. ${change.what === 'gives' ? 'Any member can make an owner, of themselves under a second address too' : 'Any member can remove any other, the owner included'}. Look up the caller's own role in that group first, and refuse where it does not allow this.`, 'Load the caller\'s own membership of the group, compare its role on the server, and answer 403 where it does not allow this. What the page shows or hides is no check.', [{ file: r.file, line: r.line }, where]);
     if (notBuilt(follow, ctx, r)) byHand(said, NOT_BUILT);
+    else if (about.seen) about.tell(said);
     else if (asks === 'maybe') byHand(said, 'something it calls may look at the role, and its code is not here to read');
     else if (/supabase/i.test(change.about)) byHand(said, 'the database may refuse it by a policy on the table, which is not in the code of the route');
     return true;

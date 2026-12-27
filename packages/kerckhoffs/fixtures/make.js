@@ -3524,16 +3524,13 @@ const MASS_APPS = [{
   },
 }];
 
-// A payment provider in Stripe's shape, sending nothing, and the shop's
-// own pricing from product records (stubbed).
+// Stripe's own package, which checks the signature: one in its shape that
+// did not would make the clean twin a hole. And the shop's own pricing from
+// product records (stubbed).
 const STRIPE_STUB = [
   SERVER_HEADER,
-  "// Stripe's shape, no network: create returns what it was given.",
-  'export const stripe = {',
-  '  paymentIntents: { create: async (x) => x },',
-  "  checkout: { sessions: { retrieve: async (id) => ({ id, payment_status: 'unpaid', metadata: {} }) } },",
-  '  webhooks: { constructEvent: (raw, signature, secret) => { if (!signature || !secret) throw new Error(\'unsigned\'); return JSON.parse(raw); } },',
-  '};',
+  "import Stripe from 'stripe';",
+  'export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);',
 ].join('\n') + '\n';
 const PRICING_STUB = [SERVER_HEADER, "// Totals from the product records, never from the client.", 'export const totalFor = async (items) => items.length * 0;'].join('\n') + '\n';
 
@@ -3601,16 +3598,8 @@ const DERIVED_APPS = [{
     ...nextFiles('kerckhoffs-fixture-k16-next'),
     'lib/payments.ts': [
       NEXT_HEADER,
-      '// Shaped like the Stripe SDK, with nothing behind it.',
-      'export const payments = {',
-      '  paymentIntents: { async create(args: { amount: number; currency: string; metadata?: Record<string, string> }) { return { status: "requires_payment_method", ...args }; } },',
-      '};',
-      '',
-      '// The server-side price of a cart: what the client is charged.',
-      'export async function totalOf(items: { productId: string; quantity: number }[]): Promise<number> {',
-      '  void items;',
-      '  return 0;',
-      '}',
+      "import Stripe from 'stripe';",
+      "export const payments = new Stripe(process.env.STRIPE_SECRET_KEY ?? '');",
     ],
     'app/api/checkout/route.ts': [
       NEXT_HEADER,
@@ -3805,13 +3794,8 @@ const FLOW_APPS = [{
     ...nextFiles('kerckhoffs-fixture-k45-next'),
     'lib/payments.ts': [
       NEXT_HEADER,
-      '// Shaped like the Stripe SDK, with nothing behind it.',
-      'type Session = { payment_status: "paid" | "unpaid"; metadata: { orderId: string } };',
-      'export const payments = {',
-      '  checkout: { sessions: { async retrieve(id: string): Promise<Session> { return { payment_status: "unpaid", metadata: { orderId: id } }; } } },',
-      '  paymentIntents: { async retrieve(id: string) { return { id, status: "requires_payment_method" as string } } },',
-      '  webhooks: { constructEvent(body: string, signature: string, secret: string) { void signature; void secret; return JSON.parse(body); } },',
-      '};',
+      "import Stripe from 'stripe';",
+      "export const payments = new Stripe(process.env.STRIPE_SECRET_KEY ?? '');",
     ],
     'app/checkout/success/route.ts': [
       NEXT_HEADER,

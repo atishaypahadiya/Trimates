@@ -3,7 +3,6 @@
 // on the thing itself, and where what it hangs on was read.
 
 import { closing, flat, isName, isPunct, parts } from './js.js';
-import { decides } from './decides.js';
 import { callsIn } from './follow.js';
 import { authMiddleware, authenticatedAt, middlewareOf } from './routes.js';
 import { asksWho, before, boundTo, callerKnown, holding, layersBefore, layersOn, limits, provedByProgram, turnsOthersAway } from './guards.js';
@@ -19,6 +18,7 @@ function once(follow, kind, ctx, [a, b], work) {
 }
 const EQUAL = ['===', '=='];
 const UNEQUAL = ['!==', '!='];
+const COMPARE = [...EQUAL, ...UNEQUAL, '<', '>', '<=', '>='];
 const isOne = (t, list) => list.some((p) => isPunct(t, p));
 const spot = (ctx, k) => ({ file: ctx.file, line: ctx.tokens[k]?.line });
 const yes = (ctx, k, says) => ({ proof: true, at: spot(ctx, k), says });
@@ -55,6 +55,8 @@ function missing(tokens, [a, b]) {
   if (tokens[k]?.type !== 'name') return null;
   let e = k;
   while (dot(tokens[e + 1]) && tokens[e + 2]?.type === 'name') e += 2;
+  // !(user.role === 'admin') asks for that role; !user === false asks for nobody.
+  if (no && flat(tokens, a, b).some((t) => isOne(t, COMPARE))) return isPunct(tokens[a + 1], '(') && closing(tokens, a + 1) === b && isOne(tokens[e + 1], EQUAL) && e + 3 === b ? { from: k, to: e, whole: b, but: tokens[e + 2] } : null;
   if (no) return { from: k, to: e, whole: b };
   if (isOne(tokens[e + 1], EQUAL) && NOTHING(tokens[e + 2])) return { from: k, to: e, whole: b };
   if (isOne(tokens[e + 1], UNEQUAL) && ['str', 'num'].includes(tokens[e + 2]?.type)) return { from: k, to: e, whole: b };
@@ -115,7 +117,7 @@ export function refusesStrangers(follow, ctx, from, w, depth = 0) {
     if (ctx.throwing && !isName(tokens[leave[0]], 'throw')) continue;
     for (const part of eitherOf(tokens, cond)) {
       const m = missing(tokens, part);
-      if (!m) continue;
+      if (!m || m.but) continue;
       const init = boundTo(ctx, from, at, tokens[m.from].value);
       if (namesCaller(follow, ctx, [m.from, m.whole]) || init && namesCaller(follow, ctx, init)) return yes(ctx, at, 'a caller nobody knows is refused first');
     }
@@ -186,6 +188,8 @@ function eachNext({ ctx, range: [a, b] }, test) {
   }
   return first;
 }
+// Whether each next() of a layer has something before it that test finds.
+export const nextOnlyAfter = (follow, layer, test) => !!everyNext(follow, 'some', layer, (ctx, a, k) => (test(ctx, a, k) ? { proof: true, at: spot(ctx, k) } : null));
 export function layerProves(follow, layer) {
   const p = layer.packages.find((c) => !lets(c) && (GUARD_PACKAGE.test(c.spec ?? '') || c.spec === 'passport' && c.name === 'authenticate' || c.spec === '@clerk/express' && c.name === 'requireAuth' || c.spec === 'express-openid-connect' && c.name === 'requiresAuth'));
   if (p) return { proof: true, at: p.ctx ? spot(p.ctx, p.at ?? 0) : null, says: `${p.spec} refuses a caller nobody knows` };
@@ -231,6 +235,9 @@ function lastReturns(tokens, o, e) {
 }
 const layersOf = (follow, home, r, uses) => { const all = r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)]; if (!r.kind) follow.outside(home.file, (l) => { all.push(l); return false; }); return all.filter(Boolean); };
 
+// The same for the layers in front of a route alone.
+export const strangersStopped = (follow, way) => byLayers(follow, way, (l) => layerProves(follow, l)) ?? byNext(follow, way.r, 'strangers', (c, a, k) => refusesStrangers(follow, c, a, k));
+
 // Whether whoever gets to token w of a route is known.
 export function callerFor(follow, { r, ctx, home, uses, layer = null }, w) {
   const { from } = r.handler;
@@ -245,6 +252,14 @@ export function callerFor(follow, { r, ctx, home, uses, layer = null }, w) {
   if (named) return seems({ file: home.file, line: named.line ?? r.line }, `${named.name} runs before it and sounds like a check of who is calling, and what it does was not followed`);
   if (authenticatedAt(r, uses, ctx.tokens, w) || callerKnown(follow, ctx, from, w)) return seems(here, 'it looks as if it asks who is calling first, and that a stranger is refused was not followed to the end');
   return null;
+}
+
+// The package that made what a method is called on: stripe of new Stripe(key), here or in the file it comes from.
+function madeOf(follow, ctx, c) {
+  const on = c.chain.length > 1 && c.chain[0] ? follow.define(ctx, c.chain[0]) : null;
+  if (on?.ext) return on.ext;
+  if (!on?.range) return ctx.links?.imports.get(c.chain[0])?.spec ?? '';
+  return callsIn(on.ctx.tokens, ...on.range).map((x) => on.ctx.links?.imports.get(x.chain[0])?.spec).find((x) => x && !x.startsWith('.')) ?? '';
 }
 
 const SECRET = (t, k, all) => t.type === 'name' && /SECRET|TOKEN|KEY|PASSWORD|SIG|HMAC/i.test(t.value) && (/^[A-Z][A-Z0-9_]*$/.test(t.value) || dot(all[k - 1]) && isName(all[k - 2], 'env'));
@@ -282,7 +297,7 @@ export function programFor(follow, ctx, from, w, depth = 0) {
       if (l.some(HEADER) && m.some(SECRET) || m.some(HEADER) && l.some(SECRET)) return yes(ctx, at, 'a secret has to be sent first');
     }
   }
-  for (const c of calls) { const def = follow.target(ctx, c); const o = def?.range && depth < 2 ? bodyOf(def) : -1; if (o >= 0 && once(follow, 'program', { ...def.ctx, throwing: true }, def.range, () => programFor(follow, { ...def.ctx, throwing: true }, o + 1, closing(def.ctx.tokens, o), depth + 1))?.proof) return yes(ctx, c.at, 'a secret or a signature has to be right first'); if (c.name === 'constructEvent' || c.name === 'constructEventAsync' || def?.ext && SIGNED_BY.test(def.ext) && /verify|validate/i.test(c.name)) return yes(ctx, c.at, 'the signature of the sender is checked first, and a wrong one stops it'); }
+  for (const c of calls) { const def = follow.target(ctx, c); const o = def?.range && depth < 2 ? bodyOf(def) : -1; if (o >= 0 && once(follow, 'program', { ...def.ctx, throwing: true }, def.range, () => programFor(follow, { ...def.ctx, throwing: true }, o + 1, closing(def.ctx.tokens, o), depth + 1))?.proof) return yes(ctx, c.at, 'a secret or a signature has to be right first'); const spec = def?.ext ?? (def ? '' : madeOf(follow, ctx, c)); if (SIGNED_BY.test(spec) && /^constructEvent(?:Async)?$|verify|validate/i.test(c.name)) return yes(ctx, c.at, 'the signature of the sender is checked first, and a wrong one stops it'); }
   return !depth && provedByProgram(follow, ctx, from, w) ? seems(spot(ctx, from), 'it seems to ask for a signature or a secret first, and that a wrong one is refused was not followed to the end') : null;
 }
 
@@ -376,9 +391,12 @@ function rankAsked(ctx, from, at, m) {
   const init = a === b ? boundTo(ctx, from, at, tokens[a].value) : null;
   if (init) { [a, b] = init; while (a > from && !isName(tokens[a], ['const', 'let', 'var'])) a--; }
   const group = tokens.slice(a, b + 1).some((t) => t.type === 'name' && GROUP.test(t.value));
-  const flag = /admin|staff|superuser/i.test(tokens[m.to].value);
-  return { group, roles: flag ? ['admin'] : isOne(tokens[m.to + 1], UNEQUAL) && tokens[m.to + 2]?.type === 'str' ? [tokens[m.to + 2].value] : null };
+  const flag = FLAG.test(tokens[m.to].value);
+  return { group, roles: flag ? ['admin'] : m.but?.type === 'str' ? [m.but.value] : isOne(tokens[m.to + 1], UNEQUAL) && tokens[m.to + 2]?.type === 'str' ? [tokens[m.to + 2].value] : null };
 }
+const FLAG = /admin|staff|superuser/i;
+// isAdmin !== 0 lets in whoever is none.
+const wantsFlag = (tokens, m) => { const v = m.but ?? (isOne(tokens[m.to + 1], COMPARE) ? tokens[m.to + 2] : null); return !v || (m.but || isOne(tokens[m.to + 1], UNEQUAL) ? /^(?:true|1|yes|y)$/i.test(v.value) : isName(v, 'false')); };
 const RANK = /^(?:role|roles|rank|isAdmin|is_admin|admin|isStaff|is_staff|superuser|isSuperAdmin|userType|user_type)$/i;
 // if (user.role !== 'admin') return, if (!session.user.isAdmin) throw.
 // user.role !== role and !roles.includes(user.role), in what
@@ -399,7 +417,7 @@ function refusesOthersBut(follow, ctx, from, w, depth = 0) {
     if (ctx.throwing && !isName(tokens[leave[0]], 'throw')) continue;
     for (const part of eitherOf(tokens, cond)) {
       const m = missing(tokens, part) ?? otherRank(tokens, part);
-      if (!m || !RANK.test(tokens[m.to].value)) continue;
+      if (!m || !RANK.test(tokens[m.to].value) || FLAG.test(tokens[m.to].value) && !wantsFlag(tokens, m)) continue;
       const init = boundTo(ctx, from, at, tokens[m.from].value);
       if (namesCaller(follow, ctx, [m.from, m.to]) || init && namesCaller(follow, ctx, init)) return { ...yes(ctx, at, 'whoever is no administrator is refused first'), ...rankAsked(ctx, from, at, m) };
     }
@@ -429,6 +447,18 @@ export function adminFor(follow, { r, ctx, home, uses }, w, named, anyRole = fal
     ?? (named ? seems({ file: home.file, line: r.line }, 'something in front of it is named like a check for an administrator, and that it refuses the others was not followed') : null);
 }
 
+const WHOSE = /(?:^|_)(?:id|uid|sub|e?mail|username|login|address|wallet)$|(?:Id|ID|Uid|UID|Email|Address|UserName|Username)$|^(?:user|caller|me|viewer|currentUser|account)$/;
+const RECORDS = /owner|author|creat|user|account|member|customer|client|seller|buyer|holder|by$/i;
+// The last word of tokens a..b that says what the value is: id of String(req.user.id), userId of o.userId.toString().
+const lastWord = (tokens, a, b) => { const all = flat(tokens, a, b); const own = all.filter((t, k) => t.type === 'name' && !isPunct(all[k + 1], '(')); return (own.at(-1) ?? all.findLast((t) => t.type === 'name'))?.value ?? ''; };
+// Something that tells one person from another, and not their currency or their role.
+function tellsWho(ctx, from, at, [a, b], also = null, own = ctx.tokens) {
+  const said = (w) => WHOSE.test(w) || !!also?.test(w);
+  const word = lastWord(own, a, b);
+  if (said(word)) return true;
+  const init = own[a]?.type === 'name' && !dot(own[a + 1]) ? boundTo(ctx, from, at, own[a].value) : null;
+  return !!init && said(lastWord(ctx.tokens, ...init));
+}
 const WHO = /^(?:user|session|currentUser|caller|viewer|me|account|auth|claims|principal|actor|userId|user_id|uid|authUserId|currentUserId|sessionUserId)$/i;
 // Whether tokens a..b are the caller's own id: req.user.id, session.user.id, userId = auth().
 function callersId(follow, ctx, from, at, [a, b], own = ctx.tokens) {
@@ -454,7 +484,7 @@ export function heldToThem(follow, ctx, from, w, test, depth = 0) {
       if (o > 0 && test([o + 2, b - 1], at) && callersId(follow, ctx, from, at, [a + 1, o - 2])) return yes(ctx, at, 'it has to be on a list of the caller\'s own');
       if (k < 0 || isPunct(tokens[a], '!')) continue;
       const sides = [[a, k - 1], [k + 1, b]];
-      for (const [x, y] of [sides, [...sides].reverse()]) if (test(x, at) && callersId(follow, ctx, from, at, y)) return yes(ctx, at, 'it is held to whoever is calling first, and any other is refused');
+      for (const [x, y] of [sides, [...sides].reverse()]) if (test(x, at) && callersId(follow, ctx, from, at, y) && tellsWho(ctx, from, at, y) && tellsWho(ctx, from, at, x, RECORDS)) return yes(ctx, at, 'it is held to whoever is calling first, and any other is refused');
     }
   }
   // assertOwner(session, id), whose code is here and throws for the wrong one.
@@ -492,12 +522,12 @@ function ownedInText(follow, ctx, from, [a, b]) {
       const before = (re) => text.slice(0, i).match(re)?.length ?? 0;
       if (m[2] === '${}') {
         const hole = tokens[k].holes?.[before(/\$\{\}/g) - 1];
-        if (hole?.length && callersId(follow, ctx, from, k, [0, hole.length - 1], hole)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
+        if (hole?.length && callersId(follow, ctx, from, k, [0, hole.length - 1], hole) && tellsWho(ctx, from, k, [0, hole.length - 1], null, hole)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
         continue;
       }
       if (!isPunct(tokens[k + 1], ',') || !isPunct(tokens[k + 2], '[')) continue;
       const given = parts(tokens, k + 2, closing(tokens, k + 2))[m[3] ? Number(m[3]) - 1 : before(/\?/g) - 1];
-      if (given && callersId(follow, ctx, from, k, given)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
+      if (given && callersId(follow, ctx, from, k, given) && tellsWho(ctx, from, k, given)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
     }
   }
   return null;
@@ -513,7 +543,7 @@ export function askedByOwner(follow, ctx, from, [a, b]) {
     for (; e <= b; e++) { if (isOne(tokens[e], ['(', '[', '{'])) d++; else if (isOne(tokens[e], [')', ']', '}']) && --d < 0) break; else if (!d && isPunct(tokens[e], ',')) break; }
     let o = 0; let orIn = false;
     for (let q = k; q >= a; q--) if (isName(tokens[q], ['OR', 'or', '$or', 'NOT', 'data', 'select', 'set'])) { orIn = true; break; } else if (isPunct(tokens[q], '{') && o++ > 1) break;
-    if (!orIn && callersId(follow, ctx, from, k, [k + 2, e - 1])) return yes(ctx, k, 'the row is asked for by whoever is calling too');
+    if (!orIn && callersId(follow, ctx, from, k, [k + 2, e - 1]) && tellsWho(ctx, from, k, [k + 2, e - 1])) return yes(ctx, k, 'the row is asked for by whoever is calling too');
   }
   return null;
 }
@@ -526,7 +556,78 @@ export function heldByLayers(follow, way, field) {
   }));
 }
 
-const TALLY = ['get', 'incr', 'increment', 'count', 'hincrby', 'zcard', 'length', 'attempts', 'failedAttempts'];
+const TALLY = ['get', 'incr', 'increment', 'count', 'hincrby', 'zcard', 'attempts', 'failedAttempts', 'failed_attempts'];
+const KEPT = ['get', 'filter', 'findMany', 'query', 'select', 'zrange', 'lrange'];
+const ADDS = ['incr', 'increment', 'hincrby', 'zadd', 'set', 'push', 'lpush', 'rpush', 'create', 'insert', 'add'];
+const SENT = ['req', 'request', 'body', 'params'];
+const adds = (all) => all.some((t, k) => isOne(t, ['++', '+=']) || isName(t, ADDS) && isPunct(all[k + 1], '('));
+// count > 5, or 5 < count: a number of tries, above what is allowed.
+function tooHigh(ctx, from, at, [a, b], low = false) {
+  const { tokens } = ctx;
+  if (isPunct(tokens[a], '!')) return false;
+  const k = tokens.findIndex((t, i) => i > a && i < b && isOne(t, ['>', '>=', '<', '<=']));
+  if (k < 0) return false;
+  const [x, y] = isOne(tokens[k], ['>', '>=']) !== low ? [[a, k - 1], [k + 1, b]] : [[k + 1, b], [a, k - 1]];
+  while (isPunct(tokens[x[0]], '(')) x[0]++;
+  const root = tokens[x[0]];
+  if (root?.type !== 'name' || isName(root, SENT)) return false;
+  const init = boundTo(ctx, from, at, root.value);
+  const all = [...flat(tokens, ...x), ...init ? flat(tokens, ...init) : []];
+  if (init && isName(tokens[init[0]], SENT)) return false;
+  return (all.some((t) => isName(t, TALLY)) || isName(tokens[x[1]], 'length') && all.some((t) => isName(t, KEPT))) && !flat(tokens, ...y).some((t) => isName(t, [...TALLY, ...SENT]));
+}
+// Whether tokens a..b hold where there are too many tries: the comparison, or a function here that answers with it.
+function manyIf(follow, ctx, from, at, [a, b], depth = 0) {
+  const { tokens } = ctx;
+  if (tooHigh(ctx, from, at, [a, b])) return true;
+  const no = isPunct(tokens[a], '!');
+  const k = no ? a + 1 : a;
+  const init = tokens[k]?.type === 'name' && b === k ? boundTo(ctx, from, at, tokens[k].value) : null;
+  let [x, y] = init ?? [k, b];
+  while (isPunct(tokens[x], '(') || isName(tokens[x], 'await')) x++;
+  const c = callsIn(tokens, x, y).find((q) => q.start === x);
+  const def = c && depth < 3 ? follow.target(ctx, c) : null;
+  return !!def?.range && answersLimit(follow, def, no, depth + 1);
+}
+// tooMany(ip), or allow(ip) where low is set: what it answers with is that comparison, or it says so where that holds.
+function answersLimit(follow, def, low, depth) {
+  const { ctx, range } = def;
+  const { tokens } = ctx;
+  if (!adds(follow.reach(ctx, range, def.within ?? null).bodies.flatMap((x) => flat(x.ctx.tokens, ...x.range)))) return false;
+  const o = bodyOf(def);
+  const holds = (at, g) => (low ? tooHigh(ctx, o + 1, at, g, true) : manyIf(follow, ctx, o + 1, at, g, depth));
+  if (o < 0) { const g = tokens.findIndex((t, k) => k >= range[0] && k < range[1] && isPunct(t, '=>')); return g > 0 && holds(g, [g + 1, range[1]]); }
+  const end = closing(tokens, o);
+  const gives = [];
+  for (let k = o; k < end; k++) if (isName(tokens[k], 'return')) { let e = k + 1; for (let d = 0; e < end; e++) { if (isOne(tokens[e], ['(', '[', '{'])) d++; else if (isOne(tokens[e], [')', ']', '}']) && --d < 0 || !d && isPunct(tokens[e], ';')) break; } gives.push([k, k + 1, e - 1]); }
+  const is = ([, a, b], word) => b < a || a === b && (word ? isName(tokens[a], 'true') : NOTHING(tokens[a]));
+  const rest = (g) => gives.every((x) => x === g || is(x, low) && x[2] >= x[1] || !low && is(x));
+  return gives.some((g) => holds(g[0], [g[1], g[2]]) && rest(g))
+    || before(ctx, o + 1, end).ifs.some(({ at, cond, leave }) => { const g = gives.find((x) => x[0] === leave[0]); return !!g && is(g) === low && eitherOf(tokens, cond).some((p) => manyIf(follow, ctx, o + 1, at, p, depth)) && rest(g); });
+}
+// if (team.role !== 'owner') return: whoever has too low a role in the group never comes to token w.
+const RANKED = /^(?:roles?|permissions?|is_?owner|is_?admin|owner_?id|owner|created_?by(?:_?id)?|access_?level|scopes?)$/i;
+export function rankRefused(follow, ctx, from, w, depth = 0) {
+  const { tokens } = ctx;
+  const { ifs, calls } = before(ctx, from, w);
+  for (const { at, cond, leave } of ifs) {
+    if (ctx.throwing && !isName(tokens[leave[0]], 'throw')) continue;
+    for (const [a, b] of eitherOf(tokens, cond)) {
+      const bare = tokens[a + 1]?.type === 'name' && b === a + 1 ? boundTo(ctx, from, at, tokens[b].value) : null;
+      const all = [...flat(tokens, a, b), ...bare ? flat(tokens, ...bare) : []];
+      const no = isPunct(tokens[a], '!') && !flat(tokens, a, b).some((t) => isOne(t, UNEQUAL));
+      if (all.some((t) => t.type === 'name' && RANKED.test(t.value)) && (no || all.some((t) => isOne(t, UNEQUAL)) && !all.some(NOTHING))) return yes(ctx, at, 'whoever has too low a role in the group is refused first');
+    }
+  }
+  for (const c of calls) {
+    const def = depth < 2 ? follow.target(ctx, c) : null;
+    const o = def?.range ? bodyOf(def) : -1;
+    if (o >= 0 && once(follow, 'rank', { ...def.ctx, throwing: true }, def.range, () => rankRefused(follow, { ...def.ctx, throwing: true }, o + 1, closing(def.ctx.tokens, o), depth + 1))) return yes(ctx, c.at, 'whoever has too low a role in the group is refused first');
+  }
+  return null;
+}
+export const rankFor = (follow, way, w) => byLayers(follow, way, (l) => everyNext(follow, 'rank', l, (c, a, k) => rankRefused(follow, c, a, k))) ?? rankRefused(follow, way.ctx, way.r.handler.from, w);
+
 // Whether tries are counted and turned away in the handler itself, before token w.
 export function limitIn(follow, ctx, from, w, depth = 0) {
   const { tokens } = ctx;
@@ -555,9 +656,8 @@ export function limitIn(follow, ctx, from, w, depth = 0) {
     const init = tokens[k]?.type === 'name' ? boundTo(ctx, from, at, tokens[k].value) : null;
     const range = init ?? [k, b];
     if (isPunct(tokens[a], '!') && answers([a, b], init, range)) return yes(ctx, at, 'tries are counted, and turned away once there are too many');
-    // tooMany(ip), or const no = refuse(req) and if (no): the count is in the code of it.
-    if (!isPunct(tokens[a], '!') && callsIn(tokens, ...range).some((c) => { const def = follow.target(ctx, c); const all = def?.range ? follow.reach(def.ctx, def.range, def.within ?? null).bodies.flatMap((x) => flat(x.ctx.tokens, ...x.range)) : []; return all.some((t) => isOne(t, ['>', '>=', '<', '<='])) && all.some((t) => isName(t, TALLY)); })) return yes(ctx, at, 'tries are counted, and turned away once there are too many');
-    if (tokens.slice(a, b + 1).some((t) => isOne(t, ['>', '>='])) && [...flat(tokens, a, b), ...flat(tokens, ...range)].some((t) => isName(t, TALLY))) return yes(ctx, at, 'tries are counted, and turned away once there are too many');
+    if (!tooHigh(ctx, from, at, [a, b]) && manyIf(follow, ctx, from, at, [a, b])) return yes(ctx, at, 'tries are counted, and turned away once there are too many');
+    if (tooHigh(ctx, from, at, [a, b]) && (adds(flat(tokens, from, w)) || adds(follow.reach(ctx, [from, w]).bodies.flatMap((x) => flat(x.ctx.tokens, ...x.range))))) return yes(ctx, at, 'tries are counted, and turned away once there are too many');
   }
   for (const c of calls) {
     if (c.name === 'consume' && counter(c)) return yes(ctx, c.at, 'tries are counted, and turned away once there are too many');
@@ -568,28 +668,96 @@ export function limitIn(follow, ctx, from, w, depth = 0) {
   return null;
 }
 
-// if (url.hostname !== 'api.example.com') return, if (!HOSTS.has(url.hostname)) throw.
-export function hostHeld(ctx, from, w, isHost) {
+// if (url.hostname !== 'api.example.com') return, if (!HOSTS.has(url.hostname)) throw, of the address in tokens to.
+export function hostHeld(ctx, from, w, isHost, to) {
   const { tokens } = ctx;
+  const text = (a, b) => tokens.slice(a, b + 1).map((t) => t.value).join(' ');
+  const goes = text(...to);
+  const root = tokens.slice(to[0], to[1] + 1).find((t) => t.type === 'name' && !isName(t, ['String', 'new', 'URL']))?.value;
+  const given = root && boundTo(ctx, from, w, root);
+  const same = (name, at) => {
+    if (tokens.some((t, k) => k > at && k < w && isName(t, name) && !dot(tokens[k - 1]) && isPunct(tokens[k + 1], '='))) return false;
+    if (name === root) return true;
+    const init = boundTo(ctx, from, at, name);
+    return !!init && (text(...init).includes(`( ${goes} `) || !!given && text(...init) === text(...given));
+  };
   for (const { at, cond } of before(ctx, from, w).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
-    const all = flat(tokens, a, b);
-    if (!all.some((t, k) => t.type === 'name' && isHost.test(t.value) && dot(all[k - 1]))) continue;
-    if (all.some((t) => isOne(t, UNEQUAL)) && !all.some(NOTHING) || isPunct(all[0], '!') && all.some((t, k) => isName(t, ['includes', 'has']) && isPunct(all[k + 1], '('))) return yes(ctx, at, 'any host that is not on the list is refused first');
+    const k = tokens.findIndex((t, i) => i > a && i <= b && t.type === 'name' && isHost.test(t.value) && dot(tokens[i - 1]));
+    if (k < 0) continue;
+    let s = k;
+    while (dot(tokens[s - 1]) && tokens[s - 2]?.type === 'name') s -= 2;
+    const made = isPunct(tokens[s - 2], ')') && text(a, k).includes(`URL ( ${goes} )`);
+    if (!made && (tokens[s].type !== 'name' || !same(tokens[s].value, at))) continue;
+    const u = tokens.findIndex((t, i) => i >= a && i <= b && isOne(t, UNEQUAL));
+    const listed = isPunct(tokens[a], '!') && tokens.findIndex((t, i) => i > a && i < k && isName(t, ['includes', 'has']) && isPunct(tokens[i + 1], '('));
+    const against = u >= 0 ? (u > k ? [u + 1, b] : [a, u - 1]) : listed > 0 ? [a + 1, listed - 2] : null;
+    if (!against) continue;
+    const own = flat(tokens, ...against);
+    const init = own[0]?.type === 'name' ? boundTo(ctx, from, at, own[0].value) : null;
+    if ([...own, ...init ? flat(tokens, ...init) : []].some((t) => NOTHING(t) || isName(t, SENT))) continue;
+    return yes(ctx, at, 'any host that is not on the list is refused first');
   }
   return null;
 }
 
-// Within its own statement and what follows in its block.
-const decidesAt = (tokens, at) => { let d = 0; let e = at; for (; e < tokens.length; e++) { if (isOne(tokens[e], ['(', '[', '{'])) d++; else if (isOne(tokens[e], [')', ']', '}']) && --d < -1) break; } let s = at; while (s > 0 && ![';', '{', '}'].some((p) => isPunct(tokens[s - 1], p))) s--; const all = tokens.slice(s, e); return decides(all, at - s, { calls: false }); };
-const PROVERS = /^(?:bcrypt(?:js)?|bcrypt-ts|@node-rs\/(?:bcrypt|argon2)|argon2|oslo|@oslojs\/|google-auth-library|jose|jsonwebtoken|firebase-admin|otplib|speakeasy|@simplewebauthn\/|apple-signin|openid-client|passport)/;
-// A password, a code or a token that a package judges, whose answer decides or which throws.
-export function proofAsked(reach) {
-  for (const p of reach.packages) {
-    if (!PROVERS.test(p.spec) || !/^(?:compare(?:Sync)?|verify\w*|check|authenticate|jwtVerify|validate|callback|grant|authorizationCodeGrant)$/.test(p.name)) continue;
-    const all = p.ctx.tokens;
-    if (!/^compare/.test(p.name) && !/argon2|bcrypt/.test(p.spec) || decidesAt(all, p.at)) return yes(p.ctx, p.at, `${p.spec} is asked first whether the proof that was sent is right`);
+// Packages that answer with true or false, and those that throw for a wrong proof.
+const ANSWERS = /^(?:bcrypt(?:js)?|bcrypt-ts|@node-rs\/(?:bcrypt|argon2)|argon2|oslo|otplib|speakeasy|@simplewebauthn\/)/;
+const THROWS = /^(?:google-auth-library|jose|jsonwebtoken|firebase-admin|openid-client|apple-signin|@oslojs\/)/;
+const JUDGES = /^(?:compare(?:Sync)?|verify\w*|check|validate|jwtVerify|callback|grant|authorizationCodeGrant)$/;
+const packageOf = (follow, ctx, c) => { const def = follow.target(ctx, c); return def?.range ? '' : def?.ext ?? madeOf(follow, ctx, c); };
+// The package whose answer tokens a..b hold: a call, a name bound to one, or a function here that gives back nothing else.
+function judgedBy(follow, ctx, from, at, [a, b], depth = 0) {
+  const { tokens } = ctx;
+  while (isPunct(tokens[a], '(') && closing(tokens, a) === b) { a++; b--; }
+  const bare = tokens[a]?.type === 'name' && (a === b || dot(tokens[a + 1]) && b === a + 2) ? boundTo(ctx, from, at, tokens[a].value) : null;
+  let [x, y] = bare ?? [a, b];
+  if (isName(tokens[x], 'await')) x++;
+  const c = callsIn(tokens, x, y).find((q) => q.start === x);
+  if (!c?.args || c.args[1] < y - 1) return '';
+  const spec = packageOf(follow, ctx, c);
+  if (spec) return ANSWERS.test(spec) && JUDGES.test(c.name) && (!/simplewebauthn/.test(spec) || isName(tokens[b], 'verified')) ? spec : '';
+  const def = follow.target(ctx, c);
+  if (!def?.range || depth > 2) return '';
+  const own = def.ctx.tokens;
+  const o = bodyOf(def);
+  if (o < 0) { const g = own.findIndex((t, k) => k >= def.range[0] && k < def.range[1] && isPunct(t, '=>')); return g < 0 ? '' : judgedBy(follow, def.ctx, g, g + 1, [g + 1, def.range[1]], depth + 1); }
+  const all = [];
+  for (let k = o; k < closing(own, o); k++) if (isName(own[k], 'return')) { let e = k + 1; while (!isPunct(own[e], ';') && !isPunct(own[e], '}')) e++; if (e > k + 1 && !(e === k + 2 && NOTHING(own[k + 1]))) all.push(judgedBy(follow, def.ctx, o + 1, k, [k + 1, e - 1], depth + 1)); }
+  return all.length && all.every(Boolean) ? all[0] : '';
+}
+// A password, a code or a token that a package judges, where a wrong one never comes to token w.
+export function proofAsked(follow, ctx, from, w, issues, depth = 0) {
+  const { tokens } = ctx;
+  const says = (at, spec) => yes(ctx, at, `${spec} is asked first whether the proof that was sent is right`);
+  const { ifs, calls } = before(ctx, from, w);
+  for (const { at, cond, leave } of ifs) {
+    if (ctx.throwing && !isName(tokens[leave[0]], 'throw')) continue;
+    for (const [a, b] of eitherOf(tokens, cond)) {
+      const spec = isPunct(tokens[a], '!') ? judgedBy(follow, ctx, from, at, [a + 1, b]) : isOne(tokens[b - 1], EQUAL) && isName(tokens[b], 'false') ? judgedBy(follow, ctx, from, at, [a, b - 2]) : '';
+      if (spec) return says(at, spec);
+    }
   }
-  return null;
+  if (!ctx.throwing) for (const { at, cond: [a, b] } of holding(ctx, from, w)) {
+    const all = flat(tokens, a, b);
+    if (['||', '??', '?'].some((p) => all.some((t) => isPunct(t, p)))) continue;
+    const cut = [a - 1, ...tokens.flatMap((t, k) => (k > a && k < b && isPunct(t, '&&') ? [k] : [])), b + 1];
+    for (let i = 1; i < cut.length; i++) { const spec = judgedBy(follow, ctx, from, at, [cut[i - 1] + 1, cut[i] - 1]); if (spec) return says(at, spec); }
+  }
+  for (const c of calls) {
+    const spec = packageOf(follow, ctx, c);
+    // With a function to call back it hands the error on, and throws nothing.
+    if (THROWS.test(spec) && JUDGES.test(c.name) && !flat(tokens, ...c.args).some((t) => isPunct(t, '=>') || isName(t, 'function'))) return says(c.at, spec);
+    const def = depth < 2 ? follow.target(ctx, c) : null;
+    const o = def?.range ? bodyOf(def) : -1;
+    if (o >= 0 && once(follow, 'judged', { ...def.ctx, throwing: true }, def.range, () => proofAsked(follow, { ...def.ctx, throwing: true }, o + 1, closing(def.ctx.tokens, o), null, depth + 1))) return says(c.at, 'a function here');
+  }
+  // The function that makes the session asks for the proof itself.
+  const last = issues && depth < 3 ? callsIn(tokens, w, w + 1).find((c) => c.at === w) : null;
+  const def = last && follow.target(ctx, last);
+  const o = def?.range ? bodyOf(def) : -1;
+  if (o < 0) return null;
+  const inner = callsIn(def.ctx.tokens, o + 1, closing(def.ctx.tokens, o)).find((c) => issues(def.ctx, c));
+  return inner ? proofAsked(follow, def.ctx, o + 1, inner.at, issues, depth + 1) : null;
 }
 
 const PAID = ['paid', 'succeeded', 'complete', 'completed', 'COMPLETED', 'no_payment_required', 'captured'];

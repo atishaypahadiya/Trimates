@@ -64,7 +64,8 @@ import { specOf } from '../lib/app/known.js';
 import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
 import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
-import { apps, TEST } from '../lib/app/index.js';
+import { outsideRoutes } from '../lib/aside.js';
+import { TEST as TESTS, apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -77,6 +78,7 @@ import { Quiet } from '../lib/quiet.js';
 import { programFor, sitesFor } from '../lib/proofs.js';
 
 const NO_COOKIE = 'whoever calls is known by a header that a browser never sends by itself';
+const TEST = outsideRoutes(TESTS);
 export const CHECK = 'csrf';
 // What another site can still do where the cookie is not sent along with a
 // form of its own: nothing the code can settle.

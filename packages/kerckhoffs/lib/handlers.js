@@ -68,13 +68,22 @@ function chained(ctx) {
 
 const nameOf = (tokens, [a, b]) => { let k = a; while (k < b && isPunct(tokens[k + 1], '.')) k += 2; return tokens[k]?.type === 'name' && (k === b || isPunct(tokens[k + 1], '(')) ? tokens[k].value : null; };
 
+// Every file of a project is searched for this, and every file of it asks.
+const EXPRESS_IN = new WeakMap();
+function usesExpress(follow, project) {
+  if (!EXPRESS_IN.has(follow)) EXPRESS_IN.set(follow, new Map());
+  const known = EXPRESS_IN.get(follow);
+  if (!known.has(project)) known.set(project, textsOf(follow, project).some(({ text }) => EXPRESS.test(text)));
+  return known.get(project);
+}
+
 // Every route of an Express file with its handler found: [{ r, ctx }], ctx
 // the file the handler is in. A route whose handler was not found has none.
 // A Fastify or Hono route that lib/app/ left unread is not read here either,
 // and is marked other.
 export function expressRoutes(follow, ctx, routes) {
   const { tokens } = ctx;
-  if (!textsOf(follow, projectOf(follow.root, ctx.file) ?? '.').some(({ text }) => EXPRESS.test(text)) || OTHERS.test(ctx.text)) return routes.map((r) => ({ r, ctx, other: !r.kind }));
+  if (!usesExpress(follow, projectOf(follow.root, ctx.file) ?? '.') || OTHERS.test(ctx.text)) return routes.map((r) => ({ r, ctx, other: !r.kind }));
   const all = [...routes, ...chained(ctx).map((r) => ({ ...r, middleware: r.args.slice(0, -1).map((p) => ({ name: nameOf(tokens, p), line: tokens[p[0]].line, text: '' })) }))];
   return all.map((r) => {
     if (r.kind) return { r, ctx };

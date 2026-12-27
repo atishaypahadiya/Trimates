@@ -48,7 +48,7 @@ import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
-import { before } from '../lib/guards.js';
+import { before, boundTo } from '../lib/guards.js';
 import { eitherOf } from '../lib/proofs.js';
 import { ASIDE } from '../lib/aside.js';
 import { isAside } from '../lib/aside.js';
@@ -120,11 +120,20 @@ function boundedIn(tokens, from, to, occ, value) {
   return inside('min') && inside('max');
 }
 
+// The other side of the comparison at token k, up to the next && or ||.
+function besideOp(tokens, k, ahead, [a, b]) {
+  let e = k;
+  for (let d = 0; ;) { const n = ahead ? e + 1 : e - 1; const t = tokens[n]; if (n < a || n > b || !d && (isPunct(t, '&&') || isPunct(t, '||') || isPunct(t, ahead ? ')' : '('))) break; if (['(', '['].some((p) => isPunct(t, p))) d++; else if ([')', ']'].some((p) => isPunct(t, p))) d--; e = n; }
+  return ahead ? [k + 1, e] : [e, k - 1];
+}
+
 // Where the handler leaves for a value below one end and for one above the
 // other, before token `use`; or where what is used is the value held between
 // two by Math.min and Math.max. Null where neither is so.
-function heldBetween(tokens, from, use, occ, value) {
+function heldBetween(tokens, from, use, occ, value, sent) {
   const ends = { low: null, high: null };
+  // An end that the caller sends too holds nothing.
+  const theirs = ([a, b], deep = 0) => flat(tokens, a, b).some((t, k, all) => { if (t.type !== 'name' || isPunct(all[k - 1], '.') || isPunct(all[k - 1], '?.')) return false; if (sent.has(t.value)) return true; const init = deep < 2 ? boundTo({ tokens }, from, a, t.value) : null; return !!init && theirs(init, deep + 1); });
   for (const { cond } of before({ tokens }, from, use).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
     const not = isPunct(tokens[a], '!') && isPunct(tokens[a + 1], '(') && closing(tokens, a + 1) === b;
     if (tokens.slice(a, b + 1).some((t) => isPunct(t, not ? '||' : '&&'))) continue;
@@ -133,12 +142,14 @@ function heldBetween(tokens, from, use, occ, value) {
       const after = tokens[i + 1]?.type === 'punct' && COMPARE.has(tokens[i + 1].value) ? tokens[i + 1].value : null;
       const ahead = tokens[startOf(tokens, i, value) - 1];
       const op = after ?? (ahead?.type === 'punct' && COMPARE.has(ahead.value) ? { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[ahead.value] : null);
-      if (op) ends[(op[0] === '<') !== not ? 'low' : 'high'] ??= tokens[i].line;
+      if (op && !theirs(besideOp(tokens, after ? i + 1 : startOf(tokens, i, value) - 1, !!after, [a, b]))) ends[(op[0] === '<') !== not ? 'low' : 'high'] ??= tokens[i].line;
     }
   }
   if (ends.low && ends.high) return ends.high;
   const inside = (fn) => tokens.some((t, k) => k >= from && k < use && isName(t, 'Math') && isName(tokens[k + 2], fn) && isPunct(tokens[k + 3], '(') && use < closing(tokens, k + 3));
-  return inside('min') && inside('max') ? tokens[use].line : null;
+  const clamp = tokens.findIndex((t, k) => k >= from && k < use && isName(t, 'Math') && isPunct(tokens[k + 3], '(') && use < closing(tokens, k + 3));
+  const others = clamp < 0 ? [] : tokens.slice(clamp, closing(tokens, clamp + 3)).map((t, k) => clamp + k).filter((k) => tokens[k].type === 'name' && !occ.some((i) => k >= startOf(tokens, i, value) && k <= i));
+  return inside('min') && inside('max') && !others.some((k) => theirs([k, k])) ? tokens[use].line : null;
 }
 
 function usedIn(tokens, from, to, occ, value) {
@@ -686,7 +697,7 @@ export function run(root) {
         const occ = occurrences(tokens, from, to, req, v);
         const use = usedIn(tokens, from, to, occ, v);
         if (use < 0) continue;
-        const held = heldBetween(tokens, from, use, occ, v);
+        const held = heldBetween(tokens, from, use, occ, v, new Set([req, ...body.fields.keys(), ...body.wholes?.keys() ?? []]));
         if (held && proved({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` }, `${v.field} is refused outside two ends, or held between them`, { file, line: held })) continue;
         loose.push({ ...v, use, seems: boundedIn(tokens, from, to, occ, v) });
       }

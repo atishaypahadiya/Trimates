@@ -486,7 +486,7 @@ export function run(root) {
       });
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(file, text, tokens);
-      if (redirectsOff && quiet.weigh(calls.map((c) => hostHeld(own, from, c.at, HOST_PARTS)).reduce((x, y) => x && y))) continue;
+      if (redirectsOff && quiet.weigh(calls.map((c) => hostHeld(own, from, c.at, HOST_PARTS, c.arg)).reduce((x, y) => x && y))) continue;
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
       const c = calls[0];

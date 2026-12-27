@@ -31,7 +31,8 @@ import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
-import { TEST, apps } from '../lib/app/index.js';
+import { outsideRoutes } from '../lib/aside.js';
+import { TEST as TESTS, apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -47,6 +48,7 @@ import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
 import { callerFor, programFor } from '../lib/proofs.js';
 
+const TEST = outsideRoutes(TESTS);
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
   'only-reads': { says: 'it is a GET, and changes nothing', nothing: true },
@@ -276,7 +278,7 @@ export function run(root) {
     if (!TEST.test(file)) for (const { r, ctx, layer, given, other } of [...expressRoutes(follow, home, routes), ...madeActions(follow, home).map((m) => ({ ...m, ctx: home }))]) {
       if (other || !['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || !r.handler || !r.kind && sendsRequests(follow, home, r.call)) continue;
       const { from, to, req } = r.handler;
-      if (!layer && ctx === home && routes.some((q) => q.call === r.call && q.handler) && (r.method !== 'POST' || readsSession(tokens, from, to, req))) continue;
+      if (!layer && ctx === home && routes.some((q) => q.call === r.call && q.handler) && (r.method !== 'POST' || readsSession(tokens, from, to, req)) && firstWrite(ctx, from, to) >= 0) continue;
       const here = firstWrite(ctx, from, to);
       const reach = follow.reach(ctx, [from, to]);
       // In the handler, or in a function it calls.

@@ -381,7 +381,7 @@ unauthenticated-write.js	elsewhere	other
 unauthenticated-write.js	subject	!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)
 unauthenticated-write.js	subject	!r.handler
 unauthenticated-write.js	subject	!r.kind && sendsRequests(follow, home, r.call)
-unauthenticated-write.js	elsewhere	!layer && ctx === home && routes.some((q) => q.call === r.call && q.handler) && (r.method !== 'POST' || readsSession(tokens, from, to, req))
+unauthenticated-write.js	elsewhere	!layer && ctx === home && routes.some((q) => q.call === r.call && q.handler) && (r.method !== 'POST' || readsSession(tokens, from, to, req)) && firstWrite(ctx, from, to) >= 0
 unauthenticated-write.js	subject	!at
 unauthenticated-write.js	elsewhere	r.method === 'POST' && !reads
 unauthenticated-write.js	subject	w < 0

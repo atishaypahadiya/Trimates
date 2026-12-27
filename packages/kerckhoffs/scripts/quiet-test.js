@@ -26,7 +26,7 @@ const app = express();
 app.use(express.json());
 const auth = (req, res, next) => { try { req.user = jwt.verify(req.headers.authorization, process.env.S, { algorithms: ['HS256'] }); } catch { return res.status(401).end(); } next(); };
 `;
-const DEPS = { express: '4', zod: '3', '@prisma/client': '5', jsonwebtoken: '9', '@upstash/ratelimit': '2', resend: '4' };
+const DEPS = { express: '4', zod: '3', '@prisma/client': '5', jsonwebtoken: '9', '@upstash/ratelimit': '2', resend: '4', bcrypt: '5', stripe: '17' };
 
 const order = (body) => `app.get('/orders/:id', auth, async (req, res) => {\n  const o = await prisma.order.findUnique({ where: { id: Number(req.params.id) } });\n${body}\n});`;
 const REFUSE = '  if (o.userId !== req.user.id) return res.status(403).end();';
@@ -36,9 +36,14 @@ const SEND = "await mail.emails.send({ to: req.body.email, subject: 'Hi', text: 
 const invite = (body) => `app.post('/invite', async (req, res) => {\n${body}\n  res.json({ ok: true });\n});`;
 const draw = (value) => `export function draw(el, x) { el.innerHTML = ${value}; }`;
 const price = (cond) => `app.post('/buy', auth, async (req, res) => {\n  if (${cond}) return res.status(403).end();\n  await prisma.order.create({ data: { userId: req.user.id, price: req.body.price } });\n  res.json({ ok: true });\n});`;
+const patch = (body) => `app.patch('/items/:id', async (req, res) => {\n${body}\n  await prisma.item.update({ where: { id: req.params.id }, data: { name: 'x' } });\n  res.end();\n});`;
+const signIn = (body) => `import bcrypt from 'bcrypt';\nconst issue = (u) => jwt.sign({ sub: u.id }, process.env.S);\napp.post('/session', async (req, res) => {\n  const { email, password } = req.body;\n  const user = await prisma.user.findUnique({ where: { email } });\n${body}\n  res.json({ token: issue(user) });\n});`;
+const fetches = (body, to) => `app.post('/pull', async (req, res) => {\n${body}\n  const r = await fetch(${to}, { redirect: 'manual' });\n  res.json(await r.json());\n});`;
+const layered = (body, name = 'requireAuth') => `function ${name}(req, res, next) { ${body} }\napp.post('/items', ${name}, async (req, res) => { await prisma.item.create({ data: { name: 'x' } }); res.end(); });`;
 const ASKED = '(await invites.limit(req.ip)).success';
 
-// [check, what the code does, code, whether the check may be quiet]
+// [check, what the code does, code, whether the check may be quiet, file]: true
+// asks for the proof in the ledger, and 'nothing to ask' is for code that the check has no question about.
 const CASES = [
   ['object-ownership', 'the owner is compared before the row leaves', order(`${REFUSE}\n  res.json(o);`), true],
   ['object-ownership', 'not found first, then the owner', order(`  if (!o) return res.status(404).end();\n${REFUSE}\n  res.json(o);`), true],
@@ -51,7 +56,7 @@ const CASES = [
   ['input-bounds', 'refused only where it is below one end and above the other', buy('  if (quantity < 1 && quantity > 99) return res.status(400).end();')],
   ['input-bounds', 'compared twice with the same end', buy("  if (quantity > 99) return res.status(400).end();\n  if (quantity > 50) console.log('many');")],
   ['input-bounds', 'refused where it is between the two', buy('  if (quantity >= 1 && quantity <= 99) return res.status(400).end();')],
-  ['mass-assignment', 'one field is named', me('', '{ name: req.body.name }'), true],
+  ['mass-assignment', 'one field is named', me('', '{ name: req.body.name }'), 'nothing to ask'],
   ['mass-assignment', 'a schema keeps the fields it names', me('  const d = z.object({ name: z.string() }).parse(req.body);', 'd'), true],
   ['mass-assignment', 'a schema lets every field through', me('  const d = z.object({ name: z.string() }).passthrough().parse(req.body);', 'd')],
   ['mass-assignment', 'a schema is asked, and the body is written', me('  z.object({ name: z.string() }).parse(req.body);', 'req.body')],
@@ -91,6 +96,34 @@ const CASES = [
   ['client-derived-value', 'the owner of a team sets the price', price("req.user.team.role !== 'owner'")],
   ['pii-in-url', 'a folder whose name only ends in e2e', "export const find = (email) => fetch(`https://api.example.com/users?email=${encodeURIComponent(email)}`);", false, 'web-e2e/db.ts'],
   ['csp-missing', "a policy of Hono's with nothing in it", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ contentSecurityPolicy: {} }));\nsite.get('/', (c) => c.render('Hi'));"],
+  ['sql-concat', "a command's argument in a query of a server", "const table = process.argv[2];\napp.get('/rows', async (req, res) => { const r = await db.query(`SELECT * FROM ${table}`); res.json(r.rows); });"],
+  ['sql-concat', "a command's argument in a script that nothing names", "import pg from 'pg';\nconst db = new pg.Pool();\nconst name = process.argv[2];\nawait db.query(`DELETE FROM users WHERE name = '${name}'`);", true, 'ops/drop-user.mjs'],
+  ['sql-concat', 'whether a flag was typed picks between two written tables', "import pg from 'pg';\nconst db = new pg.Pool();\nconst table = process.argv.includes('--old') ? 'users_old' : 'users';\nawait db.query(`SELECT * FROM ${table}`);", true, 'ops/count.mjs'],
+  ['unauthenticated-write', 'a stranger is refused', patch('  if (!req.user) return res.status(401).end();'), true],
+  ['unauthenticated-write', 'a stranger is refused only in a preview, without brackets', patch('  if (req.query.preview) if (!req.user) return res.status(401).end();')],
+  ['unauthenticated-write', 'a stranger is refused only where something else is not so', patch('  if (req.query.preview) console.log(1);\n  else if (!req.user) return res.status(401).end();')],
+  ['unauthenticated-write', 'the caller is read, and a function here writes', "const save = (data) => prisma.item.create({ data });\napp.post('/items', async (req, res) => {\n  const actor = req.user;\n  await save(req.body);\n  res.end();\n});"],
+  ['unauthenticated-write', 'a function here that is only called constructEvent', "function constructEvent(data) { return data; }\napp.post('/hook', async (req, res) => {\n  const event = constructEvent(req.body);\n  await prisma.item.create({ data: { id: event.id } });\n  res.end();\n});"],
+  ['unauthenticated-write', "Stripe's own constructEvent", "import Stripe from 'stripe';\nconst stripe = new Stripe(process.env.STRIPE);\napp.post('/hook', async (req, res) => {\n  const event = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], process.env.WH);\n  await prisma.item.create({ data: { id: event.id } });\n  res.end();\n});", true],
+  ['unauthenticated-write', 'a route of Next.js in a folder called tests', "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport async function POST(request) {\n  const data = await request.json();\n  await prisma.item.create({ data });\n  return Response.json({ ok: true });\n}\n", false, 'app/api/tests/route.js'],
+  ['sign-in-unproven', 'a wrong password is refused', signIn('  if (!(await bcrypt.compare(password, user.hash))) return res.status(401).end();'), true],
+  ['sign-in-unproven', 'a right password is only written to the log', signIn("  if (await bcrypt.compare(password, user.hash)) console.log('matched');")],
+  ['client-derived-value', 'refused unless the flag of an administrator is 1', price('req.user.isAdmin !== 1'), true],
+  ['client-derived-value', 'refused unless the flag of an administrator is 0', price('req.user.isAdmin !== 0')],
+  ['client-derived-value', 'refused where a flag turned round is false', price('!req.user.isAdmin === false')],
+  ['object-ownership', "the caller's currency is compared, and not their id", order('  if (o.currency !== req.user.currency) return res.status(403).end();\n  res.json(o);')],
+  ['ssrf', 'the host of the address itself is held', fetches("  const url = new URL(req.body.url);\n  if (url.hostname !== 'api.example.com') return res.status(400).end();", 'url'), true],
+  ['ssrf', 'the host of another address is held', fetches("  if (config.hostname !== 'api.example.com') return res.status(400).end();", 'req.body.url')],
+  ['ssrf', 'the host is held to one that the caller sends too', fetches('  const url = new URL(req.body.url);\n  if (url.hostname !== req.body.host) return res.status(400).end();', 'url')],
+  ['costly-unlimited', 'tries are counted here, and too many turned away', invite(`  const attempts = await redis.incr(req.ip);\n  if (attempts > 5) return res.status(429).end();\n  ${SEND};`), true],
+  ['costly-unlimited', 'the length of an address is held, and no tries', invite(`  if (req.body.email.length > 254) return res.status(400).end();\n  ${SEND};`)],
+  ['costly-unlimited', 'the first tries are turned away, and the many let by', invite(`  const attempts = await redis.incr(req.ip);\n  if (5 > attempts) return res.status(429).end();\n  ${SEND};`)],
+  ['auth-rate-limit', 'a password that is sent in a header', "import express from 'express';\nconst app = express();\napp.post('/login', async (req, res) => {\n  if (!(await checkPassword(req.headers['x-password']))) return res.status(401).end();\n  res.json({ ok: true });\n});\napp.listen(3000);", false, 'src/app.js'],
+  ['input-bounds', 'held between two ends that the caller sends', buy('  if (quantity < req.body.min || quantity > req.body.max) return res.status(400).end();')],
+  ['input-bounds', 'held between two ends that the caller sends, taken out first', buy('  const { min, max } = req.body;\n  if (quantity < min || quantity > max) return res.status(400).end();')],
+  ['route-callers', 'a layer that turns strangers away', layered('if (!req.session?.user) return res.status(401).end(); next();'), 'nothing to ask'],
+  ['route-callers', 'a layer named like a check that lets everyone by', layered('next();')],
+  ['route-callers', 'a layer that reads the header and lets everyone by', layered("const code = 401; if (!req.headers.authorization) console.log(code); next();", 'remember')],
   ['shell-exec', 'spawn with no shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn('ls', [req.body.d], { shell: false }); res.end(); });", true],
   ['shell-exec', 'spawn with a shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn(`ls ${req.body.d}`, { shell: true }); res.end(); });"],
 ];
@@ -108,9 +141,9 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   try { got = JSON.parse(readFileSync(out, 'utf8')); } catch { got = { status: p.stderr.slice(0, 200), findings: [] }; }
   const said = got.findings.filter((f) => f.check === check).length;
   // What is reported must not stand in the ledger as settled too.
-  const settled = quiet ? [] : (got.kerckhoffs?.proved ?? []).filter((x) => x.check === check);
-  const good = got.status === 'complete' && !said === !!quiet && !settled.length;
-  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ''})`}`);
+  const settled = (got.kerckhoffs?.proved ?? []).filter((x) => x.check === check);
+  const good = got.status === 'complete' && !said === !!quiet && (quiet === true ? settled.length > 0 && settled.every((x) => x.says && x.at) : !settled.length);
+  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ', and no proof'})`}`);
   if (!good) failed++;
 });
 rmSync(TMP, { recursive: true, force: true });

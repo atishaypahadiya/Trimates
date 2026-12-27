@@ -15,6 +15,8 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - **A name no longer keeps a report back.** Where the code only looks safe, by a word, a path or a call whose answer was not followed, the report is now to check by hand with that reason. This makes the by-hand list longer. What a followed piece of code does prove is listed in `kerckhoffs.proved`, with its line.
 - **Svelte and Vue pages are read whole.** A value with braces inside it, a link whose address stands on a line of its own, and a value the page is handed from outside are now reported to check by hand. So are a page held as text, what the browser kept, and what another module gives.
 - **"Administrators only" now depends on which role is asked for.** A check for a customer, a member or the owner of a team is reported to check by hand.
+- **A refusal counts only where every request passes it.** One inside a condition, one whose answer is not used, and a comparison that does not settle whose the thing is no longer keep a report back. A sign-in by a header, a limit that counts nothing and a guard known only by its name are reported again.
+- **A value typed for a command is to check by hand** where the file also answers requests or other code names it.
 - **Files that do not parse, and code in a folder called `vendor`, are no longer passed over** for SQL, shell commands and links: each kind is one report to check by hand.
 - **A committed file is no longer skipped when a secret's value is also a word in its name**, such as a password `production` in `.env.production`.
 

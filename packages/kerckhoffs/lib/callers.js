@@ -11,6 +11,7 @@ import { callsIn } from './follow.js';
 import { asksWho, before, behind, boundTo, byCookie, callerKnown, layersBefore, layersOn, onStore, provedByProgram } from './guards.js';
 import { authMiddleware, guardAt, insideCallerIf, middlewareOf } from './routes.js';
 import { handlerOf, isFn } from './rows.js';
+import { nextOnlyAfter, strangersStopped } from './proofs.js';
 import { closedBy } from '../checks/unauthenticated-read.js';
 
 const WRITES = /^(?:insert\w*|update\w*|upsert\w*|delete(?:One|Many|From)?|remove|destroy|create(?:Many\w*)?|save|bulkWrite|bulkCreate|findOneAnd\w+|findByIdAnd\w+|set|add|put|increment)$/;
@@ -205,11 +206,16 @@ function serves(ctx, r) {
 }
 
 const words = (m) => [m.name, ...(m.text?.match(/^[\w$.]+/)?.[0].split('.') ?? [])];
+const named = (r, uses) => middlewareOf(r, uses).find((m) => words(m).some(authMiddleware))?.name ?? null;
 const optional = (m) => words(m).some((w) => /optional/i.test(w ?? ''));
 
+// A layer whose every next() stands behind a refusal, or a package that is known to refuse.
+const KNOWN = /^(?:express-jwt|express-oauth2-jwt-bearer|express-openid-connect|express-basic-auth|passport|@clerk\/express|connect-ensure-login)$/;
+const refusesSome = (follow, layer) => layer.packages.some((c) => KNOWN.test(c.spec) && !/^(?:initialize|session|use|serializeUser|deserializeUser|clerkMiddleware)$/.test(c.name))
+  || (asksWho(layer) || layer.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => ASKS.test(c.name)))) && nextOnlyAfter(follow, layer, (at, a, k) => refusedAt(follow, at, a, k, k, DEEP));
+
 function guardBefore(follow, ctx, r, uses) {
-  if (middlewareOf(r, uses).some((m) => !optional(m) && words(m).some(authMiddleware)) || behind(follow, ctx, r, uses, asksWho)) return { file: ctx.file, line: r.line };
-  return null;
+  return behind(follow, ctx, r, uses, (l) => refusesSome(follow, l)) || strangersStopped(follow, { r, home: ctx, uses })?.proof ? { file: ctx.file, line: r.line } : null;
 }
 
 // Where the check stands that closedBy found, or null where it only says that
@@ -246,7 +252,7 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const own = h && (h.f.file === ctx.file ? ctx : follow.at(h.f.file));
   if (!own) {
     const front = guardBefore(follow, ctx, r, uses);
-    return front ? { does: [], says: 'checked', seen: front } : { does: [], says: 'unsure', why: 'the code that answers it was not found' };
+    return front ? { does: [], says: 'checked', seen: front } : { does: [], says: 'unsure', why: named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'the code that answers it was not found' };
   }
   const from = own.tokens.findIndex((t) => t.start >= h.fn.body.start) + (h.fn.body.type === 'BlockStatement' ? 1 : 0);
   const to = own.tokens.findLastIndex((t) => t.end <= h.fn.body.end);
@@ -286,5 +292,5 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const seen = closed === false ? placeOf(follow, own, from, w, h.fn.body.end, ctx, r, uses) : refusedAt(follow, own, from, w, to);
   if (seen) return answer({ says: 'checked', seen });
   if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
-  return answer({ says: 'unsure', why: closed || 'something turns callers away before it, and where was not found' });
+  return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }

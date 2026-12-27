@@ -7,9 +7,11 @@ import { closing, flat, isName, isPunct, parts } from './js.js';
 import { callsIn, expressionEnd } from './follow.js';
 import { aboutWrite, settledFor, textsOf } from './guards.js';
 import { decides, keptAs, withoutLogs } from './decides.js';
+import { askedByOwner } from './proofs.js';
 
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 const tokensOf = ({ ctx, range: [a, b] }) => flat(ctx.tokens, a, b);
+const spoken = (body) => withoutLogs(tokensOf(body));
 const EQUALS = ['===', '==', '!==', '!='];
 
 const RANK = /\brole\s*[!=]==?\s*(?:['"](?:owner|admin|administrator|manager|moderator)['"]|\w*Role\.(?:OWNER|ADMIN|MANAGER)\b)/i;
@@ -28,7 +30,7 @@ export function asksRank(reaches) {
     if ([...packages, ...lost].some((c) => ASKS_RANK.test(c.name))) return 'yes';
     for (const body of bodies) {
       if (callsIn(body.ctx.tokens, ...body.range).some((c) => ASKS_RANK.test(c.name))) return 'yes';
-      const all = tokensOf(body);
+      const all = spoken(body);
       if (all.some((t, k) => {
         if (t.type === 'str' || t.type === 'tpl') return /\brole\b\s*(?:=|in\b)|\bowner_id\b\s*=/i.test(t.value);
         if (t.type !== 'name' || !RANKED.test(t.value)) return false;
@@ -186,19 +188,22 @@ export function untied(follow, ctx, r, held) {
   const sent = sentNames(ctx, from, to, ['params', 'body', 'query'].map((p) => [req, p]));
   const other = new Map([...sent].filter(([, f]) => ID.test(f) && !held.has(f) && !/^(?:last|after|before|cursor|request|client|correlation)/i.test(f) && !/^(?:user_?id|email)$/i.test(f)));
   if (!other.size) return null;
-  if (follow.reach(ctx, [from, to]).bodies.some((b) => tokensOf(b).some((t) => t.type === 'name' && held.has(t.value)))) return null;
+  // Only the same query holds the two together. A line in the log does not, and what else uses it was not followed.
+  const mentions = follow.reach(ctx, [from, to]).bodies.some((b) => withoutLogs(tokensOf(b)).some((t) => t.type === 'name' && held.has(t.value)));
+  const guarded = new Map([...sent].filter(([, f]) => held.has(f)));
   for (const c of callsIn(tokens, from, to)) {
     if (!RUNS.test(c.name) || c.chain.length < 2 || /^(?:Map|Set|params|headers|cookies)$/.test(c.chain.at(-2) ?? '')) continue;
     const field = usesSent(tokens, c.args[0] + 1, c.args[1] - 1, other);
     if (!field) continue;
+    if (usesSent(tokens, c.args[0] + 1, c.args[1] - 1, guarded)) return null;
     const local = [...other].find(([, f]) => f === field)[0];
     const isId = (t, k, all) => (local.includes('.') ? isName(t, local.split('.')[0]) && local === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, local) && !dot(all[k - 1]));
-    if (settledFor(follow, ctx, from, c.at, isId)) return null;
+    const asked = settledFor(follow, ctx, from, c.at, isId);
     const sql = flat(tokens, from, c.at).filter((t) => t.type === 'str' || t.type === 'tpl').map((t) => t.value).join(' ');
     const adds = /^(?:create|insert)/.test(c.name) || c.name === 'run' && /\binsert\b/i.test(sql);
     // A row that is also held to who is calling is theirs, whatever the group.
-    if (!adds && flat(tokens, c.args[0] + 1, c.args[1] - 1).some((t, k, all) => t.type === 'name' && CALLER.test(t.value) && !isPunct(all[k + 1], ':'))) return null;
-    return { at: c.at, field, held: [...held][0], adds };
+    if (!adds && flat(tokens, c.args[0] + 1, c.args[1] - 1).some((t, k, all) => t.type === 'name' && CALLER.test(t.value) && !isPunct(all[k + 1], ':'))) return askedByOwner(follow, ctx, from, c.args)?.proof ? null : { at: c.at, field, held: [...held][0], adds, doubt: 'the query names who is calling too, and whether that holds the row to them was not followed' };
+    return { at: c.at, field, held: [...held][0], adds, doubt: asked ? 'something is handed that id first, and that it refuses the wrong one was not followed' : mentions ? `it names ${[...held][0]} as well, and whether that holds the two together was not followed` : null };
   }
   return null;
 }
