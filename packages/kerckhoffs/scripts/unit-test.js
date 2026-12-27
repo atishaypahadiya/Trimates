@@ -2462,13 +2462,19 @@ const fileOf = (f) => f.where.locations[0].file;
   const dynamic = (load) => ({ 'src/routes/auth.js': auth(), 'src/server.js': `import path from 'node:path';\nconst dir = path.join(__dirname, 'modules');\nconst load = async (n) => ${load};\napp.listen(1);\n` });
   for (const [how, load, want] of [
     ['a template', 'import(`./routes/${n}.js`)', 'error'], ['a sum', "require('./routes/' + n)", 'error'], ['a variable', 'import(n)', 'error'], ['path.join with a fixed part', "require(path.join(__dirname, 'routes', n))", 'error'],
-    ['path.join with nothing fixed', 'require(path.join(n, n))', 'error'], ['an alias', 'import(`@/routes/${n}`)', 'error'],
-    ['a template of another directory', 'import(`./modules/${n}.js`)', 'info'], ['path.join of another directory by its name', 'require(path.join(dir, n))', 'info'],
+    ['path.join with nothing fixed', 'require(path.join(n, n))', 'error'], ['path.join of a name', 'require(path.join(dir, n))', 'error'],
+    ['a call inside a call', "require(path.join(root(), 'routes', n))", 'error'], ['a template with no directory', 'import(`./${n}.js`)', 'error'], ['a string and a choice', "require('./modules/a.js' && n)", 'error'], ['a comment first', "import(/* a */ './routes/auth.js')", 'error'], ['an alias', 'import(`@/routes/${n}`)', 'error'],
+    ['a template of another directory', 'import(`./modules/${n}.js`)', 'info'], ['a sum on another directory', "require('./modules/' + n)", 'info'],
   ]) {
     got = kept(`dynamic-${how.replace(/\W/g, '-')}`, dynamic(load));
     ok(`loaded: a path made at run time from ${how} ${want === 'error' ? 'may load the file' : 'does not load this one'}`, got === want, got);
   }
+  got = kept('bound-twice', { 'src/routes/auth.js': auth(), 'src/server.js': "const a = () => { const dir = './modules/'; return import(dir + 'x.js'); };\nconst b = (n) => { const dir = './routes/'; return import(dir + n); };\napp.listen(1);\n" });
+  ok('loaded: a name bound twice may load any file', got === 'error', got);
   for (const [how, files] of [
+    ['a script that goes on after a semicolon', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job;echo done"}}' }],
+    ['a script that goes on after &&', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job&&echo done"}}' }],
+    ['a list with no quotes', { 'compose.yaml': 'services:\n  a:\n    command: [node, src/job]\n' }],
     ['a script in package.json', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job.js"}}' }],
     ['a serverless handler', { 'serverless.yml': 'functions:\n  a:\n    handler: job.main\n' }],
     ['a SAM template', { 'template.yaml': 'Resources:\n  A:\n    Properties:\n      CodeUri: src/\n      Handler: job.main\n' }],
