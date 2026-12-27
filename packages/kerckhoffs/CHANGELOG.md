@@ -2,6 +2,39 @@
 
 Each section is the release's notes, as published.
 
+## 0.9.0 (unreleased)
+
+When Kerckhoffs says there is a problem, it is right more often, because it follows a value or a request through the code first. On 96 projects it had never seen, about 3 in 10 of the problems read were still wrong.
+
+### Baseline-affecting
+
+- **Most checks read more before they speak.** Some findings go away, some are now to check by hand with the reason, and some are new. Findings that stay keep their fingerprints.
+- **`cookie-flags` is to check by hand**, like the 19 checks before it ([how often it was wrong](docs/explanation/how-sure.md)).
+- **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
+- **`secret-in-repo` is to check by hand** where only a name says the value is a secret, or where the key is in a test, an example, a script or a document.
+- **A name no longer keeps a report back.** Where the code only looks safe, by a word, a path or a call whose answer was not followed, the report is now to check by hand with that reason. This makes the by-hand list longer. What a followed piece of code does prove is listed in `kerckhoffs.proved`, with its line.
+- **Svelte and Vue pages are read whole.** A value with braces inside it, a link whose address stands on a line of its own, and a value the page is handed from outside are now reported to check by hand. So are a page held as text, what the browser kept, and what another module gives.
+- **"Administrators only" now depends on which role is asked for.** A check for a customer, a member or the owner of a team is reported to check by hand.
+- **A refusal counts only where every request passes it.** One inside a condition, one whose answer is not used, and a comparison that does not settle whose the thing is no longer keep a report back. A sign-in by a header, a limit that counts nothing and a guard known only by its name are reported again.
+- **Five kinds of protection no longer count as proved, and end to check by hand:** tries counted in the project's own code, a list of allowed hosts, a role in a team, a number held between two ends in the handler, and a password checked in a helper. So do a payment looked up first, a header set on one route alone, and an Express app that reads only JSON. Code that does these right is now listed too, and the repaired half of our own test pairs says so.
+- **A value typed for a command is to check by hand** where the file also answers requests or other code names it.
+- **Files that do not parse, and code in a folder called `vendor`, are no longer passed over** for SQL, shell commands and links: each kind is one report to check by hand.
+- **A committed file is no longer skipped when a secret's value is also a word in its name**, such as a password `production` in `.env.production`.
+
+### Added
+
+- **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
+- **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
+
+### Fixed
+
+- In a Next.js route, a function handed `await request.json()` or `await params` is followed. Such a call was not read as one.
+
+### Exit codes on existing projects
+
+- **1 to 0** where only findings that are now info or gone made it fail.
+- **0 to 1** where one of the new checks finds a problem.
+
 ## 0.8.0 (2026-12-27)
 
 The route checks now read apps built on Hono and Fastify. What they find there is something to check by hand and not an error, because on 99 projects they had never seen, about 1 in 3 of the problems they reported was wrong ([how sure a finding is](docs/explanation/how-sure.md)).

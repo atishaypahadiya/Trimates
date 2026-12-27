@@ -7,6 +7,6 @@ import { db } from '@/lib/db';
 export async function PATCH(request: Request) {
   const session = await auth();
   const { displayName } = await request.json();
-  await db.query('update profiles set display_name = $1 where user_id = $2', [displayName, session!.user.id]);
+  await db.query('update profiles set display_name = $1 where user_id = $2', [displayName, session?.user.id]);
   return NextResponse.json({ ok: true });
 }

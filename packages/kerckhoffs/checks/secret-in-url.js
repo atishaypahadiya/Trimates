@@ -25,6 +25,14 @@
 // value is public already: SEC-02 covers a secret under one), a
 // publishable or anon key, and a one-time token in a link sent by email
 // (reset, verify, invite, magic link), which the flow needs in the URL.
+// Left to a person: a plain token in a link whose path says it is one of
+// those, a form of an OAuth token request the code does not follow, a link
+// that opens an app and not a site, the id of a session that may be a
+// record's, and a params object that no HTTP call is seen to take. A line
+// that runs only in development is not reported.
+//
+// Also said: a key in an address that a failed request writes into its error,
+// where a route sends that error's text to the caller (lib/key-in-error.js).
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,12 +42,19 @@ import { tokenize, isName, isPunct, closing, parts } from '../lib/js.js';
 import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { keysInErrors } from '../lib/key-in-error.js';
+import { hiding, MADE_UP, saysFake } from '../lib/made-up.js';
+import { around, onlyInDevelopment } from '../lib/runs-when.js';
+import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
+import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
 
 export const CHECK = 'secret-in-url';
 export const CODE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|vue|svelte)$/;
-export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
+export const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
 const PARAM = /^(?:api[_-]?key|apikey|key|access[_-]?token|id[_-]?token|refresh[_-]?token|token|auth|auth[_-]?token|secret|client[_-]?secret|password|passwd|pwd|session|session[_-]?id|sid|jwt|appid|app[_-]?key)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const SECRET_ENV = /SECRET|KEY|TOKEN|PASSWORD|PASSWD|PRIVATE|SESSION/i;
@@ -75,8 +90,15 @@ function secretValue(toks, resolve = (k) => k, at = {}) {
   const names = flat.filter((t) => t.type === 'name');
   if (!names.length || toks.some((t) => isPunct(t, '('))) return null;
   const last = names[names.length - 1].value;
-  if (ONE_TIME.test(names.map((n) => n.value).join('.'))) return null;
-  return HOLDS.test(last) ? { what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last } : null;
+  return HOLDS.test(last) ? { once: ONE_TIME.test(names.map((n) => n.value).join('.')), what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last, plain: names.length === 1 } : null;
+}
+
+// Whether a name declared at token k is the one meant at token i: its block is still open there.
+function seenFrom(tokens, k, i) {
+  let depth = 0;
+  const [from, to] = k < i ? [k, i] : [0, k];
+  for (let j = from; j < to; j++) { if (['{', '('].some((p) => isPunct(tokens[j], p))) depth++; else if (['}', ')'].some((p) => isPunct(tokens[j], p)) && --depth < 0) return false; }
+  return k < i || depth === 0;
 }
 
 // Query and fragment parameters set in a template or string token:
@@ -114,8 +136,45 @@ export function queryParams(t) {
 // Text that ends inside the query of an address: a ? and no space after it.
 const QUERY_END = /\?[^\s#]*$/;
 
-// How the URLSearchParams expression at toks[a..b] is used: 'url', 'body',
-// 'unknown', or { name } when it is given to a name, whose uses decide.
+// An address of an app on the device, as in shop://callback, which no server or proxy sees.
+const NOT_APPS = /^(?:https?|wss?|ftps?|file|blob|data|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|sqlserver|libsql)$/i;
+const schemeOf = (text) => { const m = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text ?? ''); return m && !NOT_APPS.test(m[1]) ? m[1].toLowerCase() : null; };
+const queryOf = (before) => (QUERY_END.test(before) ? (schemeOf(before) ? 'app' : 'url') : 'unknown');
+
+const SENDS = /^(?:get|delete|head|options|post|put|patch|request|axios|fetch|\$fetch|ofetch|ky|got|http)$/i;
+const SENDS_BODY = /^(?:post|put|patch|request|axios|fetch|\$fetch|ofetch|ky|got)$/i;
+// The innermost bracket still open before s: { open, args }, args being how many commas come before s in it.
+function bracket(toks, s) {
+  let depth = 0;
+  let args = 0;
+  for (let k = s - 1; k >= 0; k--) {
+    const t = toks[k];
+    if (t.type !== 'punct' || !t.value) continue;
+    if (')]}'.includes(t.value)) depth++;
+    else if ('([{'.includes(t.value)) { if (!depth) return { open: k, args }; depth--; } else if (!depth && t.value === ',') args++;
+  }
+  return null;
+}
+// The name called with the ( at open, past a type argument: post in api.post<T>(.
+function calleeAt(toks, open) {
+  let k = open - 1;
+  if (isPunct(toks[k], '>')) {
+    let depth = 0;
+    for (; k >= 0; k--) { if (isPunct(toks[k], '>')) depth++; else if (isPunct(toks[k], '<') && !--depth) { k--; break; } }
+  }
+  return toks[k]?.type === 'name' ? { name: toks[k].value, at: k } : null;
+}
+// Who is given the object holding the key at i: the name of the call, or null.
+function givenTo(toks, i) {
+  for (let b = bracket(toks, i); b; b = bracket(toks, b.open)) {
+    if (isPunct(toks[b.open], '(')) return calleeAt(toks, b.open);
+    if (!isPunct(toks[b.open], '{') || !(isPunct(toks[b.open - 1], '(') || isPunct(toks[b.open - 1], ',') || isPunct(toks[b.open - 1], ':'))) return null;
+  }
+  return null;
+}
+
+// How the URLSearchParams expression at toks[a..b] is used: 'url', 'app'
+// (the address of an app), 'fragment', 'body', 'unknown', or { name } when it is given to a name, whose uses decide.
 function useAt(toks, a, b) {
   let s = a;
   let e = b;
@@ -123,10 +182,24 @@ function useAt(toks, a, b) {
   if (isPunct(toks[s - 1], '(') && isName(toks[s - 2], 'String') && isPunct(toks[e + 1], ')')) { s -= 2; e += 1; }
   const one = toks[s - 1];
   const two = toks[s - 2];
-  if (isPunct(one, '+') && (two?.type === 'str' || two?.type === 'tpl') && QUERY_END.test(two.value)) return 'url';
+  if (isPunct(one, '+') && (two?.type === 'str' || two?.type === 'tpl') && QUERY_END.test(two.value)) return queryOf(two.value);
   if (isPunct(one, '=') && isName(two, 'search') && isPunct(toks[s - 3], '.')) return 'url';
+  if (isPunct(one, '=') && isName(two, 'hash') && isPunct(toks[s - 3], '.')) return 'fragment';
+  if (isPunct(one, ':') && isName(two, 'data') && SENDS_BODY.test(givenTo(toks, s - 2)?.name ?? '')) return 'body';
   if (isPunct(one, ':') && isName(two, 'body') && (isPunct(toks[s - 3], '{') || isPunct(toks[s - 3], ','))) return 'body';
+  // fetch(url, { method: 'POST', body })
+  if (s === e && isName(toks[s], 'body') && (isPunct(toks[e + 1], ',') || isPunct(toks[e + 1], '}'))) {
+    const around = bracket(toks, s);
+    if (around && isPunct(toks[around.open], '{') && (isPunct(one, ',') || around.open === s - 1)) return 'body';
+  }
   if (isPunct(one, '=') && two?.type === 'name' && !isPunct(toks[s - 3], '.')) return { name: two.value };
+  // axios.post(url, form) and req.write(form).
+  const b0 = bracket(toks, s);
+  const by = b0 && isPunct(toks[b0.open], '(') ? calleeAt(toks, b0.open) : null;
+  if (by && isPunct(toks[by.at - 1], '.') && (isPunct(toks[e + 1], ')') || isPunct(toks[e + 1], ','))) {
+    if (b0.args === 1 && /^(?:post|put|patch)$/.test(by.name)) return 'body';
+    if (b0.args === 0 && /^(?:write|end)$/.test(by.name) && /^(?:req|request)$/i.test(toks[by.at - 2]?.value ?? '')) return 'body';
+  }
   // An argument of new URL(...): the nearest unclosed bracket before it.
   let depth = 0;
   for (let k = s - 1; k >= 0; k--) {
@@ -165,7 +238,7 @@ function* usesOf(toks, name, inHole = false) {
       let before = '';
       for (let k = 0; k < t.holes.length; k++) {
         before += pieces[k];
-        if (whole(t.holes[k], name)) yield QUERY_END.test(before) ? 'url' : 'unknown';
+        if (whole(t.holes[k], name)) yield queryOf(before);
         else yield* usesOf(t.holes[k], name, true);
       }
       continue;
@@ -182,20 +255,23 @@ function* usesOf(toks, name, inHole = false) {
       yield 'unknown';
       continue;
     }
+    // Its length says nothing of where it goes.
+    if (isPunct(toks[i + 1], '.') && isName(toks[i + 2], ['length', 'size'])) continue;
+    if (isPunct(toks[i - 1], '(') && isName(toks[i - 2], 'byteLength')) continue;
     yield useAt(toks, i, i);
   }
 }
 
 // Where new URLSearchParams(...) at toks[i] goes: 'url' when any use puts
-// it in a URL, 'body' when every use the file shows is a request body, and
-// 'unknown' otherwise. root is the whole file, for the names it is given to.
+// it in a URL, 'body', 'app' or 'fragment' when every use the file shows is
+// that, and 'unknown' otherwise. root is the whole file, for the names it is given to.
 function reachOf(toks, i, root, afterQuery) {
   const a = isName(toks[i - 1], 'new') ? i - 1 : i;
   const close = closing(toks, i + 1);
   if (close < 0) return 'unknown';
   // The whole of a template's hole, after a ?: ${new URLSearchParams({ ... })}, or its toString().
   const end = isPunct(toks[close + 1], '.') && isName(toks[close + 2], 'toString') ? close + 4 : close;
-  if (afterQuery && a === 0 && end === toks.length - 1) return 'url';
+  if (afterQuery && a === 0 && end === toks.length - 1) return afterQuery;
   const followed = new Set();
   const follow = (use) => {
     if (typeof use === 'string') return [use];
@@ -205,7 +281,7 @@ function reachOf(toks, i, root, afterQuery) {
   };
   const uses = follow(useAt(toks, a, close));
   if (uses.includes('url')) return 'url';
-  return uses.length && uses.every((u) => u === 'body') ? 'body' : 'unknown';
+  return uses.length && uses.every((u) => u === uses[0]) ? uses[0] : 'unknown';
 }
 
 // Every parameter a URL is given in a token list, in the shapes the header
@@ -213,6 +289,7 @@ function reachOf(toks, i, root, afterQuery) {
 // the finding points to; text is the string the parameter is written in,
 // when it is one; reach, for URLSearchParams, is where it goes (reachOf).
 // root and afterQuery are for the holes of a template, read in turn.
+const TYPES = ['string', 'number', 'boolean', 'unknown', 'any', 'never', 'bigint'];
 export function* paramsIn(tokens, root = tokens, afterQuery = false) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -221,7 +298,7 @@ export function* paramsIn(tokens, root = tokens, afterQuery = false) {
       let before = '';
       for (let k = 0; k < t.holes.length; k++) {
         before += pieces[k];
-        yield* paramsIn(t.holes[k], root, QUERY_END.test(before));
+        yield* paramsIn(t.holes[k], root, QUERY_END.test(before) && queryOf(before));
       }
     }
     if (t.type === 'str' || t.type === 'tpl') {
@@ -255,14 +332,61 @@ export function* paramsIn(tokens, root = tokens, afterQuery = false) {
       : isName(t, 'params') && isPunct(tokens[i + 1], ':') && isPunct(tokens[i + 2], '{') ? i + 2 : -1;
     if (objectAt >= 0) {
       const close = closing(tokens, objectAt);
+      const list = close > 0 ? parts(tokens, objectAt, close) : [];
+      const axios = isName(t, 'params');
+      const by = axios ? givenTo(tokens, i) : null;
+      // A form that asks an OAuth server for a token names the kind of grant.
+      const grant = list.some(([a]) => tokens[a]?.value === 'grant_type');
       for (const [a, b] of close > 0 ? parts(tokens, objectAt, close) : []) {
         const k = tokens[a];
         const name = k?.type === 'name' || k?.type === 'str' ? k.value : null;
         if (!name) continue;
-        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], how: isName(t, 'params') ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false, ...(isName(t, 'URLSearchParams') ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
+        // params: { email: string; ... } is the type of a parameter, and sends nothing.
+        if (axios && isPunct(tokens[a + 1], ':') && isName(tokens[a + 2], TYPES)) { yield { at: k, param: name, toks: [], type: true }; continue; }
+        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name) } : { grant }), how: axios ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
       }
     }
   }
+}
+
+// The last token of a file at or before one that may stand in a template's hole.
+export function indexOf(tokens, at) {
+  let k = tokens.findLastIndex((t) => t.start <= at.start);
+  return k < 0 ? 0 : k;
+}
+export const IN_TYPE = 'it stands in a type, which puts nothing anywhere';
+export const NOT_SEEN_SENT = 'it is in an object called params, and no HTTP call was seen to take that object, so whether it ends in an address was not seen';
+
+// The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
+function madeFrom(tokens, i) {
+  if (!isName(tokens[i], 'searchParams') || tokens[i - 2]?.type !== 'name') return '';
+  const name = tokens[i - 2].value;
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k + 2], 'new') && isName(tokens[k + 3], 'URL') && isPunct(tokens[k + 4], '('));
+  const to = tokens[d + 5];
+  return d >= 0 && (to?.type === 'str' || to?.type === 'tpl') ? to.value : '';
+}
+
+const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
+// Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
+function settled(q, v, tokens, text, file) {
+  const i = indexOf(tokens, q.at);
+  const dev = onlyInDevelopment(tokens, i);
+  if (schemeOf(q.text) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
+  if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
+  if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
+  if (v.once) return { sign: 'its name says that it is made to be used once, and whether it is used up was not seen' };
+  if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { sign: MADE_UP };
+  if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
+  if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
+  if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
+  if (q.sent === false) return { why: NOT_SEEN_SENT };
+  if (/^token$/i.test(q.param)) {
+    const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
+    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
+  }
+  if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };
+  return {};
 }
 
 export function run(root) {
@@ -270,17 +394,19 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const sources = [];
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
     if (text.length > MAX) { notes.push(`${file}: over 1 MB, not read`); return; }
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    sources.push({ file, tokens });
     const counts = {};
-    const report = (at, param, v, how, fragment = false, unsure = false) => {
+    const report = (at, param, v, how, fragment = false, unsure = false, why = null, sign = null) => {
       counts[param] = (counts[param] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         ...(unsure ? { severity: 'warning' } : { severity: 'error' }),
@@ -302,13 +428,42 @@ export function run(root) {
           ...(v.name && /^[A-Z][A-Z0-9_]*$/.test(v.name) ? { variable: v.name } : {}),
           fix: { kind: 'guided', locations, note: 'Move the secret out of the URL: into the Authorization header or the header the API documents for keys, or into the body of a POST. For a session, use a cookie (HttpOnly, Secure, SameSite) instead of a token in a link. If the URL was ever logged, rotate the secret.' },
         }, file),
-      }, { forbidden: v.value ? [v.value] : [] }));
+      }, { forbidden: hiding(v.value) });
+      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : why ? byHand(said, why) : said);
     };
     for (const q of paramsIn(tokens)) {
-      if (!PARAM.test(q.param) || q.reach === 'body') continue;
+      if (!PARAM.test(q.param)) continue;
+      if (q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
+      if (q.reach === 'body' && proved({ check: CHECK, file, line: q.at.line }, 'it is sent as the body of a request, and not in its address', { file, line: q.at.line })) continue;
       const v = secretValue(q.toks, resolve, { file, text });
-      if (v) report(q.at, q.param, v, q.how, q.fragment, q.reach === 'unknown');
+      const so = v && settled(q, v, tokens, text, file);
+      if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;
+      report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why, so.sign);
     }
   });
+  const told = {};
+  for (const k of keysInErrors(sources)) {
+    told[k.file] = (told[k.file] ?? 0) + 1;
+    const locations = [{ file: k.file, line: k.at.line, column: k.at.column }, ...(k.from.file === k.file && k.from.line === k.at.line ? [] : [{ file: k.from.file, line: k.from.line }])];
+    const said = finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, k.file, 'error-text', String(told[k.file])),
+      message: `${k.file}:${k.at.line} answers with the text of an error that can hold ${k.of}. ${k.from.file}:${k.from.line} ${k.how}, so whoever calls this route when that happens is sent the key. Answer with words of your own, log the error with the address left out, and send the key in a header if the API takes one.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['SEC-07'],
+      where: { locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-209', 'CWE-598'],
+        asvs: ['v5.0.0-14.2.1'],
+        top10: ['A06:2025'],
+        fix: { kind: 'guided', locations, note: "Answer with a message of your own and not the caught error's, and move the key out of the address into a header, where no error text repeats it. If the route was ever reached while the API was failing, make a new key." },
+      }, k.file),
+    });
+    findings.push(k.sure ? said : byHand(said, 'the text is sent in one branch of the catch, and whether a failed request takes that branch was not followed'));
+  }
   return { findings, run: { notes }, incomplete: gaps };
 }

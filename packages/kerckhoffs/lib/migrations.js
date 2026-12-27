@@ -64,6 +64,8 @@ export function read(root, project) {
     // Views, materialized views and foreign tables, by id.
     relations: new Map(),
     functions: new Map(),
+    // Enum types, by name: their values.
+    enums: new Map(),
     // Who may execute a new function: by default for every schema ('*'),
     // and per schema; a role may execute it when either says so.
     fnDefaults: new Map([['*', new Map([['public', true]])], ['public', new Map([['anon', true], ['authenticated', true]])]]),
@@ -93,7 +95,7 @@ export function read(root, project) {
       }
     }
   }
-  return { tables: state.tables, relations: state.relations, functions: state.functions, gaps: state.gaps, notes: state.notes, schemaUsage: state.schemaUsage, authUsers: state.authUsers, storage: state.storage };
+  return { tables: state.tables, relations: state.relations, functions: state.functions, enums: state.enums, gaps: state.gaps, notes: state.notes, schemaUsage: state.schemaUsage, authUsers: state.authUsers, storage: state.storage };
 }
 
 // Supabase Storage, which Supabase creates and no migration does:
@@ -190,6 +192,33 @@ function updateStmt(state, c, at) {
   if (b) { b.public = pub; b.at = at; } else state.storage.buckets.set(id, { id, public: pub, at, phantom: true });
 }
 
+// A do block that revokes on functions, each by a statement it puts together:
+// which roles lose what is not followed, so those it names, or all there are
+// when it takes them from the catalogue, may be closed by it.
+function revokedInBlock(state, tokens, at) {
+  const text = tokens.map((t) => t.value).join(' ');
+  if (!/\brevoke\b[^;]*\bfunctions?\b/i.test(text)) return;
+  const all = /\bpg_proc\b|\binformation_schema\s*\.\s*routines\b/i.test(text);
+  for (const f of state.functions.values()) if (all || new RegExp(`(?<![\\w$])${f.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(text)) f.maybeClosed = at;
+}
+
+// The same for a block that switches row security on: the tables it names,
+// or, when it takes them from the catalogue, those of the schemas it names,
+// may be closed by it.
+function enabledInBlock(state, tokens, at) {
+  const text = tokens.map((t) => t.value).join(' ');
+  if (!/\benable\s+row\s+level\s+security\b/i.test(text)) return;
+  const all = /\bpg_(?:tables|class)\b|\binformation_schema\s*\.\s*tables\b/i.test(text);
+  const schemas = new Set([...text.matchAll(/\b(?:schemaname|table_schema|nspname)\s*(?:=|in\b|=\s*any\b)([^;]*?)(?=\band\b|\bor\b|\bloop\b|;|$)/gi)].flatMap((m) => [...m[1].matchAll(/'([^']*)'/g)].map((q) => q[1])));
+  for (const t of state.tables.values()) {
+    if (t.rls.on) continue;
+    const named = new RegExp(`(?<![\\w$])${t.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(text);
+    if (named || (all && (!schemas.size || schemas.has(t.schema)))) t.rls = { ...t.rls, maybe: at };
+  }
+}
+
+export const perhapsOn = (t) => (!t.rls.on && t.rls.maybe ? `the do block at ${t.rls.maybe.file}:${t.rls.maybe.line} switches row-level security on for tables it puts together, and may do so for this one` : null);
+
 class Unreadable extends Error {}
 const fail = (msg) => { throw new Unreadable(msg); };
 
@@ -211,6 +240,7 @@ function apply(state, tokens, at) {
   // bodies anywhere, and quoted bodies of do blocks, functions and
   // procedures.
   const lead = tokens.slice(0, 4).map((t) => t.value);
+  if (lead[0] === 'do') { revokedInBlock(state, tokens, at); enabledInBlock(state, tokens, at); }
   const bodied = lead[0] === 'do' || (lead[0] === 'create' && (['function', 'procedure'].includes(lead[1]) || (lead[1] === 'or' && ['function', 'procedure'].includes(lead[3]))));
   if (tokens.some((t) => (t.type === 'dollar' || (bodied && t.type === 'string')) && RLS_TALK.test(t.value))) {
     const kind = tokens[0]?.value === 'do' ? 'a do block' : 'a function body';
@@ -229,6 +259,7 @@ function apply(state, tokens, at) {
     for (const w of ['global', 'local']) c.words(w);
     if (c.words('temp') || c.words('temporary')) return; // session-only
     c.words('unlogged');
+    if (c.words('type')) return enumType(state, c);
     if (c.words('table')) return createTable(state, c, at);
     if (c.words('policy')) return createPolicy(state, c, at);
     const replace = lead[1] === 'or';
@@ -242,6 +273,7 @@ function apply(state, tokens, at) {
     return;
   }
   if (c.words('alter')) {
+    if (c.words('type')) return enumType(state, c);
     if (c.words('table')) return alterTable(state, c, at);
     if (c.words('policy')) return alterPolicy(state, c, at);
     if (c.words('default', 'privileges')) return defaultPrivileges(state, c, at);
@@ -287,6 +319,8 @@ function createTable(state, c, at) {
   const { schema, name } = resolve(state, n);
   const id = `${schema}.${name}`;
   const columns = new Set();
+  const defs = new Map();
+  const constraints = new Map();
   // Whether columns holds every column: not after like, inherits, as select
   // or partition of, which take columns from elsewhere.
   let columnsKnown = false;
@@ -296,14 +330,14 @@ function createTable(state, c, at) {
     for (const item of commaSplit(c.group() ?? [])) {
       const first = item[0];
       if (first?.type === 'word' && first.value === 'like') columnsKnown = false;
-      if (!first || (first.type === 'word' && ['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude', 'like'].includes(first.value))) continue;
-      if (first.type === 'word' || first.type === 'ident') columns.add(first.value);
+      if (!first || (first.type === 'word' && ['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude', 'like'].includes(first.value))) { constrain(constraints, name, item); continue; }
+      if (first.type === 'word' || first.type === 'ident') { columns.add(first.value); defs.set(first.value, item.slice(1)); constrain(constraints, name, item.slice(1), first.value); }
     }
     if (c.words('inherits')) columnsKnown = false;
   }
   if (state.tables.has(id)) return; // if not exists, or a re-run: the first definition stands
   const t = {
-    schema, name, created: at, columns, columnsKnown, rls: { on: false, at: null }, force: false,
+    schema, name, created: at, columns, columnsKnown, defs, constraints, rls: { on: false, at: null }, force: false,
     policies: new Map(), grants: new Map(API_ROLES.concat('public').map((r) => [r, new Map()])), opened: null,
     columnGrants: new Map(API_ROLES.concat('public').map((r) => [r, new Map()])), triggers: [],
   };
@@ -361,21 +395,27 @@ function alterTable(state, c, at) {
     if (!rls) {
       const a = new Cursor(action);
       if (!t) continue;
-      if (a.words('add')) { a.words('column'); a.words('if', 'not', 'exists'); const col = a.ident(); if (col && !['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude'].includes(col)) t.columns.add(col); continue; }
+      if (a.words('add')) { a.words('column'); a.words('if', 'not', 'exists'); const col = a.ident(); if (col && !['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude'].includes(col)) { if (t.columns.has(col)) continue; t.columns.add(col); const def = a.rest(); t.defs.set(col, def); constrain(t.constraints, t.name, def, col); } else if (col) constrain(t.constraints, t.name, action.slice(1)); continue; }
       if (a.words('drop')) {
-        if (a.words('constraint')) continue;
+        if (a.words('constraint')) { a.words('if', 'exists'); t.constraints.delete(a.ident()); continue; }
         a.words('column'); a.words('if', 'exists');
         const col = a.ident();
-        if (col) t.columns.delete(col); else t.columnsKnown = false;
+        if (col) { t.columns.delete(col); t.defs.delete(col); for (const [name, k] of t.constraints) if (names(k, col)) t.constraints.delete(name); } else t.columnsKnown = false;
         continue;
       }
       if (a.words('rename')) {
-        if (a.words('constraint')) continue;
+        if (a.words('constraint')) { const from = a.ident(); const k = t.constraints.get(from); t.constraints.delete(from); if (k && a.words('to')) t.constraints.set(a.ident(), k); continue; }
         a.words('column');
         const from = a.ident();
         const to = a.words('to') ? a.ident() : null;
-        if (from && to && t.columns.has(from)) { t.columns.delete(from); t.columns.add(to); } else t.columnsKnown = false;
+        if (from && to && t.columns.has(from)) { t.columns.delete(from); t.columns.add(to); t.defs.set(to, t.defs.get(from) ?? []); t.defs.delete(from); for (const k of t.constraints.values()) { k.columns = k.columns.map((x) => (x === from ? to : x)); k.check = k.check?.map((x) => (isName(x, from) ? { ...x, value: to } : x)) ?? null; } } else t.columnsKnown = false;
         continue;
+      }
+      if (a.words('alter')) {
+        a.words('column');
+        const col = a.ident();
+        if (a.words('set', 'data', 'type') || a.words('type')) retype(t, col, a.rest());
+        else if (!KEEPS_VALUES.some((form) => a.words(...form))) unknown(t, col);
       }
       continue;
     }
@@ -386,6 +426,74 @@ function alterTable(state, c, at) {
     if (words === 'no force row level security') { t.force = false; continue; }
     fail(`alter table ${qualified(t)}: "${words}" cannot be read`);
   }
+}
+
+const isWords = (tokens, ...ws) => ws.every((w, k) => tokens[k]?.type === 'word' && tokens[k].value === w);
+
+// create type name as enum ('a', 'b'), and alter type name add value 'c'.
+function enumType(state, c) {
+  // Postgres has no such form, but a schema kept for reference may be written so.
+  c.words('if', 'not', 'exists');
+  const n = c.name();
+  if (!n) return;
+  const known = state.enums.get(n.name);
+  // Two of one name, in two schemas or made twice, may hold what either does.
+  if (c.words('as', 'enum')) { state.enums.set(n.name, [...(known ?? []), ...(c.group() ?? []).filter((t) => t.type === 'string').map((t) => t.value)]); return; }
+  if (!known || c.words('owner') || c.words('set', 'schema')) return;
+  const values = c.rest();
+  if (isWords(values, 'add', 'value') || isWords(values, 'rename', 'value')) known.push(...values.filter((t) => t.type === 'string').map((t) => t.value));
+  else state.enums.delete(n.name);
+}
+
+// Keeps the constraints a table or one of its columns is written with:
+// name -> { kind, columns, check, to }, named as Postgres names them.
+const KINDS = { primary: 'pkey', unique: 'key', check: 'check', references: 'fkey' };
+function constrain(constraints, table, tokens, column = null) {
+  let name = null;
+  for (let k = 0; k < tokens.length; k++) {
+    const t = tokens[k];
+    const c = new Cursor(tokens.slice(k));
+    if (t.type === 'punct' && t.value === '(') { c.group(); k += Math.max(c.i, 1) - 1; continue; }
+    if (t.type !== 'word') continue;
+    if (t.value === 'constraint') { name = tokens[++k]?.value ?? null; continue; }
+    if (!Object.hasOwn(KINDS, t.value)) continue;
+    c.i++;
+    if (t.value === 'primary') c.words('key');
+    const to = t.value === 'references' ? c.name() : null;
+    const group = c.group();
+    const columns = column ? [column] : t.value === 'check' ? [] : (group ?? []).filter((x) => ['word', 'ident'].includes(x.type)).map((x) => x.value);
+    if (t.value !== 'references' || column) constraints.set(name ?? [table, ...(t.value === 'primary' ? [] : columns), KINDS[t.value]].join('_'), { kind: t.value, columns, check: t.value === 'check' ? group : null, to });
+    name = null;
+    k += c.i - 1;
+  }
+}
+
+// The values a column of t may take, from its enum type or from a check that
+// lists them (role in ('user', 'assistant')); null when nothing says.
+export function valuesOf(enums, t, column) {
+  if (t.unknown?.has(column)) return null;
+  const type = t.defs?.get(column)?.filter((x) => ['word', 'ident'].includes(x.type)).slice(0, 2).map((x) => x.value) ?? [];
+  const named = type.find((x) => enums.has(x));
+  if (named) return enums.get(named);
+  for (const { check } of t.constraints?.values() ?? []) {
+    const words = (check ?? []).filter((x) => ['word', 'ident'].includes(x.type)).map((x) => x.value);
+    const values = (check ?? []).filter((x) => x.type === 'string').map((x) => x.value);
+    if (words[0] === column && values.length && (words[1] === 'in' || words.includes('any')) && check.every((x) => x.type !== 'op' || ['=', '::'].includes(x.value)) && words.slice(1).every((w) => ['in', 'any', 'array', 'text', 'varchar', 'character', 'varying'].includes(w))) return values;
+  }
+  return null;
+}
+
+const isName = (t, name) => ['word', 'ident'].includes(t.type) && t.value === name;
+const names = (constraint, column) => constraint.columns.includes(column) || !!constraint.check?.some((t) => isName(t, column));
+const KEEPS_VALUES = [['set', 'default'], ['drop', 'default'], ['set', 'not', 'null'], ['drop', 'not', 'null'], ['set', 'statistics'], ['set', 'storage'], ['set', 'compression']];
+// using (...) says how the old values are turned into the new type.
+function retype(t, column, tokens) {
+  const end = tokens.findIndex((x) => x.type === 'word' && x.value === 'using');
+  t.defs.set(column, end < 0 ? tokens : tokens.slice(0, end));
+}
+function unknown(t, column) {
+  t.defs.delete(column);
+  t.unknown = new Set([...(t.unknown ?? []), column]);
 }
 
 function dropTable(state, c) {
@@ -781,6 +889,7 @@ function findFunction(state, n) {
 
 function setExecute(f, roleList, at, grant) {
   for (const r of roleList) (grant ? f.execute.set(r, at) : f.execute.delete(r));
+  if (grant && roleList.some((r) => r === 'public' || API_ROLES.includes(r))) f.maybeClosed = null;
 }
 
 // The options of a function as written, in any order around its body:
@@ -796,6 +905,7 @@ function functionOptions(tokens) {
     else if (t.value === 'set' && next?.value === 'search_path') o.searchPath = true;
     else if (t.value === 'language' && next) o.language = String(next.value).toLowerCase();
     else if (t.value === 'returns' && next?.value === 'trigger') o.trigger = true;
+    else if (t.value === 'returns' && next && o.returns === undefined) o.returns = next.value;
     else if (t.value === 'as' && next && ['string', 'dollar'].includes(next.type) && o.body === undefined) o.body = next.value;
     else if (t.value === 'begin' && next?.value === 'atomic' && o.body === undefined) o.body = render(tokens.slice(k));
   }
@@ -824,6 +934,12 @@ function signature(args) {
   return types.join(',');
 }
 
+// The names a function gives its arguments, in order; null for one with none.
+const argNames = (args) => commaSplit(args).map((item) => {
+  const at = item[0]?.type === 'word' && ['in', 'out', 'inout', 'variadic'].includes(item[0].value) ? 1 : 0;
+  return ['word', 'ident'].includes(item[at]?.type) && ['word', 'ident'].includes(item[at + 1]?.type) && !TYPE_STARTS.has(item[at].value) ? item[at].value : null;
+});
+
 // create [or replace] function name(args) ... A replaced function keeps its
 // grants and takes the new statement's options [S111]. Overloads (a second
 // function of the name with other argument types) are not told apart: the
@@ -837,7 +953,7 @@ function createFunction(state, c, at, replace) {
   const id = `${schema}.${name}`;
   const sig = signature(args);
   const o = functionOptions(c.rest());
-  const fields = { definer: o.definer ?? false, searchPath: o.searchPath ?? false, language: o.language ?? null, trigger: o.trigger ?? false, body: o.body ?? null, at };
+  const fields = { definer: o.definer ?? false, searchPath: o.searchPath ?? false, language: o.language ?? null, trigger: o.trigger ?? false, returns: o.returns ?? null, args: argNames(args), body: o.body ?? null, at };
   const old = state.functions.get(id);
   if (old && old.sig !== sig) {
     if (!old.overloaded) state.gaps.push(`${at.file}:${at.line}: ${id}(${sig}) overloads ${id}(${old.sig}); overloads are not told apart, so who may call ${id} and what it does are not judged`);

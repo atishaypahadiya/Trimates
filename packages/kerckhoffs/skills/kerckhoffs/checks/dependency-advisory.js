@@ -11,15 +11,18 @@
 //          11.x for CVE-2025-29927, which names the nearest fixed
 //          version). Each is critical or high on GitHub, and DEP-01 treats
 //          a known advisory as overdue.
-// Whether the code reaches the vulnerable part is not judged.
+// Whether the code reaches the vulnerable part is not judged. A lockfile
+// that stands among a project's tests is to be checked by hand.
 
 import { readFileSync } from 'node:fs';
 import { lockfilesOf } from './known-vuln-dependency.js';
 import { satisfies, compareVersions, isVersion } from '../lib/semver.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
 
 export const CHECK = 'dependency-advisory';
+const TESTS = /(?:^|\/)(?:tests?|__tests__|e2e|(?:__)?fixtures?(?:__)?|(?:__)?mocks?(?:__)?)\//i;
 const TABLE = new URL('../data/advisories.json', import.meta.url);
 
 // GitHub writes a range as comparators joined by commas; semver.js joins
@@ -96,13 +99,14 @@ export function run(root) {
         if (!how) continue;
         const { says, note } = words(row, p, how, table);
         const locations = [{ file: l.file, line: p.line }];
-        findings.push(finding({
+        const f = finding({
           specialist: 'kerckhoffs', check: CHECK, severity: 'error',
           fingerprint: fingerprint(CHECK, l.file, p.name, p.version, row.ghsa),
           message: `${l.file}:${p.line} pins ${p.name} ${p.version}: ${says}`,
           floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
           extension: ext(locations, note, { ghsa: row.ghsa, cve: row.cve ?? null, severity: row.severity, package: p.name, version: p.version, fixedIn: how.fixedIn, source: row.source, checked: row.checked }),
-        }));
+        });
+        findings.push(TESTS.test(l.file) ? byHand(f, 'the lockfile stands among the tests of the project, and whether what it installs ever serves anyone is not known') : f);
       }
     }
   }

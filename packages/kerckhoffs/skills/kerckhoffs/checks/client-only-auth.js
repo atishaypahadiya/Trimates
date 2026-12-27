@@ -8,9 +8,10 @@
 // (isAdmin, role, staff, permissions) or for sign-in (loggedIn, isAuth,
 // signedIn), and the API paths the same file calls (fetch, axios, ky, $).
 // Server side (lib/routes.js): the routes those calls reach. A role flag
-// needs the route to check a role (middleware or a guard naming admin,
-// role or staff, or the handler reading the caller's role); a sign-in flag
-// needs it to authenticate the caller. Judged on writes, and on reads whose
+// needs the route to refuse whoever has another role, and a sign-in flag
+// needs it to refuse whoever is not signed in. Where something is only named
+// for that (requireAdmin, and its code was not followed to a refusal), it is
+// left to a person. Judged on writes, and on reads whose
 // path names something private (admin, account, orders, users, stats, ...):
 // a public catalogue read from a signed-in page is not a finding.
 //
@@ -26,6 +27,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { isName, isPunct } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { follower } from '../lib/follow.js';
+import { adminFor, callerFor } from '../lib/proofs.js';
+import { Quiet } from '../lib/quiet.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'client-only-auth';
@@ -93,12 +97,13 @@ export function run(root) {
   });
   if (!clients.length) return { findings, run: { clients: 0, notes }, incomplete: gaps };
   const servers = [];
+  const follow = follower(root);
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     const project = projectOf(root, file);
-    for (const r of routes) if (r.handler) servers.push({ r, uses, tokens: read.tokens, project });
+    for (const r of routes) if (r.handler) servers.push({ r, uses, tokens: read.tokens, project, ctx: follow.own(file, read.text, read.tokens) });
   });
   // A page is paired with the routes of its own project; a project with no
   // routes (a front end calling an API beside it) with every project's.
@@ -111,12 +116,15 @@ export function run(root) {
     const kind = c.flags.some((f) => f.kind === 'role') ? 'role' : 'login';
     const flag = c.flags.find((f) => f.kind === kind);
     for (const call of c.calls) {
-      for (const { r, uses, tokens } of candidates) {
+      for (const { r, uses, tokens, ctx } of candidates) {
         if ((r.method !== call.method && r.method !== 'ALL') || !sameRoute(call.path, r.path)) continue;
         const write = r.method !== 'GET';
         if (!write && !segments(r.path).some((s) => PRIVATE.test(s))) continue;
         const enforced = kind === 'role' ? checksRole(r, uses, tokens) : authenticates(r, uses, tokens);
-        if (enforced) continue;
+        const quiet = new Quiet({ check: CHECK, file: r.file, line: r.line, route: `${r.method} ${r.path}` });
+        const way = { r, ctx, home: ctx, uses };
+        if (quiet.weigh(kind === 'role' ? adminFor(follow, way, r.handler.to, enforced, true) : callerFor(follow, way, r.handler.to))) continue;
+        quiet.sign(enforced, `something named like a check of ${kind === 'role' ? 'a role' : 'who is calling'} stands before it, and that it refuses the wrong caller was not followed`);
         const fp = fingerprint(CHECK, r.file, `${r.method} ${r.path}`);
         if (seen.has(fp)) continue;
         seen.add(fp);
@@ -149,6 +157,7 @@ export function run(root) {
             },
           }, r.file),
         }));
+        quiet.tell(findings.at(-1));
       }
     }
   }

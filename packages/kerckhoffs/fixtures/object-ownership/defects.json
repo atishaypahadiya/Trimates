@@ -80,14 +80,6 @@
       }
     },
     {
-      "id": "x06-02",
-      "title": "A signed-in read by id of products, which the migrations create with no owner column",
-      "where": {
-        "file": "server.js",
-        "line": 21
-      }
-    },
-    {
       "id": "x06-03",
       "title": "Loads the invoice by id, then compares its owner with the caller before answering",
       "where": {
@@ -133,6 +125,18 @@
       "where": {
         "file": "next-shop/app/account/addresses/actions.ts",
         "line": 16
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "x06-02",
+      "check": "object-ownership",
+      "title": "Check by hand: a signed-in read by id of products, which the migrations create with no owner column",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 21
       }
     }
   ]

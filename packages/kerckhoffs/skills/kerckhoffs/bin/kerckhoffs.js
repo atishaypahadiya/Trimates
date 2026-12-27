@@ -38,6 +38,7 @@ import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
 import { gather } from '../lib/app/notes.js';
+import { takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -54,6 +55,11 @@ import * as firebaseRulesPermissive from '../checks/firebase-rules-permissive.js
 import * as serviceKeyInRequest from '../checks/service-key-in-request.js';
 import * as objectOwnership from '../checks/object-ownership.js';
 import * as unauthenticatedWrite from '../checks/unauthenticated-write.js';
+import * as unauthenticatedRead from '../checks/unauthenticated-read.js';
+import * as passwordHashSent from '../checks/password-hash-sent.js';
+import * as mailRelay from '../checks/mail-relay.js';
+import * as routeCallers from '../checks/route-callers.js';
+import * as signInUnproven from '../checks/sign-in-unproven.js';
 import * as clientOnlyAuth from '../checks/client-only-auth.js';
 import * as jwtUnverified from '../checks/jwt-unverified.js';
 import * as denyByDefault from '../checks/deny-by-default.js';
@@ -89,7 +95,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, unauthenticatedRead, passwordHashSent, mailRelay, signInUnproven, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns, routeCallers];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
@@ -132,6 +138,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const asked = new Map();
   enter(root, scope.exclude, scope.word, asked);
   takeSkipped();
+  takeProved();
   const known = [];
   let read = 0;
   let followed = false;
@@ -156,6 +163,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    const proven = takeProved();
+    if (proven.length) run.proved = proven;
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
   // One a targeted reader also met is a gap, said there and not here.
@@ -175,7 +184,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
-  if (measured) findings.forEach(turnDown);
+  if (measured) for (const f of findings) turnDown(f, root);
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { heed(findings, known, word); } finally { leave(); }
@@ -265,7 +274,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured } = {}) {
   let t = null;
   if (liveUrl !== null) {
     t = parseTarget(liveUrl);
@@ -297,7 +306,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules, live, liveDb: fromDb });
+  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be
@@ -333,7 +342,8 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
-    findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+    const found = together(r.findings);
+    findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
   }

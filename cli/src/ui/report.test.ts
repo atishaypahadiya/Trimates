@@ -80,6 +80,21 @@ describe("a run's report", () => {
     expect(flat(progressLine(part, undefined, 110))).toBe('● Kerckhoffs · 1 issue · 2 to check by hand · 14 checks not run · 3 routes not followed');
   });
 
+  it('keeps good practice apart from the problems and from what is to check by hand, seen live or not', () => {
+    const findings = [
+      k({ rule: 'csrf', severity: 'info', file: 'src/index.ts', line: 9, look: 'by-hand' }),
+      k({ rule: 'nosniff', severity: 'info', file: 'src/index.ts', line: 2, look: 'good-practice', proof: { state: 'proved' } }),
+      k({ rule: 'referrer-policy', severity: 'info', file: 'src/index.ts', line: 2, look: 'good-practice' }),
+    ];
+    const part: PartResult = { inspector: 'kerckhoffs', findings };
+    const said = text(reportLines({ parts: [part], plan: PLAN }, 110));
+    expect(said[0]).toBe('● Kerckhoffs · 1 to check by hand · 2 good practice');
+    expect(said).not.toContain('  Proved');
+    expect(said.slice(said.indexOf('  Good practice'), said.indexOf('  Good practice') + 3).map((l) => l.replace(/ +/g, ' '))).toEqual([' Good practice', ' info No X-Content-Type-Options header src/index.ts:2', ' info No Referrer-Policy header src/index.ts:2']);
+    expect(flat(progressLine(part, undefined, 110))).toBe('● Kerckhoffs · 0 issues · 1 to check by hand · 2 good practice');
+    expect(text(reportLines({ parts: [{ ...part, findings: findings.slice(1) }], plan: PLAN }, 110))[0]).toBe('● Kerckhoffs found no problems · 2 good practice');
+  });
+
   it('puts the path under the title when the window is narrow, and cuts nothing off', () => {
     for (const width of [77, 60, 40]) {
       const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, width);

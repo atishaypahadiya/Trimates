@@ -60,7 +60,7 @@ if (mode === 'prepare') {
   for (const [twin, port] of [['vulnerable', ports[0]], ['clean', ports[1]]]) {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the ${twin} twin`); process.exit(64); }
     const held = FOLLOWED.includes(pair) ? await rows(port) : null;
-    const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV });
+    const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false });
     if (held !== null && held !== await rows(port)) problems.push(`${twin}: the probe changed what the app keeps`);
     if (FOLLOWED.includes(pair)) problems.push(...apart(r).map((p) => `${twin}: ${p}`));
     write(join(WORK, `${twin}-report.json`), r);
@@ -103,7 +103,7 @@ if (mode === 'prepare') {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the hostile ${twin} twin`); process.exit(64); }
     const t0 = Date.now();
     let r;
-    try { r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV }); } catch (e) { problems.push(`hostile ${twin}: the scan threw (${e.message})`); continue; }
+    try { r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false }); } catch (e) { problems.push(`hostile ${twin}: the scan threw (${e.message})`); continue; }
     write(join(WORK, `${twin}-hostile-report.json`), r);
     const plain = JSON.parse(readFileSync(join(WORK, `${twin}-report.json`), 'utf8'));
     const reason = r.reason ?? '';

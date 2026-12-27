@@ -24,8 +24,9 @@ export type Finding = {
   routes?: string[];
   // Set on a finding that only says a check did not run: what was left unjudged. It is no problem found.
   notRun?: NotRun;
-  // Info the inspector wants a person to look at: a finding it is not sure of, or what it took on the owner's word.
-  look?: 'by-hand' | 'owner-word';
+  // Info the inspector wants a person to look at: a finding it is not sure of, what it took on the owner's word,
+  // or what is worth doing and no problem where it is not done.
+  look?: 'by-hand' | 'owner-word' | 'good-practice';
 };
 
 export type NotRun = { what: 'routes'; framework: string; app?: string; checks?: number; left?: number } | { what: 'advisories'; packages: number };

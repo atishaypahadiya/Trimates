@@ -1,0 +1,392 @@
+# Where a check leaves without a report and gives no proof, and why nothing is lost there.
+# subject: not what the check is about
+# routes: a route as lib/app followed it: what it may be quiet for is in lib/app/quiet.js
+# scope: left out, and said so in the docs
+# elsewhere: another reader or check reports it, or it was reported already
+# live: an answer of the running app was read
+# gap: reported as not judged
+auth-config.js	subject	!p.config.found
+auth-config.js	subject	!h && !glob
+auth-config.js	subject	h && !h.authority.includes('@') && LOOPBACK.test(h.authority.replace(/:\d+$/, ''))
+auth-config.js	subject	!auth.has(key)
+auth-config.js	subject	n === null
+auth-config.js	subject	!/@supabase\//.test(src)
+client-derived-value.js	subject	t.type !== 'name'
+client-derived-value.js	subject	!isPunct(tokens[i + 1], '(')
+client-derived-value.js	subject	!isPunct(tokens[i - 1], '.')
+client-derived-value.js	subject	close < 0
+client-derived-value.js	subject	isPunct(all[k - 1], '.')
+client-derived-value.js	subject	isPunct(all[k - 1], '?.')
+client-derived-value.js	routes	!field
+client-derived-value.js	routes	/^(?:score|status)$/i.test(field) && decides(field, e, schema, about, v)
+client-derived-value.js	routes	/^permissions$/i.test(field) && /\s\w*(?:user|member|account|profile)s?\b/.test(about) && !ordinary(schemaOf(schema?.of)) && !ownerAt(e.facts, here)
+client-derived-value.js	routes	!named(field)
+client-derived-value.js	routes	theirs && each.some((q) => q.length)
+client-derived-value.js	routes	!all.length
+client-derived-value.js	routes	runs
+client-derived-value.js	routes	pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')
+client-derived-value.js	routes	!found.length
+client-derived-value.js	routes	found.every((q) => q.unread)
+client-derived-value.js	routes	found.every((q) => q.elsewhere)
+client-derived-value.js	routes	says
+client-derived-value.js	routes	asks
+client-derived-value.js	routes	machine
+client-derived-value.js	routes	op && fields.every((q) => COLLEAGUE.test(q)) && ((rows) => rows.length > 0 && rows.every(inTheirOrg))(op.rows.filter((q) => settled(q).k === 'obj'))
+client-derived-value.js	routes	found.every((q) => q.doubt)
+client-derived-value.js	gap	!read
+client-derived-value.js	subject	!r.handler?.req
+client-derived-value.js	subject	!locals.size && !body.direct.some((d) => DERIVED.test(d.field))
+client-derived-value.js	subject	!wrong.length && !left.length
+client-only-auth.js	subject	r.method !== call.method && r.method !== 'ALL'
+client-only-auth.js	subject	!sameRoute(call.path, r.path)
+client-only-auth.js	subject	!write && !segments(r.path).some((s) => PRIVATE.test(s))
+client-only-auth.js	elsewhere	seen.has(fp)
+cookie-flags.js	subject	!opts
+cookie-flags.js	subject	maxAge === 0
+cookie-flags.js	subject	t.type !== 'name'
+cookie-flags.js	subject	!isPunct(tokens[i + 1], '(')
+cookie-flags.js	subject	close < 0
+cookie-flags.js	elsewhere	dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2
+cookie-flags.js	subject	tokens[i - 2].type === 'name' && !isPunct(tokens[i - 3], '.') && !isPunct(tokens[i - 3], '?.') && isMap(i - 2)
+cookie-flags.js	subject	dotted && t.value === 'set' && (isName(tokens[i - 2], ['cookies', 'cookieStore', 'jar', ...stores]) || callsCookies(i - 2))
+cookie-flags.js	subject	t.value === 'serialize' && args.length >= 2 && ((dotted && cookiePkg.has(tokens[i - 2]?.value)) || (!dotted && serializeNamed))
+cookie-flags.js	subject	!dotted && expressSession.has(t.value) && args.length >= 1
+cookie-flags.js	subject	!dotted && cookieSession.has(t.value) && args.length >= 1
+cookie-flags.js	subject	s.type !== 'str' && s.type !== 'tpl'
+cookie-flags.js	subject	attrs.get('max-age') === '0'
+cookie-flags.js	scope	TESTY.test(file)
+cookie-flags.js	subject	!/cookie|session/i.test(text)
+cookie-flags.js	gap	(always)
+cookie-flags.js	subject	!missing.length
+cors-origin.js	gap	!read
+cors-origin.js	subject	!obj
+cors-origin.js	subject	!o
+cors-origin.js	subject	!how
+cors-origin.js	subject	how.how === 'star' && !credentials
+cors-origin.js	elsewhere	apart
+cors-origin.js	elsewhere	isName(t, 'cors') && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')
+cors-origin.js	subject	!(t.type === 'name' && ['setHeader', 'set', 'header', 'append'].includes(t.value) && isPunct(tokens[i - 1], '.') && isPunct(tokens[i + 1], '('))
+cors-origin.js	subject	!(name?.type === 'str' && name.value.toLowerCase() === ACAO && isPunct(tokens[i + 3], ','))
+cors-origin.js	subject	close < 0
+cors-origin.js	subject	vb === undefined
+cors-origin.js	subject	va === vb && tokens[va].type === 'str'
+cors-origin.js	subject	!fromOrigin
+cors-origin.js	subject	h.via === 'meta'
+cors-origin.js	gap	h.value === null
+cors-origin.js	subject	h.file.endsWith('.js') && !/next\.config/.test(h.file)
+cors-origin.js	subject	!(v === 'null' || (v === '*' && cred))
+csrf.js	elsewhere	!cookieProjects.has(projectOf(root, file) ?? '.')
+csrf.js	gap	!read
+csrf.js	subject	!r.handler
+csrf.js	subject	r.kind === 'action'
+csrf.js	subject	w < 0
+csrf.js	subject	!authenticatedAt(r, uses, tokens, w)
+csrf.js	elsewhere	r.method === 'GET'
+csrf.js	subject	!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)
+csrf.js	subject	!authenticatedAt(r, uses, tokens, to)
+csrf.js	elsewhere	guarded
+csrf.js	elsewhere	quiet.seen
+csrf.js	subject	asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)
+csrf.js	elsewhere	asked && !r.kind && readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))
+csrf.js	subject	!open.length
+csrf.js	subject	!cfg
+deny-by-default.js	subject	!isName(tokens[i], ['const', 'let', 'var'])
+deny-by-default.js	subject	tokens[i + 1]?.type !== 'name'
+deny-by-default.js	subject	!isPunct(tokens[i + 2], '=')
+deny-by-default.js	subject	!isPunct(tokens[i + 3], '[')
+deny-by-default.js	subject	!PROTECTED_NAME.test(name)
+deny-by-default.js	subject	close < 0
+deny-by-default.js	subject	!items.length
+deny-by-default.js	subject	items.some((v) => v === null || !v.startsWith('/'))
+deny-by-default.js	gap	!read
+deny-by-default.js	subject	!routes.length
+deny-by-default.js	subject	!shape
+deny-by-default.js	subject	!asks.length
+deny-by-default.js	subject	!open.length
+deny-by-default.js	elsewhere	closed
+dependencies.js	subject	!deps.length
+dependencies.js	subject	!locks.length
+dependencies.js	subject	!read.length
+dependencies.js	elsewhere	by
+dependencies.js	subject	!url
+dependencies.js	subject	!CDN.test(url)
+dependencies.js	subject	m[1].toLowerCase() === 'link' && !/\brel\s*=\s*["'](?:stylesheet|modulepreload|preload)["']/i.test(tag)
+dependencies.js	subject	/\bintegrity\s*=/i.test(tag)
+dependency-advisory.js	subject	!rows
+dependency-advisory.js	elsewhere	seen.has(key)
+dependency-advisory.js	subject	!isVersion(p.version)
+dependency-advisory.js	gap	how === undefined
+dependency-advisory.js	subject	!how
+dockerfile.js	subject	/^\s*(?:#|$)/.test(lines[i])
+dockerfile.js	gap	c.error
+dockerfile.js	subject	!svc.build
+dockerfile.js	elsewhere	argsSeen.has(a.node)
+dockerfile.js	subject	!/^[A-Za-z_]\w*$/.test(a.name)
+dockerfile.js	scope	PUBLIC_PREFIX.test(a.name)
+dockerfile.js	subject	!token
+dockerfile.js	gap	statSync(join(root, file)).size > MAX
+dockerfile.js	subject	flags.from
+dockerfile.js	subject	op.op !== 'ARG'
+dockerfile.js	subject	!/^[A-Za-z_]\w*$/.test(name)
+dockerfile.js	scope	PUBLIC_PREFIX.test(name)
+errors-and-logs.js	subject	!/catch|err|console|log|errorhandler/.test(text)
+errors-and-logs.js	gap	(always)
+errors-and-logs.js	subject	!/\.[cm]?js$/.test(file)
+errors-and-logs.js	subject	!to
+errors-and-logs.js	scope	!within(root, join(root, to))
+errors-and-logs.js	subject	!ofThese(root, found, file)
+errors-and-logs.js	elsewhere	place(f).file !== file
+errors-and-logs.js	subject	!isName(tokens[i], ['const', 'let'])
+errors-and-logs.js	subject	t.type !== 'name'
+errors-and-logs.js	subject	!isPunct(tokens[i + 1], '(')
+errors-and-logs.js	subject	!response
+errors-and-logs.js	subject	told === 'other'
+errors-and-logs.js	subject	close < 0
+errors-and-logs.js	elsewhere	leak && packed?.(t)
+errors-and-logs.js	elsewhere	leak
+errors-and-logs.js	subject	!isName(tokens[i], 'catch')
+errors-and-logs.js	subject	pe < 0
+errors-and-logs.js	subject	!isPunct(tokens[pe + 1], '{')
+errors-and-logs.js	subject	!isName(tokens[k], 'return')
+errors-and-logs.js	elsewhere	leak && packed?.(tokens[k])
+errors-and-logs.js	elsewhere	taken && !found.some((f) => f.t.line === tokens[k].line)
+errors-and-logs.js	subject	!LOG_METHOD.test(t.value)
+errors-and-logs.js	subject	!isPunct(tokens[i - 1], '.')
+errors-and-logs.js	subject	!LOG_OWNER.test(tokens[i - 2]?.value ?? '')
+errors-and-logs.js	subject	!what && !unsure
+errors-and-logs.js	scope	!within(root, join(root, file))
+errors-and-logs.js	elsewhere	base === 'package.json'
+errors-and-logs.js	elsewhere	base === 'Procfile'
+errors-and-logs.js	subject	i < 0
+errors-and-logs.js	elsewhere	base.startsWith('Dockerfile')
+errors-and-logs.js	subject	!vite && !next
+firebase-rules-permissive.js	gap	why
+firebase-rules-permissive.js	subject	!METHODS[rs.service].some((m) => scenarios(rs, entry, m).length)
+firebase-rules-permissive.js	subject	!b.rel?.length
+firebase-rules-permissive.js	subject	entryOf(b.rel)
+firebase-rules-permissive.js	subject	!live.length
+firebase-rules-permissive.js	subject	live.every((st) => st.methods.every((m) => isOpen(st, m)))
+flow-order.js	subject	(t.type === 'str' || t.type === 'tpl') && /^\s*(?:update|insert)\b/i.test(t.value) && DONE_SQL.test(t.value)
+flow-order.js	subject	!isPunct(tokens[i + 1], ':')
+flow-order.js	subject	isPunct(tokens[i - 1], '?')
+flow-order.js	gap	!read
+flow-order.js	subject	!r.handler
+flow-order.js	subject	w < 0
+functions.js	subject	!f.definer
+functions.js	gap	f.overloaded
+injection.js	subject	!at.length
+injection.js	subject	value.type === 'StringLiteral'
+injection.js	subject	value.type === 'TemplateLiteral' && !value.expressions.length
+injection.js	subject	!v
+injection.js	subject	/Literal$/.test(value.type) && !value.expressions?.length
+injection.js	elsewhere	v.level === 'hand' && !(name && URL_NAME.test(name))
+injection.js	subject	!name
+injection.js	subject	!args.length
+injection.js	subject	args.length !== 1
+injection.js	subject	!WHOLE_REQUEST.test(whole)
+injection.js	elsewhere	name === 'match'
+injection.js	subject	!runs && !option
+injection.js	subject	runs && !built(args[0])
+injection.js	subject	name !== 'eval' && !isFunction && !isTimer && !isVm
+injection.js	subject	!owner && isLocal(name, n)
+injection.js	subject	isTimer && !built(args[0])?.here
+injection.js	subject	v?.level !== 'problem'
+injection.js	subject	!passed.length
+injection.js	subject	!to
+injection.js	subject	/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index))
+injection.js	subject	!here(m.index + 1)
+input-bounds.js	subject	t.type !== 'name'
+input-bounds.js	subject	t.value !== value.name
+input-bounds.js	subject	value.local
+input-bounds.js	subject	end > 0 && end <= to && tokens.slice(i + 2, end).some((t, k, all) => isName(t, 'ref') && isPunct(all[k + 1], '('))
+input-bounds.js	subject	!isName(tokens[i], 'object')
+input-bounds.js	subject	!isPunct(tokens[i - 1], '.')
+input-bounds.js	subject	!isPunct(tokens[i + 1], '(')
+input-bounds.js	subject	!isPunct(tokens[i + 2], '{')
+input-bounds.js	subject	close < 0
+input-bounds.js	subject	!(key?.type === 'name' || key?.type === 'str')
+input-bounds.js	subject	!isPunct(tokens[a + 1], ':')
+input-bounds.js	subject	!BOUNDED.test(key.value)
+input-bounds.js	subject	!chain.some((t) => t.value === 'number' || t.value === 'bigint')
+input-bounds.js	routes	s?.type === 'object' && !looseInside(s)
+input-bounds.js	routes	s?.type === 'choice'
+input-bounds.js	routes	s?.type === 'boolean'
+input-bounds.js	routes	s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? ''))
+input-bounds.js	routes	s?.changed && clamped(s.changed)
+input-bounds.js	routes	w.src.valid && s && !s.type
+input-bounds.js	gap	!read
+input-bounds.js	subject	f.lower && f.upper
+input-bounds.js	elsewhere	apps(root).used.length && whole.has(f.at)
+input-bounds.js	elsewhere	f.nested && followedWhole(root, file)
+input-bounds.js	subject	['tested', 'unused', 'unread'].includes(use)
+input-bounds.js	elsewhere	routes.some((r) => r.handler && tokens[r.handler.from].start <= h.fn.body.end && tokens[r.handler.to].start >= h.fn.body.start)
+input-bounds.js	subject	!on
+input-bounds.js	subject	!r.handler?.req
+input-bounds.js	subject	!loose.length
+jwt-unverified.js	subject	t.type !== 'name'
+jwt-unverified.js	subject	tokens[i].type !== 'name'
+jwt-unverified.js	subject	!VERIFIERS.has(tokens[i].value)
+jwt-unverified.js	subject	!isPunct(tokens[i + 1], '(')
+jwt-unverified.js	subject	close < 0
+jwt-unverified.js	subject	isName(tokens[i - 1], 'function')
+jwt-unverified.js	subject	isPunct(tokens[close + 1], '{')
+jwt-unverified.js	subject	isPunct(tokens[close + 1], '=>')
+jwt-unverified.js	gap	!read
+jwt-unverified.js	subject	!weak
+jwt-unverified.js	subject	!ds.length
+known-vuln-dependency.js	scope	!within(root, join(root, file))
+known-vuln-dependency.js	subject	!targets.length
+known-vuln-dependency.js	subject	!pinned.length
+known-vuln-dependency.js	subject	!entry.covers(p.version)
+known-vuln-dependency.js	elsewhere	reported.has(key)
+live-key-in-tests.js	subject	k.key.public
+live-key-in-tests.js	subject	k.key.issuer !== 'stripe'
+live-key-in-tests.js	subject	!/_live_$/.test(k.key.prefix)
+live-key-in-tests.js	gap	statSync(join(root, file)).size > MAX
+live.js	gap	!read
+live.js	live	!hits.length
+live.js	live	!wants(check)
+live.js	live	!COOKIE_NAME.test(name)
+live.js	live	!missing.length
+live.js	gap	left < ROUTE_MOST
+live.js	live	!may('auth-rate-limit', r, 'account')
+mail-relay.js	subject	!/send|mail/i.test(flow.text(file) ?? '')
+mail-relay.js	gap	!read
+mail-relay.js	subject	r.method === 'GET' && r.kind !== 'action'
+mail-relay.js	subject	!h
+mail-relay.js	subject	!mail
+mail-relay.js	elsewhere	closed === false
+mail-relay.js	subject	!o
+mass-assignment.js	subject	t.type !== 'name'
+mass-assignment.js	subject	!isPunct(tokens[i + 1], '(')
+mass-assignment.js	subject	!call
+mass-assignment.js	subject	close < 0
+mass-assignment.js	routes	only && !only.open && only.items.every(isStr)
+mass-assignment.js	routes	op.sql && /\bjsonb?_(?:populate_record(?:set)?|to_record(?:set)?)\s*\(/i.test(op.sql) && op.given.some((v) => find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)))
+mass-assignment.js	routes	!w
+mass-assignment.js	routes	w.why
+mass-assignment.js	routes	op.keyed && !op.columns && (e.v.args ?? []).some((a) => settled(a).json) && !find(e.v.args[0], isCaller)
+mass-assignment.js	gap	!read
+mass-assignment.js	subject	!r.handler
+mass-assignment.js	subject	!/new\s+FormData/.test(text)
+mass-assignment.js	elsewhere	inRoutes.some(([a, b]) => w.at >= a && w.at <= b)
+mass-assignment.js	gap	(always)
+object-ownership.js	gap	!read
+object-ownership.js	elsewhere	!other && r.handler && standing(r, ctx, uses, home, null, null)
+object-ownership.js	subject	!r.handler?.req
+object-ownership.js	gap	ctx !== home
+object-ownership.js	gap	!routes.some((q) => q.call === r.call && q.handler)
+object-ownership.js	subject	!ids.size
+object-ownership.js	subject	!access
+object-ownership.js	elsewhere	!authenticatedAt(r, uses, tokens, access.at)
+password-hash-sent.js	gap	!read
+password-hash-sent.js	subject	!h
+password-hash-sent.js	subject	!best
+pii-in-url.js	scope	TESTY.test(file)
+pii-in-url.js	gap	text.length > MAX
+pii-in-url.js	gap	(always)
+pii-in-url.js	subject	q.reach === 'body'
+pii-in-url.js	subject	!expr
+privilege-columns.js	subject	!t.rls.on
+privilege-columns.js	subject	!hits.size
+public-key-open-table.js	subject	!can.length
+public-key-open-table.js	subject	!t.opened
+public-key-open-table.js	subject	!hits.length && !vague.length
+rate-limits.js	subject	!column
+rate-limits.js	subject	bare(value.replace(/^\w+\./, '')) === bare(column)
+rate-limits.js	subject	row.k !== 'obj'
+rate-limits.js	subject	!r.handler
+rate-limits.js	subject	!r.kind && sendsRequests(follow, ctx, r.call)
+rate-limits.js	elsewhere	isAuth
+rate-limits.js	subject	!c
+rate-limits.js	subject	!c.arg
+rate-limits.js	subject	at === null
+rls-disabled.js	subject	t.rls.on
+rls-disabled.js	subject	!roles.length
+rls-disabled.js	subject	!t.opened
+rls-permissive.js	subject	!roles.length
+rls-permissive.js	subject	!t.rls.on
+secret-fallback.js	subject	!(lit.type === 'str' || (lit.type === 'tpl' && !lit.holes.length))
+secret-fallback.js	subject	close < 0
+secret-fallback.js	subject	!isPunct(tokens[close + 1], '=')
+secret-fallback.js	subject	!isName(tokens[close + 2], 'process')
+secret-fallback.js	subject	!isName(tokens[close + 4], 'env')
+secret-fallback.js	scope	TESTY.test(file)
+secret-fallback.js	subject	!/\benv\b/.test(text)
+secret-fallback.js	subject	!f.literal
+secret-fallback.js	subject	!why
+secret-in-bundle.js	subject	h.key.public
+secret-in-bundle.js	subject	!existsSync(join(root, p))
+secret-in-bundle.js	scope	!within(root, join(root, p))
+secret-in-repo.js	scope	by === '.gitignore'
+secret-in-repo.js	subject	k.key.public
+secret-in-repo.js	scope	k.key.test && TESTY.test(file)
+secret-in-repo.js	subject	!(env || compose)
+secret-in-repo.js	scope	EXAMPLE.test(file)
+secret-in-repo.js	elsewhere	keyLines.has(v.line)
+secret-in-repo.js	subject	compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote })))
+secret-in-repo.js	subject	!token
+secret-in-repo.js	scope	TESTY.test(at.file)
+secret-in-url.js	subject	m[0][0] === '#' && !fragment
+secret-in-url.js	scope	TESTY.test(file)
+secret-in-url.js	gap	text.length > MAX
+secret-in-url.js	gap	(always)
+secret-in-url.js	subject	!PARAM.test(q.param)
+secret-in-url.js	subject	!v
+secret-public-prefix.js	subject	!isProject(dir)
+secret-public-prefix.js	subject	!exposedBy.length
+secret-public-prefix.js	subject	key?.public
+secret-public-prefix.js	subject	!key && !token
+secret-public-prefix.js	subject	!frameworks.length
+secret-public-prefix.js	subject	!token
+security-headers.js	elsewhere	said.has(f.fingerprint)
+security-headers.js	subject	!anchor
+security-headers.js	elsewhere	!h
+security-headers.js	elsewhere	partly(h, p)
+security-headers.js	subject	h.value === null
+service-key-in-request.js	subject	!isName(tokens[i], 'createClient')
+service-key-in-request.js	subject	!isPunct(tokens[i + 1], '(')
+service-key-in-request.js	subject	close < 0
+service-key-in-request.js	subject	!key
+service-key-in-request.js	subject	!(env && SECRET_ENV.test(env)) && !literal
+service-key-in-request.js	gap	!read
+service-key-in-request.js	subject	!clients.length
+service-key-in-request.js	subject	!r.handler
+service-key-in-request.js	subject	!acting.length
+sign-in-unproven.js	gap	!read
+sign-in-unproven.js	subject	r.kind === 'action'
+sign-in-unproven.js	subject	r.method !== 'POST'
+sign-in-unproven.js	subject	!r.handler
+sign-in-unproven.js	subject	!read2.some((x) => WHO.test(x))
+sign-in-unproven.js	subject	!handsBack(tokens, from, to)
+sign-in-unproven.js	subject	!makesSession(reach)
+sign-in-unproven.js	subject	!looked
+ssrf.js	subject	t.type !== 'name'
+ssrf.js	subject	!isPunct(tokens[i + 1], '(')
+ssrf.js	subject	!name
+ssrf.js	subject	close < 0
+ssrf.js	subject	!args.length
+ssrf.js	subject	!inner
+ssrf.js	subject	p === ''
+ssrf.js	gap	!read
+ssrf.js	subject	!r.handler?.req
+ssrf.js	subject	!calls.length
+unauthenticated-read.js	gap	!read
+unauthenticated-read.js	subject	r.kind === 'action' ? false : r.method !== 'GET'
+unauthenticated-read.js	subject	!h
+unauthenticated-read.js	subject	!best
+unauthenticated-read.js	elsewhere	closed === false
+unauthenticated-read.js	elsewhere	best.as
+unauthenticated-write.js	gap	!read
+unauthenticated-write.js	elsewhere	other
+unauthenticated-write.js	subject	!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)
+unauthenticated-write.js	subject	!r.handler
+unauthenticated-write.js	subject	!r.kind && sendsRequests(follow, home, r.call)
+unauthenticated-write.js	elsewhere	!layer && ctx === home && routes.some((q) => q.call === r.call && q.handler) && (r.method !== 'POST' || readsSession(tokens, from, to, req)) && firstWrite(ctx, from, to) >= 0
+unauthenticated-write.js	subject	!at
+unauthenticated-write.js	elsewhere	r.method === 'POST' && !reads
+unauthenticated-write.js	subject	w < 0
+views.js	subject	!roles.length
+views.js	subject	r.invoker
+views.js	subject	!guarded.length
+views.js	elsewhere	r.kind === 'view'

@@ -8,20 +8,22 @@
 //     a name taken from them (const { id } = req.params, const id = ...);
 //   - a data access that uses it: a call (db.query, .from, .eq, findById,
 //     findUnique, findOne, update, delete, ...) whose arguments name it;
-//   - no reference to the caller's id anywhere in the handler (req.user.id,
-//     session.user.id, user.id, claims.sub, a userId taken from them, or
-//     auth.uid() in the SQL), which is what a scoped query or an owner
-//     comparison needs.
+//   - no query held to the caller's id (req.user.id, session.user.id,
+//     claims.sub, a userId taken from them), and no comparison with it that
+//     refuses before a row is changed, or before one that is read is sent.
 // A table the migrations create without an owner-like column (user_id,
 // owner_id, author_id, account_id, created_by, ...) holds shared rows,
-// such as products, and is not judged. The migrations are the route's own
+// such as products, and is left to a person. The migrations are the route's own
 // project's (the directory with its package.json) and those in the
 // directories above it; a sibling project's never count.
 //
-// The commonest shape only: ownership checked in a helper, in middleware
-// that loads the record, or by row-level security is not seen, and a
-// handler that names the caller for another purpose passes. lib/routes.js
-// says which routes are not read.
+// A helper that is handed the id and the caller, and a role in a group that is
+// asked for first, leave it to a person.
+//
+// The commonest shape only: ownership checked in middleware that loads the
+// record, or by row-level security, is not seen. A handler that
+// names the caller for something else is left to a person. lib/routes.js says
+// which routes are not read.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { projectOf } from '../lib/refs.js';
@@ -40,6 +42,13 @@ import { OWNER, OWNS, PEOPLE, columnsIn, declared, plain, randomlyFilled, sqlFil
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { callsIn, follower } from '../lib/follow.js';
+import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersOn, notBuilt, settledFor } from '../lib/guards.js';
+import { expressRoutes, madeActions } from '../lib/handlers.js';
+import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
+import { aside, Quiet } from '../lib/quiet.js';
+import { adminFor, askedByOwner, heldByLayers, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -113,6 +122,8 @@ function namesCaller(tokens, from, to, req) {
     const [chain] = dottedFrom(all, i);
     if (!chain) continue;
     const rest = chain[0] === req ? chain.slice(1) : chain;
+    // req.userId, which the auth middleware puts there.
+    if (chain[0] === req && /^(?:userId|user_id|uid|ownerId|accountId|currentUserId)$/.test(rest[0] ?? '')) return true;
     if (rest.length >= 2 && CALLER_ROOT.test(rest[0]) && rest.slice(1).some((p) => CALLER_ID.test(p))) return true;
   }
   return false;
@@ -1099,6 +1110,45 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
   return { judged };
 }
 
+const CHANGES = /^(?:insert|create|update|upsert|delete|destroy|remove|save|set)/i;
+// A row may be read first to see whose it is: a check counts until something
+// is changed, or for a route that only reads until its end.
+// Where what was read at token `at` first leaves the handler: in an answer, or
+// handed on together with the response. A check that stands after it refuses
+// nobody. The end of the handler where no such place is seen.
+function firstAnswer(tokens, at, from, to, res) {
+  const held = new Set();
+  const uses = (a, b) => { for (let k = a; k <= b; k++) if (tokens[k].type === 'name' && held.has(tokens[k].value) && !isPunct(tokens[k - 1], '.') && !isPunct(tokens[k + 1], ':')) return true; return false; };
+  for (let k = from; k <= to; k++) {
+    const declares = isName(tokens[k], ['const', 'let', 'var']);
+    if (declares || tokens[k].type === 'name' && isPunct(tokens[k + 1], '=')) {
+      const eq = declares ? tokens.findIndex((t, n) => n > k && n <= to && isPunct(t, '=')) : k + 1;
+      if (eq < 0 || eq - k > 40) continue;
+      let end = eq + 1;
+      for (let deep = 0; end <= to; end++) {
+        const t = tokens[end];
+        if (t.type === 'punct' && ['(', '[', '{'].includes(t.value)) deep++;
+        else if (t.type === 'punct' && [')', ']', '}'].includes(t.value)) { if (!deep) break; deep--; }
+        else if (!deep && (isPunct(t, ';') || end > eq + 1 && t.line > tokens[end - 1].line && t.type === 'name' && !isPunct(tokens[end - 1], '.'))) break;
+      }
+      if (at >= eq && at < end || uses(eq + 1, end - 1)) for (let n = k; n < eq; n++) if (tokens[n].type === 'name' && !isName(tokens[n], ['const', 'let', 'var'])) held.add(tokens[n].value);
+      continue;
+    }
+    if (k < at || !isPunct(tokens[k], '(')) continue;
+    const close = closing(tokens, k);
+    if (close < 0 || close > to) continue;
+    const answers = isName(tokens[k - 1], ['json', 'send', 'end', 'write', 'render', 'jsonp', 'Response']);
+    const handed = !!res && tokens.slice(k + 1, close).some((t, n, all) => isName(t, res) && !isPunct(all[n + 1], '.'));
+    if ((answers || handed) && uses(k + 1, close - 1)) return k;
+  }
+  return to;
+}
+
+function firstChange(tokens, at, to) {
+  for (let i = at; i <= to; i++) if (tokens[i].type === 'name' && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '.') && (CHANGES.test(tokens[i].value) || ['query', 'execute', 'run'].includes(tokens[i].value) && /^\s*(?:insert|update|delete)\b/i.test(tokens[i + 2]?.value ?? ''))) return i;
+  return to + 1;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -1106,6 +1156,80 @@ export function run(root) {
   let judged = 0;
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
+  const follow = follower(root);
+  const say = (r, key, message, note, locations) => {
+    findings.push(finding({
+      specialist: 'kerckhoffs', check: CHECK, severity: 'error',
+      fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`, key),
+      message, floor: 'security', detection: ['static'], rules: ['AUZ-01'],
+      where: { endpoints: [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }], locations },
+      extension: checked({ strength: 'MUST', cwe: ['CWE-639', 'CWE-863'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'], fix: { kind: 'guided', locations, note } }, r.file),
+    }));
+    return findings.at(-1);
+  };
+  const handed = (r, at, layer, given) => {
+    const sources = given ? given.flatMap(([a]) => (at.tokens[a].type === 'name' && !/^(?:_|user|session|ctx|context|team|org|member|prev\w*)$/i.test(at.tokens[a].value) ? [[at.tokens[a].value]] : [])) : r.handler.req ? ['params', 'body', 'query'].map((p) => [r.handler.req, p]) : [];
+    const sent = sentNames(at, r.handler.from, r.handler.to, sources);
+    if (r.kind === 'action' && !layer) for (const [n, f] of argsOf(at, r.handler.name)) sent.set(n, f);
+    return sent;
+  };
+  // A row put under a parent that is someone else's, for the actions that no
+  // other rule here has spoken of.
+  const adopts = (r, at, ctx, layer, given) => {
+    if (findings.some((f) => f.where.endpoints[0]?.route === r.path)) return;
+    const { tokens, file } = at;
+    const { from, to } = r.handler;
+    const sent = handed(r, at, layer, given);
+    const under = underAnother(follow, projectOf(root, file) ?? '.', at, from, to, sent);
+    if (!under || usesCaller(tokens, from, to) || !(layer ? asksWho(layer) : callerKnown(follow, at, from, under.at))) return;
+    const isId = (t, k, all) => isName(t, under.field) && !isPunct(all[k - 1], '.');
+    const asked = settledFor(follow, at, from, under.at, isId);
+    if (asked === 'yes') return;
+    const where = { file, line: tokens[under.at].line, column: tokens[under.at].column };
+    const said = say(r, 'parent', `${r.method} ${r.path} adds a row to ${under.table} under the ${under.column} that the request names (${under.field}) (${where.file}:${where.line}) for anyone who is signed in, and never asks whose that is, though other code in the project follows ${under.table}.${under.column} to ${under.parent} and asks it: whoever knows the id of someone else's can add to it. Read ${under.parent} by the id and the caller first, and refuse when there is none.`, `Before the insert, read ${under.parent} where its id is ${under.field} and its owner is the caller, and refuse when nothing comes back.`, [where]);
+    if (notBuilt(follow, ctx, r)) byHand(said, NOT_BUILT);
+    else if (asked) byHand(said, 'something that is handed the id is asked first, and its code is not here to read');
+  };
+  // The billing page of a group, where another action of the same file asks
+  // what the caller is before it changes the plan.
+  const peers = new Map();
+  const billing = (r, at) => {
+    if (r.kind !== 'action' || !opensBilling(follow.reach(at, [r.handler.from, r.handler.to]))) return null;
+    if (!peers.has(r.file)) peers.set(r.file, [...(byAction.get(r.file) ?? [])].some((q) => { const reach = follow.reach(at, [q.handler.from, q.handler.to]); return changesPlan(reach) && asksRank([reach]) === 'yes'; }));
+    const shown = callsIn(at.tokens, r.handler.from, r.handler.to).find((c) => /portal|billing/i.test(c.chain.join('.')));
+    return peers.get(r.file) ? { at: shown?.at ?? r.handler.to, what: 'bills', field: null, about: '' } : null;
+  };
+  const byAction = new Map();
+  // Who may do it in the group, and whether the guard was shown the same thing.
+  const standing = (r, at, uses, ctx, layer, given) => {
+    const { tokens, file } = at;
+    const { from, to, req } = r.handler;
+    const layers = layer ? [layer] : r.kind ? [] : [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses)];
+    const spot = (i) => ({ file, line: tokens[i].line, column: tokens[i].column });
+    const loose = r.kind ? null : untied(follow, at, r, new Set(layers.flatMap((l) => [...heldBy(l)])));
+    if (loose) {
+      const where = spot(loose.at);
+      const untiedSaid = say(r, 'untied', `${r.method} ${r.path} asks whether the caller may use the ${loose.held} of the request, and then ${loose.adds ? 'writes' : 'reaches a record'} by its ${loose.field} (${where.file}:${where.line}), which nothing ties to that ${loose.held}: whoever passes the check for one of their own can name a ${loose.field} of anyone else's. Put both in the query, or look up which ${loose.held} the ${loose.field} belongs to and ask about that one.`, `Hold the ${loose.field} to the ${loose.held} that was checked: add it to the where of the query, or load the row by ${loose.field} first and check the ${loose.held} it names.`, [{ file: r.file, line: r.line }, where]);
+      if (loose.doubt) byHand(untiedSaid, loose.doubt);
+      return true;
+    }
+    const sent = handed(r, at, layer, given);
+    const change = changesMembers(at, from, to, sent) ?? billing(r, at);
+    if (!change || !ranks(follow, projectOf(root, file) ?? '.')) return false;
+    if (!(layer ? asksWho(layer) : authenticatedAt(r, uses, tokens, change.at) || callerKnown(follow, at, from, change.at) || behind(follow, ctx, r, uses, asksWho))) return false;
+    const outer = [];
+    if (!r.kind) follow.outside(ctx.file, (l) => { outer.push(l); return false; });
+    const asks = asksRank([follow.reach(at, [from, to]), ...layers, ...outer]);
+    const about = new Quiet({ check: CHECK, file: r.file, line: r.line, route: `${r.method} ${r.path}` });
+    about.sign(asks === 'yes', 'something it runs looks at a role, and that whoever has too low a one is refused was not followed');
+    const where = spot(change.at);
+    const said = say(r, 'rank', `${r.method} ${r.path} ${change.what === 'bills' ? "opens the page where the group's plan and card are changed" : change.what === 'gives' ? 'gives the role that the request names' : `removes the member that the request names (${change.field})`} (${where.file}:${where.line}) for anyone who is signed in, and never looks at what the caller is in the group, though the project's own code holds an owner or an admin to be more than a member. ${change.what === 'gives' ? 'Any member can make an owner, of themselves under a second address too' : 'Any member can remove any other, the owner included'}. Look up the caller's own role in that group first, and refuse where it does not allow this.`, 'Load the caller\'s own membership of the group, compare its role on the server, and answer 403 where it does not allow this. What the page shows or hides is no check.', [{ file: r.file, line: r.line }, where]);
+    if (notBuilt(follow, ctx, r)) byHand(said, NOT_BUILT);
+    else if (about.seen) about.tell(said);
+    else if (asks === 'maybe') byHand(said, 'something it calls may look at the role, and its code is not here to read');
+    else if (/supabase/i.test(change.about)) byHand(said, 'the database may refuse it by a policy on the table, which is not in the code of the route');
+    return true;
+  };
   const report = (r, { read, verb, table, column }, access, locations) => {
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -1133,15 +1257,22 @@ export function run(root) {
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
-    const { text, tokens } = read;
+    const { text } = read;
+    const home = follow.own(file, text, read.tokens);
     const tables = tablesFor(root, sql, projectOf(root, file), seen);
-    const { routes, uses } = routesIn(file, text, tokens);
-    for (const r of routes) {
-      if (!r.handler?.req) continue;
+    const { routes, uses } = routesIn(file, text, read.tokens);
+    const made = madeActions(follow, home);
+    byAction.set(file, [...routes.filter((r) => r.kind === 'action' && r.handler), ...made.map((m) => m.r)]);
+    for (const { r, layer, given } of made) standing(r, home, uses, home, layer, given);
+    for (const { r, ctx, other } of expressRoutes(follow, home, routes)) {
+      if (!other && r.handler && standing(r, ctx, uses, home, null, null) || !r.handler?.req) continue;
+      // A handler in another file most often asks whose record it is after the
+      // read, or in a service it hands the caller to: too often to say here.
+      if (ctx !== home || !routes.some((q) => q.call === r.call && q.handler)) continue;
+      const { tokens } = ctx;
       const { from, to, req } = r.handler;
-      if (middlewareOf(r, uses).some((m) => m.name && ADMIN.test(m.name))) continue;
       const g = guardAt(tokens, from, to);
-      if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
+      const named = middlewareOf(r, uses).some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       const ids = requestIds(tokens, from, to, req);
       if (!ids.size) continue;
       const access = accessUsing(tokens, from, to, ids);
@@ -1149,14 +1280,35 @@ export function run(root) {
       judged++;
       const table = tableIn(tokens, access.range[0], access.range[1]);
       const cols = table ? tables.get(table) : null;
-      if (cols && !cols.some((c) => OWNER.test(c))) continue;
-      if (namesCaller(tokens, from, to, req)) continue;
+      const quiet = new Quiet({ check: 'object-ownership', file, line: r.line, route: `${r.method} ${r.path}` });
+      const change = firstChange(tokens, access.at, to);
+      const ownerless = !!cols && !cols.some((c) => OWNER.test(c));
+      if (quiet.weigh(adminFor(follow, { r, ctx, home, uses }, access.at, named))) continue;
+      if (quiet.weigh(askedByOwner(follow, ctx, from, access.range))) continue;
+      const isId = (t, k, all) => (access.id.includes('.') ? isName(t, req) && access.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, access.id) && !isPunct(all[k - 1], '.'));
+      const holds = ([a, b]) => tokens.slice(a, b + 1).some((t, k, all) => isId(t, k, all) || isName(t, ids.get(access.id).field) && isName(all[k - 2], ['params', 'body', 'query']) && isName(all[k - 4], req));
+      if (quiet.weigh(heldToThem(follow, ctx, from, r.method === 'GET' ? firstAnswer(tokens, access.at, from, to, r.handler.res) : change, (x, at) => { const init = tokens[x[0]]?.type === 'name' ? boundTo(ctx, from, at, tokens[x[0]].value) : null; return holds(x) || !!init && holds(init); }))) continue;
+      if (quiet.weigh(heldByLayers(follow, { r, home, uses }, ids.get(access.id).field))) continue;
+      const asked = settledFor(follow, ctx, from, change, isId);
+      quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
+      quiet.sign(namesCaller(tokens, from, to, req), 'the handler names who is calling, and whether the record is held to them was not followed');
       const read = ids.get(access.id);
-      const locations = [{ file, line: access.line }];
-      if (read.line !== access.line) locations.push({ file, line: read.line, ...(read.column ? { column: read.column } : {}) });
+      const layers = r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
+      if (!r.kind) follow.outside(file, (l) => { layers.push(l); return false; });
+      const held = new Set(layers.flatMap((l) => [...heldBy(l)]));
+      quiet.sign(held.has(read.field) || flat(tokens, ...access.range).some((t) => t.type === 'name' && held.has(t.value)), 'a layer in front of it asks about this id, and that it refuses the wrong caller was not followed');
+      quiet.sign(asksRank(layers) === 'yes', 'a layer in front of it asks for a role, and whether that settles whose record this is was not followed');
+      const locations = [{ file: ctx.file, line: access.line }];
+      if (read.line !== access.line) locations.push({ file: ctx.file, line: read.line, ...(read.column ? { column: read.column } : {}) });
       const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
-      report({ method: r.method, path: r.path, file }, { read: { field: read.field, file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file, line: access.line }, locations);
+      report({ method: r.method, path: r.path, file }, { read: { field: read.field, file: ctx.file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file: ctx.file, line: access.line }, locations);
+      if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
+      else if (asked === 'maybe') byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
+      quiet.tell(findings.at(-1));
+      if (ownerless) aside(findings.at(-1), 'no column of its table is named like the owner of a row, and whether the row belongs to somebody some other way was not seen');
     }
+    for (const r of routes) if (r.kind === 'action' && r.handler) adopts(r, home, home, null, null);
+    for (const { r, layer, given } of made) adopts(r, home, home, layer, given);
   });
   const meta = { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] };
   const columns = columnsIn(root, gaps, sql, seen);

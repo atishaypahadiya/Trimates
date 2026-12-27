@@ -139,14 +139,6 @@
       }
     },
     {
-      "id": "x28-02",
-      "title": "Sign-in through Supabase auth, which limits attempts itself: noted",
-      "where": {
-        "file": "server.js",
-        "line": 18
-      }
-    },
-    {
       "id": "x46-01",
       "title": "An admin-only announcement",
       "where": {
@@ -184,6 +176,18 @@
       "where": {
         "file": "next-shop/app/api/feedback/route.ts",
         "line": 11
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "x28-02",
+      "check": "auth-rate-limit",
+      "title": "Check by hand: Supabase auth limits sign-ins itself, and its limits are not in the code",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 18
       }
     }
   ]

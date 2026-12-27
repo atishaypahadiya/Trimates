@@ -12,8 +12,10 @@
 //     thought of.
 // In client code, a whole form (Object.fromEntries(new FormData(form)))
 // passed to a database client's insert, update or upsert.
-// A body passed through a schema first is what the schema allows, and not
-// reported (lib/body.js).
+// A body that goes through a zod object first is what that names, and is not
+// reported, unless it lets the other fields through (passthrough, loose,
+// catchall). One that goes through anything else first, and one kept whole
+// under a single key, are left to a person.
 
 import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
@@ -22,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { jsFiles, readJs, routesIn } from '../lib/routes.js';
+import { jsFiles, middlewareOf, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
 import { bodyIn, wholeBodyAt } from '../lib/body.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -34,6 +36,10 @@ import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
+import { follower } from '../lib/follow.js';
+import { restrictedTo } from '../lib/guards.js';
 
 export const CHECK = 'mass-assignment';
 export const REASONS = quiet(CHECK, {
@@ -52,6 +58,39 @@ const CLIENT = /\.(?:vue|svelte)$/;
 
 // Write calls in from..to whose arguments hold the whole body:
 // [{ at, line, column, name, rest, how }].
+// What the call that the body went through first leaves of it: 'named' where a
+// zod object, or pick() with a list, keeps the fields it names and drops the
+// rest; 'whole' where nothing is dropped; or why that could not be told.
+const PARSES = ['parse', 'safeParse', 'parseAsync', 'safeParseAsync'];
+const KEEPS = /^(?:strict|strip|partial|deepPartial|required|omit|pick|extend|safeExtend|refine|superRefine|optional|nullable|describe|meta|readonly|brand)$/;
+const LETS = ['passthrough', 'loose', 'looseObject', 'catchall'];
+function leftOf(follow, ctx, by) {
+  const { tokens } = ctx;
+  const name = tokens[by.at].value;
+  const start = isName(tokens[by.start], 'await') ? by.start + 1 : by.start;
+  if (name === 'parse' && isName(tokens[by.at - 2], 'JSON')) return 'whole';
+  if (PARSES.includes(name) && isPunct(tokens[by.at - 1], '.')) {
+    let own = ctx;
+    let [a, b] = [start, by.at - 2];
+    if (a === b) { const def = follow.define(ctx, tokens[a].value); if (!def?.range) return UNREAD; own = def.ctx; [a, b] = def.range; }
+    const all = own.tokens.slice(a, b + 1);
+    if (all.some((t) => isName(t, LETS))) return 'whole';
+    const close = isName(own.tokens[a], ['z', 'zod']) && /^zod(?:\/|$)/.test(follow.define(own, own.tokens[a].value)?.ext ?? '') && isName(own.tokens[a + 2], ['object', 'strictObject']) ? closing(own.tokens, a + 3) : -1;
+    if (close < 0) return UNREAD;
+    for (let k = close + 1; k <= b; k++) {
+      if (isPunct(own.tokens[k], ';')) break;
+      if (!isPunct(own.tokens[k], '.') || !KEEPS.test(own.tokens[k + 1]?.value ?? '') || !isPunct(own.tokens[k + 2], '(')) return UNREAD;
+      k = closing(own.tokens, k + 2);
+    }
+    return 'named';
+  }
+  if (name === 'pick' && /^(?:lodash|lodash-es|lodash\.pick|lodash\/pick|radash|es-toolkit)/.test(follow.define(ctx, start === by.at ? name : tokens[start].value)?.ext ?? '')) return 'named';
+  return `it went through ${name}() first, and which fields that leaves was not followed`;
+}
+const UNREAD = 'a schema checks it first, and which fields that leaves was not read';
+
+const ONE = 'it is given to one field, and whether that takes a value or a whole record was not seen';
+
 function bodyWrites(tokens, from, to, body, req) {
   const out = [];
   for (let i = from; i <= to; i++) {
@@ -202,8 +241,11 @@ function judge(r, on, push) {
 
 const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`;
 
+const RUNS_IT = /admin|staff|role|owner|manager|super_?user/i;
+
 export function run(root) {
   const findings = [];
+  const follow = follower(root);
   const notes = [];
   const gaps = [];
   const push = (file, fp, locations, where, message, framework = null) => findings.push(weigh(framework, finding({
@@ -229,32 +271,45 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    const { routes } = routesIn(file, text, tokens);
+    const ctx = follow.own(file, text, tokens);
+    const { routes, uses } = routesIn(file, text, tokens);
     const inRoutes = [];
     for (const r of routes) {
       if (!r.handler) continue;
       const { from, to, req } = r.handler;
       inRoutes.push([from, to]);
       const body = bodyIn(tokens, from, to, req);
-      const w = bodyWrites(tokens, from, to, body, req)[0];
+      const all = bodyWrites(tokens, from, to, body, req);
+      const left = new Map(all.filter((x) => x.by).map((x) => [x, leftOf(follow, ctx, x.by)]));
+      const named = all.filter((x) => left.get(x) === 'named');
+      for (const x of named) proved({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` }, 'the schema it goes through keeps the fields it names and drops the rest', { file, line: tokens[x.by.at].line });
+      const open = all.filter((x) => !named.includes(x));
+      const w = open.find((x) => !x.one && !x.picks && (!x.by || left.get(x) === 'whole')) ?? open.find((x) => x.by) ?? open.find((x) => x.one) ?? open[0];
       if (!w) continue;
+      if (w.picks && proved({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` }, 'what was sent only picks the record, and none of it is written', { file, line: tokens[w.at].line })) continue;
       const locations = [{ file, line: w.line, column: w.column }];
-      const bound = w.name ? body.wholes.get(w.name) : null;
+      const bound = w.name ? body.wholes.get(w.name) ?? w.by : null;
       if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
       push(file, fingerprint(CHECK, file, `${r.method} ${r.path}`), locations, { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }] },
         routeMessage(r, describe(w), w.call, `${file}:${w.line}`));
+      if (middlewareOf(r, uses).some((m) => m.name && RUNS_IT.test(m.name)) || restrictedTo(follow, ctx, from, w.at)) byHand(findings.at(-1), 'only somebody who is given that right gets here, and whether any field of the record is not theirs to set could not be told');
+      else if (w.one || w.by && left.get(w) !== 'whole') aside(findings.at(-1), w.one ? ONE : left.get(w));
     }
     // Client code and code outside routes: a whole form into a write.
     if (!/new\s+FormData/.test(text)) return;
     const body = bodyIn(tokens, 0, tokens.length - 1, null);
     let n = 0;
     for (const w of bodyWrites(tokens, 0, tokens.length - 1, body, null)) {
+      const left = w.by ? leftOf(follow, ctx, w.by) : null;
+      if (left === 'named' && proved({ check: CHECK, file, line: w.line }, 'the schema it goes through keeps the fields it names and drops the rest', { file, line: tokens[w.by.at].line })) continue;
       if (inRoutes.some(([a, b]) => w.at >= a && w.at <= b)) continue;
+      if (w.picks && proved({ check: CHECK, file, line: w.line }, 'what was sent only picks the record, and none of it is written', { file, line: w.line })) continue;
       const locations = [{ file, line: w.line, column: w.column }];
       const bound = w.name ? body.wholes.get(w.name) : null;
       if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
       push(file, fingerprint(CHECK, file, 'form', String(++n)), locations, {},
         `${file}:${w.line} passes a whole form (${w.name ?? 'Object.fromEntries(new FormData(...))'}) to ${w.call}, so whoever submits it chooses the columns: a field added in the browser's tools is written too. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
+      if (w.one || left && left !== 'whole') aside(findings.at(-1), w.one ? ONE : left);
     }
   });
   // Vue and Svelte components are read as tokens where they can be; a file
@@ -267,9 +322,11 @@ export function run(root) {
     const body = bodyIn(tokens, 0, tokens.length - 1, null);
     let n = 0;
     for (const w of bodyWrites(tokens, 0, tokens.length - 1, body, null)) {
+      if (w.picks && proved({ check: CHECK, file, line: w.line }, 'what was sent only picks the record, and none of it is written', { file, line: w.line })) continue;
       const locations = [{ file, line: w.line, column: w.column }];
       push(file, fingerprint(CHECK, file, 'form', String(++n)), locations, {},
         `${file}:${w.line} passes a whole form to ${w.call}, so whoever submits it chooses the columns. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
+      if (w.one || w.by) aside(findings.at(-1), w.one ? ONE : UNREAD);
     }
   });
   const meta = { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] };

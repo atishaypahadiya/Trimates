@@ -6,15 +6,25 @@
 //   - a body field named like a quantity or amount (quantity, qty, count,
 //     amount, price, tip, discount, seats, units, credits, points, days,
 //     nights, guests, percent, and _cents or Cents forms; lib/body.js),
-//     used in a write, a payment create or arithmetic, in a handler that
-//     does not bound it: two comparisons on it (quantity < 1 ||
-//     quantity > 99), or a clamp (Math.min and Math.max around it);
+//     used in a write, a payment create or arithmetic. Where the handler
+//     compares it at both ends (if (quantity < 1 || quantity > 99) return
+//     ...) or clamps it (Math.min and Math.max), it is left to a person;
 //   - a schema (z.object({ ... })) giving such a field a number type
 //     without both a lower bound (min, gte, gt, positive, nonnegative)
 //     and an upper one (max, lte, lt).
-// A single comparison is reported too: which side it checks is not read,
-// and the rule asks for both. A database check constraint is a second
+// A single comparison is reported too, since the rule asks for both. Two that
+// refuse nothing, or were not followed to a refusal, are left to a person. A database check constraint is a second
 // line, not the server-side check the rule asks for.
+//
+// Outside Hono and Fastify a handler kept apart from its route is read too, for
+// a number that is worth something and that nothing holds from below
+// (lib/controllers.js); one behind a schema is judged where that is written.
+//
+// Said to be checked by hand, where no Hono or Fastify app is followed: a
+// field of a schema that only the upper bound is missing from, unless it
+// gives its sender something (GIVES); a schema that reads what a call or a
+// model gave back, or that nothing uses; a handler that staff alone reach.
+// So is a schema of the app's own answers (lib/schema-use.js).
 
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -35,6 +45,15 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
+import { before, boundTo } from '../lib/guards.js';
+import { eitherOf } from '../lib/proofs.js';
+import { ASIDE } from '../lib/aside.js';
+import { isAside } from '../lib/aside.js';
+import { usedFor } from '../lib/schema-use.js';
+import { ErrorText } from '../lib/error-text.js';
+import { handlers, heldBelow, loose as openBelow, onPath } from '../lib/controllers.js';
 
 export const CHECK = 'input-bounds';
 const BOUNDED = /^(?:quantity|qty|count|amount|price|tip|discount|seats|units|credits|points|days|nights|guests|percent|percentage)(?:_?cents|Cents)?$|^(?:amount|price|tip|total)_?cents$|Cents$/i;
@@ -50,6 +69,18 @@ const UPPER = /^(?:max|lte|lt|finite|safe)$/;
 // where one number alone can be what they bound.
 const LEAST = /^(?:minValue|gtValue|toMinValue|greater|moreThan)$/;
 const MOST = /^(?:maxValue|ltValue|toMaxValue|less|lessThan|negative)$/;
+
+// More of these is worth something to whoever sends it.
+const GIVES = /discount|percent|credits?|points|tip/i;
+const NO_CEILING = 'only the upper bound is missing: a huge value costs whoever sends it or is refused by the database, and whether it does more here was not seen';
+const READ_FOR = {
+  given: 'the schema reads what another call gave back, and whether a caller can choose that was not seen',
+  built: 'the schema reads an object the app puts together itself, and whether a number of the caller goes into it unbounded was not seen',
+  model: 'the schema reads what a language model answers, and whether the number is used without another check was not seen',
+  fragment: 'the file does not bring in the library it names, so it cannot run as it is and may be shown as text',
+  unused: 'nothing that was read uses this schema',
+};
+const STAFF = /^(?:require|ensure|check|verify|assert|only|is|authori[sz]e)\w*(?:Admin|Owner|Staff|Seller|Manager)/i;
 
 const extension = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'], fix: { kind: 'guided', locations, note } });
 
@@ -86,6 +117,38 @@ function boundedIn(tokens, from, to, occ, value) {
     return false;
   };
   return inside('min') && inside('max');
+}
+
+// The other side of the comparison at token k, up to the next && or ||.
+function besideOp(tokens, k, ahead, [a, b]) {
+  let e = k;
+  for (let d = 0; ;) { const n = ahead ? e + 1 : e - 1; const t = tokens[n]; if (n < a || n > b || !d && (isPunct(t, '&&') || isPunct(t, '||') || isPunct(t, ahead ? ')' : '('))) break; if (['(', '['].some((p) => isPunct(t, p))) d++; else if ([')', ']'].some((p) => isPunct(t, p))) d--; e = n; }
+  return ahead ? [k + 1, e] : [e, k - 1];
+}
+
+// Where the handler leaves for a value below one end and for one above the
+// other, before token `use`; or where what is used is the value held between
+// two by Math.min and Math.max. Null where neither is so.
+function heldBetween(tokens, from, use, occ, value, sent) {
+  const ends = { low: null, high: null };
+  // An end that the caller sends too holds nothing.
+  const theirs = ([a, b], deep = 0) => flat(tokens, a, b).some((t, k, all) => { if (t.type !== 'name' || isPunct(all[k - 1], '.') || isPunct(all[k - 1], '?.')) return false; if (sent.has(t.value)) return true; const init = deep < 2 ? boundTo({ tokens }, from, a, t.value) : null; return !!init && theirs(init, deep + 1); });
+  for (const { cond } of before({ tokens }, from, use).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
+    const not = isPunct(tokens[a], '!') && isPunct(tokens[a + 1], '(') && closing(tokens, a + 1) === b;
+    if (tokens.slice(a, b + 1).some((t) => isPunct(t, not ? '||' : '&&'))) continue;
+    for (const i of occ) {
+      if (i < a || i > b) continue;
+      const after = tokens[i + 1]?.type === 'punct' && COMPARE.has(tokens[i + 1].value) ? tokens[i + 1].value : null;
+      const ahead = tokens[startOf(tokens, i, value) - 1];
+      const op = after ?? (ahead?.type === 'punct' && COMPARE.has(ahead.value) ? { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[ahead.value] : null);
+      if (op && !theirs(besideOp(tokens, after ? i + 1 : startOf(tokens, i, value) - 1, !!after, [a, b]))) ends[(op[0] === '<') !== not ? 'low' : 'high'] ??= tokens[i].line;
+    }
+  }
+  if (ends.low && ends.high) return ends.high;
+  const inside = (fn) => tokens.some((t, k) => k >= from && k < use && isName(t, 'Math') && isName(tokens[k + 2], fn) && isPunct(tokens[k + 3], '(') && use < closing(tokens, k + 3));
+  const clamp = tokens.findIndex((t, k) => k >= from && k < use && isName(t, 'Math') && isPunct(tokens[k + 3], '(') && use < closing(tokens, k + 3));
+  const others = clamp < 0 ? [] : tokens.slice(clamp, closing(tokens, clamp + 3)).map((t, k) => clamp + k).filter((k) => tokens[k].type === 'name' && !occ.some((i) => k >= startOf(tokens, i, value) && k <= i));
+  return inside('min') && inside('max') && !others.some((k) => theirs([k, k])) ? tokens[use].line : null;
 }
 
 function usedIn(tokens, from, to, occ, value) {
@@ -553,7 +616,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const report = (r, names, use, locations) => findings.push(weigh(r.framework, finding({
+  const report = (r, names, use, locations, why = null) => findings.push(((f) => (why ? byHand(f, why) : f))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -564,9 +627,11 @@ export function run(root) {
     rules: ['INP-01'],
     where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
     extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
-  })));
+  }))));
   const schemas = new Set();
+  const texts = new ErrorText(root, jsFiles(root));
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const beside = isAside(file) ? ASIDE : null;
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
@@ -578,13 +643,20 @@ export function run(root) {
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
-      if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
-      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at)) continue;
+      if (use === 'read') written ??= survey(root);
+      if (use === 'read' && written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null) && proved({ check: CHECK, file, line: tokens[f.at].line }, `every route that reads ${f.name} holds it at both ends before it is used`, { file, line: tokens[f.at].line })) continue;
+      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at) && proved({ check: CHECK, file, line: tokens[f.at].line }, 'nothing that a caller sends is read with this schema: only its type is taken, or an answer is described with it', { file, line: tokens[f.at].line })) continue;
+      const framework = frameworkAt(root, file);
+      // Neither brought in nor made here: a piece of code shown as text, which cannot run.
+      const lib = tokens.find((q) => isName(q, ['z', 'zod', 'Joi', 'joi', 'yup']))?.value;
+      const fragment = !!lib && !tokens.some((q, k) => isName(q, ['import', 'require']) || isName(q, lib) && isName(tokens[k - 1], ['const', 'let', 'var']));
+      const read = fragment ? 'fragment' : framework ? 'caller' : usedFor(root, file, tokens, f.at);
       schemas.add(f.name);
+      const doubt = framework && !fragment ? null : READ_FOR[read] ?? (f.lower && !GIVES.test(f.name) ? NO_CEILING : null);
       const t = tokens[f.at];
       const missing = !f.lower && !f.upper ? 'no lower or upper bound' : !f.lower ? 'no lower bound' : 'no upper bound';
       const locations = [{ file, line: t.line, column: t.column }];
-      findings.push(weigh(frameworkAt(root, file), finding({
+      const said = weigh(framework, finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -595,9 +667,23 @@ export function run(root) {
         rules: ['INP-01'],
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
-      })));
+      }));
+      const sign = beside ?? (read === 'answer' ? 'by where it stands the schema is for what the app itself answers, and that nothing sent is read with it was not followed' : null);
+      findings.push(sign ? aside(said, sign) : doubt ? byHand(said, doubt) : said);
     }
     const { routes } = routesIn(file, text, tokens);
+    if (!frameworkAt(root, file) && !isAside(file) && /\bbody\b/.test(text) && !/['"](?:hono|fastify|@hono\/|@fastify\/)/.test(text)) {
+      const program = texts.program(file);
+      for (const h of program ? handlers(program) : []) {
+        if (routes.some((r) => r.handler && tokens[r.handler.from].start <= h.fn.body.end && tokens[r.handler.to].start >= h.fn.body.start)) continue;
+        const values = openBelow(h);
+        const on = values.length ? onPath(texts, file, h) : null;
+        if (!on) continue;
+        const { line } = values[0].at.loc.start;
+        const kept = values.find((v) => heldBelow(texts, v.field));
+        report({ method: on.method, path: on.route ?? `(${file})`, file }, values.map((v) => v.field), { file, line }, [{ file, line }], on.doubt ?? values.find((v) => v.doubt)?.doubt ?? (kept ? `a model of the project gives ${kept.field} a lower bound, and whether this one is held to it was not seen` : null));
+      }
+    }
     for (const r of routes) {
       if (!r.handler?.req) continue;
       const { from, to, req } = r.handler;
@@ -610,10 +696,13 @@ export function run(root) {
       for (const v of values) {
         const occ = occurrences(tokens, from, to, req, v);
         const use = usedIn(tokens, from, to, occ, v);
-        if (use < 0 || boundedIn(tokens, from, to, occ, v)) continue;
-        loose.push({ ...v, use });
+        if (use < 0) continue;
+        const held = heldBetween(tokens, from, use, occ, v, new Set([req, ...body.fields.keys(), ...body.wholes?.keys() ?? []]));
+        loose.push({ ...v, use, seems: !!held || boundedIn(tokens, from, to, occ, v) });
       }
       if (!loose.length) continue;
+      loose.sort((x, y) => x.seems - y.seems);
+      if (!loose[0].seems) loose.splice(0, loose.length, ...loose.filter((v) => !v.seems));
       const u = tokens[loose[0].use];
       const locations = [{ file, line: u.line }];
       if (loose[0].line && loose[0].line !== u.line) locations.push({ file, line: loose[0].line });
@@ -622,7 +711,8 @@ export function run(root) {
       const partial = partialCheck(tokens, from, loose[0].use, loose[0], req);
       if (partial && !locations.some((l) => l.line === partial.line)) locations.push({ file, line: partial.line });
       const names = [...new Set(loose.map((v) => v.field))];
-      report({ method: r.method, path: r.path, file }, names, { file, line: u.line }, locations);
+      const guard = tokens.slice(r.call, from).find((t) => t.type === 'name' && STAFF.test(t.value));
+      report({ method: r.method, path: r.path, file }, names, { file, line: u.line }, locations, guard ? `${guard.value} stands in front, so only staff send this value` : loose[0].seems ? 'it is compared with something twice, or passed to Math.min and Math.max, and that a value outside is refused was not followed' : null);
     }
   });
   const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };

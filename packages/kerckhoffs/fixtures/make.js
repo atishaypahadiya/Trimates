@@ -581,6 +581,8 @@ function buildBundleCheck({ check, plan, apps }) {
 //   { line, planted, title, severity?, with? }  a planted defect found at a
 //                                               line the twins share; its fix
 //                                               is a { fixes } row
+//                                               left: true where the clean twin is
+//                                               still reported, by hand (info)
 //   { v, c, fixes }                             a line that differs, fixing
 //                                               the defect named
 //   { line, decoy, title }                      the same in both twins, and
@@ -666,7 +668,7 @@ function buildRowsCheck({ check, apps, live = false, followed = false }) {
   for (const { row, place, at, app } of pending) {
     const where = (row.with ?? []).map((w) => ({ file: realPath(at(w.file)), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
     where.push(place);
-    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: followed && Object.hasOwn(UNSURE, row.check ?? check) ? 'info' : row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
+    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: followed && Object.hasOwn(UNSURE, row.check ?? check) ? 'info' : row.severity ?? 'error', ...(row.left ? { left: true } : {}), where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
   defects.sort((x, y) => x.id.localeCompare(y.id));
   expected.sort((x, y) => x.id.localeCompare(y.id));
@@ -1920,10 +1922,12 @@ const SERVICE_KEY_APPS = [{
     ],
     'server/auth.js': [
       SERVER_HEADER,
+      "import { jwtVerify } from 'jose';",
+      'const KEY = new TextEncoder().encode(process.env.JWT_SECRET);',
       "export const requireUser = async (req, res, next) => { req.user = await userFrom(req); if (!req.user) throw new Error('401'); if (next) await next(); return req.user; };",
       "export const requireAdmin = async (req, res, next) => { const user = await requireUser(req); if (user.role !== 'admin') throw new Error('403'); await next(); };",
       "export const verifyStripeSignature = async (req, res, next) => { if (!req.headers['stripe-signature']) throw new Error('400'); await next(); };",
-      'async function userFrom(req) { return null; }',
+      'async function userFrom(req) { const { payload } = await jwtVerify((req.headers.authorization ?? \'\').slice(7), KEY); return payload; }',
     ],
     'jobs/purge.js': [
       SERVER_HEADER,
@@ -2002,7 +2006,7 @@ const NEXT_MIGRATION = [
   'create table addresses (id uuid primary key, user_id uuid not null, line1 text not null, city text not null);',
   'create table products (id uuid primary key, name text not null, price_cents integer not null, stock integer not null);',
 ].join('\n') + '\n';
-const nextFiles = (name, extra) => ({ 'package.fixture.json': nextManifest(name, extra), 'lib/db.ts': NEXT_DB, 'lib/auth.ts': NEXT_AUTH, 'db/migrations/0001_shop.sql': NEXT_MIGRATION });
+const nextFiles = (name, extra) => ({ 'package.fixture.json': nextManifest(name, extra), 'tsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }\n', 'lib/db.ts': NEXT_DB, 'lib/auth.ts': NEXT_AUTH, 'db/migrations/0001_shop.sql': NEXT_MIGRATION });
 const NEXT_IMPORTS = ["import { NextResponse } from 'next/server';", "import { auth } from '@/lib/auth';", "import { db } from '@/lib/db';", ''];
 const ACTION_IMPORTS = ["'use server';", '', "import { auth } from '@/lib/auth';", "import { db } from '@/lib/db';", ''];
 
@@ -2031,7 +2035,7 @@ const OBJECT_OWNERSHIP_APPS = [{
       '});',
       '',
       { line: "app.get('/api/products/:id', async (req, res) => res.json(200, (await db.query('select * from products where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-01', title: 'A public product page by id: no caller, shared rows' },
-      { line: "app.get('/api/catalogue/:id', requireUser, async (req, res) => res.json(200, (await db.query('select name, price_cents from products where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-02', title: 'A signed-in read by id of products, which the migrations create with no owner column' },
+      { line: "app.get('/api/catalogue/:id', requireUser, async (req, res) => res.json(200, (await db.query('select name, price_cents from products where id = $1', [req.params.id])).rows[0]));", expected: 'x06-02', severity: 'info', title: 'Check by hand: a signed-in read by id of products, which the migrations create with no owner column' },
       "app.get('/api/invoices/:id', requireUser, async (req, res) => {",
       { line: "  const { rows } = await db.query('select * from invoices where id = $1', [req.params.id]);", decoy: 'x06-03', title: 'Loads the invoice by id, then compares its owner with the caller before answering' },
       "  if (!rows[0] || rows[0].user_id !== req.user.id) return res.json(404, { error: 'not found' });",
@@ -2162,11 +2166,12 @@ const UNAUTH_WRITE_APPS = [{
     ...nextFiles('kerckhoffs-fixture-k07-next'),
     'middleware.ts': [
       NEXT_HEADER,
-      "import { NextResponse, type NextRequest } from 'next/server';",
+      "import { NextResponse } from 'next/server';",
+      "import { auth } from '@/lib/auth';",
       '',
-      '// Every matched path needs a session cookie; lib/auth.ts reads it.',
-      'export function middleware(request: NextRequest) {',
-      "  if (!request.cookies.get('session')) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
+      '// Every matched path needs a session that lib/auth.ts knows.',
+      'export async function middleware() {',
+      "  if (!(await auth())) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
       '  return NextResponse.next();',
       '}',
       '',
@@ -2181,7 +2186,7 @@ const UNAUTH_WRITE_APPS = [{
       'export async function PATCH(request: Request) {',
       '  const session = await auth();',
       '  const { displayName } = await request.json();',
-      "  await db.query('update profiles set display_name = $1 where user_id = $2', [displayName, session!.user.id]);",
+      "  await db.query('update profiles set display_name = $1 where user_id = $2', [displayName, session?.user.id]);",
       '  return NextResponse.json({ ok: true });',
       '}',
     ],
@@ -2217,7 +2222,7 @@ const UNAUTH_WRITE_APPS = [{
       '',
       'export async function POST(request: Request) {',
       '  const { email } = await request.json();',
-      { line: "  await db.query('insert into subscribers (email) values ($1)', [email]);", decoy: 'x07N-02', title: 'App Router: a newsletter sign-up, open by design, which never reads a session' },
+      { line: "  await db.query('insert into subscribers (email) values ($1)', [email]);", expected: 'x07N-02', severity: 'info', title: 'Check by hand: a newsletter sign-up is open by its name alone, and nothing in the code says it is meant to be' },
       '  return NextResponse.json({ ok: true }, { status: 201 });',
       '}',
     ],
@@ -2260,11 +2265,11 @@ const UNAUTH_WRITE_APPS = [{
       '  let session: Awaited<ReturnType<typeof auth>> = null;',
       '  try {',
       '    session = await auth();',
-      { v: "    if (!session) throw new Error('sign in');", c: "    if (!session) return { error: 'sign in' };", planted: 'k07Nc', title: 'App Router: a guard in a try throws to a catch that only logs, so a request with no session falls through to the write after the try', with: [{ file: 'app/billing/actions.ts', find: "query('update accounts set currency" }] },
+      "    if (!session) throw new Error('sign in');",
       '  } catch (error) {',
       '    console.error(error);',
       '  }',
-      "  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session?.user.id ?? null]);",
+      { v: "  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session?.user.id ?? null]);", c: "  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session!.user.id]);", planted: 'k07Nc', title: 'App Router: a guard in a try throws to a catch that only logs, so a request with no session falls through to the write after the try' },
       '  return { ok: true };',
       '}',
     ],
@@ -2862,7 +2867,7 @@ const PII_APPS = [{
       { line: '  return fetch(`/api/orders?status=${status}&page=${page}`);', decoy: 'x50-01', title: 'Ordinary query parameters' },
       '}',
       'export function verifyLink(origin, user, token) {',
-      { line: '  return `${origin}/verify-email?email=${encodeURIComponent(user.email)}&token=${token}`;', decoy: 'x50-02', title: 'A one-time verification link sent by email, naming the account it was sent to' },
+      { line: '  return `${origin}/verify-email?email=${encodeURIComponent(user.email)}&token=${token}`;', expected: 'x50-02', severity: 'info', title: 'Check by hand: a verification link that names the account it is sent to, and by its words alone is good once' },
       '}',
       { line: "export const SUPPORT = 'mailto:help@shop.example?subject=Order';", decoy: 'x50-03', title: "A mailto link with the shop's own fixed address" },
     ],
@@ -3411,7 +3416,7 @@ const MASS_APPS = [{
       { v: '  res.json(200, await Profile.update(req.user.id, changes));', c: '  res.json(200, await Profile.update(req.user.id, { displayName, bio }));', fixes: 'k15b' },
       '});',
       "app.post('/api/orders/quick', requireUser, async (req, res) => {",
-      { line: '  const input = OrderInput.parse(req.body);', decoy: 'x15-01', title: 'The body through a schema that lists its fields, then spread' },
+      { line: '  const input = OrderInput.parse(req.body);', expected: 'x15-01', severity: 'info', title: 'The body through a schema of a stand-in for zod, whose code is not read for which fields it leaves' },
       "  res.json(201, await Order.create({ ...input, ownerId: req.user.id, status: 'pending' }));",
       '});',
       { line: "app.post('/api/feedback', async (req, res) => res.json(200, { ...req.body, received: true }));", decoy: 'x15-02', title: 'The body echoed back in the response: nothing is written' },
@@ -3521,16 +3526,13 @@ const MASS_APPS = [{
   },
 }];
 
-// A payment provider in Stripe's shape, sending nothing, and the shop's
-// own pricing from product records (stubbed).
+// Stripe's own package, which checks the signature: one in its shape that
+// did not would make the clean twin a hole. And the shop's own pricing from
+// product records (stubbed).
 const STRIPE_STUB = [
   SERVER_HEADER,
-  "// Stripe's shape, no network: create returns what it was given.",
-  'export const stripe = {',
-  '  paymentIntents: { create: async (x) => x },',
-  "  checkout: { sessions: { retrieve: async (id) => ({ id, payment_status: 'unpaid', metadata: {} }) } },",
-  '  webhooks: { constructEvent: (raw, signature, secret) => { if (!signature || !secret) throw new Error(\'unsigned\'); return JSON.parse(raw); } },',
-  '};',
+  "import Stripe from 'stripe';",
+  'export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);',
 ].join('\n') + '\n';
 const PRICING_STUB = [SERVER_HEADER, "// Totals from the product records, never from the client.", 'export const totalFor = async (items) => items.length * 0;'].join('\n') + '\n';
 
@@ -3598,16 +3600,8 @@ const DERIVED_APPS = [{
     ...nextFiles('kerckhoffs-fixture-k16-next'),
     'lib/payments.ts': [
       NEXT_HEADER,
-      '// Shaped like the Stripe SDK, with nothing behind it.',
-      'export const payments = {',
-      '  paymentIntents: { async create(args: { amount: number; currency: string; metadata?: Record<string, string> }) { return { status: "requires_payment_method", ...args }; } },',
-      '};',
-      '',
-      '// The server-side price of a cart: what the client is charged.',
-      'export async function totalOf(items: { productId: string; quantity: number }[]): Promise<number> {',
-      '  void items;',
-      '  return 0;',
-      '}',
+      "import Stripe from 'stripe';",
+      "export const payments = new Stripe(process.env.STRIPE_SECRET_KEY ?? '');",
     ],
     'app/api/checkout/route.ts': [
       NEXT_HEADER,
@@ -3665,7 +3659,7 @@ const BOUNDS_APPS = [{
       "app.post('/api/cart/items', requireUser, async (req, res) => {",
       '  const { productId, quantity } = req.body;',
       { v: '  // The quantity as the client sent it.', c: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", fixes: 'k17a' },
-      { line: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [req.user.id, productId, quantity]);", planted: 'k17a', title: 'A cart quantity inserted as sent: -3 is accepted and lowers the total' },
+      { line: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [req.user.id, productId, quantity]);", planted: 'k17a', left: true, title: 'A cart quantity inserted as sent: -3 is accepted and lowers the total' },
       '  res.json(201, { ok: true });',
       '});',
       "app.post('/api/orders/:id/tip', requireUser, async (req, res) => {",
@@ -3675,12 +3669,12 @@ const BOUNDS_APPS = [{
       '});',
       "app.patch('/api/cart/items/:id', requireUser, async (req, res) => {",
       '  const { quantity } = req.body;',
-      { line: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", decoy: 'x17-02', title: 'A quantity checked on both sides before use' },
+      { line: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", expected: 'x17-02', severity: 'info', title: 'A quantity compared at both ends in the handler: that nothing gets past both was not followed' },
       "  await db.query('update cart_items set quantity = $1 where id = $2 and user_id = $3', [quantity, req.params.id, req.user.id]);",
       '  res.json(200, { ok: true });',
       '});',
       "app.post('/api/bookings', requireUser, async (req, res) => {",
-      { line: '  const seats = Math.min(Math.max(req.body.seats | 0, 1), 8);', decoy: 'x17-03', title: 'Seats clamped to 1 to 8' },
+      { line: '  const seats = Math.min(Math.max(req.body.seats | 0, 1), 8);', expected: 'x17-03', severity: 'info', title: 'Seats clamped in the handler: that both ends hold was not followed' },
       "  await db.query('insert into bookings (user_id, product_id, seats) values ($1, $2, $3)', [req.user.id, req.body.productId, seats]);",
       '  res.json(201, { ok: true });',
       '});',
@@ -3707,7 +3701,7 @@ const BOUNDS_APPS = [{
       "  if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
       '  const { productId, quantity } = await request.json();',
       "  if (!Number.isInteger(quantity)) return NextResponse.json({ error: 'quantity must be a whole number' }, { status: 400 });",
-      { v: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, quantity]);", c: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, Math.min(Math.max(quantity, 1), 99)]);", planted: 'k17Na', title: 'App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it' },
+      { v: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, quantity]);", c: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, Math.min(Math.max(quantity, 1), 99)]);", planted: 'k17Na', left: true, title: 'App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it' },
       '  return NextResponse.json({ ok: true }, { status: 201 });',
       '}',
     ],
@@ -3717,7 +3711,7 @@ const BOUNDS_APPS = [{
       '  const session = await auth();',
       "  if (!session) throw new Error('sign in');",
       "  const nights = Number(formData.get('nights'));",
-      { v: "  if (Number.isNaN(nights)) throw new Error('nights must be a number');", c: "  if (!Number.isInteger(nights) || nights < 1 || nights > 30) throw new Error('nights must be 1 to 30');", planted: 'k17Nb', title: 'App Router: the server action book prices a stay by the nights the form sends, checked only for being a number' },
+      { v: "  if (Number.isNaN(nights)) throw new Error('nights must be a number');", c: "  if (!Number.isInteger(nights) || nights < 1 || nights > 30) throw new Error('nights must be 1 to 30');", planted: 'k17Nb', left: true, title: 'App Router: the server action book prices a stay by the nights the form sends, checked only for being a number' },
       "  const { rows } = await db.query('select nightly_cents from stays where id = $1', [stayId]);",
       "  await db.query('insert into bookings (stay_id, user_id, nights, total_cents) values ($1, $2, $3, $4)', [stayId, session.user.id, nights, nights * Number(rows[0]?.nightly_cents ?? 0)]);",
       '}',
@@ -3776,7 +3770,7 @@ const FLOW_APPS = [{
       '',
       "app.get('/checkout/success', requireUser, async (req, res) => {",
       { v: '  const orderId = req.query.order;', c: "  const session = await stripe.checkout.sessions.retrieve(req.query.session_id); if (session.payment_status !== 'paid') return res.json(402, { error: 'not paid' }); const orderId = session.metadata.orderId;", fixes: 'k45a' },
-      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k45a', title: 'The success page marks the order paid: anyone can open it without paying' },
+      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k45a', left: true, title: 'The success page marks the order paid: anyone can open it without paying' },
       "  res.json(200, { thanks: true });",
       '});',
       "app.post('/api/orders/:id/confirm', requireUser, async (req, res) => {",
@@ -3802,13 +3796,8 @@ const FLOW_APPS = [{
     ...nextFiles('kerckhoffs-fixture-k45-next'),
     'lib/payments.ts': [
       NEXT_HEADER,
-      '// Shaped like the Stripe SDK, with nothing behind it.',
-      'type Session = { payment_status: "paid" | "unpaid"; metadata: { orderId: string } };',
-      'export const payments = {',
-      '  checkout: { sessions: { async retrieve(id: string): Promise<Session> { return { payment_status: "unpaid", metadata: { orderId: id } }; } } },',
-      '  paymentIntents: { async retrieve(id: string) { return { id, status: "requires_payment_method" as string } } },',
-      '  webhooks: { constructEvent(body: string, signature: string, secret: string) { void signature; void secret; return JSON.parse(body); } },',
-      '};',
+      "import Stripe from 'stripe';",
+      "export const payments = new Stripe(process.env.STRIPE_SECRET_KEY ?? '');",
     ],
     'app/checkout/success/route.ts': [
       NEXT_HEADER,
@@ -3823,7 +3812,7 @@ const FLOW_APPS = [{
       "  if (!session) return NextResponse.redirect(new URL('/login', request.url));",
       "  const orderId = request.nextUrl.searchParams.get('order');",
       { v: '  // the redirect itself is taken as proof of payment', c: "  const checkout = await payments.checkout.sessions.retrieve(String(request.nextUrl.searchParams.get('session_id'))); if (checkout.payment_status !== 'paid' || checkout.metadata.orderId !== orderId) return NextResponse.redirect(new URL('/cart', request.url));", fixes: 'k45Na' },
-      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, session.user.id]);", planted: 'k45Na', title: 'App Router: GET /checkout/success marks the order paid because the buyer reached the page' },
+      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, session.user.id]);", planted: 'k45Na', left: true, title: 'App Router: GET /checkout/success marks the order paid because the buyer reached the page' },
       "  return NextResponse.redirect(new URL(`/orders/${orderId}`, request.url));",
       '}',
     ],
@@ -3839,7 +3828,7 @@ const FLOW_APPS = [{
       '  const session = await auth();',
       "  if (!session) throw new Error('sign in');",
       { v: '  // the client says it paid', c: "  const intent = await payments.paymentIntents.retrieve(paymentIntentId); if (intent.status !== 'succeeded') throw new Error('not paid');", fixes: 'k45Nb' },
-      { line: "  await db.query('update orders set paid = true, payment_intent = $1 where id = $2 and user_id = $3', [paymentIntentId, orderId, session.user.id]);", planted: 'k45Nb', title: 'App Router: the server action confirmPayment marks the order paid on the client\'s report, never asking the provider' },
+      { line: "  await db.query('update orders set paid = true, payment_intent = $1 where id = $2 and user_id = $3', [paymentIntentId, orderId, session.user.id]);", planted: 'k45Nb', left: true, title: 'App Router: the server action confirmPayment marks the order paid on the client\'s report, never asking the provider' },
       '}',
     ],
     'app/api/webhooks/payments/route.ts': [
@@ -3899,13 +3888,13 @@ const SSRF_APPS = [{
       "app.post('/api/preview', requireUser, async (req, res) => {",
       { v: '  const { url } = req.body;', c: "  const target = new URL(req.body.url); if (target.protocol !== 'https:' || !PREVIEW_HOSTS.has(target.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
       { v: '  // Any page the user links to.', c: "  if (isPrivate((await lookup(target.hostname)).address)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
-      { v: '  const page = await fetch(url);', c: "  const page = await fetch(target, { redirect: 'manual' });", planted: 'k18a', title: 'A link preview fetches the submitted URL, redirects followed, no host or address check' },
+      { v: '  const page = await fetch(url);', c: "  const page = await fetch(target, { redirect: 'manual' });", planted: 'k18a', left: true, title: 'A link preview fetches the submitted URL, redirects followed, no host or address check' },
       '  const html = await page.text();',
       "  res.json(200, { title: html.match(/<title>([^<]*)/)?.[1] ?? null });",
       '});',
       "app.get('/api/image', async (req, res) => {",
       { v: '  const src = req.query.src;', c: "  const src = new URL(req.query.src); if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18b' },
-      { v: "  const image = await axios.get(src, { responseType: 'arraybuffer' });", c: "  const image = await axios.get(src.href, { responseType: 'arraybuffer', maxRedirects: 0 });", planted: 'k18b', title: 'An image proxy fetches ?src= with axios: any host, redirects followed' },
+      { v: "  const image = await axios.get(src, { responseType: 'arraybuffer' });", c: "  const image = await axios.get(src.href, { responseType: 'arraybuffer', maxRedirects: 0 });", planted: 'k18b', left: true, title: 'An image proxy fetches ?src= with axios: any host, redirects followed' },
       "  res.writeHead(200, { 'content-type': image.headers['content-type'] }); res.end(image.data);",
       '});',
       "app.get('/api/health', async (req, res) => {",
@@ -3946,7 +3935,7 @@ const SSRF_APPS = [{
       "  const target = request.nextUrl.searchParams.get('url') ?? '';",
       '  const url = new URL(target);',
       "  if (!ALLOWED_HOSTS.has(url.hostname)) return NextResponse.json({ error: 'host not allowed' }, { status: 400 });",
-      { v: '  const page = await fetch(url);', c: "  const page = await fetch(url, { redirect: 'manual' });", planted: 'k18Na', title: 'App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address' },
+      { v: '  const page = await fetch(url);', c: "  const page = await fetch(url, { redirect: 'manual' });", planted: 'k18Na', left: true, title: 'App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address' },
       '  return NextResponse.json({ status: page.status, type: page.headers.get(\'content-type\') });',
       '}',
     ],
@@ -3985,7 +3974,7 @@ const SSRF_APPS = [{
       '  const { endpoint } = await request.json();',
       '  const { address } = await lookup(new URL(endpoint).hostname);',
       "  if (PRIVATE.test(address)) return NextResponse.json({ error: 'private address' }, { status: 400 });",
-      { line: "  const sent = await fetch(endpoint, { method: 'POST', redirect: 'error', body: JSON.stringify({ type: 'test' }) });", decoy: 'x18N-02', title: 'App Router: a destination resolved and refused when private, with redirects off' },
+      { line: "  const sent = await fetch(endpoint, { method: 'POST', redirect: 'error', body: JSON.stringify({ type: 'test' }) });", expected: 'x18N-02', severity: 'info', title: 'Check by hand: a list of addresses that are refused lets the rest through, and the name may resolve to another one by the time it is fetched' },
       '  return NextResponse.json({ status: sent.status });',
       '}',
     ],
@@ -4431,7 +4420,7 @@ const LIMIT_APPS = [{
       '',
       { v: "app.post('/api/signup', async (req, res) => { await db.query('insert into profiles (email) values ($1)', [req.body.email]); res.json(201, { ok: true }); });", c: "app.post('/api/signup', signupByAddress, signupByEmail, async (req, res) => { await db.query('insert into profiles (email) values ($1)', [req.body.email]); res.json(201, { ok: true }); });", planted: 'k28a', ...R('auth-rate-limit', 'error'), title: 'POST /api/signup has no limit' },
       { line: "app.post('/api/logout', requireUser, async (req, res) => res.json(200, { ok: true }));", decoy: 'x28-01', title: 'Sign-out: not an authentication attempt' },
-      { line: "app.post('/api/auth/login', async (req, res) => { const { error } = await supabase.auth.signInWithPassword({ email: req.body.email, password: req.body.password }); res.json(error ? 401 : 200, {}); });", decoy: 'x28-02', title: 'Sign-in through Supabase auth, which limits attempts itself: noted' },
+      { line: "app.post('/api/auth/login', async (req, res) => { const { error } = await supabase.auth.signInWithPassword({ email: req.body.email, password: req.body.password }); res.json(error ? 401 : 200, {}); });", expected: 'x28-02', check: 'auth-rate-limit', severity: 'info', title: 'Check by hand: Supabase auth limits sign-ins itself, and its limits are not in the code' },
       { v: "app.post('/api/invites', requireUser, async (req, res) => {", c: "app.post('/api/invites', requireUser, perAccount, async (req, res) => {", fixes: 'k46a' },
       { line: "  await transporter.sendMail({ to: req.body.email, subject: 'You are invited', text: 'Join the shop.' });", planted: 'k46a', ...R('costly-unlimited', 'warning'), title: 'An endpoint that sends email with no limit' },
       '  res.json(202, { ok: true });',
@@ -5870,6 +5859,97 @@ const LIVE_DB_TIMEOUTS_APPS = [{
   },
 }];
 
+// Rows about people that nobody should read without signing in (k73), another
+// person's password hash in an answer (k74), and a sign-in that believes the
+// address it is sent (k75).
+const PEOPLE_MIGRATION = ['-- Kerckhoffs fixture. Local only, never deployed.', 'create table customers (id serial primary key, full_name text not null, email text not null, phone text);', 'create table stores (id serial primary key, name text not null, phone text, address text);', 'create table accounts (id serial primary key, email text not null, display_name text, password_hash text not null, role text not null);', 'create table notes (id serial primary key, account_id integer not null references accounts(id), body text not null, published boolean not null default false);'];
+const UNAUTH_READ_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k73'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      "import jwt from 'jsonwebtoken';",
+      ...SERVER_IMPORTS,
+      'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);',
+      { v: "app.get('/api/customers', async (req, res) => {", c: "app.get('/api/customers', requireUser, async (req, res) => {", planted: 'k73a', title: 'GET /api/customers lists the name, email and phone of every customer to anyone', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers order by id');",
+      '  res.json(200, rows);',
+      '});',
+      { v: "app.get('/api/customers/:id', async (req, res) => {", c: "app.get('/api/customers/:id', requireUser, async (req, res) => {", planted: 'k73b', title: 'GET /api/customers/:id gives one customer for each number that counts up', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers where id = $1', [req.params.id]);",
+      '  res.json(200, rows[0]);',
+      '});',
+      { line: "app.get('/api/stores', async (req, res) => { const { rows } = await db.query('select * from stores'); res.json(200, rows); });", decoy: 'x73-01', title: 'Stores with their phone and address: places, meant to be found' },
+      { line: "app.get('/api/customers-count', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, { count: rows.length }); });", decoy: 'x73-02', title: 'Only how many customers there are' },
+      { line: "app.get('/api/customer-names', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows.map((c) => ({ id: c.id }))); });", decoy: 'x73-03', title: 'The row is read whole and only its id is answered' },
+      "app.get('/api/crm', async (req, res) => {",
+      '  const session = sessionOf(req);',
+      { line: "  if (!session) return res.json(401, { error: 'sign in' });", decoy: 'x73-04', title: 'A guard at the top of the handler' },
+      "  const { rows } = await db.query('select * from customers');",
+      '  res.json(200, rows);',
+      '});',
+      "app.use('/api/admin', requireAdmin);",
+      { line: "app.get('/api/admin/customers', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows); });", decoy: 'x73-05', title: 'A guard in front of the whole prefix' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+const HASH_SENT_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k74'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      "app.get('/api/team', requireUser, async (req, res) => {",
+      { v: "  const { rows } = await db.query('select * from accounts order by id');", c: "  const { rows } = await db.query('select id, display_name from accounts order by id');", planted: 'k74a', title: 'GET /api/team answers with every column of every account, the password hash too', severity: 'error', symbol: null },
+      '  res.json(200, rows);',
+      '});',
+      "app.get('/api/people/:id', requireUser, async (req, res) => {",
+      "  const { rows } = await db.query('select * from accounts where id = $1', [req.params.id]);",
+      { line: '  const { password_hash, ...rest } = rows[0];', decoy: 'x74-01', title: 'The hash is taken out before the answer' },
+      '  res.json(200, rest);',
+      '});',
+      "app.get('/api/me', requireUser, async (req, res) => {",
+      { line: "  const { rows } = await db.query('select id, email, role from accounts where id = $1', [req.user.id]);", decoy: 'x74-02', title: 'Named columns of the caller\'s own row' },
+      '  res.json(200, rows[0]);',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+const UNPROVEN_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k75'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server/tokens.js': [SERVER_HEADER, "import jwt from 'jsonwebtoken';", 'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);', "export const verifyIdToken = async (idToken) => jwt.verify(idToken, process.env.PROVIDER_PUBLIC_KEY, { algorithms: ['RS256'] });"],
+    'server.js': [
+      SERVER_HEADER,
+      "import { tokenFor, verifyIdToken } from './server/tokens.js';",
+      ...SERVER_IMPORTS,
+      { line: "app.post('/api/auth/social', async (req, res) => {", planted: 'k75a', title: 'POST /api/auth/social signs in whoever the body names by email', severity: 'error', symbol: null },
+      { v: '  const { email, provider } = req.body;', c: '  const { idToken, provider } = req.body; const { email } = await verifyIdToken(idToken);', fixes: 'k75a' },
+      "  const { rows } = await db.query('select id, role from accounts where email = $1', [email]);",
+      "  if (!rows[0]) return res.json(404, { error: `no account at ${provider}` });",
+      '  res.json(200, { token: tokenFor(rows[0]) });',
+      '});',
+      "app.post('/api/auth/lookup', async (req, res) => {",
+      '  const { email } = req.body;',
+      { line: "  const { rows } = await db.query('select id from accounts where email = $1', [email]);", decoy: 'x75-01', title: 'An account is looked up by email, and no session is given' },
+      '  res.json(200, { exists: rows.length > 0 });',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5930,6 +6010,9 @@ export const CHECKS = [
   { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS, followed: true }) },
   { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS, followed: true }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
+  { check: 'unauthenticated-read', checks: ['unauthenticated-read'], plan: 'k73', make: () => buildRowsCheck({ check: 'unauthenticated-read', apps: UNAUTH_READ_APPS }) },
+  { check: 'password-hash-sent', checks: ['password-hash-sent'], plan: 'k74', make: () => buildRowsCheck({ check: 'password-hash-sent', apps: HASH_SENT_APPS }) },
+  { check: 'sign-in-unproven', checks: ['sign-in-unproven'], plan: 'k75', make: () => buildRowsCheck({ check: 'sign-in-unproven', apps: UNPROVEN_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

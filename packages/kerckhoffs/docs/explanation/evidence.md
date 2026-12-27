@@ -4,7 +4,7 @@ Numbers written with a hidden mark in this page's source are recomputed from the
 
 ## What it checks
 
-Version 0.8.0 reports <!--n:checks-->65<!--/n--> check ids: <!--n:checks-static-->64<!--/n--> from reading files, in <!--n:check-modules-->40<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
+Version 0.9.0 reports <!--n:checks-->71<!--/n--> check ids: <!--n:checks-static-->70<!--/n--> from reading files, in <!--n:check-modules-->45<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
 
 - Secrets: `secret-in-repo`, `secret-in-history`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `google-api-key`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `pii-in-url`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
 - Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `view-bypasses-rls`, `relation-unprotectable`, `function-definer-exposed`, `function-search-path`, `privilege-column-writable`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.
@@ -24,11 +24,11 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->51<!--/n--> | <!--n:planted-static-->275<!--/n--> | <!--n:decoys-static-->320<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->54<!--/n--> | <!--n:planted-static-->279<!--/n--> | <!--n:decoys-static-->320<!--/n--> |
 | Run on loopback | <!--n:fixture-pairs-live-->3<!--/n--> | <!--n:planted-live-->37<!--/n--> | <!--n:decoys-live-->13<!--/n--> |
-| All | <!--n:fixture-pairs-->54<!--/n--> | <!--n:planted-->312<!--/n--> | <!--n:decoys-->333<!--/n--> |
+| All | <!--n:fixture-pairs-->57<!--/n--> | <!--n:planted-->316<!--/n--> | <!--n:decoys-->333<!--/n--> |
 
-Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
+Every planted defect is caught, no decoy is reported, and the clean twins give nothing but what is planted there to check by hand: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 
 ## On unseen cases
 

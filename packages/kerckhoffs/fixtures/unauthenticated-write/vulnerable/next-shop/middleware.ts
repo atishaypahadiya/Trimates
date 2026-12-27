@@ -1,9 +1,10 @@
 // Kerckhoffs fixture. Local only, never deployed, never installed.
-import { NextResponse, type NextRequest } from 'next/server';
+import { NextResponse } from 'next/server';
+import { auth } from '@/lib/auth';
 
-// Every matched path needs a session cookie; lib/auth.ts reads it.
-export function middleware(request: NextRequest) {
-  if (!request.cookies.get('session')) return NextResponse.json({ error: 'sign in' }, { status: 401 });
+// Every matched path needs a session that lib/auth.ts knows.
+export async function middleware() {
+  if (!(await auth())) return NextResponse.json({ error: 'sign in' }, { status: 401 });
   return NextResponse.next();
 }
 

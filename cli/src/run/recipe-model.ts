@@ -114,7 +114,7 @@ function withoutSecrets(file: string, text: string, hide: (text: string) => stri
 const maskSet = (text: string) =>
   scrub(hidingShapes(text.replace(QUOTED, (all, name: string, mid: string, q: string) => (secretSetting(name) && mid.includes('=') ? `${name}${mid}${q}${HIDDEN}${q}` : all)).replace(ASSIGNED, (all, name: string, mid: string) => (secretSetting(name) ? `${name}${mid}${HIDDEN}` : all))));
 
-type Project = {
+export type Project = {
   tracked: Set<string>;
   folders: Set<string>;
   read: (file: string) => string | undefined;
@@ -122,7 +122,7 @@ type Project = {
   exampleFor: (name: string) => string | undefined;
 };
 
-function openProject(files: ModelFiles): Project {
+export function openProject(files: ModelFiles): Project {
   const tracked = new Set(files.files);
   const folders = new Set(['']);
   for (const f of files.files) for (let d = posix.dirname(f); d !== '.' && !folders.has(d); d = posix.dirname(d)) folders.add(d);
@@ -279,7 +279,7 @@ type Proposal = {
 };
 
 class Wrong extends Error {}
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+export const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 function fields(x: unknown, what: string, must: string[], may: string[] = []): Record<string, unknown> {
   if (!isObject(x)) throw new Wrong(`${what} is not in the form Trimates asked for.`);
@@ -494,7 +494,7 @@ const SYSTEM = [
 ].join('\n');
 
 // Nothing in the text can close the quotation: the mark is made after it, and is not in it.
-function quoted(label: string, text: string): string {
+export function quoted(label: string, text: string): string {
   const shown = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?');
   let mark: string;
   do mark = `data-${randomBytes(8).toString('hex')}`;
@@ -513,32 +513,35 @@ function lastOf(log: string): string {
 }
 
 // Those that say how the project runs come first, so a large repository's list is not cut before them.
-function listed(files: readonly string[]): { shown: string[]; more: number } {
+export function listed(files: readonly string[]): { shown: string[]; more: number } {
   const plain = files.filter(mayShow);
   const rank = (f: string) => (saidKind(f) || isExample(f) || LOCKS.has(posix.basename(f)) ? 0 : /\.(?:json|ya?ml|toml|[cm]?[jt]sx?|prisma|sh|md)$/.test(f) ? 1 : 2);
   const sorted = plain.map((f) => ({ f, rank: rank(f), deep: f.split('/').length })).sort((a, b) => a.rank - b.rank || a.deep - b.deep || (a.f < b.f ? -1 : 1));
   return { shown: sorted.slice(0, MAX_LISTED).map((x) => x.f), more: Math.max(0, plain.length - MAX_LISTED) };
 }
 
-function fileFor(project: Project, file: string, hide: (text: string) => string): string {
+// from: the first line shown, for a place far down a long file.
+export function fileFor(project: Project, file: string, hide: (text: string) => string, from = 1): string {
   const name = PLAIN_FOLDER.test(file) ? file : 'A file you asked for';
   if (!mayShow(file)) return `${name} is not shown.`;
   const whole = project.read(file);
   if (whole === undefined) return `${name} is not a file of the commit.`;
-  const text = whole.slice(0, MAX_READ_CHARS);
+  const text = whole.slice(0, from > 1 ? MAX_SOURCE_CHARS : MAX_READ_CHARS);
   if (text.includes('\0')) return `${name} is not text.`;
   const safe = withoutSecrets(file, text, hide);
   const lines = linesOf(safe);
   // Lines are cited by number, so a file whose lines no longer match is worse than none.
   if (lines.length !== linesOf(text).length) return `${name} is not shown.`;
   let out = '';
-  let n = 0;
+  const first = Math.min(Math.max(from, 1), lines.length) - 1;
+  let n = first;
   for (; n < lines.length; n++) {
     const next = `${n + 1}  ${cutLine(lines[n]!)}\n`;
     if (out.length + next.length > MAX_FILE_CHARS) break;
     out += next;
   }
-  return quoted(`${name}${n < lines.length || text !== whole ? `, only its first ${n} lines` : ''}, with line numbers`, out);
+  const part = first > 0 ? `, only lines ${first + 1} to ${n}` : n < lines.length || text !== whole ? `, only its first ${n} lines` : '';
+  return quoted(`${name}${part}, with line numbers`, out);
 }
 
 const recipeShown = (r: TryRecipe) => {

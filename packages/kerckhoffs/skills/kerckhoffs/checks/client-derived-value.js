@@ -10,7 +10,12 @@
 // in the arguments of a write: an insert, update, upsert, create (a
 // payment intent or checkout session too), save, or SQL that inserts or
 // updates. A field only compared (if (req.body.total !== total)) is not
-// used, and admin routes may set what they like.
+// used. An administrator may set what they like, where whoever is none is
+// refused; a route that is only named for one is left to a person.
+//
+// An owner held to the caller first is the client's to send. A state of something
+// nobody pays for, and the price of a thing somebody offers, are left to a
+// person: the code does not say whose word they are.
 //
 // Not followed: a value passed through a helper or another variable
 // before the write.
@@ -32,6 +37,12 @@ import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { aboutWrite, heldToCaller, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
+import { projectOf } from '../lib/refs.js';
+import { Quiet } from '../lib/quiet.js';
+import { adminFor, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'client-derived-value';
 export const REASONS = quiet(CHECK, {
@@ -530,8 +541,30 @@ function judge(r, report, on, columnsOf, random) {
 }
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
+const RUNS_IT = /owner|manager|seller|vendor|merchant/i;
+const OFFERED = /product|listing|catalog|menu|dish|service|variant|course|room|property|vehicle|inventory/i;
+const SOLD = /order(?!_?by)|payment|checkout|purchase|charge|subscription|transaction|payout|refund|wallet|booking|reservation|rental/i;
+// Whose word a field is, for one write of it: null for the server's, 'theirs'
+// where the code shows that the caller may say it, or why it cannot be told.
+function whoseWord(follow, ctx, r, hit, near) {
+  const { from } = r.handler;
+  const { field, local, w } = hit;
+  const about = `${r.kind === 'action' ? r.handler.name : r.path} ${aboutWrite(ctx, from, w.at)}`;
+  if (OWNERS.test(field)) return local && heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) ? { is: 'theirs', by: heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) } : local && heldToCaller(ctx, from, w.at, local) ? 'it seems to be compared with whoever is calling first, and that any other is refused was not followed' : null;
+  if (/^status$/i.test(field)) {
+    const words = local ? wordsFor(follow, ctx, from, w.at, local) : null;
+    if (words && (weighWords(field, words) === 'ok' || !words.some((q) => BOUGHT.test(q) || SETTLES.test(q) || /approv|accept|verif/i.test(q)))) return 'it is held to a list whose words do not say that anything is paid or approved, and what each of them does was not followed';
+    if (SOLD.test(about)) return null;
+    if (/invoice|bill/i.test(about) && near.money) return null;
+    return 'it is a state of something the code does not show anyone pays for, and whether it is the caller\'s to choose could not be told';
+  }
+  if (/^(?:unit_?)?price(?:_?cents)?$/i.test(field) && OFFERED.test(about) && !SOLD.test(about)) return near.runs ? 'only somebody whose title says that they sell gets here, and whether the price is theirs to set was not followed' : 'it is the price of something that is offered, and whether the caller is the one who offers it could not be told';
+  return null;
+}
+
 export function run(root) {
   const findings = [];
+  const follow = follower(root);
   const notes = [];
   const gaps = [];
   let judged = 0;
@@ -563,10 +596,9 @@ export function run(root) {
     const { routes, uses: appUses } = routesIn(file, text, tokens);
     for (const r of routes) {
       if (!r.handler?.req) continue;
-      if (middlewareOf(r, appUses).some((m) => m.name && ADMIN.test(m.name))) continue;
       const { from, to, req } = r.handler;
       const g = guardAt(tokens, from, to);
-      if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
+      const named = middlewareOf(r, appUses).some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       const body = bodyIn(tokens, from, to, req);
       const locals = new Map([...body.fields].filter(([, v]) => DERIVED.test(v.field)));
       if (!locals.size && !body.direct.some((d) => DERIVED.test(d.field))) continue;
@@ -574,6 +606,18 @@ export function run(root) {
       const found = [];
       for (const w of writes(tokens, from, to)) for (const h of uses(tokens, w.from, w.to, req, locals)) found.push({ ...h, w });
       if (!found.length) continue;
+      const ctx = follow.own(file, text, tokens);
+      const who = restrictedTo(follow, ctx, from, found[0].w.at);
+      const quiet = new Quiet({ check: 'client-derived-value', file, line: r.line, route: `${r.method} ${r.path}` });
+      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses: appUses }, found[0].w.at, named || who === 'admin'))) continue;
+      const near = { money: takesMoney(follow, projectOf(root, file) ?? '.'), runs: middlewareOf(r, appUses).some((m) => m.name && RUNS_IT.test(m.name)) };
+      const words = new Map(found.map((h) => [h, whoseWord(follow, ctx, r, h, near)]));
+      const wrong = found.filter((h) => words.get(h) === null);
+      const left = found.filter((h) => typeof words.get(h) === 'string');
+      for (const h of found) if (words.get(h)?.is) quiet.weigh(words.get(h).by);
+      if (!wrong.length && !left.length) continue;
+      const why = wrong.length ? (who ? 'it asks for a permission first, and whether those who are given it may set this could not be told' : null) : words.get(left[0]);
+      found.splice(0, found.length, ...(wrong.length ? wrong : left));
       const fields = [...new Set(found.map((h) => h.field))];
       const first = found[0];
       const locations = [{ file, line: tokens[first.w.at].line, column: tokens[first.w.at].column }];
@@ -582,6 +626,8 @@ export function run(root) {
         if (b.line !== locations[0].line) locations.push({ file, line: b.line, ...(b.column ? { column: b.column } : {}) });
       }
       report({ ...r, file }, fields, locations);
+      if (why) byHand(findings.at(-1), why);
+      quiet.tell(findings.at(-1));
     }
   });
   const columns = columnsIn(root, []);

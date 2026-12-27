@@ -25,6 +25,13 @@ const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${co
 const spec = (check) => JSON.parse(readFileSync(join(ROOT, 'fixtures', check, 'defects.json'), 'utf8'));
 const report = (check, twin) => JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', check, twin, 'report.json'), 'utf8'));
 const fps = (r) => r.findings.map((f) => f.fingerprint);
+// What is by hand on both twins, since the code does not settle it (the expected rows of fixtures/make.js).
+const STAYS = new Set(['object-ownership|server.js|GET /api/catalogue/:id', 'unauthenticated-write|next-shop/app/api/newsletter/route.ts|POST /api/newsletter', 'ssrf|next-shop/app/api/webhooks/test/route.ts|POST /api/webhooks/test', 'auth-rate-limit|.|server.js|POST /api/auth/login']);
+const beside = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info' || !STAYS.has(f.fingerprint)) });
+// What is called a problem, without what is left to a person.
+const problems = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info') });
+// What a report says that the clean twin's does not, or says for another reason.
+const more = (check, r) => { const say = (f) => `${f.fingerprint} ${f.kerckhoffs.byHand?.why ?? ''}`; const had = new Set(report(check, 'clean').findings.map(say)); return { ...r, findings: r.findings.filter((f) => !had.has(say(f))) }; };
 // The fingerprints of what a check judged, without its notes that routes
 // in a framework or language are not read.
 const judged = (r) => fps(r).filter((x) => !x.includes('|not-read|'));
@@ -205,6 +212,24 @@ const MIG = 'supabase/migrations';
   ok('gap: a do block that runs row-level-security statements makes the report partial', r.status === 'partial' && /do block/.test(r.reason ?? ''), `status ${r.status}`);
 }
 {
+  // A block that switches row security on by a statement it puts together:
+  // the tables it names, or all there are when it takes them from the
+  // catalogue, may be closed by it. One it doesn't name is still open.
+  const said = (name, sql) => { const d = copy(R, name); writeFileSync(join(d, MIG, '20260106000000_loop.sql'), sql); return scan(d, { only: [R] }).findings.filter((f) => f.where.locations[0].file.startsWith('supabase/')); };
+  const of = (list, id) => list.find((f) => f.fingerprint.endsWith(`|${id}`));
+  const listed = said('loop-listed', "do $$ declare t text; begin foreach t in array array['orders', 'coupons'] loop execute format('alter table public.%I enable row level security', t); end loop; end $$;\n");
+  ok('loop: a table the block names may be closed, so it is by hand', of(listed, 'public.orders')?.severity === 'info' && !!of(listed, 'public.orders').kerckhoffs.byHand && of(listed, 'public.coupons')?.severity === 'info', JSON.stringify(listed.map((f) => [f.fingerprint, f.severity])));
+  ok('loop: a table it does not name is still a problem', of(listed, 'public.invoices')?.severity === 'error');
+  const all = said('loop-all', "do $$ declare r record; begin for r in select tablename from pg_tables where schemaname = 'public' loop execute format('alter table public.%I enable row level security', r.tablename); end loop; end $$;\n");
+  ok('loop: from the catalogue, every table of the schema it names may be closed', all.length === 3 && all.every((f) => f.severity === 'info'), JSON.stringify(all.map((f) => f.severity)));
+  const other = said('loop-other-schema', "do $$ declare r record; begin for r in select tablename from pg_tables where schemaname = 'private' loop execute format('alter table private.%I enable row level security', r.tablename); end loop; end $$;\n");
+  ok('loop: over another schema closes nothing here', other.length === 3 && other.every((f) => f.severity === 'error'), JSON.stringify(other.map((f) => f.severity)));
+  const off = said('loop-disables', "do $$ declare t text; begin foreach t in array array['orders'] loop execute format('alter table public.%I disable row level security', t); end loop; end $$;\n");
+  ok('loop: one that switches it off closes nothing', of(off, 'public.orders')?.severity === 'error');
+  const later = said('loop-then-off', "do $$ begin execute 'alter table public.orders enable row level security'; end $$;\nalter table public.orders disable row level security;\n");
+  ok('loop: switched off again after the block is a problem', of(later, 'public.orders')?.severity === 'error');
+}
+{
   const d = copy(R, 'unparseable');
   writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security nowait;\n');
   const r = scan(d, { only: [R] });
@@ -333,6 +358,14 @@ const PCHECKS = [RP, 'brief-missing'];
 // ---- public-key-open-table (k05) ----
 const K5 = 'public-key-open-table';
 {
+  const d = copy(K5, 'loop-perhaps', { tracked: true });
+  const open = scan(d, { only: [K5] }).findings.filter((f) => f.severity === 'error');
+  const [id, dir] = [open.find((f) => /row-level security is off/.test(f.message))?.where.resources[0].name, 'supabase/migrations'];
+  writeFileSync(join(d, dir, '29990101000000_loop.sql'), `do $$ begin execute format('alter table public.%I enable row level security', '${id?.split('.')[1]}'); end $$;\n`);
+  const f = scan(d, { only: [K5] }).findings.find((x) => x.where.resources[0].name === id);
+  ok('key: a table a block may have closed is by hand', !!id && f?.severity === 'info' && !!f.kerckhoffs.byHand, `${id} ${f?.severity}`);
+}
+{
   const d = copy(K5, 'no-key');
   writeFileSync(join(d, 'dist/assets/app-7c1e9a4b.js'), 'export const ready = true;\n');
   const r = scan(d, { only: [K5] });
@@ -382,7 +415,7 @@ for (const signup of [true, false]) {
   const d = copy(OO, 'no-compare', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!rows[0] || rows[0].user_id !== req.user.id) return res.json(404, { error: 'not found' });\n", "  if (!rows[0]) return res.json(404, { error: 'not found' });\n"));
-  const r = scan(d, { only: [OO] });
+  const r = beside(scan(d, { only: [OO] }));
   ok('object ownership: without the owner comparison, the invoice read by id is reported', fps(r).join() === `${OO}|server.js|GET /api/invoices/:id`, fps(r).join(', '));
   const m = copy(OO, 'no-migrations', { twin: 'clean' });
   rmSync(join(m, 'db'), { recursive: true });
@@ -395,13 +428,13 @@ for (const signup of [true, false]) {
   const d = copy(UW, 'logs-only', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!session) return res.json(401, { error: 'sign in' });", "  if (!session) console.warn('anonymous cart change');"));
-  ok('unauthenticated write: a guard that logs instead of refusing leaves the cart delete open, and it is reported', fps(scan(d, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/cart/items/:id`, fps(scan(d, { only: [UW] })).join(', '));
+  ok('unauthenticated write: a guard that logs instead of refusing leaves the cart delete open, and it is reported', fps(beside(scan(d, { only: [UW] }))).join() === `${UW}|server.js|DELETE /api/cart/items/:id`, fps(beside(scan(d, { only: [UW] }))).join(', '));
   const m = copy(UW, 'use-after', { twin: 'clean' });
   const g = join(m, 'server.js');
   const text = readFileSync(g, 'utf8');
   const use = "app.use('/api/admin', requireAdmin);\n";
   writeFileSync(g, text.replace(use, '').replace("app.listen(3000", `${use}app.listen(3000`));
-  ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(scan(m, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(scan(m, { only: [UW] })).join(', '));
+  ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(beside(scan(m, { only: [UW] }))).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(beside(scan(m, { only: [UW] }))).join(', '));
 }
 
 // ---- Two projects in one scan never affect each other ----
@@ -417,7 +450,7 @@ for (const signup of [true, false]) {
   rmSync(join(shared, 'next-shop', 'db'), { recursive: true });
   const next = join(shared, 'next-shop', 'app', 'api', 'products', '[id]', 'route.ts');
   writeFileSync(next, readFileSync(next, 'utf8').replace("export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n", "export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n  const session = await auth(); if (!session) return NextResponse.json({}, { status: 401 });\n").replace("import { db } from '@/lib/db';", "import { db } from '@/lib/db';\nimport { auth } from '@/lib/auth';"));
-  ok("object ownership: a project with no migrations of its own sees the ones above it (the root's), so a signed-in read of products is not judged", fps(scan(shared, { only: [OO] })).length === 0, fps(scan(shared, { only: [OO] })).join(', '));
+  ok("object ownership: a project with no migrations of its own sees the ones above it (the root's), so a signed-in read of products is by hand and no problem", scan(shared, { only: [OO] }).findings.every((x) => x.kerckhoffs.byHand), fps(scan(shared, { only: [OO] })).join(', '));
 
   const CO = 'client-only-auth';
   const two = join(OUT, CO, 'two-apps');
@@ -431,7 +464,8 @@ for (const signup of [true, false]) {
   const page = "if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';\nconst stats = await (await fetch('/api/admin/stats')).json();\n";
   app('shop-a', "app.get('/api/admin/stats', async (req, res) => res.json(200, { orders: 1 }));\n");
   app('shop-b', "app.get('/api/admin/stats', requireAdmin, async (req, res) => res.json(200, { orders: 1 }));\n", page);
-  const pair = fps(scan(two, { only: [CO] }));
+  // Nothing brings requireAdmin in, so on its own page the route is by hand.
+  const pair = fps(((r) => ({ ...r, findings: r.findings.filter((x) => !x.kerckhoffs.byHand) }))(scan(two, { only: [CO] })));
   ok("client-only auth: a page in one app is never paired with another app's route of the same path", pair.length === 0, pair.join(', '));
   rmSync(join(two, 'shop-b', 'server.js'));
 
@@ -471,7 +505,7 @@ for (const signup of [true, false]) {
   const f = join(d, 'server', 'session.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  return jwt.verify(idToken, keyFor(header.kid), { algorithms: ['RS256'] });", '  return jwt.decode(idToken).sub;'));
   const r = scan(d, { only: [JW] });
-  ok('jwt: with the verify after the header decode gone, the id token decodes are reported', r.findings.length === 2 && r.findings.every((x) => x.where.locations[0].file === 'server/session.js'), fps(r).join(', '));
+  ok('jwt: with the verify after the header decode gone, the claims read from it are reported, and the header alone is not', r.findings.length === 1 && r.findings.every((x) => x.where.locations[0].file === 'server/session.js'), fps(r).join(', '));
   const n = copy(JW, 'alg-none', { twin: 'clean' });
   const g = join(n, 'server', 'session.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace("algorithms: ['HS256'], maxAge: '15m'", "algorithms: ['HS256', 'none'], maxAge: '15m'"));
@@ -513,7 +547,7 @@ for (const signup of [true, false]) {
   const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
   git('init', '-q');
   git('add', '-f', '.env');
-  const r = scan(d, { only: [SR] });
+  const r = scan(d, { only: [SR], measured: false });
   const got = r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
   ok('secret in repo: an .env committed before .gitignore covered it is still committed, and its key is an error (the index is read, not git run)', r.status === 'complete' && got === 'error .env:2, warning .env:3, warning .env:7, warning .env:8', got);
   const n = copy(SR, 'negated', { tracked: true, twin: 'clean' });
@@ -559,7 +593,7 @@ for (const signup of [true, false]) {
     "app.post('/api/orders/alias', requireUser, async (req, res) => { const data = req.body; res.json(201, await Order.create(data)); });",
     "app.listen(3000",
   ].join('\n')));
-  ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(scan(d, { only: [MA] })).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
+  ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(more(MA, scan(d, { only: [MA] }))).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
 }
 
 // ---- client-derived-value (k16) ----
@@ -584,7 +618,7 @@ for (const signup of [true, false]) {
   t = t.replace("  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });\n  await db.query('update cart_items", "  if (quantity < 1) return res.json(400, { error: 'at least one' });\n  await db.query('update cart_items");
   t = t.replace('Math.min(Math.max(req.body.seats | 0, 1), 8)', 'Math.max(req.body.seats | 0, 1)');
   writeFileSync(f, t);
-  ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(scan(d, { only: [IB] })).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
+  ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(more(IB, scan(d, { only: [IB] }))).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
 }
 
 // ---- flow-order (k45) ----
@@ -593,7 +627,7 @@ for (const signup of [true, false]) {
   const d = copy(FO, 'unverified-hook', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  const event = stripe.webhooks.constructEvent(JSON.stringify(req.body), req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);", '  const event = req.body;'));
-  ok('flow order: a webhook that trusts the body without verifying it marks orders paid for anyone, and is reported', fps(scan(d, { only: [FO] })).join() === `${FO}|server.js|POST /api/webhooks/stripe`, fps(scan(d, { only: [FO] })).join(', '));
+  ok('flow order: a webhook that trusts the body without verifying it marks orders paid for anyone, and is reported', fps(problems(scan(d, { only: [FO] }))).join() === `${FO}|server.js|POST /api/webhooks/stripe`, fps(scan(d, { only: [FO] })).join(', '));
   const j = copy(FO, 'jwt-verify', { twin: 'vulnerable' });
   const g = join(j, 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace('  const orderId = req.query.order;', '  const orderId = jwt.verify(req.query.token, process.env.LINK_SECRET).orderId;'));
@@ -606,12 +640,12 @@ for (const signup of [true, false]) {
   const d = copy(SS, 'redirects', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("await fetch(target, { redirect: 'manual' })", 'await fetch(target)'));
-  const r = scan(d, { only: [SS] });
+  const r = problems(scan(d, { only: [SS] }));
   ok('ssrf: the checked preview, with redirects followed again, is reported for the redirects only', fps(r).join() === `${SS}|server.js|POST /api/preview` && /with redirects followed\./.test(r.findings[0]?.message ?? ''), r.findings.map((x) => x.message.slice(0, 120)).join(' | '));
   const h = copy(SS, 'no-host', { twin: 'clean' });
   const g = join(h, 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace(" if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", ''));
-  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(scan(h, { only: [SS] })).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(scan(h, { only: [SS] }).findings[0]?.message ?? ''), fps(scan(h, { only: [SS] })).join(', '));
+  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(problems(scan(h, { only: [SS] }))).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(problems(scan(h, { only: [SS] })).findings[0]?.message ?? ''), fps(beside(scan(h, { only: [SS] }))).join(', '));
 }
 
 // ---- Next.js forms: what keeps their decoys quiet ----
@@ -642,10 +676,13 @@ for (const signup of [true, false]) {
   const u = copy('unauthenticated-write', 'next-matcher', { twin: 'clean' });
   const mw = join(u, 'next-shop', 'middleware.ts');
   writeFileSync(mw, readFileSync(mw, 'utf8').replace("'/api/cart/:path*', ", ''));
-  const got2 = fps(scan(u, { only: ['unauthenticated-write'] }));
+  const cart = join(u, 'next-shop', 'app', 'api', 'cart', 'items', '[id]', 'route.ts');
+  ok('unauthenticated-write: with /api/cart out of the matcher, session!.user.id still stops a stranger: it throws before the delete', !fps(scan(u, { only: ['unauthenticated-write'] })).some((x) => x.includes('cart')));
+  writeFileSync(cart, readFileSync(cart, 'utf8').replace('session!.user.id', 'session?.user.id'));
+  const got2 = fps(beside(scan(u, { only: ['unauthenticated-write'] })));
   ok('unauthenticated-write: with /api/cart out of the matcher, the App Router DELETE /api/cart/items/:id is reported', got2.join() === 'unauthenticated-write|next-shop/app/api/cart/items/[id]/route.ts|DELETE /api/cart/items/:id', got2.join(', '));
   writeFileSync(mw, readFileSync(mw, 'utf8').replace("export const config = {", "// export const config = { matcher: ['/:path*'] };\nexport const config = {"));
-  ok('unauthenticated-write: a matcher in a comment is not read', fps(scan(u, { only: ['unauthenticated-write'] })).join() === got2.join());
+  ok('unauthenticated-write: a matcher in a comment is not read', fps(beside(scan(u, { only: ['unauthenticated-write'] }))).join() === got2.join());
 }
 
 // ---- csrf (k19) ----
@@ -693,7 +730,7 @@ for (const signup of [true, false]) {
   const h = join(u, 'session', 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace(/app\.use\(session\(\{.*\}\)\);/, "app.use(session(sessionOptions));").replace("import session from 'express-session';", "import session from 'express-session';\nimport { sessionOptions } from './config.js';"));
   const r = scan(u, { only: [CF] });
-  ok('cookie-flags: express-session options imported from another file are noted, not judged', !fps(r).some((x) => x.startsWith(`${CF}|session/`)) && r.kerckhoffs.checks[CF].notes.some((n) => n.startsWith('session/server.js')), fps(r).join(', '));
+  ok('cookie-flags: express-session options imported from another file are by hand', ((all) => all.length === 1 && all[0].kerckhoffs.byHand)(r.findings.filter((x) => x.where.locations[0].file === 'session/server.js')), fps(r).join(', '));
 }
 
 // ---- Rate limits (k28 to k30, k46) ----
@@ -703,18 +740,18 @@ for (const signup of [true, false]) {
   const d = copy(RL, 'unmounted', { twin: 'clean' });
   const f = join(d, 'login', 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("app.post('/api/login', loginLimiter, ", "app.post('/api/login', "));
-  const r = scan(d, { only: LIM });
+  const r = beside(scan(d, { only: LIM }));
   ok('rate-limits: the login limiter taken off its route is reported unmounted, naming POST /api/login, and the route is not reported twice', fps(r).join() === 'limiter-unmounted|login|login/server.js|loginLimiter' && r.findings[0].where.endpoints?.[0]?.route === '/api/login', fps(r).join(', '));
   const k = copy(RL, 'header-key', { twin: 'clean' });
   const g = join(k, 'reset', 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace('keyGenerator: (req) => req.socket.remoteAddress', "keyGenerator: (req) => req.get('X-Forwarded-For') ?? req.socket.remoteAddress"));
-  ok("rate-limits: an express-rate-limit keyGenerator reading X-Forwarded-For is reported", fps(scan(k, { only: LIM })).join() === 'limiter-spoofable-key|reset|reset/server.js|otpLimiter', fps(scan(k, { only: LIM })).join(', '));
+  ok("rate-limits: an express-rate-limit keyGenerator reading X-Forwarded-For is reported", fps(beside(scan(k, { only: LIM }))).join() === 'limiter-spoofable-key|reset|reset/server.js|otpLimiter', fps(beside(scan(k, { only: LIM }))).join(', '));
   const u = copy(RL, 'use-before', { twin: 'vulnerable' });
   const h = join(u, 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace("app.post('/api/signup',", "app.use('/api/signup', rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));\napp.post('/api/signup',"));
-  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(scan(u, { only: LIM })).some((x) => x.startsWith('auth-rate-limit|.|')), fps(scan(u, { only: LIM })).join(', '));
+  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(beside(scan(u, { only: LIM }))).some((x) => x.startsWith('auth-rate-limit|.|')), fps(beside(scan(u, { only: LIM }))).join(', '));
   const v = scan(copy(RL, 'notes', { twin: 'vulnerable' }), { only: LIM });
-  ok('rate-limits: the Supabase auth sign-in is noted as limited by the service', v.kerckhoffs.checks[LIM.join('+')].notes.some((n) => n.includes('POST /api/auth/login') && n.includes('managed auth service')), JSON.stringify(v.kerckhoffs.checks[LIM.join('+')].notes));
+  ok('rate-limits: the Supabase auth sign-in is by hand, as the service has limits of its own', v.findings.some((f) => f.fingerprint === 'auth-rate-limit|.|server.js|POST /api/auth/login' && /managed auth service/.test(f.kerckhoffs.byHand?.why ?? '')));
 }
 
 // ---- Injection (k31 to k35) ----
@@ -1463,6 +1500,15 @@ const P = 'secret-public-prefix';
   c.findings.push({ ...report(B, 'vulnerable').findings[0], fingerprint: 'x', where: { locations: [s.decoys.find((x) => x.id === 'x10-07').where] } });
   const r = score(s, { planted: report(B, 'vulnerable'), clean: c });
   ok('scorer: a finding on a decoy is a named false positive', !passed(r) && r.decoysReported.join() === 'x10-07');
+}
+{
+  const s = spec('ssrf');
+  const [v, c] = [report('ssrf', 'vulnerable'), report('ssrf', 'clean')];
+  const at = (f) => f.fingerprint === 'ssrf|server.js|GET /api/image';
+  const gone = score(s, { planted: v, clean: { ...c, findings: c.findings.filter((f) => !at(f)) } });
+  ok('scorer: what the clean twin leaves to a person has to be there', !passed(gone) && gone.expectedMissing.join() === 'k18b', gone.expectedMissing.join());
+  const raised = score(s, { planted: v, clean: { ...c, findings: c.findings.map((f) => (at(f) ? { ...f, severity: 'error' } : f)) } });
+  ok('scorer: and called a problem there, it is a false positive', !passed(raised) && raised.falsePositives.length === 1);
 }
 {
   let threw = false;

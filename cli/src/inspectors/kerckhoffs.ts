@@ -103,7 +103,7 @@ function notRunOf(ext: Record<string, unknown>): NotRun | undefined {
 export function shapeSecret(written: Record<string, unknown>, read: Finding): Finding {
   const ext = record(written.kerckhoffs);
   const notRun = read.severity === 'info' ? notRunOf(ext) : undefined;
-  const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.word ? ('owner-word' as const) : undefined;
+  const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.word ? ('owner-word' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
   const f = notRun ? { ...read, notRun } : look ? { ...read, look } : read;
   if (!isSecret(f.rule, ext)) return f;
   const out = { ...f, message: tell(f.rule, f.severity, written, ext) };

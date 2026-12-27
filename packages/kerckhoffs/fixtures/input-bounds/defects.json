@@ -13,6 +13,7 @@
       "check": "input-bounds",
       "title": "A cart quantity inserted as sent: -3 is accepted and lowers the total",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "server.js",
         "line": 14
@@ -33,6 +34,7 @@
       "check": "input-bounds",
       "title": "App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "next-shop/app/api/cart/route.ts",
         "line": 11
@@ -43,6 +45,7 @@
       "check": "input-bounds",
       "title": "App Router: the server action book prices a stay by the nights the form sends, checked only for being a number",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "next-shop/app/stays/[id]/actions.ts",
         "line": 10
@@ -56,22 +59,6 @@
       "where": {
         "file": "server.js",
         "line": 9
-      }
-    },
-    {
-      "id": "x17-02",
-      "title": "A quantity checked on both sides before use",
-      "where": {
-        "file": "server.js",
-        "line": 24
-      }
-    },
-    {
-      "id": "x17-03",
-      "title": "Seats clamped to 1 to 8",
-      "where": {
-        "file": "server.js",
-        "line": 29
       }
     },
     {
@@ -96,6 +83,28 @@
       "where": {
         "file": "next-shop/app/gift-cards/actions.ts",
         "line": 7
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "x17-02",
+      "check": "input-bounds",
+      "title": "A quantity compared at both ends in the handler: that nothing gets past both was not followed",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 24
+      }
+    },
+    {
+      "id": "x17-03",
+      "check": "input-bounds",
+      "title": "Seats clamped in the handler: that both ends hold was not followed",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 29
       }
     }
   ]

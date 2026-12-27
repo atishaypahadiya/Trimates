@@ -9,7 +9,8 @@
 // that secret-in-repo would read by name, lockfiles included, once per
 // distinct content. A key is reported at the oldest commit that has it, by
 // path. Not reported: a key that is still in the files (secret-in-repo's),
-// a public key, a test key under a test, fixture, example or docs path, and
+// a public key, a value made of words where an issued key would be random, a
+// test key under a test, fixture, example or docs path, and
 // files the scan excludes.
 //
 // Pushed or not: a key that only commits no remote branch reaches hold has
@@ -54,6 +55,8 @@ import { open, parseCommit, parseTree, tagTarget, MAX_OBJECT } from '../lib/gito
 import { excluded, readScope } from '../lib/scope.js';
 import { decode } from '../lib/isolate.js';
 import { TEXT, NAMED, TESTY } from './secret-in-repo.js';
+import { doubtOfKey } from '../lib/made-up.js';
+import { aside } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -244,12 +247,15 @@ export function run(root) {
         const k = { ...found, key: resolve(found.key, { file: v.path, text }) };
         if (k.key.public || current.has(k.value)) continue;
         if (k.key.test && TESTY.test(v.path)) continue;
+        const doubt = doubtOfKey(k.key, k.value, v.path);
         const h = hits.get(k.value);
         const was = h ? h.pushed : false;
         const now = pushed(v.id);
         const any = was === true || now === true ? true : was === null || now === null ? null : false;
-        if (!h || i < h.index) hits.set(k.value, { k, v, index: i, pushed: any });
-        else h.pushed = any;
+        // Doubted only where every version that holds it is: a test may use a key that code once held too.
+        const why = h && !h.why ? null : doubt?.why ?? doubt?.safe ?? null;
+        if (!h || i < h.index) hits.set(k.value, { k, v, index: i, pushed: any, why });
+        else { h.pushed = any; h.why = why; }
       }
     }
 
@@ -258,7 +264,7 @@ export function run(root) {
     // the pushed copy of the same key.
     const whole = !tooMany && !missingParent && !missingObjects && !oversized && !large.length && !before.size && !cut.lockfiles && !cut.other && !repo.missing.length;
     const counts = {};
-    for (const { k, v, pushed: out } of [...hits.values()].sort((a, b) => a.index - b.index || a.k.index - b.k.index)) {
+    for (const { k, v, pushed: out, why } of [...hits.values()].sort((a, b) => a.index - b.index || a.k.index - b.k.index)) {
       const tag = `${k.key.issuer}-${k.key.kind}`;
       counts[`${v.path}|${tag}`] = (counts[`${v.path}|${tag}`] ?? 0) + 1;
       const date = new Date(v.time * 1000).toISOString().slice(0, 10);
@@ -268,7 +274,7 @@ export function run(root) {
       const held = `${v.path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${at} (${date}), and the key is ${where}.`;
       const step = rotation(k.key).replace(/^./, (ch) => ch.toLowerCase());
       const local = out === false && whole;
-      findings.push(finding({
+      const found = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -296,7 +302,8 @@ export function run(root) {
               : `Do this first: ${step}. The key was in commit ${at}, so every clone and fork has it. Then, if you want it out of history too, rewrite history (git filter-repo) and ask the host to drop cached views; that does not reach copies already made, which is why the key is replaced first.`,
           },
         }, v.path),
-      }, { forbidden: [k.value] }));
+      }, { forbidden: [k.value] });
+      findings.push(why ? aside(found, why) : found);
     }
 
     const cutAt = (v) => `${v.commit.slice(0, 12)} (${new Date(v.time * 1000).toISOString().slice(0, 10)})`;

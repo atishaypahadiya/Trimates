@@ -9,10 +9,9 @@
 // const { a, b: c, ...rest } = <source> (a and c are fields a and b, rest
 // is the body minus a block-list, which is still the client's choice of
 // fields); and <source>.field read directly.
-// A value passed through a schema first (schema.parse(req.body),
-// validate(req.body)) is not the body: validators return the fields they
-// allow. Aliases of aliases, and the body passed to a helper, are not
-// followed.
+// A value passed through a call first (schema.parse(req.body), clean(req.body))
+// is kept in through, with the call: whether it drops the fields it does not
+// know is for the reader to find out. Aliases of aliases are not followed.
 
 import { closing, isName, isPunct } from './js.js';
 
@@ -37,11 +36,23 @@ function sourceEnd(tokens, i, req) {
 //   wholes: Map name -> { line, column, rest } (rest: a ...rest binding)
 //   fields: Map local name -> { field, line, column }
 //   direct: [{ field, at }] for <source>.field reads
+//   through: Map name -> { line, column, at }, at being the call's name
 export function bodyIn(tokens, from, to, req) {
   const wholes = new Map();
   const fields = new Map();
   const direct = [];
+  const through = new Map();
   for (let i = from; i <= to; i++) {
+    const call = isPunct(tokens[i], '(') && tokens[i - 1]?.type === 'name' ? i - 1 : -1;
+    if (call >= 0 && (sourceEnd(tokens, i + 1, req) === closing(tokens, i) || tokens[i + 1]?.type === 'name' && wholes.has(tokens[i + 1].value) && closing(tokens, i) === i + 2)) {
+      let k = call;
+      for (; k > from && tokens[k].line >= tokens[call].line - 12; k--) if (isPunct(tokens[k], '=') || isPunct(tokens[k], ';')) break;
+      const after = tokens[closing(tokens, i) + 1];
+      if (isPunct(tokens[k], '=') && !isPunct(after, '.') && !isPunct(after, '?.')) {
+        const name = tokens[k - 1]?.type === 'name' && isName(tokens[k - 2], ['const', 'let', 'var']) ? k - 1 : isPunct(tokens[k - 1], '}') && isName(tokens[k - 2], 'data') ? k - 2 : -1;
+        if (name >= 0) through.set(tokens[name].value, { line: tokens[name].line, column: tokens[name].column, at: call, start: k + 1, data: isName(tokens[call], ['safeParse', 'safeParseAsync']) && !isPunct(tokens[k - 1], '}') });
+      }
+    }
     const end = sourceEnd(tokens, i, req);
     if (end < 0) continue;
     // A direct field read: req.body.total, (await req.json()).total
@@ -77,19 +88,43 @@ export function bodyIn(tokens, from, to, req) {
       }
     }
   }
-  return { wholes, fields, direct };
+  return { wholes, fields, direct, through };
 }
 
+// Keys whose value is a row, and not one column of it: { data: body }.
+const ROW = /^(?:data|values?|set|\$set|\$setOnInsert|create|createMany|update|updateMany|attributes|fields|docs?|documents?|records?|rows?|payload|input|changes|body|objects?|defaults|item|Item|insert)$/;
+
 // Whether tokens a..b (an argument) are the whole body: a whole name or
-// the source itself, bare, or spread into an object.
+// the source itself, bare, spread into an object, or the row a key like data
+// names. { profile: body } may be one column or a whole row (one: its key), and
+// { where: { id: body } } only picks what is written (picks).
+const PICKS = /^(?:where|filter|select|include|orderBy|omit)$/;
+function picks(tokens, a, i) {
+  for (let k = i, deep = 0; k > a; k--) {
+    if (isPunct(tokens[k], '}') || isPunct(tokens[k], ')') || isPunct(tokens[k], ']')) deep++;
+    else if (isPunct(tokens[k], '{') || isPunct(tokens[k], '(') || isPunct(tokens[k], '[')) { if (deep) deep--; else if (isPunct(tokens[k - 1], ':') && PICKS.test(tokens[k - 2]?.value ?? '')) return true; }
+  }
+  return PICKS.test(tokens[a]?.value ?? '') && isPunct(tokens[a + 1], ':');
+}
+
 export function wholeBodyAt(tokens, a, b, body, req) {
+  let less = null;
+  let passed = null;
   for (let i = a; i <= b; i++) {
     const t = tokens[i];
     const spread = isPunct(tokens[i - 1], '...');
     const bare = i === a && (i === b || sourceEnd(tokens, i, req) === b + 1);
-    if (t.type === 'name' && body.wholes.has(t.value) && !isPunct(tokens[i - 1], '.') && !isPunct(tokens[i + 1], '.') && !isPunct(tokens[i + 1], '(') && (spread || bare || isPunct(tokens[i - 1], ':'))) return { at: i, name: t.value, rest: body.wholes.get(t.value).rest };
+    const keyed = isPunct(tokens[i - 1], ':') && ['name', 'str'].includes(tokens[i - 2]?.type);
+    const row = keyed && ROW.test(tokens[i - 2].value) && !picks(tokens, a, i);
+    const by = t.type === 'name' && !isPunct(tokens[i - 1], '.') ? body.through?.get(t.value) : null;
+    if (by && (spread || i === a && (i === b || i + 2 === b) || row)) {
+      const data = isPunct(tokens[i + 1], '.') && isName(tokens[i + 2], 'data');
+      if (by.data ? data : !isPunct(tokens[i + 1], '.') && !isPunct(tokens[i + 1], '(')) passed ??= { at: i, name: t.value, rest: false, by };
+    }
+    const lower = (hit) => { less = less && !less.picks ? less : { ...hit, ...(picks(tokens, a, i) ? { picks: true } : { one: tokens[i - 2].value }) }; };
+    if (t.type === 'name' && body.wholes.has(t.value) && !isPunct(tokens[i - 1], '.') && !isPunct(tokens[i + 1], '.') && !isPunct(tokens[i + 1], '(') && (spread || bare || keyed)) { const hit = { at: i, name: t.value, rest: body.wholes.get(t.value).rest }; if (spread || bare || row) return hit; lower(hit); }
     const end = sourceEnd(tokens, i, req);
-    if (end > 0 && !isPunct(tokens[end], '.') && (spread || bare || isPunct(tokens[i - 1], ':'))) return { at: i, name: null, rest: false };
+    if (end > 0 && !isPunct(tokens[end], '.') && (spread || bare || keyed)) { const hit = { at: i, name: null, rest: false }; if (spread || bare || row) return hit; lower(hit); }
   }
-  return null;
+  return passed ?? less;
 }

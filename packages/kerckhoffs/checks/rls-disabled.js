@@ -16,11 +16,12 @@
 // is a gap, and the report is then partial.
 
 import { projects } from '../lib/supabase.js';
-import { read, reachable, qualified } from '../lib/migrations.js';
+import { read, reachable, qualified, perhapsOn } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { enableFix } from '../lib/fix.js';
+import { byHand } from '../lib/by-hand.js';
 
 export const CHECK = 'rls-disabled';
 const ROLES = ['anon', 'authenticated'];
@@ -64,7 +65,7 @@ export function run(root) {
           : t.opened === t.moved ? `it is moved into ${t.schema}, which the Data API exposes`
             : 'a grant opens it to the API roles';
       const dormant = t.policies.size ? ` Its ${t.policies.size} polic${t.policies.size === 1 ? 'y does' : 'ies do'} nothing while row-level security is off.` : '';
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -75,7 +76,10 @@ export function run(root) {
         rules: ['AUZ-05'],
         where: { locations, resources: [{ kind: 'table', name: id }] },
         extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, policies: [...t.policies.keys()], fix: enableFix(p, t) }, id),
-      }));
+      });
+      const why = perhapsOn(t);
+      if (why) byHand(said, why);
+      findings.push(said);
     });
   });
   return { findings, run: { read: read_, notes }, incomplete: gaps };
