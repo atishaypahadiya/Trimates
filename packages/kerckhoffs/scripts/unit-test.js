@@ -2543,6 +2543,17 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
 }
 
+// ---- dependency-advisory: a lockfile of a test's own app ----
+{
+  const dir = join(UNIT, 'advisory-place');
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/next': { version: '14.1.0' } } });
+  for (const at of ['', 'builder/test/shop/', 'latest/']) { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'package.json'), '{"name":"a","private":true}'); writeFileSync(join(dir, at, 'package-lock.json'), lock); }
+  const by = new Map();
+  for (const f of scan(dir, { only: ['dependency-advisory'] }).findings) by.set(fileOf(f), (by.get(fileOf(f)) ?? new Set()).add(f.severity));
+  const got = [...by].map(([f, s]) => `${f} ${[...s]}`).sort().join(', ');
+  ok('dependency-advisory: a version pinned only for a test\'s own app is by hand, anywhere else a problem', got === 'builder/test/shop/package-lock.json info, latest/package-lock.json error, package-lock.json error', got);
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');
