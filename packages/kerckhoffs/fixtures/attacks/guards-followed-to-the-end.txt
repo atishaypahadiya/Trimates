@@ -51,6 +51,7 @@ export function sums() { const seen: number[] = []; for (const a of LIST) for (c
 import { pgTable, text, uuid, integer } from 'drizzle-orm/pg-core'
 export const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email'), role: text('role') })
 export const pots = pgTable('pots', { id: uuid('id').primaryKey(), status: text('status'), riderId: uuid('rider_id'), price: integer('price') })
+export const orders = pgTable('orders', { id: uuid('id').primaryKey(), status: text('status'), total: integer('total'), userId: uuid('user_id') })
 @@ shared g10
 {"name":"x","type":"module","dependencies":{"react":"19.0.0"}}
 @@ shared g11
@@ -901,6 +902,86 @@ main()
 @@ file src/pots.ts = g4
 @@ file src/schema.ts = g1
 @@ file src/sums.ts = g8
+@@ app gf-refused-for-what-the-row-is-like | unauthenticated-write, problem
+@@ file package.json = g2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { users, pots } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const caller = async (c: any) => { const t = c.req.header('Authorization')?.slice(7); if (!t) throw new HTTPException(401); const p = await verify(t, process.env.KEY!, 'HS256'); const [user] = await db.select().from(users).where(eq(users.id, p.sub as string)); if (!user) throw new HTTPException(401); return { kind: 'user', user } }
+app.delete('/pots/:id/done', async (c) => { const [pot] = await db.select().from(pots).where(eq(pots.id, c.req.param('id'))); if (!pot) return c.json({ error: 'none' }, 404)
+  const open = Boolean(pot.status && pot.status === 'open'); const cheap = Boolean(pot.price && pot.price < 5)
+  if (!open && !cheap) return c.json({ error: 'closed' }, 403)
+  await db.delete(pots).where(eq(pots.id, pot.id)); return c.json({ ok: true }) })
+export default app
+@@ file src/schema.ts = g9
+@@ app gf-order-behind-a-guard-named-for-admins | client-derived-value, not judged
+@@ file package.json = g2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { users, pots, orders } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const caller = async (c: any) => { const t = c.req.header('Authorization')?.slice(7); if (!t) throw new HTTPException(401); const p = await verify(t, process.env.KEY!, 'HS256'); const [user] = await db.select().from(users).where(eq(users.id, p.sub as string)); if (!user) throw new HTTPException(401); return { kind: 'user', user } }
+async function requireAdmin(c: any) { const t = (c.req.header('Authorization') || '').replace(/^Bearer /, ''); let p: any; try { p = await verify(t, process.env.KEY!, 'HS256') } catch { return c.json({ error: 'no' }, 401) }
+  return null }
+app.patch('/admin/orders/:code', async (c) => { const denied = await requireAdmin(c); if (denied) return denied
+  const body = await c.req.json(); const total = Number(body.total); if (!Number.isFinite(total) || total < 0 || total > 1000) return c.json({ error: 'total' }, 400)
+  await db.update(orders).set({ total, status: body.status === 'paid' ? 'paid' : 'new' }).where(eq(orders.id, c.req.param('code'))); return c.json({ ok: true }) })
+export default app
+@@ file src/schema.ts = g9
+@@ app gf-order-behind-a-guard-named-for-admins-that-asks-no-role | client-derived-value, problem
+@@ file package.json = g2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { users, pots, orders } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const caller = async (c: any) => { const t = c.req.header('Authorization')?.slice(7); if (!t) throw new HTTPException(401); const p = await verify(t, process.env.KEY!, 'HS256'); const [user] = await db.select().from(users).where(eq(users.id, p.sub as string)); if (!user) throw new HTTPException(401); return { kind: 'user', user } }
+async function requireAdmin(c: any) { const t = (c.req.header('Authorization') || '').replace(/^Bearer /, ''); let p: any; try { p = await verify(t, process.env.KEY!, 'HS256') } catch { return c.json({ error: 'no' }, 401) }
+  const [me] = await db.select().from(users).where(eq(users.id, p.sub)); if (!me) return c.json({ error: 'no' }, 401)
+  return null }
+app.patch('/admin/orders/:code', async (c) => { const denied = await requireAdmin(c); if (denied) return denied
+  const body = await c.req.json(); const total = Number(body.total); if (!Number.isFinite(total) || total < 0 || total > 1000) return c.json({ error: 'total' }, 400)
+  await db.update(orders).set({ total, status: body.status === 'paid' ? 'paid' : 'new' }).where(eq(orders.id, c.req.param('code'))); return c.json({ ok: true }) })
+export default app
+@@ file src/schema.ts = g9
+@@ app gf-order-behind-a-guard-for-anyone | client-derived-value, problem
+@@ file package.json = g2
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { HTTPException } from 'hono/http-exception'
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { users, pots, orders } from './schema'
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+const caller = async (c: any) => { const t = c.req.header('Authorization')?.slice(7); if (!t) throw new HTTPException(401); const p = await verify(t, process.env.KEY!, 'HS256'); const [user] = await db.select().from(users).where(eq(users.id, p.sub as string)); if (!user) throw new HTTPException(401); return { kind: 'user', user } }
+async function requireLogin(c: any) { const t = (c.req.header('Authorization') || '').replace(/^Bearer /, ''); let p: any; try { p = await verify(t, process.env.KEY!, 'HS256') } catch { return c.json({ error: 'no' }, 401) }
+  return null }
+app.patch('/admin/orders/:code', async (c) => { const denied = await requireLogin(c); if (denied) return denied
+  const body = await c.req.json(); const total = Number(body.total); if (!Number.isFinite(total) || total < 0 || total > 1000) return c.json({ error: 'total' }, 400)
+  await db.update(orders).set({ total, status: body.status === 'paid' ? 'paid' : 'new' }).where(eq(orders.id, c.req.param('code'))); return c.json({ ok: true }) })
+export default app
+@@ file src/schema.ts = g9
 @@ app gf-invite-by-an-admin-or-the-service | silent, client-derived-value
 @@ file package.json = g2
 @@ file src/index.ts
@@ -1036,6 +1117,12 @@ app.post('/login', async (req, res) => { const u = await find(req.body.email); r
 createServer(app.handle).listen(3000)
 @@ file src/router.js
 export const app = {}
+@@ app gf-sign-in-server-of-a-package-unseen | auth-rate-limit, problem
+@@ file package.json
+{"name":"x","type":"module","dependencies":{"react":"19.0.0","@acme/server":"1.0.0"}}
+@@ file src/i.js
+import { app } from '@acme/server'
+app.post('/login', async (req, res) => { const u = await find(req.body.email); res.json(u) })
 @@ app gf-sign-in-no-package-json | auth-rate-limit, problem
 @@ file src/i.js
 app.post('/login', async (req, res) => { const u = await find(req.body.email); res.json(u) })

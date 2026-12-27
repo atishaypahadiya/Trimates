@@ -451,11 +451,13 @@ const ofRank = seeks((w) => w.k === 'x' && (ADMINISH.test(w.name ?? '') || LEAVE
 const eitherOf = (f) => f.v?.k === 'any' && f.v.alts.some((a) => !!ofRank(a.v) || [...a.facts].some((g) => (g.eq ?? [g.v]).some((v) => v && !!ofRank(v))));
 // Past which anyone gets who asks for it: who.isRider || body.token.length > 3.
 const onAsking = (f) => !f.t && f.v?.k === 'any' && f.v.alts.some((a) => a.v.k !== 'c' && showsInput(a.v));
+// One proof of who is calling or another, and not what the row is like.
+const ofWho = (f) => !f.t && f.v?.k === 'any' && f.v.alts.some((a) => !!find(a.v, isCaller) || !!ofRank(a.v) || proof(a.v) === 'yes' || !!find(a.v, (w) => !!w.call && /^timingSafeEqual$/.test(w.name ?? '')));
 export function barredAt(trace, facts, before, either = false) {
   for (const r of refusals(trace)) {
     if (r.status !== 403 || r.i >= before) continue;
     const own = [...r.e.facts].filter((f) => !facts.has(f.key));
-    if (own.some(onAsking) || either && !own.some((f) => !f.t && f.v?.k === 'any')) continue;
+    if (own.some(onAsking) || either && !own.some(ofWho)) continue;
     if (own.some((f) => !f.is && facts.has(opposite(f.key)) && !eitherOf(f))) continue;
     if (own.length && own.every((f) => !f.is && (f.eq ?? [f.v]).every((v) => v && (v.k === 'c' || showsInput(v))))) continue;
     // What was compared with the caller is still known, on one side or the other.
@@ -465,6 +467,15 @@ export function barredAt(trace, facts, before, either = false) {
     return `${r.e.file}:${r.e.line} turns some callers away first, and whom could not be told`;
   }
   return null;
+}
+// const denied = await requireAdmin(c), of a token that names nobody: whoever has
+// one is what its name says. Where the caller is somebody, their role is a
+// thing to ask, and a guard that does not is a hole.
+const ASKS_FOR = /^(?:require|ensure|check|verify|assert|must(?:Be)?|guard|only|authenticate|authorize|auth)(?=[A-Z_])/;
+export function namedForAdmin(trace, before) {
+  if (accesses(trace).some(({ i, op }) => i < before && PEOPLE.test(op.table ?? ''))) return null;
+  const r = refusals(trace).find((q) => q.i < before && [401, 403].includes(q.status) && ADMINISH.test((q.e.v.by ?? '').replace(ASKS_FOR, '')));
+  return r ? `${r.e.v.by}() at ${r.e.file}:${r.e.line} turns callers away, and whether only an administrator gets past it could not be told` : null;
 }
 keepEither('refused', (f) => (f.is === 'refused' ? { key: f.key, fact: f } : null));
 // One limiter or another, by the plan somebody is on: either way counted.

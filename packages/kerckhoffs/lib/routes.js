@@ -60,6 +60,8 @@ function untaken(tokens, list) {
 const BROWSER = /^(?:react|react-dom|react-native|expo|preact|vue|svelte|solid-js|@angular\/core|@ionic\/.*|jquery|lit|ember-source|electron|vite)$/;
 const SERVER = /^(?:express\w*|@?hono(?:\/.*)?|fastify|koa|@koa\/router|koa-router|@?hapi(?:\/.*)?|restify|restana|polka|router|elysia|itty-router|find-my-way|h3|nitro(?:pack)?|nuxt|next|sails|connect|micro|worktop|sirv|uWebSockets\.js|ultimate-express|hyper-express|@tinyhttp\/.*|@nestjs\/.*|@feathersjs\/.*|@adonisjs\/.*|@oak\/.*|@cloudflare\/.*|wrangler|serverless.*|firebase-functions|@vercel\/.*|@netlify\/.*|@trpc\/server|@remix-run\/(?:node|server.*)|@sveltejs\/kit|astro|json-server|@azure\/functions|aws-lambda|@types\/(?:express|aws-lambda))$/;
 const STARTS = /\b\w*(?:app|server|http|router)\.listen\s*\(|\.listen\s*\(\s*(?:\d|\{\s*port|process\.env|[\w.]*port\b)|\bcreate(?:Secure)?Server\s*\(|\b(?:Bun|Deno)\.serve\b|\bserve\s*\(|\baddEventListener\s*\(\s*['"]fetch['"]|\bexport\s+default\s*\{[^}]*\bfetch\b/i;
+// (req, res) => ...: a handler, whatever package its app comes from.
+const ANSWERS = /\(\s*_?(?:req|request)\b[^()]*,\s*_?(?:res|response|reply)\b/;
 const serving = new Map();
 function canServe(root, file) {
   const deps = [];
@@ -110,7 +112,7 @@ export function readJs(root, file, notes = null) {
   const taken = apps(root).claimed.get(file);
   if (taken) TAKEN.set(tokens, taken);
   const next = readNext(file, tokens);
-  if (!next) { CLIENTS.set(tokens, clientsIn(text)); if (ROUTE_LIKE.test(text) && !canServe(root, file)) CLIENTS.set(tokens, null); return { text, tokens }; }
+  if (!next) { CLIENTS.set(tokens, clientsIn(text)); if (ROUTE_LIKE.test(text) && !ANSWERS.test(text) && !canServe(root, file)) { CLIENTS.set(tokens, null); notes?.push(`${file}: its post('/path', ...) calls were read as a browser app's requests and not as routes: no package.json above it names a server's framework, and nothing in it starts a server`); } return { text, tokens }; }
   const mw = next.project === null ? null : middlewareFor(root, next.project);
   if (mw?.note && notes && !notes.includes(mw.note)) notes.push(mw.note);
   const routes = next.routes.map((r) => ({
