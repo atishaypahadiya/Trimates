@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync,
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platform, release, cpus, totalmem, loadavg } from 'node:os';
+import { turnDown } from './turned-down.js';
 import { collect } from './collect.js';
 import { typography } from './typography.js';
 import { structure } from './structure.js';
@@ -47,6 +48,7 @@ export const CHECKS = {
   'overflow': { title: 'Overflow', rule: 'CRF-16 · LAY-03 · WCAG 1.4.10' },
   'clipping': { title: 'Clipping', rule: 'CRF-16 · TYP-03 · WCAG 1.4.4' },
   'overlap': { title: 'Overlapping text', rule: 'CRF-16' },
+  'heading-divider': { title: 'Heading against the line above it', rule: 'CRF-02' },
   'broken-word': { title: 'Words broken without a hyphen', rule: 'CRF-22' },
   'target-size': { title: 'Target size', rule: 'CRF-17 · INT-01 · INT-02 · WCAG 2.5.8' },
   'spacing-scale': { title: 'Spacing off the scale', rule: 'CRF-01 · CRF-07 · LAY-05' },
@@ -114,8 +116,8 @@ const ENGINE_NAMES = { chromium: 'Chromium', webkit: 'WebKit', firefox: 'Firefox
 // breaks depends on how each sizes a column. So are lines that begin with a
 // separator or closing punctuation (line-start, from typography.js): where a
 // line breaks depends on each engine's font metrics.
-const ENGINE_CHECKS = ['near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'hairline-subpixel', 'line-start'];
-const LAYOUT = ['spacing-scale', 'type-scale', 'near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'hairline-subpixel'];
+const ENGINE_CHECKS = ['near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'heading-divider', 'hairline-subpixel', 'line-start'];
+const LAYOUT = ['spacing-scale', 'type-scale', 'near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'heading-divider', 'hairline-subpixel'];
 // A last line, or a word, that is one identifier: a URL or a DOI, a host
 // with a path, an id behind a scheme-like prefix (arXiv:2108.06305, isbn:,
 // urn:: a word, a colon, and a run holding a digit), or a file or
@@ -154,7 +156,7 @@ export const FAST_WIDTHS = [320, 768, 1440];
 // Firefox; motion.
 export const PASSES = ['scan', 'light', 'contrast', '200', 'resize', '2x', 'engines', 'motion'];
 export const FAST_PASSES = ['light'];
-export const FAST_CHECKS = [...new Set(['spacing-scale', 'type-scale', 'near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'hairline-subpixel', 'widow', 'orphan', 'rag', 'hyphenation', 'text-wrap-balance', 'text-wrap-pretty', 'hanging-punctuation', 'line-start', 'measure', 'heading-order', 'group-ratio', 'grid', 'undeclared-colour', 'accent-share', ...CONTENT, 'focus-visible', 'page-load'])];
+export const FAST_CHECKS = [...new Set(['spacing-scale', 'type-scale', 'near-miss-edge', 'sibling-gaps', 'radius', 'radius-concentric', 'target-size', 'overflow', 'clipping', 'overlap', 'broken-word', 'heading-divider', 'hairline-subpixel', 'widow', 'orphan', 'rag', 'hyphenation', 'text-wrap-balance', 'text-wrap-pretty', 'hanging-punctuation', 'line-start', 'measure', 'heading-order', 'group-ratio', 'grid', 'undeclared-colour', 'accent-share', ...CONTENT, 'focus-visible', 'page-load'])];
 const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong', '-apple-system', 'blinkmacsystemfont']);
 const PLATFORM_UI = /^(segoe ui|roboto|helvetica neue|helvetica|arial|ubuntu|oxygen|oxygen-sans|cantarell|fira sans|droid sans|noto sans|open sans|sf pro( text| display)?|san francisco|liberation sans)$/i;
 
@@ -295,6 +297,22 @@ export function refusedReport(url, reason, started = new Date()) {
   return { schema: REPORT, specialist: 'itten', version: VERSION, status: 'refused', reason, subject: url, started: new Date(started).toISOString(), tool: 'itten-inspector', date: new Date().toISOString(), findings: [] };
 }
 
+// A style of Itten's own on the page. A page may forbid inline styles
+// (Content-Security-Policy, style-src), and a <style> element put in then does
+// nothing, without an error: the text that was to be hidden stays, and is
+// measured as its own background. A constructed sheet is not inline, so it
+// applies, and the page's own policy stays in force.
+const wear = (page, id, css) => page.evaluate(([i, c]) => {
+  const s = new CSSStyleSheet();
+  s.replaceSync(c);
+  (window.__ittenSheets ??= new Map()).set(i, s);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
+}, [id, css]);
+const shed = (page, id) => page.evaluate((i) => {
+  const s = window.__ittenSheets?.get(i);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((x) => x !== s);
+}, id);
+
 async function settle(page) {
   await page.evaluate(() => new Promise((r) => { const raf = window.__ittenFrames?.raf ?? requestAnimationFrame; raf(() => raf(r)); }));
   // Let finite transitions and animations (fades, reveals) finish, so every
@@ -334,12 +352,9 @@ async function focusIssues(page) {
   const issues = [], tally = { judged: 0, meets: 0, browser: 0 };
   const start = await page.evaluate(() => {
     document.activeElement?.blur?.();
-    const st = document.createElement('style');
-    st.id = '__itten-focus';
-    st.textContent = '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }';
-    document.head.append(st);
     return [window.scrollX, window.scrollY];
   });
+  await wear(page, '__itten-focus', '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }');
   const still = () => page.evaluate(() => Promise.race([
     Promise.all(document.getAnimations().filter((a) => a.effect && a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))),
     new Promise((r) => setTimeout(r, 600)),
@@ -390,7 +405,8 @@ async function focusIssues(page) {
   } finally {
     await hold(1);
     await cdp?.detach().catch(() => {});
-    await page.evaluate(([x, y]) => { document.activeElement?.blur?.(); document.getElementById('__itten-focus')?.remove(); window.scrollTo(x, y); }, start).catch(() => {});
+    await page.evaluate(([x, y]) => { document.activeElement?.blur?.(); window.scrollTo(x, y); }, start).catch(() => {});
+    await shed(page, '__itten-focus').catch(() => {});
   }
   return { issues, tally };
 }
@@ -621,10 +637,9 @@ function breakpointState() {
   const out = [...new Set(media)].filter((t) => /width|aspect-ratio|orientation/.test(t)).map((t) => (matchMedia(t).matches ? '1 ' : '0 ') + t);
   if (cont.length) {
     const containers = [...document.querySelectorAll('*')].filter((el) => getComputedStyle(el).containerType !== 'normal');
-    const style = document.createElement('style');
-    style.setAttribute('data-itten-probe', '');
-    style.textContent = cont.map((r, i) => `@container ${r.conditionText} { [data-itten-probe="${i}"] { --itten-probe-${i}: 1; } }`).join('\n');
-    document.head.append(style);
+    const style = new CSSStyleSheet();
+    style.replaceSync(cont.map((r, i) => `@container ${r.conditionText} { [data-itten-probe="${i}"] { --itten-probe-${i}: 1; } }`).join('\n'));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
     cont.forEach((r, i) => {
       const name = r.containerName;
       const els = containers.filter((el) => !name || getComputedStyle(el).containerName.split(/\s+/).includes(name)).slice(0, 20);
@@ -637,7 +652,7 @@ function breakpointState() {
         probe.remove();
       }
     });
-    style.remove();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((x) => x !== style);
   }
   return out.join('\n');
 }
@@ -1680,6 +1695,7 @@ async function inspectRun(url, o = {}) {
         const m = new Set([...(it.measured ?? []), 'message']); it.measured = [...m];
       }
     }
+    if (!system && o.measured !== false) for (const it of issues.values()) turnDown(it);
     motionDone({ others: othersAtMotion });
     clock.motion = (Date.now() - t0) / 1000;
     took.push(['motion', clock.motion]);
@@ -2649,6 +2665,8 @@ function judgeMotion(mode, rep, names, system, cpu) {
     for (const a of anims) {
       const moves = a.props.filter((p) => MOVEMENT_PROPS.test(p) || LAYOUT_PROPS.test(p));
       const loop = a.iterations === Infinity;
+      // 0.01 ms is how a page turns a motion off and still has its end event.
+      if (!loop && a.duration <= 1) continue;
       if (!moves.length && !loop && rm !== 'none-animated') continue;
       push('reduced-motion', 'warning', `${a.sel}|${a.pseudo}|${a.name}`, a, `${what(a)} still runs with prefers-reduced-motion: reduce${loop ? ', and loops without end' : ''}${moves.length ? `, moving ${moves.join(', ')}` : ''} (${a.duration} ms). The system says movement becomes ${rm === 'fade' ? 'a fade' : rm === 'instant' ? 'an instant change' : 'nothing animated'} under Reduce Motion: stop it in a prefers-reduced-motion: reduce query.`);
     }
@@ -2760,15 +2778,10 @@ async function opticalIssues(page, cands) {
     return out;
   };
   const shown = await shots();
-  await page.evaluate(() => {
-    const s = document.createElement('style');
-    s.id = 'itten-hide-text';
-    s.textContent = '*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; }';
-    document.head.append(s);
-  });
+  await wear(page, 'itten-hide-text', '*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; }');
   let hidden;
   try { await settle(page); hidden = await shots(); } finally {
-    await page.evaluate(() => document.getElementById('itten-hide-text')?.remove());
+    await shed(page, 'itten-hide-text');
     await settle(page);
   }
   const inkLeft = (a, b) => {
@@ -2903,13 +2916,11 @@ async function contrastAcrossFrames(p2, states, limit = TIMEOUTS.frame * 1000) {
   const dims = await p2.evaluate(() => [document.documentElement.clientWidth, Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)]);
   for (const { cr } of states) if (Math.abs(dims[0] - cr.vw) > 1 || Math.abs(dims[1] - cr.docHeight) > 1) throw new Error(`the page loaded for the fixed frames is ${dims[0]} by ${dims[1]} px, not ${cr.vw} by ${cr.docHeight}`);
   if (!(await p2.evaluate(() => window.__ittenFrames?.fixed === true))) throw new Error('the page has no frame clock');
-  const style = (id, css) => p2.evaluate(([i, c]) => { const s = document.createElement('style'); s.id = i; s.textContent = c; document.head.append(s); }, [id, css]);
-  const unstyle = (id) => p2.evaluate((i) => document.getElementById(i)?.remove(), id);
   const painted = () => p2.evaluate(() => new Promise((r) => { const raf = window.__ittenFrames.raf; raf(() => raf(r)); }));
   const shot = (cr, extra = {}) => p2.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: cr.vw, height: Math.min(cr.docHeight, 16000) }, ...extra });
   const scheme = (sp) => p2.emulateMedia({ colorScheme: sp.mode === 'dark' ? 'dark' : 'light' });
   const shots = states.map(() => []), at = [];
-  await style('itten-hide-text', HIDE_TEXT_CSS);
+  await wear(p2, 'itten-hide-text', HIDE_TEXT_CSS);
   for (let k = 0; k < FRAMES.count; k++) {
     const n = await stepFrames(FRAMES.every);
     await p2.evaluate(async (t) => {
@@ -2928,7 +2939,7 @@ async function contrastAcrossFrames(p2, states, limit = TIMEOUTS.frame * 1000) {
     }
     at.push(n);
   }
-  await unstyle('itten-hide-text');
+  await shed(p2, 'itten-hide-text');
   for (let i = 0; i < states.length; i++) {
     const { cr, ci } = states[i];
     const texts = cr.data.text, per = texts.map(() => []);
@@ -2959,10 +2970,10 @@ async function contrastAcrossFrames(p2, states, limit = TIMEOUTS.frame * 1000) {
     if (moved.length) {
       // The crops: the judged frame's ground with the text laid over it.
       await scheme(states[i].sp);
-      await style('itten-text-only', TEXT_ONLY_CSS);
+      await wear(p2, 'itten-text-only', TEXT_ONLY_CSS);
       await painted();
       const text = decodePng(await shot(cr, { omitBackground: true }));
-      await unstyle('itten-text-only');
+      await shed(p2, 'itten-text-only');
       // One decoded frame at a time: a full-page frame is large, and a page chooses how many differ.
       let held = null;
       for (const [f, k] of [...moved].sort((x, y) => x[1] - y[1])) {
@@ -2982,12 +2993,7 @@ async function contrastIssues(page, res, coverage, opts = {}) {
   const texts = res.data.text;
   if (!texts.length) return [];
   const H = Math.min(res.docHeight, 16000);
-  await page.evaluate((css) => {
-    const s = document.createElement('style');
-    s.id = 'itten-hide-text';
-    s.textContent = css;
-    document.head.append(s);
-  }, HIDE_TEXT_CSS);
+  await wear(page, 'itten-hide-text', HIDE_TEXT_CSS);
   const frames = [];
   try {
     await settle(page);
@@ -3000,7 +3006,7 @@ async function contrastIssues(page, res, coverage, opts = {}) {
       finally { if (hold) { held.push(hold.frame); await hold.thaw(); } }
     }
   } finally {
-    await page.evaluate(() => document.getElementById('itten-hide-text')?.remove());
+    await shed(page, 'itten-hide-text');
     await settle(page);
   }
   // Where something keeps drawing (a canvas, a video, an animation), the
@@ -3074,19 +3080,14 @@ async function contrastIssues(page, res, coverage, opts = {}) {
   const moved = out.filter((f) => f.movingBackground);
   if (moved.length) {
     let text = null;
-    await page.evaluate((css) => {
-      const s = document.createElement('style');
-      s.id = 'itten-text-only';
-      s.textContent = css;
-      document.head.append(s);
-    }, TEXT_ONLY_CSS);
+    await wear(page, 'itten-text-only', TEXT_ONLY_CSS);
     try {
       await settle(page);
       const hold = opts.freeze !== false ? await freeze(page) : null;
       try { text = decodePng(await page.screenshot({ fullPage: true, omitBackground: true, clip: { x: 0, y: 0, width: res.vw, height: H } })); }
       finally { await hold?.thaw(); }
     } catch { /* no text layer: the crop is taken on a page loaded again */ } finally {
-      await page.evaluate(() => document.getElementById('itten-text-only')?.remove());
+      await shed(page, 'itten-text-only');
       await settle(page);
     }
     for (const f of moved) {
