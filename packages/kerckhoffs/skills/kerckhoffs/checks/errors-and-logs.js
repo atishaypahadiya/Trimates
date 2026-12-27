@@ -467,10 +467,10 @@ const FROM_ANYONE = 'all that can fail before it is the reading of a text that t
 function weighed(thrown, file, part) {
   const whole = part === 'json';
   if (!thrown || part === 'stack' || thrown.made.size || whole && thrown.kept) return null;
-  if (thrown.lost.size) return !thrown.outside.size && [...thrown.lost].every((w) => thrown.handed.has(w) && !thrown.astray.has(w)) && wordsOf(thrown, undefined, part) !== null ? HANDED : null;
   // As JSON a SyntaxError is empty, and what new URL() throws has its input.
   const quoted = thrown.parsed.filter((p) => !whole || /^(?:URL|a schema)$/.test(p.name));
   if (quoted.some((p) => p.from.has('server'))) return null;
+  if (thrown.lost.size) return !thrown.outside.size && [...thrown.lost].every((w) => thrown.handed.has(w) && !thrown.astray.has(w)) && wordsOf(thrown, undefined, part) !== null ? HANDED : null;
   const words = wordsOf(thrown, undefined, part);
   if (words === null) return null;
   const asked = [...thrown.outside];

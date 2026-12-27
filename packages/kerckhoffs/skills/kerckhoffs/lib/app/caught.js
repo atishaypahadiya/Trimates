@@ -320,7 +320,28 @@ function handed(params, args) {
 // Request may be the one of a database's client.
 const typeName = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t ? (t.type === 'TSTypeReference' ? t.typeName.name ?? '.' : '') : null; };
 const importedFrom = (program, name) => (program.body ?? []).find((s) => s.type === 'ImportDeclaration' && s.specifiers.some((q) => q.local.name === name))?.source.value ?? null;
-const typesIn = (n) => (!n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(typesIn) : [...(n.type === 'TSTypeReference' ? [n.typeName.name ?? n.typeName.left?.name] : []), ...Object.entries(n).flatMap(([k, v]) => (k === 'loc' ? [] : typesIn(v)))]);
+const typesIn = (n) => (!n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(typesIn) : [...(n.type === 'TSTypeReference' ? [n.typeName.name ?? n.typeName.left?.name] : /^TS(?:ImportType|TypeQuery)$/.test(n.type) ? [null] : /^(?:TSExpressionWithTypeArguments|TSInterfaceHeritage|TSClassImplements)$/.test(n.type) ? [n.expression.name ?? null] : []), ...Object.entries(n).flatMap(([k, v]) => (k === 'loc' ? [] : typesIn(v)))]);
+const PLAIN_TYPES = /^(?:Promise|PromiseLike|Awaited|Date|Record|Partial|Required|Readonly|Pick|Omit|Exclude|Extract|NonNullable|ReturnType|Parameters|Array|ReadonlyArray|Map|ReadonlyMap|Set|ReadonlySet|Iterable|AsyncIterable|Uint8Array|ArrayBuffer|Buffer|URL|AbortSignal|Error)$/;
+// Whether a type leads to a package or a class, whose errors are then known of,
+// or to a name that was not found: only a shape that is all read says nothing.
+function leadsOn(ev, m, type, depth = 0, seen = new Set()) {
+  return typesIn(type).some((name) => {
+    if (!name || depth > 6) return true;
+    const key = `${m.file}:${name}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const said = (m.program.body ?? []).map((s) => s.declaration ?? s).filter((s) => s?.id?.name === name);
+    if (said.length) return said.some((s) => !/^TS(?:Interface|TypeAlias|Enum)Declaration$/.test(s.type) || leadsOn(ev, m, [s.extends, s.typeAnnotation, s.body], depth + 1, seen));
+    const from = importedFrom(m.program, name);
+    if (!from) return !PLAIN_TYPES.test(name);
+    const file = ev.modules?.resolve(m.file, from)?.file;
+    const to = file && ev.files.get(file);
+    const called = m.program.body.flatMap((s) => (s.type === 'ImportDeclaration' ? s.specifiers : [])).find((q) => q.local.name === name)?.imported?.name;
+    return !to?.program || !called || leadsOn(ev, to, { type: 'TSTypeReference', typeName: { name: called } }, depth + 1, seen);
+  });
+}
+// The type of one thing in what a parameter is given, or of all of it.
+const typeOfPart = (param, key) => { const type = unwrapped(param).typeAnnotation?.typeAnnotation; return (key && type?.type === 'TSTypeLiteral' && type.members.find((q) => q.key?.name === key)?.typeAnnotation) || type; };
 // Whether a parameter named as a framework names what a handler is given is
 // that: true, false, or null where only its name says so.
 function isHttp(ev, m, b) {
@@ -699,18 +720,20 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     const waited = up?.type === 'AwaitExpression' || TWOFOLD.test(method ?? '') && !/Literal$/.test(bare(callee.object)?.type ?? '') && (up?.async && up.body === path.at(-1) || up?.type === 'ReturnStatement' && !!by && path.findLast(isFn)?.async && bound(rootOf(callee)?.name, path)?.how === 'param');
     if (method !== null && PLAIN.has(method) && f?.k !== 'request' && !waited && !(/^(?:keys|values|entries)$/.test(method) && n.arguments.length)) { if (TWOFOLD.test(method) && !isPlain(callee.object, m, path)) out.guess.add(`what ${method}() is called on was not seen`); return; }
     out.lost.add(method ?? callee.name ?? 'a call');
-    (fromOutside(rootOf(callee)?.name, path, m) ? out.handed : out.astray).add(method ?? callee.name ?? 'a call');
+    (fromOutside(callee, path, m) ? out.handed : out.astray).add(method ?? callee.name ?? 'a call');
   };
   // makeService({ sender }), whose methods call sender.send(): what it is
   // stands where the service is made, and may be more than one thing.
-  const fromOutside = (name, path, m) => {
-    let b = name ? bound(name, path) : null;
+  const fromOutside = (callee, path, m) => {
+    const root = rootOf(callee);
+    let b = root?.name ? bound(root.name, path) : null;
     if (!b || !path.slice(b.i + 1).some(isFn)) return false;
+    const under = (pattern, name) => pattern?.type === 'ObjectPattern' ? pattern.properties.find((q) => q.type === 'ObjectProperty' && names(q.value).includes(name))?.key.name : null;
+    const after = (at) => { let n = bare(at); while (isMember(n) && bare(n.object) !== root) n = isMember(bare(n.object)) ? bare(n.object) : null; return n ? nameIn(n) : null; };
+    let key = b.how === 'param' ? under(unwrapped(b.param), root.name) ?? (isMember(callee) ? after(callee) : null) : null;
     // const { sender, clock } = deps
-    if (b.how === 'var' && b.id.type === 'ObjectPattern' && b.init) b = ((q) => (q?.name ? bound(q.name, path.slice(0, b.i + 1)) : null))(rootOf(b.init));
-    if (b?.how !== 'param') return false;
-    // (deps: { db: Pool }): whose errors those are is known by the package.
-    return !typesIn(unwrapped(b.param).typeAnnotation).some((name) => /^(?!@\/)[^.#~]/.test(importedFrom(m.program, name) ?? '.'));
+    if (b.how === 'var' && b.id.type === 'ObjectPattern' && b.init) { key = under(b.id, root.name); b = bare(b.init).type === 'Identifier' ? bound(bare(b.init).name, path.slice(0, b.i + 1)) : null; }
+    return b?.how === 'param' && !leadsOn(ev, m, typeOfPart(b.param, key));
   };
   // Whether something is a text, a list or a pattern, and no client of a store.
   const isPlain = (at, m, path, depth = 0) => {
@@ -1076,28 +1099,29 @@ export function followedInto(program, at, method, named, programs) {
 }
 function fnOf(named, program, path, callee) {
   const b = callee.type === 'Identifier' ? bound(callee.name, path) : null;
-  if (b) return b.how === 'said' && isFn(b.node) ? b.node : b.how === 'var' && b.id.type === 'Identifier' && isFn(bare(b.init)) ? bare(b.init) : null;
+  if (b) return b.how === 'said' && isFn(b.node) ? b.node : b.how !== 'var' || b.id.type !== 'Identifier' || !b.init ? null : isFn(bare(b.init)) ? bare(b.init) : bare(b.init).type === 'Identifier' && bare(b.init).name !== callee.name ? fnOf(named, program, path.slice(0, b.i + 1), bare(b.init)) : null;
   const v = named(program, callee);
   return v?.k === 'fn' && v.node?.body ? v.node : null;
 }
+const LOGGER = /^(?:console|log|logger|logging)$|Log(?:ger)?$/;
+const LOG_LEVEL = /^(?:log|error|warn|info|debug|trace|fatal)$/;
+// Kept, unless all that is done with it is to log it or to test it.
 function keepsIt(fn, args, at) {
   const held = new Set(handed(fn.params, args).filter(([, a]) => a.start <= at && at < a.end).map(([n]) => n));
-  if (!held.size || some(fn, (n) => n.type === 'Identifier' && n.name === 'arguments')) return true;
-  const has = (n) => !!n && some(n, (w) => w.type === 'Identifier' && held.has(w.name));
-  const hold = (n) => { const root = rootOf(n); if (root?.name) held.add(root.name); };
-  for (let had = -1; had !== held.size;) {
-    had = held.size;
-    some(fn.body, (n) => {
-      if (n.type === 'VariableDeclarator' && has(n.init)) for (const k of names(n.id)) held.add(k);
-      if (n.type === 'AssignmentExpression' && has(n.right)) hold(n.left);
-      if (isCall(n) && isMember(bare(n.callee)) && GATHERS.test(nameIn(bare(n.callee)) ?? '') && n.arguments.some(has)) hold(bare(n.callee).object);
-      return false;
-    });
-  }
-  if (fn.body.type !== 'BlockStatement') return has(fn.body);
-  let kept = false;
-  within(fn.body, (n) => { if (['ReturnStatement', 'ThrowStatement'].includes(n.type) && has(n.argument)) kept = true; });
-  return kept;
+  if (!held.size) return true;
+  const has = (n) => !!n && some(n, (w) => w.type === 'Identifier' && (held.has(w.name) || w.name === 'arguments'));
+  for (let had = -1; had !== held.size;) { had = held.size; some(fn.body, (n) => { if (n.type === 'VariableDeclarator' && has(n.init)) for (const k of names(n.id)) held.add(k); return false; }); }
+  const looks = (n) => !some(n, (w) => /^(?:Assignment|New|Await|Yield)Expression$|^(?:Update|TaggedTemplate)Expression$/.test(w.type) || isCall(w) && has(w) && !(bare(w.callee).name === 'String' || rootOf(w.callee)?.name === 'JSON' || isMember(bare(w.callee)) && has(bare(w.callee).object) && !w.arguments.some((a) => has(a) || isFn(bare(a)))));
+  const logs = (n) => { const c = isCall(n) && bare(n.callee); return !!c && isMember(c) && LOG_LEVEL.test(nameIn(c) ?? '') && LOGGER.test(nameIn(bare(c.object)) ?? bare(c.object).name ?? '') && !has(c) && n.arguments.every(looks); };
+  const strays = (n) => {
+    if (!has(n)) return false;
+    if (n.type === 'ExpressionStatement') return !logs(bare(n.expression));
+    if (n.type === 'VariableDeclarator') return !!n.init && has(n.init) && !looks(n.init);
+    if (n.type === 'IfStatement') return !looks(n.test) || strays(n.consequent) || !!n.alternate && strays(n.alternate);
+    if (['BlockStatement', 'VariableDeclaration'].includes(n.type)) return kids(n).some(strays);
+    return true;
+  };
+  return strays(fn.body);
 }
 const isText = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t?.type === 'TSStringKeyword' || t?.type === 'TSUnionType' && t.types.every((q) => /^TS(?:String|Undefined|Null)Keyword$/.test(q.type)); };
 const NOT_FOLLOWED = 'it is a text that a function of the project is handed, and what each of its callers hands it could not be followed';
@@ -1106,15 +1130,33 @@ function onlyNamed(program, path, named, programs) {
   const b = name ? bound(name, path) : null;
   if (b?.how !== 'param' || !isText(b.param)) return null;
   const place = b.fn.params.indexOf(b.param);
-  let doubt = null;
+  const all = programs();
+  const own = b.fn.id?.name ?? (path[b.i - 1]?.type === 'VariableDeclarator' ? path[b.i - 1].id.name : null);
+  let doubt = own ? null : NOT_FOLLOWED;
+  // Every name it goes by: const turn = refuse, import { refuse as turn }.
+  const known = new Set([own]);
+  for (let had = -1; had !== known.size;) {
+    had = known.size;
+    for (const p of all) some(p, (n) => {
+      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init && known.has(bare(n.init).name)) known.add(n.id.name);
+      if (n.type === 'ImportSpecifier' && known.has(n.imported.name)) known.add(n.local.name);
+      if (n.type === 'ExportSpecifier' && known.has(n.local.name)) known.add(n.exported.name);
+      return false;
+    });
+  }
   let calls = 0;
-  for (const p of programs()) {
+  for (const p of all) {
     const aliases = aliasesIn(p);
     const caught = (a) => carries(a, new Set(aliases.filter((q) => q.from <= a.start && a.start < q.to).map((q) => q.name)));
+    const called = new Set();
     const leaks = some(p, (n) => {
       if (!isCall(n)) return false;
       const callee = bare(n.callee);
-      if (callee.type !== 'Identifier' && !isMember(callee) || fnOf(named, p, pathOf(p, n), callee) !== b.fn) return false;
+      const at = isMember(callee) ? callee.property : callee;
+      if (!known.has(at.name)) return false;
+      const fn = fnOf(named, p, pathOf(p, n), callee);
+      if (fn) called.add(at);
+      if (fn !== b.fn) return false;
       calls++;
       if (n.arguments.slice(0, place + 1).some((q) => q.type === 'SpreadElement')) { doubt = NOT_FOLLOWED; return false; }
       const a = bare(n.arguments[place]);
@@ -1124,6 +1166,15 @@ function onlyNamed(program, path, named, programs) {
       return false;
     });
     if (leaks) return null;
+    // Handed on, put in an object or exported whole: who calls it then is not seen.
+    const strays = (n) => {
+      if (n.type === 'Identifier') return known.has(n.name) && !called.has(n);
+      if (n.type === 'ImportDeclaration' || n.type === 'ExportNamedDeclaration' && !n.declaration) return false;
+      const skipped = isFn(n) || n.type === 'ClassDeclaration' ? n.id : n.type === 'VariableDeclarator' && n.id.type === 'Identifier' ? n.id : n.type === 'ObjectProperty' && !n.computed ? n.key : null;
+      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init && known.has(bare(n.init).name)) return false;
+      return kids(n).some((k) => (k !== skipped || n.type === 'ObjectProperty' && n.shorthand) && strays(k));
+    };
+    if (strays(p)) doubt = NOT_FOLLOWED;
   }
   return doubt ?? (calls ? safe('own-words', b.fn) : NOT_FOLLOWED);
 }
