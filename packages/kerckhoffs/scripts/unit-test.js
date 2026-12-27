@@ -2432,6 +2432,9 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const FIND = (call) => `import express from 'express';\nconst app = express();\napp.use(express.json());\napp.post('/tasks', requireUser, async (req, res) => {\n  const taskId = req.body;\n  await db.task.${call};\n  res.json({});\n});\n`;
   guarded('mass-assignment', 'the body as one value of a where', 'none', { 'server.js': FIND("update({ where: { id: taskId }, data: { done: true } })") }, { 'server.js': FIND('update({ where: { id: 1 }, data: taskId })') });
+
+  const DONE = (call) => `import express from 'express';\nimport Stripe from 'stripe';\nconst app = express();\napp.get('/checkout/success', requireUser, async (req, res) => {\n  const order = await db.order.${call};\n  res.json(order);\n});\n`;
+  guarded('flow-order', 'a paid order that is looked up and not marked', 'none', { 'server.js': DONE("findFirst({ where: { id: req.query.id, status: 'paid' } })") }, { 'server.js': DONE("update({ where: { id: req.query.id }, data: { status: 'paid' } })") });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
