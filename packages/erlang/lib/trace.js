@@ -72,6 +72,9 @@ export function tracer(cx, { H, callers, dbCall }) {
     if (ts.isConditionalExpression(e)) return most([sizeOf(e.whenTrue, depth + 1), sizeOf(e.whenFalse, depth + 1)]);
     if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) return most([sizeOf(e.left, depth + 1), sizeOf(e.right, depth + 1)]);
     if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
+      const of = unwrap(e.expression);
+      const from = ts.isIdentifier(of) ? declOf(cx, of)?.decl : null;
+      if (from && ts.isPropertyAccessExpression(e) && H.requestParam(from) && !H.requestPart(from, e.name.text)) return unknown;
       const base = sizeOf(e.expression, depth + 1);
       return base.kind === 'fixed' ? unknown : { ...base, text: base.kind === 'request' ? short(e) : base.text };
     }
@@ -89,7 +92,7 @@ export function tracer(cx, { H, callers, dbCall }) {
           return e.arguments[0] ? sizeOf(e.arguments[0], depth + 1) : unknown;
         }
         if (SAME_LIST.has(callee.name.text)) return sizeOf(callee.expression, depth + 1);
-        const base = sizeOf(callee.expression, depth + 1);
+        const base = sizeOf(callee, depth + 1);
         if (base.kind === 'request') return { ...base, text: short(e) };
       }
       if (ts.isIdentifier(callee) && ['String', 'Number', 'Array'].includes(callee.text) && declOf(cx, callee) === null) return e.arguments[0] ? sizeOf(e.arguments[0], depth + 1) : unknown;

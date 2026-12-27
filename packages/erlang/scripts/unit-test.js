@@ -1901,6 +1901,21 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   ok('A file over 1 MiB is not read as source: partial, with the reason in Erlang\'s own words', r.status === 'partial' && /big\.js: not read, an error stopped it \(larger than \d+ bytes/.test(r.reason), r.reason);
 }
 
+// Handlers beside Express and Fastify routes (lib/handlers.js).
+{
+  const slow = "(await fetch('https://pay.example/a', { signal: AbortSignal.timeout(9) })).ok && fs.readdirSync('/x')";
+  const seen = (files) => scanOf(subject(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, `import fs from 'node:fs';\n${v}`]))), ['blocking-work']).findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`).concat(f.where.endpoints ? [] : [/ that (.*?) runs?:/.exec(f.message)?.[1]])).sort().join();
+  const hono = "import { Hono } from 'hono';\n";
+  const is = (name, files, want) => { const got = seen(files); ok(name, got === want, got); };
+  is('Hono: routes chained on an app mounted in another, whose base path counts', { 'app.ts': `${hono}import { users } from './users';\nconst app = new Hono().basePath('/api');\napp.route('/users', users);\nexport default app;\n`, 'users.ts': `${hono}export const users = new Hono().get('/', async (c) => c.json(${slow})).post('/:id', async (c) => c.json(${slow}));\n` }, 'GET /api/users,POST /api/users/:id');
+  is('Hono: a class method handed over in an arrow, and one that is bound', { 'app.ts': `${hono}class Users {\n  async index(c) { return c.json(${slow}); }\n  async show(c) { return c.json(${slow}); }\n}\nconst u = new Users();\nconst make = () => { const app = new Hono(); return app; };\nconst app = make();\napp.get('/a', (c) => u.index(c));\napp.get('/b', u.show.bind(u));\n` }, 'GET /a,GET /b');
+  is('Hono: on, openapi and middleware', { 'app.ts': `import { OpenAPIHono, createRoute } from '@hono/zod-openapi';\nconst app = new OpenAPIHono();\nconst one = createRoute({ method: 'get', path: '/x/{id}' });\napp.openapi(one, async (c) => c.json(${slow}));\napp.on(['PUT', 'POST'], '/y', async (c) => c.json(${slow}));\napp.use('*', async (c, next) => { ${slow}; await next(); });\n` }, 'GET /x/:id,POST /y,PUT /y,a Hono middleware');
+  is("A Worker's fetch, and Bun.serve", { 'w.ts': `export default { async fetch(request, env) { return Response.json(${slow}); } };\n`, 'b.ts': `Bun.serve({ port: 1, fetch: async (req) => Response.json(${slow}) });\n` }, "the Worker's fetch handler,the server's fetch handler");
+  is('A Fastify hook, for all routes and in the options of one', { 'a.ts': `import fastify from 'fastify';\nconst app = fastify();\nconst who = async (req) => { ${slow}; };\napp.addHook('onRequest', async (req) => { ${slow}; });\napp.get('/a', { preHandler: [who] }, async () => ({}));\n` }, 'the Fastify onRequest hook,the Fastify preHandler hook');
+  is('An Express handler inside a wrapper', { 'a.js': `import express from 'express';\nconst app = express();\nconst wrap = (fn) => (q, r, n) => fn(q, r).catch(n);\napp.get('/a', wrap(async (q, r) => { r.json(${slow}); }));\n` }, 'GET /a');
+  is('A Map called app is no Hono app', { 'a.js': `const app = new Map();\napp.get('/a', async (c) => ${slow});\n` }, '');
+}
+
 // The project's own tests (lib/tests.js).
 {
   const server = "import express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/' + q.query.id)).json()); });\napp.listen(3000);\n";
