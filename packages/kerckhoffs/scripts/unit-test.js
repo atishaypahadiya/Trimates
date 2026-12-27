@@ -2373,6 +2373,43 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
 }
 
+// ---- Dependencies: which lockfile covers a manifest, and which manifests are installed ----
+{
+  const project = (name, files) => {
+    const dir = join(UNIT, `dep-${name}`);
+    for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
+    const r = scan(dir, { only: ['missing-package', 'lockfile-missing', 'sri-missing'] });
+    return { r, said: r.findings.map((f) => `${f.severity} ${f.fingerprint}`).sort().join(', ') };
+  };
+  const npm = (packages) => ({ lockfileVersion: 3, packages: Object.fromEntries(Object.entries(packages).map(([k, v]) => [k, { version: v }])) });
+  const pnpm = (key) => `lockfileVersion: '9.0'\n\npackages:\n\n  ${key}:\n    resolution: {}\n`;
+  const app = (deps, more = {}) => ({ name: 'a', private: true, scripts: { start: 'node a.js' }, dependencies: deps, ...more });
+  const both = app({ zod: '^3.0.0', stripe: '^14.0.0' });
+  const old = npm({ 'node_modules/zod': '3.0.0' });
+  let p = project('two-locks', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('stripe@14.0.0') });
+  ok('dependencies: a package the other lockfile beside it records is not missing, and the one behind is noted', p.said === '' && Object.values(p.r.kerckhoffs.checks).some((c) => c.notes?.some((n) => /^package-lock\.json: does not record 1 /.test(n))), p.said);
+  p = project('two-locks-neither', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: a package neither lockfile records is missing', p.said === 'warning missing-package|package.json|stripe', p.said);
+  const nested = { 'package.json': { name: 'r', private: true, workspaces: ['apps/*'] }, 'apps/web/package.json': both, 'apps/web/package-lock.json': old };
+  p = project('root-lock', { ...nested, 'package-lock.json': npm({ 'node_modules/zod': '3.0.0', 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: a stale lockfile inside a workspace does not outweigh the root\'s', p.said === '', p.said);
+  p = project('root-lock-neither', { ...nested, 'package-lock.json': old });
+  ok('dependencies: a package neither the workspace nor its root records is missing', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('root-lock-stranger', { ...nested, 'package.json': { name: 'r', private: true }, 'package-lock.json': npm({ 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: the lockfile of a root that does not take the package in says nothing of it', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('unread-lock', { 'package.json': both, 'package-lock.json': old, 'bun.lockb': Buffer.from([0x23, 0x21, 0x00, 0xff]) });
+  ok('dependencies: with a second lockfile that cannot be read, a missing package is to be checked by hand', p.said === 'info missing-package|package.json|stripe' && /could not be read/.test(p.r.findings[0].kerckhoffs.byHand?.why), p.said);
+  p = project('owned-scope', { 'package.json': app({ '@types/node': '20.0.0', '@types/pg': '8.0.0', '@acmee/ui': '1.0.0' }), 'package-lock.json': npm({ 'node_modules/@types/node': '20.0.0' }) });
+  ok('dependencies: a name under a scope the lockfile already has is by hand, one under an unknown scope a problem', p.said === 'info missing-package|package.json|@types/pg, warning missing-package|package.json|@acmee/ui', p.said);
+  const vendored = { 'vendor/glob/package.json': app({ tinyglobby: '0.2.17' }, { scripts: undefined }), 'vendor/glob/index.cjs': '' };
+  p = project('vendored', { ...vendored, 'package.json': app({ glob: 'file:vendor/glob' }), 'package-lock.json': npm({ 'vendor/glob': '1.0.0', 'node_modules/tinyglobby': '0.2.17' }) });
+  ok('dependencies: a folder the root lockfile installs is covered by it', p.said === '', p.said);
+  p = project('vendored-apart', { ...vendored, 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old });
+  ok('dependencies: a folder the root lockfile does not install has no lockfile', p.said === 'warning lockfile-missing|vendor/glob', p.said);
+  p = project('aube', { 'package.json': both, 'aube-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: aube\'s lockfile, which is in pnpm\'s format, counts and is read', p.said === 'warning missing-package|package.json|stripe', p.said);
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');

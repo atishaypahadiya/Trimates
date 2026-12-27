@@ -8,7 +8,9 @@
 //                             install, or a name added by hand and never
 //                             installed. Anyone can register a name that
 //                             does not exist. A warning: a registry lookup
-//                             would confirm it, and is never made.
+//                             would confirm it, and is never made. Every
+//                             lockfile that covers the manifest is asked:
+//                             a leftover beside the one in use says nothing.
 //   lockfile-missing  DEP-03  an application with dependencies and no
 //                             lockfile (package-lock.json, npm-shrinkwrap.
 //                             json, yarn.lock, pnpm-lock.yaml, bun.lock,
@@ -36,18 +38,20 @@ import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
 
 export const CHECKS = ['missing-package', 'lockfile-missing', 'sri-missing'];
-const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
+const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'aube-lock.yaml', 'vlt-lock.json'];
+const UNREAD = new Set(['bun.lockb', 'vlt-lock.json']);
 const LOCAL_SPEC = /^(?:workspace:|file:|link:|portal:|npm:|git\+|git:|github:|gitlab:|bitbucket:|https?:|\.{0,2}\/)|^[\w.-]+\/[\w.-]+(?:#.*)?$/;
 const CDN = /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|code\.jquery\.com|stackpath\.bootstrapcdn\.com|maxcdn\.bootstrapcdn\.com|cdn\.skypack\.dev|esm\.sh|ajax\.googleapis\.com|cdn\.datatables\.net)\//i;
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 
-// The package names a lockfile resolved, or null when it cannot be read as
-// text (bun.lockb). For yarn, pnpm and bun.lock text: a test of the name.
+// What a lockfile resolved: has(name), and scope(s), whether it has any
+// package of that scope.
 function resolvedBy(file, text) {
   const base = posix.basename(file);
-  if (base === 'bun.lockb') return null;
+  const listed = (names) => ({ has: (name) => names.has(name), scope: (s) => [...names].some((n) => n.startsWith(`${s}/`)) });
   if (base === 'package-lock.json' || base === 'npm-shrinkwrap.json') {
     const lock = JSON.parse(text);
     const names = new Set();
@@ -57,7 +61,7 @@ function resolvedBy(file, text) {
     }
     const visit = (deps) => { for (const [n, v] of Object.entries(deps ?? {})) { names.add(n); visit(v?.dependencies); } };
     visit(lock.dependencies);
-    return (name) => names.has(name);
+    return listed(names);
   }
   if (base === 'yarn.lock') {
     const names = new Set();
@@ -69,13 +73,24 @@ function resolvedBy(file, text) {
         if (at > 0) names.add(spec.slice(0, at));
       }
     }
-    return (name) => names.has(name);
+    return listed(names);
   }
-  // pnpm-lock.yaml, bun.lock: the name as a key or a path segment.
-  return (name) => {
-    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`(?:^|[\\s'"/{,])${n}(?:@|['"]?:|/\\d)`, 'm').test(text);
+  // pnpm-lock.yaml, aube-lock.yaml, bun.lock: the name as a key or a path segment.
+  const quoted = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return {
+    has: (name) => new RegExp(`(?:^|[\\s'"/{,])${quoted(name)}(?:@|['"]?:|/\\d)`, 'm').test(text),
+    scope: (s) => new RegExp(`(?:^|[\\s'"/{,])${quoted(s)}/[^\\s'"@/]+[@/]\\d`, 'm').test(text),
   };
+}
+
+// Whether a lockfile says itself that it installs the package in directory
+// rel, as it does for a workspace and for a dependency on file:rel.
+function installs(file, text, rel) {
+  const base = posix.basename(file);
+  if (base === 'package-lock.json' || base === 'npm-shrinkwrap.json') return Object.hasOwn(JSON.parse(text).packages ?? {}, rel);
+  const dir = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:file|link|portal|workspace):(?:\\./)?${dir}(?![\\w./-])`).test(text)
+    || /^(?:pnpm|aube)-lock\.yaml$/.test(base) && new RegExp(`^ {2}['"]?${dir}['"]?:\\s*$`, 'm').test(text);
 }
 
 // Whether the package at dir is a workspace of the root at top: a glob in
@@ -108,16 +123,20 @@ export function run(root) {
   const index = tracked(root);
   const push = (check, severity, strength, rule, cwe, asvs, top10, key, loc, message, note) => {
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
-    findings.push(finding({
+    const f = finding({
       specialist: 'kerckhoffs', check, severity,
       fingerprint: fingerprint(check, ...key),
       message, floor: 'security', detection: ['config'], rules: [rule], where: { locations },
       extension: checked({ strength, cwe, asvs, top10, fix: { kind: 'guided', locations, note } }, loc.file),
-    }));
+    });
+    findings.push(f);
+    return f;
   };
   const manifests = walk(root, (n) => n === 'package.json').filter(outside);
   // A regular file inside the root with no symlink on the way, as walk() reads.
   const exists = (f) => within(root, join(root, f));
+  const readLock = (l) => decode(readFileSync(join(root, l)));
+  const resolvers = new Map();
   for (const file of manifests) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     const pkg = JSON.parse(text);
@@ -125,34 +144,51 @@ export function run(root) {
     const deps = Object.entries({ ...(pkg.optionalDependencies ?? {}), ...(pkg.devDependencies ?? {}), ...(pkg.dependencies ?? {}) })
       .filter(([, spec]) => typeof spec === 'string' && !LOCAL_SPEC.test(spec.trim()));
     if (!deps.length) return;
-    // The lockfile: in this directory, or in a workspace root above it
-    // whose workspaces (package.json, or pnpm-workspace.yaml) take it in.
-    let lock = LOCKFILES.map((l) => (dir ? `${dir}/${l}` : l)).find(exists) ?? null;
-    for (let d = dir; !lock && d; ) {
+    // Its lockfiles: in this directory, and in each root above it that takes
+    // it in, by its workspaces or by what the lockfile itself records.
+    const inDir = (d) => LOCKFILES.map((l) => (d ? `${d}/${l}` : l)).filter(exists);
+    const locks = inDir(dir);
+    for (let d = dir; d; ) {
       d = posix.dirname(d) === '.' ? '' : posix.dirname(d);
-      const found = LOCKFILES.map((l) => (d ? `${d}/${l}` : l)).find(exists);
-      if (found && memberOf(root, d, dir)) lock = found;
+      const found = inDir(d);
+      if (!found.length) continue;
+      const member = memberOf(root, d, dir);
+      locks.push(...found.filter((l) => member || !UNREAD.has(posix.basename(l)) && perFile(gaps, l, () => installs(l, readLock(l), d ? dir.slice(d.length + 1) : dir), false)));
     }
     const app = pkg.private === true || !['main', 'module', 'exports', 'bin', 'files'].some((k) => k in pkg);
-    const keptOut = lock && !(index.paths?.has(lock) ?? false) && ignored(lock);
-    if (app && (!lock || keptOut)) {
+    const keptOut = locks.length && locks.every((l) => !(index.paths?.has(l) ?? false) && ignored(l)) ? locks[0] : null;
+    if (app && (!locks.length || keptOut)) {
       push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
         keptOut
-          ? `${lock} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
+          ? `${keptOut} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
           : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above). Each install takes whatever versions the registry serves that day, so production can run code nobody tested, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
-        keptOut ? `Delete the .gitignore rule that matches ${posix.basename(lock)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : 'Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.');
+        keptOut ? `Delete the .gitignore rule that matches ${posix.basename(keptOut)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : 'Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.');
     }
-    if (!lock) return;
-    const resolved = perFile(gaps, lock, () => resolvedBy(lock, decode(readFileSync(join(root, lock)))), null);
-    if (resolved === null) { if (posix.basename(lock) === 'bun.lockb') notes.push(`${lock}: binary, not read; ${file}'s dependencies are not compared with it`); return; }
+    if (!locks.length) return;
+    const read = [];
+    let unread = 0;
+    for (const l of locks) {
+      if (UNREAD.has(posix.basename(l))) { unread++; notes.push(`${l}: ${posix.basename(l) === 'bun.lockb' ? 'binary, ' : ''}not read; ${file}'s dependencies are not compared with it`); continue; }
+      if (!resolvers.has(l)) resolvers.set(l, perFile(gaps, l, () => resolvedBy(l, readLock(l)), null));
+      if (resolvers.get(l)) read.push({ file: l, ...resolvers.get(l) }); else unread++;
+    }
+    if (!read.length) return;
+    const named = read.map((l) => l.file).join(' and ');
+    for (const l of read) {
+      const behind = deps.filter(([name]) => !l.has(name) && read.some((o) => o.has(name)));
+      if (behind.length) notes.push(`${l.file}: does not record ${behind.length} of ${file}'s dependencies that another lockfile does, so it is out of date; delete it if nothing installs from it`);
+    }
     const lines = text.split('\n');
     for (const [name] of deps) {
-      if (resolved(name)) continue;
+      if (read.some((l) => l.has(name))) continue;
       const at = lines.findIndex((l) => l.includes(JSON.stringify(name) + ':') || l.includes(JSON.stringify(name) + ' :'));
       const line = at >= 0 ? at + 1 : 1;
-      push('missing-package', 'warning', 'MUST', 'DEP-02', ['CWE-1357', 'CWE-829'], ['v5.0.0-15.2.4'], ['A03:2025', 'A08:2025'], [file, name], { file, line, ...(at >= 0 ? { column: lines[at].indexOf('"') + 1 } : {}) },
-        `${file}:${line} declares ${name}, and ${lock} never resolved it: the install that wrote the lockfile did not fetch it. That is what a package name that does not exist looks like (anyone can register it later, and the next install then runs their code), or a name added by hand and never installed. Check the name on the registry and in the code that imports it; remove it, correct it, or install it so the lockfile records it.`,
-        `Look ${name} up on the registry yourself: if it does not exist or is not the package the code means, remove it or correct the name; if it is right, run the install so ${posix.basename(lock)} records it, and commit both files.`);
+      const said = push('missing-package', 'warning', 'MUST', 'DEP-02', ['CWE-1357', 'CWE-829'], ['v5.0.0-15.2.4'], ['A03:2025', 'A08:2025'], [file, name], { file, line, ...(at >= 0 ? { column: lines[at].indexOf('"') + 1 } : {}) },
+        `${file}:${line} declares ${name}, and ${named} never resolved it: the install that wrote the lockfile did not fetch it. That is what a package name that does not exist looks like (anyone can register it later, and the next install then runs their code), or a name added by hand and never installed. Check the name on the registry and in the code that imports it; remove it, correct it, or install it so the lockfile records it.`,
+        `Look ${name} up on the registry yourself: if it does not exist or is not the package the code means, remove it or correct the name; if it is right, run the install so ${posix.basename(read[0].file)} records it, and commit both files.`);
+      const scope = name.startsWith('@') ? name.split('/')[0] : null;
+      if (unread) byHand(said, 'another lockfile covers this manifest and could not be read, and it may record the package');
+      else if (scope && read.some((l) => l.scope(scope))) byHand(said, `the lockfile has other packages of ${scope}, so that scope has an owner and nobody else can publish the name; what is certain is only that the lockfile is behind package.json, which npm ci refuses`);
     }
   });
   // Scripts and styles from a package CDN with no integrity.
