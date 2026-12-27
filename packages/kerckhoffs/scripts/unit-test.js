@@ -2415,6 +2415,11 @@ const fileOf = (f) => f.where.locations[0].file;
   guarded('csrf', 'an app that reads JSON bodies alone', 'none', { ...site, 'server.js': APP('', 'express.json()') }, { 'server.js': APP() });
   guarded('csrf', 'a method no form can send is left to a person', 'by hand', { ...site, 'routes/account.js': WRITES('put') }, { 'routes/account.js': WRITES('post') });
   guarded('csrf', 'a cookie the code sets SameSite=Lax is left to a person', 'by hand', { ...site, 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'lax' });\n" }, { 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'none', secure: true });\n" });
+
+  const RENAME = (guard) => `'use server';\nimport { getCurrentUser } from '../lib/me';\nexport async function rename(formData) {\n${guard}  await db.team.update({ where: { id: 1 }, data: { name: formData.get('name') } });\n}\n`;
+  const ME = "import { getServerSession } from 'next-auth';\nexport async function getCurrentUser() { const session = await getServerSession(); const dbUser = await db.user.findUnique({ where: { id: session?.user?.id } }); return { dbUser }; }\n";
+  guarded('unauthenticated-write', 'the caller comes out of a helper and is asked for', 'none', { 'lib/me.js': ME, 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  if (!dbUser) return;\n') }, { 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  console.log(dbUser);\n') });
+  guarded('unauthenticated-write', 'a cookie taken off the answer is no write', 'none', { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE() {\n  const jar = await cookies();\n  jar.delete('theme');\n  return Response.json({});\n}\n" }, { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE(req) {\n  const jar = await cookies();\n  const theme = jar.get('theme');\n  await db.theme.delete({ where: { id: theme.value } });\n  return Response.json({});\n}\n" });
 }
 
 rmSync(UNIT, { recursive: true, force: true });

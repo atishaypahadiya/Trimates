@@ -15,9 +15,11 @@
 // On Hono and Fastify a POST that only adds a row, and refuses nobody, is left
 // as not judged: a guest may be meant to.
 //
-// Not seen: authentication in a router mounted from another file, a
-// middleware whose name says nothing of auth, and a write in a helper the
-// handler calls.
+// A check in a function the handler calls, or before its router where another
+// file mounts that, is followed (lib/guards.js).
+//
+// Not seen: a middleware on the route whose name says nothing of auth, and a
+// write in a helper the handler calls.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,6 +36,9 @@ import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { kept, quiet } from '../lib/app/quiet.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { NOT_BUILT, asksWho, callerKnown, keepsNothing, notBuilt } from '../lib/guards.js';
 
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
@@ -49,11 +54,12 @@ const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|
 const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
 
 // The first write in a handler: its token index, or -1.
-function firstWrite(tokens, from, to) {
+function firstWrite(ctx, from, to) {
+  const { tokens } = ctx;
   for (let i = from; i <= to; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
-    if (WRITE_CALL.test(t.value) && isPunct(tokens[i - 1], '.')) return i;
+    if (WRITE_CALL.test(t.value) && isPunct(tokens[i - 1], '.') && !keepsNothing(ctx, from, i)) return i;
     if (['query', 'execute', 'exec', 'run', 'none', 'any', 'one'].includes(t.value)) {
       const close = closing(tokens, i + 1);
       const first = tokens[i + 2];
@@ -181,6 +187,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const follow = follower(root);
   const report = (r, write, how, named, locations, gives = null, open = null, staff = null, sure = false) => {
     const doubt = open ?? (gives === 'unclear' ? 'it is a sign-up, and what the new account may do could not be read from the code' : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null);
     findings.push(weigh(r.framework, finding({
@@ -216,10 +223,11 @@ export function run(root) {
       const { from, to, req } = r.handler;
       const reads = readsSession(tokens, from, to, req);
       if (r.method === 'POST' && !reads) continue;
-      const w = firstWrite(tokens, from, to);
+      const ctx = follow.own(file, text, tokens);
+      const w = firstWrite(ctx, from, to);
       if (w < 0) continue;
       judged++;
-      if (authenticatedAt(r, uses, tokens, w)) continue;
+      if (authenticatedAt(r, uses, tokens, w) || callerKnown(follow, ctx, from, w) || !r.kind && follow.outside(file, asksWho)) continue;
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line, column: tokens[w].column };
       const locations = write.line === route.line ? [route] : [route, write];
@@ -236,6 +244,7 @@ export function run(root) {
         r.uncovered ? `; ${r.uncovered.file} authenticates the paths its matcher lists, and the matcher (line ${r.uncovered.line}) leaves ${r.path} out` : '',
       ].join('');
       report({ method: r.method, path: r.path, file }, write, how, middlewareOf(r, uses).some((m) => authMiddleware(m.name)), locations);
+      if (notBuilt(follow, ctx, r)) byHand(findings.at(-1), NOT_BUILT);
     }
   });
   const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };
