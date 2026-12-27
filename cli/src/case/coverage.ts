@@ -43,9 +43,42 @@ export const renders = (files: Source[]) => files.some((s) => RENDERS.test(s.fil
 
 const shape = (path: string) => path.replace(/\/$/, '').replace(/\/(?:\([^)]*\)|@[^/]+)(?=\/|$)/g, '').replace(/:[^/]+|\[+[^\]]*\]+|\*/g, '*');
 
-// Where a route is written: a framework's file for its path, or the line that names its method and the longest
-// end of its path, since a router mounted elsewhere holds only the end.
-export function routePlace(files: Source[], route: string): { file: string; line: number } | undefined {
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const bare = (file: string) => file.replace(/\.[^./]+$/, '').replace(/\/index$/, '');
+const QUOTED = /(['"`])(\/[^'"`\s]*)\1/g;
+
+type Call = { file: string; line: number; exact: boolean; router: string };
+
+// Where a path is given to a method, with types before it or on the next line too. route('/a', router) is left out:
+// it mounts a router and is no route itself.
+function callsOf(files: Source[], method: string, path: string): Call[] {
+  const m = method.toLowerCase();
+  const call = new RegExp(`(\\w+)?\\s*\\.(${m}|all|on|route(?=\\([^,)]*\\)))(?:<[^()]*>)?\\(\\s*(['"\`])${escaped(path)}\\3|(?:method|url):[^\\n]*(['"\`])${escaped(path)}\\4`, 'g');
+  return files.flatMap(({ file, lines }) => {
+    const text = lines.join('\n');
+    return [...text.matchAll(call)].map((hit) => {
+      const start = hit.index + (hit[1] ? hit[0].indexOf(hit[1]) : hit[0].length - hit[0].trimStart().length);
+      return { file, line: text.slice(0, start).split('\n').length, exact: hit[2] === m, router: hit[1] ?? '' };
+    });
+  });
+}
+
+// Whether some line mounts this router at the end of what its own path leaves out.
+function mountedAt(files: Source[], call: Call, before: string): boolean {
+  return files.some(({ file, lines }) => {
+    const names = file === call.file ? [call.router] : lines.flatMap((l) => {
+      const from = /(?:\bfrom\s*|\brequire\(\s*)['"](\.[^'"]+)['"]/.exec(l);
+      if (!from || bare(posix.join(posix.dirname(file), from[1]!)) !== bare(call.file)) return [];
+      return (l.slice(0, from.index).match(/[\w$]+/g) ?? []).filter((w) => !['import', 'const', 'let', 'var', 'as', 'type', 'default'].includes(w));
+    });
+    return lines.some((l) => /\.(?:use|route|register)\(/.test(l) && names.some((n) => n && new RegExp(`[(,\\s]${escaped(n)}\\s*[,)(]`).test(l)) && [...l.matchAll(QUOTED)].some((q) => `${shape(before)}/`.endsWith(`${shape(q[2]!)}/`)));
+  });
+}
+
+// Where a route is written: a framework's file for its path, or the call that names its method and the longest
+// end of its path, since a router mounted elsewhere holds only the end. Every place it can be, when the mount
+// does not settle it: naming one of them could tick the wrong one.
+export function routePlaces(files: Source[], route: string): { file: string; line: number }[] {
   const [method, path] = route.split(' ') as [string, string];
   const own = files.find(({ file }) => {
     const m = /(?:^|\/)app\/(.*\/)?route\.[jt]sx?$/.exec(file);
@@ -55,22 +88,21 @@ export function routePlace(files: Source[], route: string): { file: string; line
   });
   if (own) {
     const i = own.lines.findIndex((l) => new RegExp(`export\\b.*\\b${method}\\b`).test(l));
-    return { file: own.file, line: i < 0 ? 1 : i + 1 };
+    return [{ file: own.file, line: i < 0 ? 1 : i + 1 }];
   }
   const parts = path.split('/').filter(Boolean);
+  const placed = (calls: Call[]) => calls.map(({ file, line }) => ({ file, line }));
   for (let from = 0; from <= parts.length; from++) {
-    const end = `/${parts.slice(from).join('/')}`;
-    if (from === parts.length && parts.length) return undefined;
-    const quoted = ["'", '"', '`'].map((q) => `${q}${end}${q}`);
-    const called = new RegExp(`\\.(?:${method.toLowerCase()}|all|on|route)\\(|method:|url:`);
-    const hits = files.flatMap(({ file, lines }) => lines.flatMap((l, i) => (quoted.some((q) => l.includes(q)) && called.test(l) ? [{ file, line: i + 1, exact: l.includes(`.${method.toLowerCase()}(`) }] : [])));
-    const best = hits.filter((h) => h.exact);
-    const one = best.length ? best : hits;
-    if (one.length === 1) return { file: one[0]!.file, line: one[0]!.line };
-    // Two routers with the same end: naming either could tick the wrong one.
-    if (one.length) return undefined;
+    const hits = callsOf(files, method, `/${parts.slice(from).join('/')}`);
+    const exact = hits.filter((h) => h.exact);
+    const calls = exact.length ? exact : hits;
+    if (!calls.length) continue;
+    if (!from) return placed(calls);
+    const mounted = calls.filter((c) => mountedAt(files, c, `/${parts.slice(0, from).join('/')}`));
+    // Every router has a '/', so that alone says nothing of whose it is.
+    if (mounted.length || from < parts.length) return placed(mounted.length ? mounted : calls);
   }
-  return undefined;
+  return [];
 }
 
 const ASKS = {
@@ -84,11 +116,16 @@ export function coverageFor(trade: Inspector, files: Source[], results: Partial<
   const items: Item[] = [];
   const add = (what: string, ask: string, place?: { file: string; line?: number }) => {
     const line = place?.line;
-    if (!items.some((i) => i.what === what && i.file === place?.file)) items.push({ trade, what, ask, ...(place ? { file: place.file, line: line ?? 1 } : {}) });
+    if (!items.some((i) => i.what === what && i.file === place?.file && i.line === (place && (line ?? 1)))) items.push({ trade, what, ask, ...(place ? { file: place.file, line: line ?? 1 } : {}) });
   };
   const isFile = new Set(files.map((f) => f.file));
   for (const f of results[trade]?.findings ?? []) if (!f.notRun && isFile.has(f.file)) add(`${f.rule} at ${f.file}:${f.line ?? 1}`, ASKS[trade].report, f);
-  if (trade !== 'itten') for (const r of new Set(results.kerckhoffs?.routes ?? [])) add(r, ASKS[trade].route, routePlace(files, r));
+  if (trade !== 'itten')
+    for (const r of new Set(results.kerckhoffs?.routes ?? [])) {
+      const places = routePlaces(files, r);
+      if (!places.length) add(r, ASKS[trade].route);
+      for (const p of places) add(r, ASKS[trade].route, p);
+    }
   for (const { file, lines } of files) {
     if (trade === 'itten' && PAGE.test(file)) add(`page ${posix.normalize(file)}`, ASKS.itten.page, { file, line: 1 });
     if (trade === 'kerckhoffs' && file.endsWith('.sql'))
