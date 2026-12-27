@@ -70,7 +70,8 @@ const noneLeft = () => expect(execFileSync('limactl', ['list', '-q']).toString()
 
 describe.skipIf(!REAL)('the proof inside a case, on real copies', () => {
   it('proves all that start_run proves, and says of a header the app does set that it was not seen missing', async () => {
-    for (const make of [shop, twoApps]) {
+    // Of the two apps only apps/api sends nosniff: that it is missing from apps/web is so, and must be seen.
+    for (const { make, sends, lacks } of [{ make: shop, sends: ['nosniff server.js'], lacks: [] }, { make: twoApps, sends: ['nosniff apps/api/server.js'], lacks: ['nosniff apps/web/server.js'] }]) {
       const at = make();
       try {
         const { run, check } = await both(at);
@@ -78,8 +79,8 @@ describe.skipIf(!REAL)('the proof inside a case, on real copies', () => {
         const { seen, notSeen, started } = await check();
         expect(proved.length).toBeGreaterThan(0);
         expect(seen).toEqual(expect.arrayContaining(proved));
-        expect(seen.filter((s) => s.startsWith('nosniff'))).toEqual([]);
-        expect(notSeen.some((s) => s.startsWith('nosniff'))).toBe(true);
+        expect(seen.filter((s) => s.startsWith('nosniff'))).toEqual(lacks);
+        expect(notSeen.filter((s) => s.startsWith('nosniff'))).toEqual(sends);
         expect(started).toContain(true);
         noneLeft();
       } finally {

@@ -250,13 +250,14 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       probes: [...(copy?.probes ?? []), ...got.probes.map(later)],
     };
     for (const t of tried) {
+      const app = t.copy === undefined ? undefined : copy.copies[t.copy]?.app;
       const on = t.on.length ? ` on ${t.on.slice(0, 5).join(', ')}` : '';
       const n = t.at === undefined ? undefined : reported[t.at]!.n;
       const about = t.finding.message;
       if (n !== undefined) shown.set(t, n);
       if (n === undefined) {
         // Kept as a check's report, since a dev server or a gap can leave it unsure.
-        if (t.state !== 'not-seen') shown.set(t, board.add({ by: COPY, kind: 'check', grade: t.state === 'seen' ? 'seen' : 'check', says: `${about}${t.reason ? ` (${t.reason})` : ''}`, places: [], trade: 'kerckhoffs', rule: t.finding.rule, finding: { ...t.finding, file: onRoute(t.finding) } }).n);
+        if (t.state !== 'not-seen') shown.set(t, board.add({ by: COPY, kind: 'check', grade: t.state === 'seen' ? 'seen' : 'check', says: `${about}${t.reason ? ` (${t.reason})` : ''}`, places: [], trade: 'kerckhoffs', rule: t.finding.rule, finding: { ...t.finding, file: onRoute(t.finding) }, ...(app ? { app } : {}) }).n);
       } else if (t.state === 'not-tried') untried.push({ n, reason: hide(t.reason ?? 'no reason was given') });
       else board.add({ by: COPY, kind: 'tried', grade: t.state === 'seen' ? 'seen' : 'check', says: t.state === 'seen' ? `Seen${on}${t.reason ? `, ${t.reason}` : ''}: ${about}` : `Tried and not seen${on}${t.reason ? `: ${t.reason}` : ''}`, places: [], trade: 'kerckhoffs', about: n });
     }

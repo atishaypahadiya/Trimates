@@ -32,6 +32,8 @@ export type Entry = {
   trade?: Inspector;
   rule?: string;
   finding?: Finding;
+  // Of several apps, the one whose running copy showed it: a route alone does not say.
+  app?: string;
   about?: number;
   // Of a try the model asked for: the entry that says what the probe saw. It proves that entry and not the model's words.
   is?: number;
@@ -114,8 +116,11 @@ export function levelOf(e: Entry, all: readonly Entry[]): Level {
 
 const PLACE = (p: Place) => `${p.file}:${p.from}${p.to > p.from ? `-${p.to}` : ''}`;
 
+// Where a check's report is, when it names no line.
+export const reportedAt = (e: Entry): string | undefined => e.finding && `${e.finding.file}${e.app ? ` of ${e.app}` : ''}`;
+
 export function entryLine(e: Entry, max = 400): string {
-  const where = e.places.length ? e.places.map(PLACE).join(', ') : (e.finding?.file ?? '');
+  const where = e.places.length ? e.places.map(PLACE).join(', ') : (reportedAt(e) ?? '');
   const says = e.says.length > max ? `${e.says.slice(0, max - 1)}…` : e.says;
   const unsure = e.kind === 'check' && (e.finding?.severity === 'info' || e.finding?.look) ? ', to check by hand' : '';
   return `#${e.n} ${e.by} ${e.kind}${e.about ? ` of #${e.about}` : ''}${e.rule ? ` ${e.rule}` : ''} [${e.grade}${unsure}${e.back ? `, checks: ${e.back}` : ''}] ${where}: ${says.replace(/\s+/g, ' ')}`;

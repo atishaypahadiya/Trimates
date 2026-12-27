@@ -1,7 +1,7 @@
 import { LIVE } from '../run/live-proof.js';
 import { countsText } from '../inspectors/types.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { type Entry, type Level, levelOf, rulesOf } from './board.js';
+import { type Entry, type Level, levelOf, reportedAt, rulesOf } from './board.js';
 import type { CaseReport } from './case.js';
 import type { Ended } from './converse.js';
 import { HARNESSES } from './harness.js';
@@ -27,7 +27,7 @@ export function triedOf(r: CaseReport) {
   return {
     copies: (r.copy?.copies ?? []).map(({ ms, reports, ...c }) => ({ ...c, minutes: minutes(ms), reports: reports.map((i) => reported[i]!.n) })),
     ...(r.noCopy ? { noCopy: r.noCopy } : {}),
-    reports: reported.map((e) => ({ n: e.n, rule: e.rule, became: became(e.n), reason: r.untried.find((u) => u.n === e.n)?.reason })),
+    reports: reported.map((e) => ({ n: e.n, rule: e.rule, ...(e.app ? { app: e.app } : {}), became: became(e.n), reason: r.untried.find((u) => u.n === e.n)?.reason })),
     // What the model asked to have tried, and what the probe had done there.
     asked: r.asked.map(({ copy: _, ...a }) => a),
     stories: r.stories.map((s): TriedStory => {
@@ -49,7 +49,7 @@ const OPEN_SHOWN = 15;
 const some = (list: string[], max: number) => `${list.slice(0, max).join(', ')}${list.length > max ? ` and ${list.length - max} more` : ''}`;
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const placesOf = (e: Entry) => (e.places.length ? e.places.map((p) => `${p.file}:${p.from}`) : e.finding ? [e.finding.file] : []);
+const placesOf = (e: Entry) => (e.places.length ? e.places.map((p) => `${p.file}:${p.from}`) : e.finding ? [reportedAt(e)!] : []);
 
 function storyText(s: Story, r: CaseReport): string {
   const entries = entriesOf(s).map((n) => r.board.get(n)!);

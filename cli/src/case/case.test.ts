@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type Brain, BrainError, type ChatMessage, type StreamPart } from '../brain/brain.js';
 import { countOf, type Finding, type InspectorResult, type KnownCheck } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
+import { entryLine } from './board.js';
 import { type CaseInput, runCase } from './case.js';
 import type { CopyProof, Tried } from './prove.js';
 import { reportText } from './report.js';
@@ -292,6 +293,16 @@ describe('a case', () => {
       asked: [],
       stories: [{ title: 'Anyone reads any order', level: 'proved', tried: 'seen', on: ['GET /orders/:id'], reasons: [], minutes: 1.5, probe: true, kinds: ['kerckhoffs object-ownership'] }],
     });
+  });
+
+  it('names the app of what only the running copy showed, when there are several', async () => {
+    const live = (n: number): Tried => ({ copy: n, finding: { rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no Content-Security-Policy.', routes: ['GET /'] }, state: 'seen', on: [] });
+    const copy: CopyProof = { ...seen({ state: 'not-tried', reason: 'x', on: [] }), tried: [live(0), live(1)], copies: ['apps/web', 'apps/api'].map((app) => ({ app, start: 'npm start', started: true, ms: 1, reports: [] })) };
+    const { r } = await run(() => ['Done.'], { prove: async () => copy });
+    expect(reportText(r)).toContain('- Kerckhoffs csp-missing (2): GET / of apps/web, GET / of apps/api');
+    expect(entryLine(r.board.entries.at(-1)!)).toContain('GET / of apps/api: GET / has no');
+    const { r: one } = await run(() => ['Done.'], { prove: async () => ({ ...copy, tried: [live(0)], copies: [{ start: 'npm start', started: true, ms: 1, reports: [] }] }) });
+    expect(reportText(one)).toMatch(/csp-missing: GET \/$/m);
   });
 
   it('raises a story by what the copy showed after it was written', async () => {
