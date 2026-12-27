@@ -4,7 +4,7 @@ import { type Entry, type Level, levelOf } from './board.js';
 import type { CaseReport } from './case.js';
 import type { Ended } from './converse.js';
 import { HARNESSES } from './harness.js';
-import { type Said, saidLevel, type Story } from './stories.js';
+import { type Aside, type Said, saidLevel, type Story } from './stories.js';
 
 export const LEVEL_SAID: Record<Level, string> = { proved: 'Proved', likely: 'Likely', look: 'Worth a look' };
 const SHOWN = 5;
@@ -52,6 +52,10 @@ const endedSaid = (e: Ended): string | undefined => {
   }
 };
 
+// For the file beside the board: what was set aside, in full, each with the reading that did it.
+export const asideText = (aside: Aside[]): string =>
+  aside.map(({ entry, why }) => `${entry.kind === 'check' ? `${INSPECTORS[entry.trade!].name} ${entry.rule}` : 'Found by the model'}, ${placesOf(entry).join(', ') || 'no place named'}\n${entry.says}\nSet aside because: ${why.says} (${placesOf(why).join(', ')})\n`).join('\n');
+
 export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
@@ -63,6 +67,11 @@ export function reportText(r: CaseReport): string {
   const lookRest = restText(rest('look'));
   if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
   if (!out.length) out.push('Nothing was found. That is not a promise that nothing is there; what was not looked at is below.');
+
+  if (r.aside.length) {
+    const one = r.aside.length === 1;
+    out.push(`Set aside: ${count(r.aside.length, 'report')}. A reading of the code says otherwise.${r.asideFile ? ` ${one ? 'It is' : 'They are'} in ${r.asideFile}, ${one ? 'with the reason' : 'each with the reason'}.` : ''}`);
+  }
 
   const trades = (list: readonly (keyof typeof HARNESSES)[]) => list.map((t) => HARNESSES[t].trade.toLowerCase()).join(', ');
   add('Not looked at', [

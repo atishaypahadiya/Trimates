@@ -13,6 +13,11 @@ const MAX_SENTENCES = 8;
 const MAX_TEXT = 1000;
 
 const said = { type: 'object', properties: { text: { type: 'string', description: 'One sentence.' }, entries: { type: 'array', items: { type: 'integer' }, description: 'The numbers of the entries it rests on.' } }, required: ['text', 'entries'] };
+export const READ_PLACES: ToolSpec = {
+  name: 'read_places',
+  description: 'The code at the places of these entries, with the lines around them.',
+  parameters: { type: 'object', properties: { entries: { type: 'array', items: { type: 'integer' }, description: 'The numbers of the entries.' } }, required: ['entries'] },
+};
 export const TELL: ToolSpec = {
   name: 'tell_stories',
   description: 'The report for the person: every story, the most important first.',
@@ -88,10 +93,25 @@ export function readStories(input: Record<string, unknown>, board: Board): { sto
   return { stories, wrong, mend };
 }
 
+export type Aside = { entry: Entry; why: Entry };
+
+// What a reading of the code holds to be no problem, and no other reading holds to be one. In a story it is told
+// there, with the evidence split; seen on the running copy, no reading can put it aside.
+export function setAside(stories: Story[], board: Board): Aside[] {
+  const told = new Set(stories.flatMap((s) => [...s.wrong, s.means, s.fix].flatMap((x) => x.entries)));
+  return board.entries.flatMap((entry) => {
+    const said = (kind: Entry['kind']) => board.entries.find((o) => o.about === entry.n && o.kind === kind && o.grade !== 'guess');
+    const why = said('dispute');
+    return why && isProblem(entry) && entry.grade !== 'seen' && !told.has(entry.n) && !said('agree') ? [{ entry, why }] : [];
+  });
+}
+
 // What was reported and is in no story, or is surer than every story it is in: listed under them, so nothing is
 // lost by being forgotten or told beside something doubtful.
 export function untold(stories: Story[], board: Board): Entry[] {
+  const aside = new Set(setAside(stories, board).map((a) => a.entry));
   return board.entries.filter((e) => {
+    if (aside.has(e)) return false;
     const level = levelOf(e, board.entries);
     return isProblem(e) && !stories.some((s) => surer(s.level, level) <= 0 && [...s.wrong, s.means, s.fix].some((x) => x.entries.includes(e.n)));
   });

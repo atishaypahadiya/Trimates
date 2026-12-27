@@ -205,6 +205,60 @@ describe('a case', () => {
     expect([await levels(at), await levels([])]).toEqual(['look', 'likely']);
   });
 
+  const DISPUTE = post({ kind: 'dispute', about: 2, says: 'The table is small.', places: [{ file: 'src/orders.js', from: 4, to: 4, quote: 'select * from orders' }] });
+  it('does not tell a report the model set aside as a problem, and says how many there are and where they can be read', async () => {
+    const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
+    dirs.push(dirname(file));
+    const { r } = await run((t) => (trade(t) === 'erlang' ? ([[READ], [DISPUTE]][t.round] ?? ['Done.']) : ['Done.']), { boardFile: file });
+    const text = reportText(r);
+    expect(text).not.toContain('unbounded-query');
+    expect(text).toContain('Kerckhoffs object-ownership: src/orders.js:7');
+    expect(text).toContain(`Set aside: 1 report. A reading of the code says otherwise. It is in ${join(dirname(file), 'set-aside.txt')}, with the reason.`);
+    expect(readFileSync(join(dirname(file), 'set-aside.txt'), 'utf8')).toBe('Erlang unbounded-query, src/orders.js:4\nGET /orders reads every row.\nSet aside because: The table is small. (src/orders.js:4)\n');
+    expect(r.untold.map((e) => e.n)).toEqual([1]);
+  });
+
+  it('sets nothing aside when another reading holds the report to be right, or it is in a story', async () => {
+    const agree = post({ ...DISPUTE.input, kind: 'agree', says: 'It grows every day.' });
+    const split = await run((t) => (trade(t) === 'erlang' ? ([[READ], [DISPUTE]][t.round] ?? ['Done.']) : trade(t) === 'kerckhoffs' ? ([[READ], [agree]][t.round] ?? ['Done.']) : ['Done.']));
+    expect(reportText(split.r)).toMatch(/Worth a look, not sure\n[\s\S]*Erlang unbounded-query: src\/orders\.js:4/);
+    const told = await run((t) => (trade(t) === 'erlang' ? ([[READ], [DISPUTE]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('All rows', [2])] } }] : ['Done.']));
+    expect(reportText(told.r)).not.toContain('Set aside');
+  });
+
+  it('lets the writer of the stories read the places its entries name, and nothing else', async () => {
+    const { sent } = await run((t) => {
+      if (trade(t) !== 'stories') return ['Done.'];
+      return [[{ tool: 'read_places', input: { entries: [2, 99] } }, READ], [{ tool: 'tell_stories', input: { stories: [story('All rows', [2])] } }]][t.round] ?? ['Done.'];
+    });
+    const answer = heard(sent.find((t) => trade(t) === 'stories' && t.round === 1)!);
+    expect(answer).toMatch(/src\/orders\.js\n1\timport[\s\S]*4\t.*select \* from orders/);
+    expect(answer).toContain('There is no tool called read_file');
+  });
+
+  it('stops the writer from reading for ever, and still gets the stories', async () => {
+    const { r } = await run((t) => (trade(t) !== 'stories' ? ['Done.'] : heard(t).includes('Tell the stories now') ? [{ tool: 'tell_stories', input: { stories: [story('All rows', [2])] } }] : [{ tool: 'read_places', input: { entries: [2] } }]));
+    expect(r.stories).toHaveLength(1);
+  });
+
+  const FINISH = { tool: 'finish', input: {} };
+  const rounds = (sent: Turn[], who: string) => sent.filter((t) => trade(t) === who).length;
+  it('ends in the turn of the last post, without sending everything once more', async () => {
+    const good = post({ kind: 'fact', says: 'Orders are per shop.', places: [START] });
+    const { r, sent } = await run((t) => (trade(t) === 'stories' ? ['Done.'] : t.round === 0 ? [READ, { tool: 'read_file', input: { path: 'src/Orders.jsx' } }] : [good, FINISH]));
+    expect([rounds(sent, 'erlang'), r.conversations.map((c) => c.ended.why)]).toEqual([2, ['done', 'done', 'done']]);
+  });
+
+  it('does not end while places are open, a post was refused or a check gave a reason to look again', async () => {
+    const open = await run((t) => [FINISH]);
+    expect(rounds(open.sent, 'erlang')).toBe(3);
+    expect(heard(open.sent.find((t) => trade(t) === 'erlang' && t.round === 1)!)).toContain('still not looked at');
+    const after = async (p: Part) => rounds((await run((t) => (trade(t) !== 'kerckhoffs' ? ['Done.'] : t.round === 0 ? [READ] : t.round === 1 ? [p, FINISH] : [FINISH]))).sent, 'kerckhoffs');
+    expect(await after(post({ kind: 'fact', says: 'x', places: [{ ...START, quote: 'not there' }] }))).toBe(3);
+    expect(await after(post({ kind: 'problem', says: 'GET /orders takes any field.', rule: 'mass-assignment', places: [{ file: 'src/orders.js', from: 3, to: 3, quote: "'/orders'" }] }))).toBe(3);
+    expect(await after(post({ kind: 'fact', says: 'x', places: [START] }))).toBe(2);
+  });
+
   it('gives what one posts to the others with the board, and to no one without it', async () => {
     const script = (t: Turn): Part[] | Promise<Part[]> => {
       if (trade(t) === 'kerckhoffs') return [[READ], [post({ kind: 'fact', says: 'Orders are per shop.', places: [START] })]][t.round] ?? ['Done.'];

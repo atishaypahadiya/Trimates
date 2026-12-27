@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { Refused } from '../agents/own-fixer.js';
 import type { Brain, ToolCall, ToolSpec } from '../brain/brain.js';
 import { hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
@@ -10,8 +12,9 @@ import { type Answer, Budget, converse, type Ended } from './converse.js';
 import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.js';
 import { HARNESSES, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
+import { asideText } from './report.js';
 import type { Snapshot } from './snapshot.js';
-import { readStories, type Story, TELL, untold } from './stories.js';
+import { type Aside, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
 
 // How the model works on a case: one conversation with every harness, or one for each at the same time, which
 // share the board or do not. What the checks do, and what counts as evidence, is the same in all of them.
@@ -22,7 +25,10 @@ export const LIMITS: Limits = { tokens: 1_500_000, ms: 20 * 60_000, rounds: 40 }
 // The rest is kept for the stories.
 const LOOKING = 2 / 3;
 const NUDGES = 2;
-const STORY_ROUNDS = 4;
+const STORY_ROUNDS = 7;
+// How often the writer of the stories may read, and how many lines around a place it gets.
+const STORY_READS = 3;
+const AROUND = 20;
 const MAX_PLACES = 8;
 const MAX_POSTS = 200;
 // Of one rule's reports, how many are written out; the others are given by number.
@@ -58,6 +64,9 @@ export type CaseReport = {
   board: Board;
   stories: Story[];
   untold: Entry[];
+  aside: Aside[];
+  // Where those are written out, when the board is kept.
+  asideFile?: string;
   items: Item[];
   open: Item[];
   notListed: number;
@@ -99,6 +108,7 @@ function toolsFor(checks: Checked[], shares: boolean): ToolSpec[] {
         required: ['kind', 'says'],
       },
     },
+    { name: 'finish', description: 'Say that you have read your list and posted what you found. Call it in the same turn as your last posts.', parameters: { type: 'object', properties: {} } },
     { name: 'board_read', description: shares ? 'Entries of the board in full, yours and the others’.' : 'Entries of the board in full: the reports of the checks, and what you posted.', parameters: { type: 'object', properties: { numbers: { type: 'array', items: { type: 'integer' } } }, required: ['numbers'] } },
   ];
 }
@@ -168,28 +178,35 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   let refusedSentences = 0;
   let posts = 0;
   const conversations: Conversation[] = [];
-  const report = (stories: Story[], storyEnd?: Ended): CaseReport => ({
-    base: o.snapshot.base,
-    credentials: o.snapshot.credentials,
-    skipped: o.snapshot.skipped,
-    checks,
-    away,
-    board,
-    stories,
-    untold: untold(stories, board),
-    items,
-    open: items.filter(isOpen),
-    notListed: lists.reduce((n, l) => n + l.left, 0),
-    conversations,
-    ...(storyEnd ? { storyEnd } : {}),
-    refusedPosts,
-    refusedSentences,
-    ...(o.brain ? {} : { noBrain: o.noBrain ?? 'no model is connected' }),
-    tokens: budget.spent,
-    sentAgain: budget.again,
-    tokensGuessed: budget.guessed,
-    ms: Date.now() - started,
-  });
+  const report = (stories: Story[], storyEnd?: Ended): CaseReport => {
+    const aside = setAside(stories, board);
+    const asideFile = o.boardFile && aside.length ? join(dirname(o.boardFile), 'set-aside.txt') : undefined;
+    if (asideFile) writeFileSync(asideFile, asideText(aside), { mode: 0o600 });
+    return {
+      base: o.snapshot.base,
+      credentials: o.snapshot.credentials,
+      skipped: o.snapshot.skipped,
+      checks,
+      away,
+      board,
+      stories,
+      untold: untold(stories, board),
+      aside,
+      ...(asideFile ? { asideFile } : {}),
+      items,
+      open: items.filter(isOpen),
+      notListed: lists.reduce((n, l) => n + l.left, 0),
+      conversations,
+      ...(storyEnd ? { storyEnd } : {}),
+      refusedPosts,
+      refusedSentences,
+      ...(o.brain ? {} : { noBrain: o.noBrain ?? 'no model is connected' }),
+      tokens: budget.spent,
+      sentAgain: budget.again,
+      tokensGuessed: budget.guessed,
+      ms: Date.now() - started,
+    };
+  };
   const { brain } = o;
   if (!brain || o.signal.aborted || !taking.length) return report([]);
 
@@ -204,9 +221,11 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     const sees = (e: Entry) => way !== 'apart' || e.by === by;
     let told = board.entries.length;
     let nudges = 0;
+    // Something in this turn's answers the model has to see before it can be done.
+    let unread = false;
 
     const post = (input: Record<string, unknown>): Answer => {
-      const no = (output: string): Answer => (refusedPosts++, { output: `Not posted: ${output}.`, isError: true });
+      const no = (output: string): Answer => (refusedPosts++, (unread = true), { output: `Not posted: ${output}.`, isError: true });
       if (posts >= MAX_POSTS) return no('the board is full');
       const kind = input.kind as Post;
       if (!POSTS.includes(kind)) return no(`kind is one of ${POSTS.join(', ')}`);
@@ -227,6 +246,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       const says = input.says.trim().slice(0, 1000);
       const rule = kind === 'problem' ? (typeof input.rule === 'string' && input.rule !== 'other' ? input.rule.slice(0, 80) : 'other') : undefined;
       const back = kind === 'problem' ? goBack(rule, says, places, checks) : undefined;
+      if (back?.back === 'quiet') unread = true;
       posts++;
       const e = board.add({ by, kind, grade: places.length ? 'read' : 'guess', says, places, ...(trades.length === 1 ? { trade: trades[0]! } : {}), ...(rule ? { rule } : {}), ...(about ? { about: about.n } : {}), ...(back ? { back: back.back, ...(back.said ? { backSaid: back.said } : {}) } : {}) });
       const held = {
@@ -257,6 +277,12 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
             const may = wanted.filter((e) => e.kind === 'check' || sees(e));
             return may.length ? { output: asData(may.map((e) => entryLine(e, 2000)).join('\n')) } : { output: 'No such entries.', isError: true };
           }
+          case 'finish': {
+            const mine = (n?: number) => board.get(n)?.by === by;
+            const asked = way === 'board' && board.entries.slice(told).some((e) => e.by !== by && (e.kind === 'question' || mine(e.about)));
+            const left = stillOpen();
+            return left ? { output: left } : unread || asked ? { output: 'Not yet: read the answers of this turn first.' } : { output: 'Done.', last: true };
+          }
           default:
             return { output: `There is no tool called ${call.name}.`, isError: true };
         }
@@ -266,7 +292,12 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     };
 
     const list = (some: Item[]) => some.map((i) => `- ${i.what}${i.file ? ` (${i.file}:${i.line})` : ' (find where it is)'}: ${i.ask}`).join('\n');
+    const stillOpen = () => {
+      const open = mine.filter((i) => i.file && isOpen(i));
+      return open.length && nudges++ < NUDGES ? `These are still not looked at. Read each place, or stop again and they are named in the report as not looked at.\n${asData(hide(list(open.slice(0, 40))))}` : undefined;
+    };
     const news = () => {
+      unread = false;
       const fresh = board.entries.slice(told).filter((e) => e.by !== by);
       told = board.entries.length;
       return way === 'board' && fresh.length ? `New on the board from the others.\n${asData(boardText(fresh))}` : undefined;
@@ -278,10 +309,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       tools,
       answer,
       news,
-      more: () => {
-        const open = mine.filter((i) => i.file && isOpen(i));
-        return open.length && nudges++ < NUDGES ? `These are still not looked at. Read each place, or stop again and they are named in the report as not looked at.\n${asData(hide(list(open.slice(0, 40))))}` : undefined;
-      },
+      more: stillOpen,
       budget,
       share: LOOKING,
       maxRounds: limits.rounds,
@@ -297,12 +325,36 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   o.said?.('writing the report');
   let stories: Story[] = [];
   let tries = 0;
+  let reads = 0;
+  const reader = makeReader(o.snapshot.at, hide);
+  const readAround = (numbers: unknown): Answer => {
+    if (reads++ >= STORY_READS) return { output: 'No more reading. Tell the stories now.', isError: true };
+    const byFile = new Map<string, [number, number][]>();
+    for (const p of (Array.isArray(numbers) ? numbers : []).slice(0, 50).flatMap((n) => board.get(n)?.places ?? [])) byFile.set(p.file, [...(byFile.get(p.file) ?? []), [Math.max(1, p.from - AROUND), p.to + AROUND]]);
+    const parts: string[] = [];
+    for (const [file, spans] of byFile) {
+      const joined: [number, number][] = [];
+      for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
+        const last = joined.at(-1);
+        if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+        else joined.push([from, to]);
+      }
+      for (const [from, to] of joined)
+        try {
+          parts.push(reader.read(file, from, to));
+        } catch (error) {
+          parts.push(error instanceof Refused ? error.message : `${file} could not be read`);
+        }
+    }
+    return parts.length ? { output: asData(parts.join('\n\n')) } : { output: 'Those entries name no place.', isError: true };
+  };
   const storyEnd = await converse({
     brain,
     system: STORY_RULES,
     first: `The board:\n${asData(boardText(board.entries))}`,
-    tools: [TELL],
+    tools: [READ_PLACES, TELL],
     answer: (call) => {
+      if (call.name === READ_PLACES.name) return readAround(call.input.entries);
       if (call.name !== TELL.name) return { output: `There is no tool called ${call.name}.`, isError: true };
       const read = readStories(call.input, board);
       refusedSentences += read.wrong.length;
