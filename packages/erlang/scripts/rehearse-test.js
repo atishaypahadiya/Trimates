@@ -9,6 +9,10 @@ import { findPostgres, startDatabase } from '../lib/rehearse/database.js';
 import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
+import { bySite, settle, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
+import { compare } from '../lib/rehearse/improve.js';
+import { framesOf } from '../lib/rehearse/probes.js';
+import { fenceHolds } from '../lib/rehearse/fence.js';
 import { standIn } from '../lib/rehearse/stand-in.js';
 
 let failed = 0;
@@ -47,9 +51,9 @@ const reached = [];
 await new Promise((r) => outside.listen(0, '127.0.0.1', r));
 const elsewhere = outside.address().port;
 const stub = await standIn({ 'slow.example': { delayMs: 2000 }, 'pay.example': { status: 201, body: { paid: true } } });
-const ask = async (name, body, { path = '/' } = {}) => {
-  const run = await startApp({ ...app(name, `${SERVER}http.createServer(async (q, r) => { try { r.end(String(await (async () => { ${body} })())) } catch (e) { r.statusCode = 500; r.end(String(e.message)) } }).listen(Number(process.env.PORT ?? 3000), '0.0.0.0')`), standIn: stub });
-  try { const r = await fetch(guard.urlOn(run.app, path), { signal: AbortSignal.timeout(10_000) }); return { status: r.status, text: await r.text(), left: await run.escapes() }; } finally { await run.stop(); }
+const ask = async (name, body, { path = '/', prove } = {}) => {
+  const run = await startApp({ ...app(name, `${SERVER}http.createServer(async (q, r) => { try { r.end(String(await (async () => { ${body} })())) } catch (e) { r.statusCode = 500; r.end(String(e.message)) } }).listen(Number(process.env.PORT ?? 3000), '0.0.0.0')`), standIn: stub, ...(prove ? { prove } : {}) });
+  try { const r = await fetch(guard.urlOn(run.app, path), { signal: AbortSignal.timeout(10_000) }); return { status: r.status, text: await r.text(), left: await run.escapes(), programs: run.programs() }; } finally { await run.stop(); }
 };
 try {
   const paid = await ask('paid', "const r = await fetch('https://pay.example/charge', { method: 'POST', body: '1' }); return r.status + ' ' + await r.text()");
@@ -70,8 +74,20 @@ try {
   ok('outside: node:tls is refused', tls.text !== 'in' && tls.left.some((e) => /nobody\.example/.test(e.what)), JSON.stringify(tls));
   const udp = await ask('udp', "const d = (await import('node:dgram')).createSocket('udp4'); return new Promise((ok, no) => { d.on('error', no); d.send('x', 53, '192.0.2.1', (e) => e ? no(e) : ok('in')) })");
   ok('outside: a datagram is refused', udp.text !== 'in' && udp.left.some((e) => /192\.0\.2\.1/.test(e.what)), JSON.stringify(udp));
-  const program = await ask('program', "const { execFileSync } = await import('node:child_process'); return execFileSync('/bin/echo', ['in'])");
-  ok('outside: another program is refused, as nothing would watch what it reaches', !/^in/.test(program.text) && program.left.some((e) => /\/bin\/echo/.test(e.what)), JSON.stringify(program));
+  const none = async () => ({ holds: false, why: 'a test without one' });
+  const program = await ask('program', "const { execFileSync } = await import('node:child_process'); return execFileSync('/bin/echo', ['in'])", { prove: none });
+  ok('outside: with no second fence another program is refused, as nothing would watch what it reaches', !/^in/.test(program.text) && program.left.some((e) => /\/bin\/echo/.test(e.what)), JSON.stringify(program));
+  const held = await fenceHolds();
+  const bare = await fenceHolds({ wrap: (_, argv) => argv });
+  ok('fence: without the system behind it, the test of it says that it does not hold', !bare.holds && /was not refused|was reached|no fence/.test(bare.why), JSON.stringify(bare));
+  if (held.holds) {
+    const beside = await ask('beside', "const { execFileSync } = await import('node:child_process'); return execFileSync('/bin/echo', ['in'])");
+    ok('fence: behind it a program runs, and is named', /^in/.test(beside.text) && !beside.left.length && beside.programs.some((p) => p === '/bin/echo'), JSON.stringify(beside));
+    const curl = await ask('curl', `const { spawnSync } = await import('node:child_process'); return ['http://127.0.0.1:${elsewhere}/curl', 'http://192.0.2.1/'].map((u) => spawnSync('/usr/bin/curl', ['-s', '-m', '2', u]).status).join()`);
+    ok('fence: what it starts reaches neither another program here nor an address outside', curl.text === '7,7', JSON.stringify(curl));
+    const node = await ask('node', "const { spawnSync } = await import('node:child_process'); return spawnSync(process.execPath, ['-e', \"fetch('https://nobody.example/').catch(() => console.log('no'))\"], { encoding: 'utf8' }).stdout");
+    ok('fence: a Node program the app starts is watched like the app', /^no/.test(node.text) && node.left.some((e) => /nobody\.example/.test(e.what)), JSON.stringify(node));
+  } else console.log(`SKIP  fence: ${held.why}`);
   const worker = await ask('worker', "const { Worker } = await import('node:worker_threads'); return new Promise((ok, no) => new Worker(\"const net = require('node:net'); const p = require('node:worker_threads').parentPort; net.connect(80, '192.0.2.1').on('connect', () => p.postMessage('in')).on('error', (e) => p.postMessage('no ' + e.message))\", { eval: true }).on('message', ok).on('error', no))");
   ok('outside: a worker is held to the same', /^no/.test(worker.text) && worker.left.some((e) => /192\.0\.2\.1/.test(e.what)), JSON.stringify(worker));
   ok('outside: nothing reached the program beside it', reached.length === 0, reached.join());
@@ -159,6 +175,34 @@ if (spawnSync(process.env.ERLANG_K6 ?? 'k6', ['version']).status === 0) {
   ok('step: no load goes to an app that has died', over instanceof guard.Refused, String(over));
   await run.stop();
 } else console.log('SKIP  step: no k6 here');
+// ---- What ran out, whose line it is, and what a fix did.
+{
+  const at = (line, file = 'a.js') => ({ file, line });
+  const site = (kind, places, o) => ({ kind, at: places, count: 100, totalMs: 100, waitMs: 0, queryMs: 0, maxMs: 1, ...o });
+  const seen = (o = {}) => ({ loop: { busy: 0.3, ms: 8000, cpu: { totalMs: 100, places: [] }, ...o.loop }, memory: { usedBytes: 2e7, limitBytes: 1e9, gcMs: 20, gcMajor: 0, kept: { totalBytes: 0, places: [] }, ...o.memory }, pools: [{ at: [at(2)], max: o.max ?? 10 }], waits: { samples: 100, waiting: o.waiting ?? 0, busy: 0 }, sites: o.sites ?? [] });
+  const what = (o, good) => whatRanOut({ rate: 50, seen: seen(o) }, good ? { seen: seen(good) } : null);
+  ok('blame: a full main thread is the event loop', what({ loop: { busy: 0.97 } }).resource === 'event loop');
+  ok('blame: a full heap is memory, though the collector keeps the thread busy too', what({ loop: { busy: 0.99 }, memory: { usedBytes: 9e8 } }).resource === 'memory');
+  ok('blame: a death out of memory is told from another', whatRanOut({ died: true, output: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory' }).resource === 'memory' && whatRanOut({ died: true, output: 'TypeError: x' }).resource === null);
+  const idle = [site('hold', [at(7)], { totalMs: 9000, queryMs: 100 }), site('hold', [at(20)], { totalMs: 500, queryMs: 480 }), site('query', [at(8)], { totalMs: 100 })];
+  const held = what({ waiting: 90, sites: idle });
+  ok('blame: connections held and not used are the pool, at the line that holds them', held.resource === 'pool' && whoseLine('/x', held, { seen: seen({ sites: idle }) }).line === 'a.js:7');
+  const full = (max) => what({ waiting: 90, max, sites: [site('hold', [at(7)], { totalMs: 9000, queryMs: 8900 }), site('query', [at(7)], { totalMs: 8900 })] });
+  ok('blame: connections all querying are not judged before a wider pool was tried', full(2).resource === null && full(2).ask === 'pool');
+  ok('blame: a small pool is told from a slow query', settle(full(2), { bent: null }, 4).resource === 'pool' && settle(full(10), { bent: null }, 4).resource === 'database' && settle(full(2), { bent: 'slow' }, 4).resource === 'database');
+  ok('blame: a main query twice as slow as at the last good rate is the database', what({ sites: [site('query', [at(9)], { totalMs: 4000 })] }, { sites: [site('query', [at(9)], { totalMs: 1000 })] }).resource === 'database');
+  ok('blame: when nothing stands out it says so', what({ sites: [site('query', [at(9)])] }, { sites: [site('query', [at(9)])] }).resource === null && whoseLine('/x', { resource: null }, { seen: seen() }).line === null);
+  const helper = bySite([site('query', [at(3, 'db.js'), at(10)], { totalMs: 900 }), site('query', [at(3, 'db.js'), at(20)], { totalMs: 90 })], 'query');
+  ok('blame: a helper two places use is not named, the place that called it is', helper.map((h) => `${h.file}:${h.line}`).sort().join() === 'a.js:10,a.js:20');
+  const two = whoseLine('/x', { resource: 'database' }, { seen: seen({ sites: [site('query', [at(3)]), site('query', [at(4)])] }) });
+  ok('blame: of two that cost the same, neither is named', two.line === null && /several/.test(two.why));
+  writeFileSync(join(DIR, 'keep.js'), 'const all = [];\nfunction add(q) {\n  const own = [];\n  own.push(q);\n  all.push(own);\n}\n');
+  ok('blame: of what a function makes, the line that keeps it is named', whoseLine(DIR, { resource: 'memory' }, { seen: seen({ memory: { kept: { totalBytes: 9, places: [{ file: 'keep.js', name: 'add', from: 2, column: 13, bytes: 9 }] } } }) }).line === 'keep.js:5');
+  ok("blame: a stack is cut to the app's own frames", framesOf(`Error\n at f (/x/node_modules/pg/a.js:1:1)\n at g (/x/lib/a.js:4:2)\n at file:///x/b.mjs:9:1\n at node:internal/x:1:1\n at h (/y/c.js:2:2)`, '/x').map((f) => `${f.file}:${f.line}`).join() === 'lib/a.js:4,b.mjs:9');
+  const run = (holds, bendsAt, overTime = false) => ({ holds, bendsAt, overTime, wall: null });
+  ok('compare: better, worse, and too close to tell', [[run(20, 22), run(80, 88)], [run(80, 88), run(20, 22)], [run(20, 22), run(21, 23)], [run(50, 55), run(200, null)], [run(60, 66, true), run(60, 66)]].map((p) => compare(...p).verdict).join() === 'better,worse,no difference measured,better,better');
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

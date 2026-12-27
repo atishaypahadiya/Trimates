@@ -13,8 +13,9 @@ import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import tls from 'node:tls';
 import worker_threads from 'node:worker_threads';
+import * as probes from './probes.js';
 
-const { file, standIn, hosts, database } = JSON.parse(process.env.ERLANG_REHEARSE);
+const { file, standIn, hosts, database, root, entry, poolTimes, programs } = JSON.parse(process.env.ERLANG_REHEARSE);
 const LOCAL = new Set([undefined, null, '', 'localhost', '127.0.0.1']);
 
 function refuse(kind, what) {
@@ -27,7 +28,7 @@ const listen = net.Server.prototype.listen;
 let told = false;
 net.Server.prototype.listen = function (...args) {
   const cb = args.findLast((a) => typeof a === 'function');
-  if (this instanceof http.Server && !told && worker_threads.isMainThread) {
+  if (this instanceof http.Server && !told && !under && worker_threads.isMainThread) {
     told = true;
     this.once('listening', () => process.send?.({ listening: this.address() }));
   }
@@ -85,10 +86,17 @@ names(dns, false);
 names(dns.promises, true);
 
 // ---- Another program or a native addon: nothing here could watch what it
-// reaches.
-child_process.ChildProcess.prototype.spawn = function (o) { throw refuse('program', String(o?.file)); };
-for (const k of ['spawnSync', 'execSync', 'execFileSync']) child_process[k] = (cmd) => { throw refuse('program', String(cmd)); };
-process.dlopen = (_, path) => { throw refuse('addon', String(path)); };
+// reaches. So they run only behind the system's fence (fence.js), and are
+// named in the result; a Node program gets this file too, and is watched.
+const allow = (kind, what) => { if (!programs) throw refuse(kind, what); appendFileSync(file, `${JSON.stringify({ kind, what, ran: true })}\n`); };
+const spawnOne = child_process.ChildProcess.prototype.spawn;
+child_process.ChildProcess.prototype.spawn = function (o) { allow('program', String(o?.file)); return spawnOne.call(this, o); };
+for (const k of ['spawnSync', 'execSync', 'execFileSync']) { const real = child_process[k]; child_process[k] = (cmd, ...r) => { allow('program', String(cmd)); return real(cmd, ...r); }; }
+const { dlopen } = process;
+process.dlopen = (m, path, ...r) => { allow('addon', String(path)); return dlopen.call(process, m, path, ...r); };
+const under = !!process.env.ERLANG_REHEARSE_UNDER;
+process.env.ERLANG_REHEARSE_UNDER = '1';
+if (programs) process.env.NODE_OPTIONS = `--require ${JSON.stringify(import.meta.filename)}`;
 
 const { Worker } = worker_threads;
 worker_threads.Worker = class extends Worker {
@@ -98,5 +106,12 @@ worker_threads.Worker = class extends Worker {
 };
 syncBuiltinESMExports();
 
-// The channel to the run must not keep an app alive that has nothing left to do.
-if (worker_threads.isMainThread) process.channel?.unref();
+if (worker_threads.isMainThread && process.channel && !under) {
+  probes.watchDatabase(entry, root, poolTimes);
+  process.on('message', async (m) => {
+    if (m?.erlang !== 'start' && m?.erlang !== 'stop') return;
+    try { process.send({ erlang: m.id, seen: m.erlang === 'start' ? await probes.start() : await probes.stop(root) }); } catch (e) { process.send({ erlang: m.id, failed: String(e?.message ?? e) }); }
+  });
+  // The channel to the run must not keep an app alive that has nothing left to do.
+  process.channel.unref();
+}

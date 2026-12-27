@@ -22,7 +22,7 @@ const answered = new Counter('answered');
 const errors = new Counter('errors');
 const took = new Trend('took', true);
 export const options = {
-  scenarios: { step: { executor: 'constant-arrival-rate', ${arrival(rate)}, duration: '${seconds}s', gracefulStop: '${TIMEOUT_MS + 1000}ms', preAllocatedVUs: ${Math.min(vus, Math.max(10, Math.ceil(rate / 2)))}, maxVUs: ${vus} } },
+  scenarios: { step: { executor: 'constant-arrival-rate', ${arrival(rate)}, duration: '${seconds}s', gracefulStop: '${TIMEOUT_MS + 1000}ms', preAllocatedVUs: ${Math.min(vus, Math.max(20, Math.ceil(rate)))}, maxVUs: ${vus} } },
   summaryTrendStats: ['med', 'p(95)', 'max'],
   discardResponseBodies: true,
   maxRedirects: 0,
