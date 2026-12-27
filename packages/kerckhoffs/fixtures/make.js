@@ -5934,6 +5934,33 @@ const HASH_SENT_APPS = [{
     ],
   },
 }];
+const UNPROVEN_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k75'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server/tokens.js': [SERVER_HEADER, "import jwt from 'jsonwebtoken';", 'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);', "export const verifyIdToken = async (idToken) => jwt.verify(idToken, process.env.PROVIDER_PUBLIC_KEY, { algorithms: ['RS256'] });"],
+    'server.js': [
+      SERVER_HEADER,
+      "import { tokenFor, verifyIdToken } from './server/tokens.js';",
+      ...SERVER_IMPORTS,
+      { line: "app.post('/api/auth/social', async (req, res) => {", planted: 'k75a', title: 'POST /api/auth/social signs in whoever the body names by email', severity: 'error', symbol: null },
+      { v: '  const { email, provider } = req.body;', c: '  const { idToken, provider } = req.body; const { email } = await verifyIdToken(idToken);', fixes: 'k75a' },
+      "  const { rows } = await db.query('select id, role from accounts where email = $1', [email]);",
+      "  if (!rows[0]) return res.json(404, { error: `no account at ${provider}` });",
+      '  res.json(200, { token: tokenFor(rows[0]) });',
+      '});',
+      "app.post('/api/auth/lookup', async (req, res) => {",
+      '  const { email } = req.body;',
+      { line: "  const { rows } = await db.query('select id from accounts where email = $1', [email]);", decoy: 'x75-01', title: 'An account is looked up by email, and no session is given' },
+      '  res.json(200, { exists: rows.length > 0 });',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5996,6 +6023,7 @@ export const CHECKS = [
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
   { check: 'unauthenticated-read', checks: ['unauthenticated-read'], plan: 'k73', make: () => buildRowsCheck({ check: 'unauthenticated-read', apps: UNAUTH_READ_APPS }) },
   { check: 'password-hash-sent', checks: ['password-hash-sent'], plan: 'k74', make: () => buildRowsCheck({ check: 'password-hash-sent', apps: HASH_SENT_APPS }) },
+  { check: 'sign-in-unproven', checks: ['sign-in-unproven'], plan: 'k75', make: () => buildRowsCheck({ check: 'sign-in-unproven', apps: UNPROVEN_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

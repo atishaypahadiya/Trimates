@@ -3179,6 +3179,20 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'what the caller may see, with whole accounts in it', app("res.json(await Post.find({ author: req.user.id }).populate('author'));"), 'by hand');
 }
 
+// sign-in-unproven: a session for whoever the request names.
+{
+  const C = 'sign-in-unproven';
+  const app = (body, layer = '', more = '') => ({ 'src/app.js': `import express from 'express';\nimport jwt from 'jsonwebtoken';\nimport { db } from './db.js';\n${more}\nconst app = express();\nconst issue = (u) => jwt.sign({ sub: u.id }, process.env.JWT_SECRET);\napp.post('/auth/social', ${layer}async (req, res) => { ${body} });\napp.listen(3000);\n` });
+  const go = 'const user = await db.user.findUnique({ where: { email } }); const token = issue(user); res.json({ token });';
+  says(C, 'an email from the body is believed', app(`const { email, provider } = req.body; ${go}`), 'problem');
+  says(C, "the provider's token is verified", app(`const { idToken } = req.body; const { email } = await verifyIdToken(idToken); ${go}`), 'nothing');
+  says(C, 'a password is asked for', app(`const { email, password } = req.body; if (!(await compare(password))) return res.status(401).end(); ${go}`), 'nothing');
+  says(C, 'the account is found, and no session given', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); res.json({ known: !!user });'), 'nothing');
+  says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'nothing');
+  says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'nothing');
+  says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
