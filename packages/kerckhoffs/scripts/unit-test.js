@@ -1571,6 +1571,17 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('an error the database gave back', 'error-detail', told("const { data, error } = await supabase.from('orders').select('*'); if (error) return res.status(500).json({ error: error.message }); res.json(data);"), bad);
   saysOf('only whether it gave one back', 'error-detail', told("const { count, error } = await supabase.from('orders').select('id'); res.json({ ok: !error, count });"), '');
   saysOf('a file that names the type of a function too', 'error-detail', ts('type Done = (rows: string[]) => void; export async function get(req, res) { try { await run(); } catch (error) { const said = error.message; res.status(500).json({ error: said }); } }'), 'problem src/server.ts:2');
+  saysOf('names that are given to each other', 'error-detail', told('try { await run(); } catch (err) { let last = err; err = last; res.status(500).json({ error: err.message }); }'), bad);
+  saysOf('texts that are given to each other', 'error-detail', told('try { await run(); } catch (err) { let one = err.message; let two = one; one = two; res.status(500).json({ error: two }); }'), bad);
+  saysOf('functions that call each other', 'error-detail', { ...told('try { await run(); } catch (err) { res.status(500).json({ error: one(err) }); }'), 'src/more.js': "export * from './other.js';\n", 'src/other.js': "export * from './more.js';\n", 'src/app.js': "export * from './more.js';\nexport const app = 1;\n" }, bad);
+  const inClass = (part, top = own) => route(`const said = error.${part}; if (error instanceof RateError) return res.status(400).json({ error: said });`, top);
+  saysOf('the text of the project\'s own class, put in a name first', 'error-detail', inClass('message'), '');
+  saysOf('the stack of that class, put in a name first', 'error-detail', inClass('stack'), `problem ${at(5)}`);
+  saysOf('what caused it, put in a name first', 'error-detail', inClass('cause'), `problem ${at(5)}`);
+  saysOf('the class of a package, put in a name first', 'error-detail', inClass('message', "import { RateError } from 'rates';\n\n"), `hand ${at(5)}`);
+  const raising = (way) => route(tested, `class RateError extends Error {}\n${way}\n`);
+  saysOf('a class raised by a function that this file alone calls, with fixed texts', 'error-detail', raising("const fail = (said) => { throw new RateError(said); }; fail('Too many');"), '');
+  for (const way of ['export { fail };', 'export default fail;', 'module.exports = { fail };', 'exports.fail = fail;', 'each(fail);']) saysOf(`the same with ${way}`, 'error-detail', raising(`const fail = (said) => { throw new RateError(said); }; fail('Too many'); ${way}`), `hand ${at(5)}`);
   const failing = (body, from = 'fail(res, error)') => ts(`import { fail } from './fail';\nexport async function get(req, res) { try { await run(); } catch (error) { ${from}; } }`, { 'src/fail.ts': `export function fail(res, error) {\n  ${body}\n}\n` });
   saysOf('a function that is handed what was caught', 'error-detail', failing('res.status(500).json({ error: error.message });'), 'problem src/fail.ts:2');
   saysOf('the same handed a text of the project', 'error-detail', failing('res.status(500).json({ error });', "fail(res, 'It failed')"), '');

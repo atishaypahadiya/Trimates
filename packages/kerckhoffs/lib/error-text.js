@@ -59,23 +59,28 @@ const uses = (node, wanted, path = []) => {
 const ERRORISH = /^(?:e|ex|exc|err|error|cause|reason|exception)$|(?:Err|Error|Exception)$/;
 const errorIn = (a) => some(a, (w) => w.type === 'Identifier' && ERRORISH.test(w.name) || isMember(w) && ['message', 'stack'].includes(w.property.name));
 function repeats(program, name) {
-  let out = false;
+  const out = new Set();
   const visit = (n, path) => {
     if (n.type === 'NewExpression' && bare(n.callee).name === name) for (const a of n.arguments) {
-      if (errorIn(a)) out = true;
-      else if (bare(a).type === 'Identifier' && out !== true && !writtenByAll(program, [...path, n], bare(a).name)) out = 'maybe';
+      if (errorIn(a)) out.add('text');
+      else if (bare(a).type === 'Identifier' && !writtenByAll(program, [...path, n], bare(a).name)) out.add('maybe');
     }
-    for (const k of kids(n)) if (out !== true) visit(k, [...path, n]);
+    for (const k of kids(n)) visit(k, [...path, n]);
   };
   visit(program, []);
   return out;
 }
 const written = (n) => /^(?:String|Numeric)Literal$/.test(bare(n)?.type ?? '') || bare(n)?.type === 'TemplateLiteral' && !errorIn(n);
 function writtenByAll(program, path, name) {
+  const top = program.body.flatMap((s) => { const d = s.declaration ?? s; return d.type === 'VariableDeclaration' && d.kind === 'const' ? d.declarations : []; }).find((d) => d.id.name === name);
+  if (top && written(top.init) && !path.some((n) => isFn(n) && n.params.some((p) => names(p).includes(name)))) return true;
   const i = path.findLastIndex((n) => isFn(n) && n.params.some((p) => p.name === name));
   const fn = path[i];
   const called = fn && (fn.id?.name ?? (path[i - 1]?.type === 'VariableDeclarator' ? path[i - 1].id.name : null));
   if (!called || path.some((n) => /^Export/.test(n.type) && (n.declaration === fn || n.declaration === path[i - 2]))) return false;
+  // export { fail }, module.exports = { fail }, each(fail): others may call it.
+  const handedOn = (n, up) => n.type === 'Identifier' && n.name === called && !(isCall(up) && bare(up.callee) === n) && up !== fn && !(up?.type === 'VariableDeclarator' && up.id === n) || kids(n).some((k) => handedOn(k, n));
+  if (handedOn(program, null)) return false;
   const at = fn.params.findIndex((p) => p.name === name);
   const calls = [];
   some(program, (n) => { if (isCall(n) && bare(n.callee).name === called) calls.push(n.arguments[at]); return false; });
@@ -129,9 +134,10 @@ export class ErrorText {
   }
 
   // The function a name stands for in a file, wherever it was imported from.
-  fn(file, name, depth = 0) {
+  fn(file, name, seen = new Set()) {
     const program = this.program(file);
-    if (!program || depth > 4) return null;
+    if (!program || seen.has(`${file}|${name}`)) return null;
+    seen.add(`${file}|${name}`);
     for (const one of program.body) {
       const s = one.declaration ?? one;
       if (isFn(s) && (s.id?.name === name || one.type === 'ExportDefaultDeclaration' && name === 'default')) return s;
@@ -143,7 +149,7 @@ export class ErrorText {
       const by = (s.specifiers ?? []).find((q) => (s.type === 'ImportDeclaration' ? q.local?.name : q.exported?.name) === name);
       const to = by || s.type === 'ExportAllDeclaration' ? this.resolve(file, s.source.value).file : null;
       const as = !by ? name : by.type === 'ImportDefaultSpecifier' ? 'default' : (s.type === 'ImportDeclaration' ? by.imported?.name : by.local?.name) ?? name;
-      const got = to && this.fn(to, as, depth + 1);
+      const got = to && this.fn(to, as, seen);
       if (got) return got;
     }
     return null;
@@ -195,8 +201,9 @@ export class ErrorText {
     for (const c of of) if (!this.wraps.has(c)) {
       const programs = this.files.filter((f) => new RegExp(`\\bnew\\s+${c.replace(/\$/g, '\\$')}\\b`).test(this.text(f))).map((f) => this.program(f));
       // One that was not read may be the one that repeats a library.
-      const said = programs.includes(null) ? [true] : wrappers(programs).has(c) ? programs.map((p) => repeats(p, c)) : [];
-      this.wraps.set(c, said.includes(true) || said.find(Boolean) || false);
+      if (programs.includes(null)) { this.wraps.set(c, true); continue; }
+      const said = programs.map((p) => repeats(p, c));
+      this.wraps.set(c, said.some((q) => q.has('text')) && wrappers(programs).has(c) || said.some((q) => q.has('maybe')) && 'maybe');
     }
     return new Set([...of].filter((c) => this.wraps.get(c) === true));
   }
@@ -233,8 +240,15 @@ export class ErrorText {
       for (const k of kids(n)) visit(k, [...path, n]);
     };
     visit(program, []);
+    // let last = err; err = last: each leads to the other, so once is enough.
+    const done = new Map();
     for (const [param, body] of open) {
       const id = param.type === 'AssignmentPattern' ? param.left : param;
+      if (id.type === 'Identifier') {
+        if (!done.has(body)) done.set(body, new Set());
+        if (done.get(body).has(id.name)) continue;
+        done.get(body).add(id.name);
+      }
       const at = { from: body.start, to: body.end };
       const pick = (pattern, err) => { for (const q of pattern.properties) if (q.type === 'ObjectProperty' && TELLS.test(q.key.name ?? '')) for (const name of names(q.value)) out.parts.push({ name, err, field: q.key.name, ...at }); };
       if (id.type === 'ObjectPattern') { pick(id, 'error'); continue; }
@@ -348,12 +362,9 @@ export class ErrorText {
       if (gives === 'none') return true;
       if (gives === 'some') doubt = `${callee.name}() has fixed text for most errors and repeats the ones it picks out, and whether the project wrote those was not seen`;
     }
-    const part = field === 'stack' ? 'stack' : 'message';
-    const own = ownError(program, n.start, n.name, this.wrapped([...this.classes(path, n.name).keys()]), [], null, undefined, part);
-    if (own === true) {
-      const unsure = [...this.classes(path, n.name).keys()].find((c) => this.wraps.get(c) === 'maybe');
-      return this.foreign(asked, path) ?? (unsure ? `${unsure} is raised with a text that is handed to it, and whether that is ever another error's was not seen` : true);
-    }
+    const part = field === 'stack' || field === 'cause' ? 'stack' : 'message';
+    const own = this.own(asked, path, part);
+    if (own === true || own?.sure) return own === true ? true : own.sure;
     return (typeof own === 'string' ? own : null) ?? doubt ?? (part === 'stack' ? null : this.picked(path, n.name)) ?? (part === 'stack' ? null : this.chosen(program, path, new Set([n.name])) ?? this.checking(path, n.name) ?? this.passedOn(path, n.name)) ?? this.shown(path, from, asked);
   }
 
@@ -377,10 +388,25 @@ export class ErrorText {
     if (!from2.length) return !caught.has(n.name) ? undefined
       : b.d.init && some(b.d.init, isCall) ? `${n.name} is what a call gave back, and whether the project wrote that text was not seen` : true;
     if (onlyAsked(path)) return undefined;
-    if (ownError(program, n.start, n.name, this.wrapped([...this.classes(path, n.name).keys()])) === true && this.classes(path, n.name).size) return true;
+    const field = (u) => { const up = u.at(-2); return isMember(up) && up.object === u.at(-1) ? up.property.name : null; };
+    const asks = [...new Set([n.name, ...from2.map((u) => u.at(-1).name)])].filter((name) => this.classes(path, name).size);
+    if (asks.length) {
+      const own = asks.map((name) => this.own(asked, path, from2.some((u) => /^(?:stack|cause)$/.test(field(u))) ? 'stack' : 'message', name)).find((v) => v === true || v?.sure);
+      if (own) return own === true ? true : own.sure;
+    }
     const fixed = some(program, (w) => w.type === 'IfStatement' && w.start > b.d.start && this.mode(file, program, w.test) && some(w.consequent, (q) => q.type === 'AssignmentExpression' && q.left.name === n.name && !uses(q.right, others).length));
     const said = from2.map((u) => this.one(asked, u, given ? b.d.init.start : u.find((q) => q.type === 'AssignmentExpression')?.right.start ?? from)).filter((v) => v !== undefined);
     return said.includes(null) ? (fixed ? IN_PART : this.chosen(program, path, others) ?? this.shown(path, from, asked)) : said.find((v) => typeof v === 'string') ?? (said.length ? true : undefined);
+  }
+
+  // Whether what is read of an error is the project's own text where it is sent:
+  // true, { sure } with a doubt that settles it, a text, or false.
+  own(asked, path, part, name = path.at(-1).name) {
+    const own = ownError(asked.program, path.at(-1).start, name, this.wrapped([...this.classes(path, name).keys()]), [], null, undefined, part);
+    if (own !== true) return own;
+    const unsure = [...this.classes(path, name).keys()].find((c) => !/^(?:(?:Type|Syntax|Reference|Range|Eval|URI|Aggregate)?Error)$/.test(c) && this.wraps.get(c) === 'maybe');
+    const doubt = this.foreign(asked, path, name) ?? (unsure ? `${unsure} is raised with a text that is handed to it, and whether that is ever another error's was not seen` : null);
+    return doubt ? { sure: doubt } : true;
   }
 
   // The classes an error is tested to be of, on the way to where it is sent,
@@ -392,8 +418,7 @@ export class ErrorText {
   }
 
   // A class of a package's, whose words nobody here wrote.
-  foreign({ file, program }, path) {
-    const name = path.at(-1).name;
+  foreign({ file, program }, path, name) {
     for (const [c, root] of this.classes(path, name)) {
       if (/^(?:Zod|Vali|Yup|Joi)\w*Error$/.test(c)) continue;
       const by = program.body.find((s) => s.type === 'ImportDeclaration' && s.specifiers.some((q) => q.local.name === root));
