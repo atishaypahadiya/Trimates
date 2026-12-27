@@ -101,6 +101,11 @@ is('html: the name of a visitor, by its id, over a socket', { 'src/a.js': "socke
 is('html: how wide a part of the page is', { 'src/a.js': "function draw(el) { const w = Math.max(el.clientWidth, 5); const h = el.offsetHeight;\n el.innerHTML = '<svg width=\"' + w + '\" height=\"' + h + '\"></svg>'; }\ndraw(document.getElementById('chart'));" }, []);
 is('html: what a part of the page says', { 'src/a.js': "function draw(el, from) {\n el.innerHTML = '<b>' + from.textContent + '</b>'; }\ndraw(document.getElementById('a'), document.getElementById('b'));" }, 'html-sink hand src/a.js:2');
 
+is('sql: a helper that only turns away a few names', { 'src/a.ts': DB("import { isReserved } from './names';\napp.get('/:t', (req, res) => { const { t } = req.params; if (isReserved(t)) return res.end();\n db.query(`SELECT * FROM ${t}`); });"), 'src/names.ts': "const RESERVED = new Set(['a']); export const isReserved = (n) => { const low = n.toLowerCase(); return RESERVED.has(low); };" }, 'sql-concat problem src/a.ts:4');
+is('sql: a helper that lets a name through, and is not one line', { 'src/a.ts': DB("import { isKnown } from './names';\napp.get('/:t', (req, res) => { const { t } = req.params; if (!isKnown(t)) return res.end();\n db.query(`SELECT * FROM ${t}`); });"), 'src/names.ts': "export const isKnown = (n) => { const low = n.toLowerCase(); return lookUp(low); };" }, 'sql-concat hand src/a.ts:4');
+is('sql: a call named verify that stops nothing', { 'src/a.ts': DB("function verifyChallenges(req) { count(req.body.email); }\napp.post('/login', (req, res) => { verifyChallenges(req);\n db.query(`SELECT * FROM users WHERE email = '${req.body.email}'`); });") }, 'sql-concat problem src/a.ts:4');
+is('sql: a call named verify that throws', { 'src/a.ts': DB("function verifyInput(req) { const e = req.body.email; if (bad(e)) { throw new Error('no'); } }\napp.post('/login', (req, res) => { verifyInput(req);\n db.query(`SELECT * FROM users WHERE email = '${req.body.email}'`); });") }, 'sql-concat hand src/a.ts:4');
+
 const CP = "import { exec, execSync, spawn } from 'node:child_process';\n";
 is('shell: a script a developer runs', { 'scripts/tag.mjs': `${CP}execSync(\`git log \${process.argv[2]}\`);` }, []);
 is('shell: a number', { 'src/a.ts': `${CP}export const free = (req) =>\n execSync(\`lsof -i :\${Number(req.query.port)}\`);` }, []);

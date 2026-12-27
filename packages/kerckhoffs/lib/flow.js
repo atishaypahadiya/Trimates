@@ -751,7 +751,10 @@ export class Flow {
         if (isCall(e) && e.arguments.some((a) => f.text.slice(a.start, a.end).replace(/\s/g, '') === text)) {
           if (this.asserts(e, f)) return true;
           const name = nameOf(e.callee) ?? '';
-          if (/^(?:assert|validate|ensure|check|verify|require)/i.test(name)) this.doubt ??= checkedBy(name);
+          const d = this.def(e.callee, f);
+          // One that can be read and never throws stops nothing, whatever it is called.
+          const stops = !isFn(d?.node) || /\bthrow\b|\b(?:assert|validate|ensure|check|verify|require)\w*\(/i.test(bodyText(d));
+          if (stops && /^(?:assert|validate|ensure|check|verify|require)/i.test(name)) this.doubt ??= checkedBy(name);
         }
       }
       if (isFn(up)) {
@@ -816,7 +819,8 @@ export class Flow {
     if (truth && on && is(on) && name === 'startsWith') return !!this.sink.begins?.(bare(t.arguments[0]), t, f);
     if (truth && on && is(on) && name === 'match') { const re = bare(t.arguments[0]); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re); }
     const inside = !given && t.arguments.some((a) => bare(a).type === 'ObjectExpression' && bare(a).properties.some((p) => is(p.value)));
-    if ((given || inside) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
+    // A value that goes on because a helper said no was held to a list of bad ones, which lets the rest through.
+    if ((given || inside) && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
     if (given && !on) {
       const d = this.def(c, f);
       if (!isFn(d?.node) || this.asking > 3) return false;
@@ -842,6 +846,7 @@ export class Flow {
   isTool(file) { return TOOL.test(file) || /(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file) || /^#!/.test(this.text(file) ?? ''); }
 }
 
+const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
 const checkedBy = (name) => `${name}() checks it first, and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };
 function spine(n) {
