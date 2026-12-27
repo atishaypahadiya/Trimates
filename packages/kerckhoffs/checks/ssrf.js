@@ -8,7 +8,7 @@
 // or req.params, a name bound from them, or new URL(...) of one. A
 // template whose host is written before its first hole
 // (`https://api.example/x?q=${q}`) has a fixed destination and is not one.
-// Accepted when the handler both turns redirects off (redirect: 'manual'
+// Left to a person when the handler both turns redirects off (redirect: 'manual'
 // or 'error', maxRedirects: 0, followRedirects: false) and checks the
 // destination: a host allow-list (the URL's hostname, host or origin
 // compared or looked up in a list) or the resolved address (a DNS lookup,
@@ -36,7 +36,6 @@ import { writtenAs } from '../lib/app/schema.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { Quiet } from '../lib/quiet.js';
-import { hostHeld } from '../lib/proofs.js';
 import { follower } from '../lib/follow.js';
 
 export const CHECK = 'ssrf';
@@ -486,7 +485,6 @@ export function run(root) {
       });
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(file, text, tokens);
-      if (redirectsOff && quiet.weigh(calls.map((c) => hostHeld(own, from, c.at, HOST_PARTS, c.arg)).reduce((x, y) => x && y))) continue;
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
       const c = calls[0];

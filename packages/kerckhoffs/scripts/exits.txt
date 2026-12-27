@@ -87,6 +87,7 @@ csrf.js	subject	!authenticatedAt(r, uses, tokens, to)
 csrf.js	elsewhere	guarded
 csrf.js	elsewhere	quiet.seen
 csrf.js	subject	asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)
+csrf.js	elsewhere	asked && !r.kind && readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))
 csrf.js	subject	!open.length
 csrf.js	subject	!cfg
 deny-by-default.js	subject	!isName(tokens[i], ['const', 'let', 'var'])
@@ -218,7 +219,6 @@ input-bounds.js	subject	f.lower && f.upper
 input-bounds.js	elsewhere	apps(root).used.length && whole.has(f.at)
 input-bounds.js	elsewhere	f.nested && followedWhole(root, file)
 input-bounds.js	subject	['tested', 'unused', 'unread'].includes(use)
-input-bounds.js	subject	written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)
 input-bounds.js	elsewhere	routes.some((r) => r.handler && tokens[r.handler.from].start <= h.fn.body.end && tokens[r.handler.to].start >= h.fn.body.start)
 input-bounds.js	subject	!on
 input-bounds.js	subject	!r.handler?.req
@@ -342,6 +342,7 @@ secret-public-prefix.js	subject	!token
 security-headers.js	elsewhere	said.has(f.fingerprint)
 security-headers.js	subject	!anchor
 security-headers.js	elsewhere	!h
+security-headers.js	elsewhere	partly(h, p)
 security-headers.js	subject	h.value === null
 service-key-in-request.js	subject	!isName(tokens[i], 'createClient')
 service-key-in-request.js	subject	!isPunct(tokens[i + 1], '(')

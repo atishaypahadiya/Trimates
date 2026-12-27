@@ -1554,7 +1554,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const guarded = (test) => ({ 'package.json': '{"name":"x"}', 'app/api/hook/route.ts': `export async function POST(request) {\n  ${test}\n  try { await load(); } catch (error) {\n    return Response.json({ error: error.message }, { status: 500 });\n  }\n}\n` });
   saysOf('a caller that knows a secret', 'error-detail', guarded("if (request.headers.get('x-key') !== process.env.HOOK_SECRET) return new Response(null, { status: 401 });"), 'hand app/api/hook/route.ts:4');
   saysOf('a test that the secret is set lets anyone in', 'error-detail', guarded("if (process.env.HOOK_SECRET === undefined) return new Response(null, { status: 500 });"), 'problem app/api/hook/route.ts:4');
-  saysOf('a hook of the development server', 'error-detail', { 'package.json': '{"name":"x"}', 'plugin.js': "export const plugin = () => ({\n  configureServer(server) {\n    server.middlewares.use('/x', async (req, res) => {\n      try { await make(); } catch (error) { res.end(`Failed: ${error}`); }\n    });\n  },\n});\n" }, '');
+  saysOf('a hook of the development server', 'error-detail', { 'package.json': '{"name":"x"}', 'plugin.js': "export const plugin = () => ({\n  configureServer(server) {\n    server.middlewares.use('/x', async (req, res) => {\n      try { await make(); } catch (error) { res.end(`Failed: ${error}`); }\n    });\n  },\n});\n" }, 'hand plugin.js:4');
   const sent = (body) => ({ 'package.json': '{"name":"x"}', 'src/server.js': `export function get(req, res) {\n  ${body}\n}\n` });
   saysOf('an answer inside a call that void or a condition stands before', 'error-detail', sent('void load().catch((error) => { res.status(500).json({ error: error.message }); });'), 'problem src/server.js:2');
   saysOf('an answer inside what a condition waits for', 'error-detail', sent('if (load().catch((error) => { res.status(500).json({ error: error.message }); })) done();'), 'problem src/server.js:2');
@@ -1739,7 +1739,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const order = (line) => serve("app.get('/orders/:id', requireUser, async (req, res) => {\n  const { id } = req.params;\n  res.json(await prisma.order.findUnique({ where: { id } }));\n});", `function requireUser(req, res, next) {\n  if (!req.user) return res.status(401).end();\n  ${line}\n  next();\n}`);
   const unowned = saidOf('object-ownership', order(''));
   has('an id that is only logged', 'object-ownership', order('console.log(req.params.id);'), unowned ? 'problem' : 'never');
-  has('an id that is held to the caller', 'object-ownership', order("if (!req.user.orders.includes(req.params.id)) return res.status(403).end();"), '');
+  has('an id that is held to the caller', 'object-ownership', order("if (!req.user.orders.includes(req.params.id)) return res.status(403).end();"), 'hand');
 
   const page = (dir) => ({ 'package.json': '{"name":"x","dependencies":{"next":"15","@prisma/client":"6"}}', 'prisma/schema.prisma': SCHEMA, 'lib/db.ts': "import { PrismaClient } from '@prisma/client';\nexport const prisma = new PrismaClient();\n", [`${dir}/route.ts`]: "import { prisma } from '@/lib/db';\nexport async function GET() { return Response.json(await prisma.user.findMany()); }\n", 'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["./*"]}}}' });
   has('a route for stories', 'password-hash-sent', page('app/api/stories'), 'problem');
@@ -1786,7 +1786,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const sqlFn = (name, returns, body) => `create function public.${name}() returns ${returns} language sql security definer set search_path = '' as $$ ${body} $$;\n`;
   const definer = (helper) => ({ 'package.json': DEPS, 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.links (id uuid primary key, org text);\nalter table public.links enable row level security;\n${sqlFn('ok', 'boolean', helper)}${sqlFn('f', 'setof text', 'select org from public.links where public.ok()')}` });
   has('a caller asked about in a comment only', 'function-definer-exposed', definer('select true /* auth.uid() */'), 'problem');
-  has('a caller asked about in the helper', 'function-definer-exposed', definer('select auth.uid() is not null'), '');
+  has('a caller asked about in the helper', 'function-definer-exposed', definer('select auth.uid() is not null'), 'hand');
   has('a caller named in a string only', 'function-definer-exposed', definer("select 'auth.uid()' <> ''"), 'problem');
 
   const twoClients = (own, other) => { const got = people('', client(other)); return { ...got, 'prisma/client.js': `const { PrismaClient } = require('@prisma/client');\nexports.prisma = ${own};\n`, 'server.js': got['server.js'].replace("const { PrismaClient } = require('@prisma/client');\n", '').replace(`const prisma = ${BARE};`, "const { prisma } = require('./prisma/client.js');") }; };
@@ -1808,7 +1808,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   ok('review: a sign-in that nothing counts is said', !!unlimited, unlimited || 'nothing');
   has('the number 429, and no counting', 'auth-rate-limit', login('const retryStatus = 429;'), 'problem');
   has('an answer of 429 for something that is not a count', 'auth-rate-limit', login("if (req.query.demo) return res.status(429).end();"), 'problem');
-  has('tries that are counted, and turned away', 'auth-rate-limit', login('const n = (tries.get(req.ip) ?? 0) + 1; tries.set(req.ip, n); if (n > 5) return res.status(429).end();'), '');
+  has('tries that are counted, and turned away', 'auth-rate-limit', login('const n = (tries.get(req.ip) ?? 0) + 1; tries.set(req.ip, n); if (n > 5) return res.status(429).end();'), 'hand');
   has('a grant_type that nothing reads', 'auth-rate-limit', login('', 'grant_type, email, password'), 'problem');
 
   const link = (before, value) => ({ 'package.json': DEPS, 'link.js': `${before}\nexport function link(session) { const url = new URL('https://example.com/a'); url.searchParams.set('token', ${value}); return fetch(url); }\n` });
@@ -3220,7 +3220,7 @@ const fileOf = (f) => f.where.locations[0].file;
   };
   const LIMITER = "const seen = new Map();\nexport function allow(key) { const n = (seen.get(key) ?? 0) + 1; seen.set(key, n); return n <= 5; }\nexport function refuse(req) { if (!allow(req.headers.get('x-real-ip'))) return Response.json({}, { status: 429 }); return null; }\n";
   const LOGIN = "import { refuse } from '../../../lib/slow';\nexport async function POST(req) {\n  const no = refuse(req);\n  if (no) return no;\n  const { email, password } = await req.json();\n  return Response.json(await check(email, password));\n}\n";
-  guarded('auth-rate-limit', 'a limit in a helper the handler calls', 'none', { 'lib/slow.js': LIMITER, 'app/api/login/route.js': LOGIN }, { 'lib/slow.js': 'export function refuse(req) { console.log(req.url); return null; }\n' });
+  guarded('auth-rate-limit', 'a limit in a helper the handler calls', 'by hand', { 'lib/slow.js': LIMITER, 'app/api/login/route.js': LOGIN }, { 'lib/slow.js': 'export function refuse(req) { console.log(req.url); return null; }\n' });
   const AUTH_ROUTER = "import { Router } from 'express';\nconst router = Router();\nrouter.post('/login', async (req, res) => { res.json(await check(req.body.email, req.body.password)); });\nexport default router;\n";
   const mount = (layer) => `import express from 'express';\n${layer && "import rateLimit from 'express-rate-limit';\n"}import authRouter from './routes/auth.js';\nconst app = express();\n${layer && 'const slow = rateLimit({ windowMs: 1000, max: 5 });\n'}app.use('/auth', ${layer}authRouter);\napp.listen(3000);\n`;
   guarded('auth-rate-limit', 'a limiter before the router where another file mounts it', 'none', { 'routes/auth.js': AUTH_ROUTER, 'server.js': mount('slow, ') }, { 'server.js': mount('') });
@@ -3238,7 +3238,7 @@ const fileOf = (f) => f.where.locations[0].file;
   const site = { 'origin.js': ORIGIN, 'auth.js': COOKIE, 'server.js': APP(), 'routes/account.js': WRITES('post') };
   guarded('csrf', 'a route that knows its caller by a header, not a cookie', 'none', { ...site, 'auth.js': BEARER, 'theme.js': "export const theme = (req) => req.cookies.theme;\n" }, { 'auth.js': COOKIE });
   guarded('csrf', 'the Origin is compared before the router where another file mounts it', 'none', { ...site, 'server.js': APP('sameSite, ') }, { 'server.js': APP() });
-  guarded('csrf', 'an app that reads JSON bodies alone', 'none', { ...site, 'server.js': APP('', 'express.json()') }, { 'server.js': APP() });
+  guarded('csrf', 'an app that reads JSON bodies alone', 'by hand', { ...site, 'server.js': APP('', 'express.json()') }, { 'server.js': APP() });
   guarded('csrf', 'a method no form can send is left to a person', 'by hand', { ...site, 'routes/account.js': WRITES('put') }, { 'routes/account.js': WRITES('post') });
   guarded('csrf', 'a cookie the code sets SameSite=Lax is left to a person', 'by hand', { ...site, 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'lax' });\n" }, { 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'none', secure: true });\n" });
 
@@ -3249,7 +3249,7 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const NOTE = (guard) => `import { getServerSession } from 'next-auth';\nimport { assertOwner } from '../../../../lib/own';\nexport async function DELETE(req, { params }) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id } = await params;\n${guard}  await db.note.delete({ where: { id } });\n  return Response.json({});\n}\n`;
   const OWN = "export async function assertOwner(session, noteId) { const note = await db.note.findUnique({ where: { id: noteId } }); if (note.ownerId !== session.user.id) throw new Error('no'); }\n";
-  guarded('object-ownership', 'a helper is handed the id and the caller, and refuses', 'none', { 'lib/own.js': OWN, 'app/api/notes/[id]/route.js': NOTE('  await assertOwner(session, id);\n') }, { 'app/api/notes/[id]/route.js': NOTE('') });
+  guarded('object-ownership', 'a helper is handed the id and the caller, and refuses', 'by hand', { 'lib/own.js': OWN, 'app/api/notes/[id]/route.js': NOTE('  await assertOwner(session, id);\n') }, { 'app/api/notes/[id]/route.js': NOTE('') });
 
   const POSTS = (guard) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { userId, title } = await req.json();\n${guard}  await db.post.create({ data: { userId, title } });\n  return Response.json({});\n}\n`;
   guarded('client-derived-value', 'an owner held to the caller first', 'none', { 'app/api/posts/route.js': POSTS('  if (session.user.id !== userId) return new Response(null, { status: 403 });\n') }, { 'app/api/posts/route.js': POSTS('') });
@@ -3288,8 +3288,8 @@ const fileOf = (f) => f.where.locations[0].file;
   const ME = "import { cookies } from 'next/headers';\nexport async function getUser() { const sid = (await cookies()).get('session'); return sid ? db.query.users.findFirst({ where: eq(users.sid, sid.value) }) : null; }\n";
   const TEAM = (asks) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const removeMember = signedIn(schema, async (data, _, user) => {\n  const { memberId } = data;\n  const team = await getTeam(user.id);\n${asks}  await db.delete(teamMembers).where(and(eq(teamMembers.id, memberId), eq(teamMembers.teamId, team.id)));\n  return { ok: true };\n});\n`;
   const team = { 'lib/run.js': RUNS, 'lib/me.js': ME, 'lib/team.js': 'export const getTeam = (id) => db.query.teams.findFirst({ where: eq(teams.userId, id) });\n', 'app/page.jsx': "export default function Page({ user }) { return user.role === 'owner' ? <Invite /> : null; }\n" };
-  caught('object-ownership', 'any member removes any other, and the role is only looked at on the page', { ...team, 'app/actions.js': TEAM('') }, { 'app/actions.js': TEAM("  if (team.role !== 'owner') return { error: 'owners only' };\n") });
-  caught('object-ownership', 'the role is only written to the log', { ...team, 'app/actions.js': TEAM("  console.log(team.role === 'owner');\n") }, { 'app/actions.js': TEAM("  if (team.role !== 'owner') return { error: 'owners only' };\n") });
+  caught('object-ownership', 'any member removes any other, and the role is only looked at on the page', { ...team, 'app/actions.js': TEAM('') }, { 'app/actions.js': TEAM("  if (team.role !== 'owner') return { error: 'owners only' };\n") }, 'by hand');
+  caught('object-ownership', 'the role is only written to the log', { ...team, 'app/actions.js': TEAM("  console.log(team.role === 'owner');\n") }, { 'app/actions.js': TEAM("  if (team.role !== 'owner') return { error: 'owners only' };\n") }, 'by hand');
   const INVITE = (role) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const invite = signedIn(schema, async (data, _, user) => {\n  const { email, role } = data;\n  const team = await getTeam(user.id);\n  await db.insert(invitations).values({ teamId: team.id, email, role${role} });\n  return { ok: true };\n});\n`;
   caught('object-ownership', 'any member invites with the role they choose', { ...team, 'app/actions.js': INVITE('') }, { 'app/actions.js': INVITE(": 'member'") });
 
@@ -3330,7 +3330,7 @@ const fileOf = (f) => f.where.locations[0].file;
   caught('object-ownership', 'a row put under a parent that is only checked in the action beside it', { 'lib/me.js': ME, 'app/actions.js': DAY('') }, { 'app/actions.js': DAY("  const [plan] = await db.select().from(plans).where(and(eq(plans.id, planId), eq(plans.userId, user.id)));\n  if (!plan) return;\n") });
   const BILLING = (asks, plan = "  if (team.role !== 'owner') return;\n") => `'use server';\nimport { getUser } from '../lib/me';\nimport { getTeam } from '../lib/team';\nexport async function changePlan(form) {\n  const user = await getUser();\n  if (!user) return;\n  const team = await getTeam(user.id);\n${plan}  await stripe.checkout.sessions.create({ customer: team.customerId });\n}\nexport async function openPortal() {\n  const user = await getUser();\n  if (!user) return;\n  const team = await getTeam(user.id);\n${asks}  await stripe.billingPortal.sessions.create({ customer: team.customerId });\n}\n`;
   const bills = { 'lib/me.js': ME, 'lib/team.js': team['lib/team.js'], 'app/page.jsx': team['app/page.jsx'], 'app/actions.js': BILLING('') };
-  caught('object-ownership', 'any member opens the billing page, and only the action that changes the plan asks for the owner', bills, { 'app/actions.js': BILLING("  if (team.role !== 'owner') return;\n") });
+  caught('object-ownership', 'any member opens the billing page, and only the action that changes the plan asks for the owner', bills, { 'app/actions.js': BILLING("  if (team.role !== 'owner') return;\n") }, 'by hand');
   caught('object-ownership', 'the same page where no action treats the owner as more than a member', bills, { 'app/actions.js': BILLING('', '') });
 
   const PLAIN = 'await prisma.payee.create({ data: { name, wallet } });';
@@ -3341,7 +3341,7 @@ const fileOf = (f) => f.where.locations[0].file;
   const SLOW = "export const slow = () => Response.json({}, { status: 429 });\nconst counts = new Map();\nexport const tooMany = (ip) => { const n = (counts.get(ip) ?? 0) + 1; counts.set(ip, n); return n > 5; };\n";
   const LOGIN = (first, last) => `import { slow, tooMany } from '../../../lib/slow';\nexport async function POST(req) {\n  const { email, password } = await req.json();\n${first}  const user = await signIn(email, password);\n${last}  return Response.json(user);\n}\n`;
   caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts after the password was tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN('', "  if (tooMany(req.ip)) return slow();\n") }, 'by hand');
-  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts before the password is tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN("  if (tooMany(req.ip)) return slow();\n", '') });
+  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts before the password is tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN("  if (tooMany(req.ip)) return slow();\n", '') }, 'by hand');
 
   const EMAIL = "import { Router } from 'express';\nimport { requireUser } from '../auth.js';\nconst router = Router();\nrouter.post('/email', requireUser, async (req, res) => {\n  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\nexport default router;\n";
   const site = { 'auth.js': "export async function requireUser(req, res, next) { req.user = await sessions.get(req.cookies.sid); if (!req.user) return res.status(401).end(); next(); }\n", 'routes/account.js': EMAIL };

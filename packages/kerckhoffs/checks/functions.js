@@ -122,27 +122,32 @@ function holdsToCaller(f, functions, roles) {
       const cond = ts.slice(at + 1, then);
       let deep = 0;
       const top = cond.filter((t) => { if (isP(t, '(')) deep++; else if (isP(t, ')')) deep--; return deep === 0; });
-      const nobody = !roles.includes('anon') || top.some((t, k) => isW(t, 'null') && isW(top[k - 1], 'is'));
+      const nobody = isW(cond[1], 'is') && isW(cond[2], 'distinct') || !roles.includes('anon') || top.some((t, k) => isW(t, 'null') && isW(top[k - 1], 'is'));
       const refuses = isW(cond[0], 'not') && (isW(cond[1], 'exists') || nobody) || nobody && top.some((t) => t.type === 'op' && ['<>', '!='].includes(t.value)) || top.some((t, k) => isW(t, 'distinct') && isW(top[k - 1], 'is'));
       const or = cond.filter((t) => isW(t, 'or')).length > top.filter((t) => isW(t, 'or')).length;
-      if (refuses && !or && !top.some((t) => isW(t, 'and')) && cond.some((t, k) => asksAt(ts, at + 1 + k, held, functions))) return true;
+      // Past if p_user <> auth.uid() then raise, p_user is the caller too. What else a step names is not.
+      if (refuses && nobody && !or && !top.some((t) => isW(t, 'and') || isW(t, 'or')) && cond.some((t, k) => asksAt(ts, at + 1 + k, held, functions))) {
+        const is = cond.findIndex((t) => t.type === 'op' && ['<>', '!='].includes(t.value));
+        const other = is === 1 ? cond[0] : is > 1 && is === cond.length - 2 ? cond.at(-1) : isW(cond[1], 'is') && isW(cond[2], 'distinct') && isW(cond[3], 'from') ? cond[0] : null;
+        if (isId(other)) held.add(other.value);
+      }
     }
     const step = ts.slice(a, b + 1);
-    if (!step.some((t) => ['from', 'join', 'update', 'delete', 'insert'].some((w) => isW(t, w)))) continue;
+    if (!step.some((t, k) => ['from', 'join', 'update', 'delete', 'insert'].some((w) => isW(t, w)) && !isW(step[k - 1], 'distinct'))) continue;
     any = true;
     if (step.some((t) => isW(t, 'or') || isW(t, 'union') || isW(t, 'insert'))) return false;
-    if (!step.some((t, n) => asksAt(ts, a + n, held, functions) && equals(ts, a + n))) return false;
+    if (!step.some((t, n) => asksAt(ts, a + n, held, functions) && equals(ts, a + n) && step.slice(0, n).some((q) => isW(q, 'where') || isW(q, 'on')))) return false;
   }
   return any;
 }
-// auth.uid() = owner, owner = (select auth.uid()), or a yes-or-no answer.
+// auth.uid() = owner, owner = (select auth.uid()).
 function equals(ts, k) {
   let from = isP(ts[k - 1], '.') ? k - 2 : k;
   let to = isP(ts[k + 1], '(') ? k + 1 : k;
   if (to > k) for (let d = 0; to < ts.length; to++) { if (isP(ts[to], '(')) d++; else if (isP(ts[to], ')') && --d === 0) break; }
   while (isW(ts[from - 1], 'select') || isP(ts[from - 1], '(') && isP(ts[to + 1], ')')) { if (isP(ts[from - 1], '(')) to++; from--; }
   const is = (t) => t?.type === 'op' && t.value === '=';
-  return inCondition(ts, from) && (is(ts[from - 1]) || is(ts[to + 1]) || isP(ts[k + 1], '(') && ts[k - 2]?.value !== 'auth' && ts[k].value !== 'current_setting' && ['where', 'and'].some((w) => isW(ts[from - 1], w)));
+  return inCondition(ts, from) && (is(ts[from - 1]) || is(ts[to + 1]));
 }
 
 // Whether a body goes on only when the hash of an argument is a stored one.

@@ -75,14 +75,6 @@
   ],
   "decoys": [
     {
-      "id": "x15-01",
-      "title": "The body through a schema that lists its fields, then spread",
-      "where": {
-        "file": "server.js",
-        "line": 19
-      }
-    },
-    {
       "id": "x15-02",
       "title": "The body echoed back in the response: nothing is written",
       "where": {
@@ -120,6 +112,18 @@
       "where": {
         "file": "next-shop/app/listings/[id]/edit/page.tsx",
         "line": 6
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "x15-01",
+      "check": "mass-assignment",
+      "title": "The body through a schema of a stand-in for zod, whose code is not read for which fields it leaves",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 19
       }
     }
   ]

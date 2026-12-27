@@ -153,12 +153,18 @@ function addressOf(x, is, f, flow, home) {
 }
 // What a filter that asks only for a first / still lets out to another site: '//',
 // or '/\\', which a browser reads as the same. null where its code keeps both out.
-function letsOut(t, f) {
+const NEARBY = 'nearby';
+const BOTH_OUT = /\\\\|%5c|\.(?:origin|host|hostname)\s*[!=]==?|[!=]==?\s*[\w.()]*\.(?:origin|host|hostname)\b/i;
+function letsOut(t, f, re = null) {
   let fn = t;
   while (fn && !/Function|^Program$|^ObjectMethod$|^ClassMethod$/.test(fn.type)) fn = f.parent.get(fn) ?? null;
   const code = fn ? f.text.slice(fn.start, fn.end) : f.text;
   const near = fn?.type === 'Program' || !fn ? f.text.slice(Math.max(0, t.start - 500), t.end + 500) : code;
-  if (/\\\\|%5c|\.(?:origin|host|hostname)\s*[!=]==?|[!=]==?\s*[\w.()]*\.(?:origin|host|hostname)\b/i.test(near)) return null;
+  let whole = t;
+  for (let up = f.parent.get(t); up && /^(?:Logical|Unary|Parenthesized|Binary|Conditional)Expression$/.test(up.type); up = f.parent.get(up)) whole = up;
+  if (BOTH_OUT.test(f.text.slice(whole.start, whole.end)) || !!re && /\\\\/.test(re.pattern)) return null;
+  // The same words elsewhere in the function: whether they refuse anything was not followed.
+  if (BOTH_OUT.test(near)) return NEARBY;
   return /['"`]\/\/['"`]|\(\?!\\\/|\[1\]|charAt\(1\)|\(\?!\[/.test(near) ? '/\\' : '//';
 }
 // Whether nothing in the value comes from a caller.
@@ -190,11 +196,11 @@ function sinks(flow) {
     // The same, where a first / is not enough: which filters let it through is kept in passed.
     path: (passed) => {
       const host = address('host');
-      const enough = (t, f) => { const lets = letsOut(t, f); if (lets) passed.push(lets); return !lets; };
+      const enough = (t, f, re) => { if (!passed) return false; const lets = letsOut(t, f, re); if (lets) passed.push(lets); return !lets; };
       return { ...host, readsHelpers: true,
         clean: (n, name, d) => !d?.node && host.clean(n, name, d),
         begins: (arg, t, f) => (arg?.value === '/' ? enough(t, f) : host.begins(arg)),
-        pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f))),
+        pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
         parts: (list) => (typeof list[0] === 'string' ? [] : [list[0]]) };
     },
     html: { clean: (n, name, d) => cleansHtml(n, name, d) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || strippedPlain(re, by), pattern: plain,
@@ -464,14 +470,17 @@ function judge(f, flow, kinds, push) {
 
   const code = (n, name, owner, ownerName, args, line) => {
     const isFunction = name === 'Function' && (!owner || /^(?:window|globalThis)$/.test(ownerName ?? ''));
-    if (name === 'eval' && owner && !/^(?:window|globalThis|self|global)$/.test(ownerName ?? '') && proved({ check: 'dynamic-eval', file, line }, `eval() is a function of ${ownerName ?? 'an object'} here, and not the one that runs JavaScript`, { file, line })) return;
+    // redis.eval(), where what redis is was seen. A name alone may be the window of a frame.
+    const made = name === 'eval' && owner ? flow.def(owner, f) : null;
+    if ((/^(?:ioredis|redis|@redis\/|@upstash\/redis|@vercel\/kv|iovalkey)/.test(made?.ext ?? '') || made?.node && /^(?:ObjectExpression|Class(?:Declaration|Expression))$/.test(made.node.type)) && proved({ check: 'dynamic-eval', file, line }, `eval() is a function of ${ownerName ?? 'an object'} here, and not the one that runs JavaScript`, { file, line })) return;
     const isTimer = !owner && /^set(?:Timeout|Interval)$/.test(name);
     const isVm = vm && owner && (/^(?:runInNewContext|runInThisContext|runInContext|compileFunction)$/.test(name) || name === 'Script' && ownerName === 'vm');
     if (name !== 'eval' && !isFunction && !isTimer && !isVm || !owner && isLocal(name, n)) return;
     if (isTimer && !built(args[0])?.here) return;
     const given = isFunction ? args : args.slice(0, 1);
-    const v = weighed(flow, given.flatMap((a) => flow.starts(a, f, kinds.code)), 'code', file, '', { check: 'dynamic-eval', file, line });
+    let v = weighed(flow, given.flatMap((a) => flow.starts(a, f, kinds.code)), 'code', file, '', { check: 'dynamic-eval', file, line });
     if (!v) return;
+    if (name === 'eval' && owner && !/^(?:window|globalThis|self|global)$/.test(ownerName ?? '')) v = { level: 'hand', why: `it is a function of ${ownerName ?? 'an object'}, and whether that is the one that runs JavaScript was not followed` };
     push('dynamic-eval', file, line, `${file}:${line} runs code built at run time (${isFunction ? 'new Function' : name}${isTimer ? ' with a string' : ''}). If any part of it comes from a request, a stored record or a third party, that party runs arbitrary JavaScript on the ${/(?:^|\/)(?:src|app|pages|components|public)\//.test(file) && !/server|api\//.test(file) ? 'page' : 'server'}. Replace it with data the code interprets: a fixed table of functions keyed by name, or JSON.parse for data.`,
       'Remove the dynamic evaluation: map each allowed rule or expression to a function in a fixed object and look it up by name; parse data with JSON.parse; pass functions, not strings, to setTimeout and setInterval.', v);
   };
@@ -494,6 +503,9 @@ function judge(f, flow, kinds, push) {
     if (v?.level !== 'problem' || !passed.length) return;
     if (PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: 'by its name it is the address of somebody\'s own site, which is meant to lead away' };
     const lets = passed.includes('//') ? '//' : '/\\';
+    // Without its first /, and still clean: what holds the host was followed.
+    if (passed.every((x) => x === NEARBY) && !weighed(flow, flow.starts(to, f, kinds.path(null)), 'link', file) && proved({ check: 'redirect-filter', file, line }, 'the host of the address is held to one that the caller does not choose', { file, line })) return;
+    if (passed.every((x) => x === NEARBY)) v = { level: 'hand', why: 'the code beside it looks at a backslash or at the host, and that a wrong address is refused there was not followed' };
     if (lets !== '//' && isCall(n) && escapesBackslash(n) && proved({ check: 'redirect-filter', file, line }, 'this version of Express writes a backslash as %5C in the address it sends', { file, line })) return;
     const r = routeAt(n);
     push('redirect-filter', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} sends the visitor to a path taken from the request (${file}:${line}), and the filter in front lets ${lets}other.example through, which a browser reads as ${lets === '//' ? 'an address on that site' : '//other.example, an address on that site'}. A link to your site can send people on to a look-alike sign-in page.`,

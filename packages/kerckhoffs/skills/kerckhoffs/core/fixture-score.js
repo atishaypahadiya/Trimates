@@ -7,6 +7,10 @@
 //
 // spec:
 //   defects: [{ id, check, where, severity?, title? }]
+//            left: true where the repaired code is still left to a person:
+//            the clean twin has the same finding (its fingerprint), at info.
+//            One missing there fails the pair, and one above info is a
+//            false positive.
 //   decoys:  [{ id, where, title? }]   in both twins; reporting one is a
 //            false positive, named by the decoy's id.
 //   expected: [{ id, check, where, severity, title? }]   optional; in both
@@ -52,11 +56,13 @@ export function score(spec, { planted, clean }) {
   const expected = spec.expected ?? [];
   const isExpected = (f) => expected.some((e) => catches(f, e));
   const expectedRows = expected.map((e) => ({ id: e.id, check: e.check, title: e.title, planted: onPlanted.some((f) => catches(f, e)), clean: onClean.some((f) => catches(f, e)) }));
+  const still = new Map(spec.defects.filter((d) => d.left).map((d) => [d.id, new Set(onPlanted.filter((f) => catches(f, d)).map((f) => f.fingerprint))]));
+  const isLeft = (f) => f.severity === 'info' && [...still.values()].some((s) => s.has(f.fingerprint));
   const truePositives = onPlanted.filter((f) => spec.defects.some((d) => catches(f, d)));
   const decoyOf = (f) => (spec.decoys ?? []).find((x) => names(f, x.where))?.id ?? null;
   const falsePositives = [
     ...onPlanted.filter((f) => !spec.defects.some((d) => catches(f, d)) && !isExpected(f)).map((f) => ({ twin: 'planted', f })),
-    ...onClean.filter((f) => !isExpected(f)).map((f) => ({ twin: 'clean', f })),
+    ...onClean.filter((f) => !isExpected(f) && !isLeft(f)).map((f) => ({ twin: 'clean', f })),
   ].map(({ twin, f }) => ({ twin, check: f.check, severity: f.severity, fingerprint: f.fingerprint, message: f.message, decoy: decoyOf(f) }));
   const caught = rows.filter((r) => r.caught).length;
   return {
@@ -71,7 +77,7 @@ export function score(spec, { planted, clean }) {
     decoys: (spec.decoys ?? []).length,
     decoysReported: [...new Set(falsePositives.map((x) => x.decoy).filter(Boolean))],
     expected: expectedRows.length,
-    expectedMissing: expectedRows.filter((r) => !r.planted || !r.clean).map((r) => r.id),
+    expectedMissing: [...expectedRows.filter((r) => !r.planted || !r.clean).map((r) => r.id), ...[...still].filter(([, s]) => !onClean.some((f) => f.severity === 'info' && s.has(f.fingerprint))).map(([id]) => id)],
     expectedRows,
     rows,
     falsePositives,

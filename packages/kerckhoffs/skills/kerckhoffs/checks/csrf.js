@@ -18,9 +18,9 @@
 //     protect: a link or an image tag sends it. One finding per route.
 // A route is left out where the code shows that another site cannot use it:
 // nothing it runs knows the caller by a cookie, a layer before its router
-// compares the Origin, or the app reads JSON bodies alone. Where its method
-// makes a browser ask first and no answer in the code says yes, it is left
-// to a person.
+// compares the Origin, or a Next.js handler refuses all but JSON. Where its
+// method or its JSON body makes a browser ask first and no answer in the code
+// says yes, it is left to a person.
 // SameSite cookies are a second layer, not the control (HDR-13): where the
 // code sets Lax or Strict, the finding is left to a person.
 // On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
@@ -502,7 +502,8 @@ export function run(root) {
       if (guarded || quiet.seen) { signs.push([{ ...r, ctx }, quiet.seen ?? 'a guard against forged requests is named in it, and that it refuses one was not followed']); continue; }
       const asked = !letsEverySite(follow, proj);
       if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }
-      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))) && quiet.proof(true, 'it reads only a body sent as JSON, which a page on another site has to ask for first', { file: ctx.file, line: tokens[from].line })) continue;
+      if (asked && r.kind && wantsJson(ctx, from, to) && quiet.proof(true, 'it takes only a request sent as JSON, which a page on another site has to ask for first', { file: ctx.file, line: tokens[from].line })) continue;
+      if (asked && !r.kind && readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))) { signs.push([{ ...r, ctx }, 'only a body sent as JSON is read, which a page on another site has to ask for first, and whether it does anything without one was not followed']); continue; }
       open.push({ ...r, ctx });
     }
     for (const [why, list] of Map.groupBy(signs, ([, why]) => why)) unguarded(file, list.map(([r]) => r), false, null, why);

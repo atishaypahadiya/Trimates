@@ -187,7 +187,7 @@ function cookiesIn(tokens, text, base = null, file = '') {
     if (b?.id.type !== 'Identifier') return false;
     const type = b.id.typeAnnotation?.typeAnnotation;
     if (b.kind === 'param') { if (type?.type === 'TSTypeReference' && type.typeName.name === 'Map') doubt = 'its type says that it is put in a map, which sends nothing, and what is really handed over was not followed'; return false; }
-    return ['const', 'let', 'var'].includes(b.kind) && b.node.init?.type === 'NewExpression' && b.node.init.callee.name === 'Map'
+    return b.kind === 'const' && b.node.init?.type === 'NewExpression' && b.node.init.callee.name === 'Map'
       && proved({ check: CHECK, file, line: tokens[i].line }, 'it is put in a map, which sends nothing', { file, line: b.node.loc.start.line });
   };
   // request.cookies.set(name, value): the request handed on to the page.

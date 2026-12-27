@@ -22,7 +22,8 @@
 // verifyOtp) is limited by that service, and is left to a person, since
 // how is not in the code. A limit is also looked for in the functions the
 // handler calls and in what runs before its router where that is mounted
-// (lib/guards.js). Not read: one applied by the host (a WAF, an edge rule).
+// (lib/guards.js). Only a limiter package that the route itself runs is taken
+// for enough: tries counted in the project's own code are left to a person. Not read: one applied by the host (a WAF, an edge rule).
 // A route that takes only a long random token, and a costly one behind a
 // permission, are left to a person.
 

@@ -38,7 +38,7 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { kept, quiet } from '../lib/app/quiet.js';
 import { byHand } from '../lib/by-hand.js';
-import { follower } from '../lib/follow.js';
+import { callsIn, follower } from '../lib/follow.js';
 import { NOT_BUILT, aboutWrite, asksAnyone, asksWho, behind, boundTo, callerKnown, keepsNothing, layersBefore, layersOn, limits, notBuilt, onStore, provedByProgram, sendsRequests, signsPeopleIn } from '../lib/guards.js';
 import { openWriters } from '../lib/edge-functions.js';
 import { expressRoutes, keepsUpload, madeActions } from '../lib/handlers.js';
@@ -46,7 +46,7 @@ import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
-import { callerFor, programFor } from '../lib/proofs.js';
+import { asksForCaller, callerFor, programFor } from '../lib/proofs.js';
 
 const TEST = outsideRoutes(TESTS);
 export const CHECK = 'unauthenticated-write';
@@ -62,6 +62,13 @@ const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|createMany)$/;
 const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
 
+// The first call in the handler that leads to one of the writes in other functions: what refuses has to
+// stand before it. A sign-in that renews or ends a session writes too, and cannot come after its own refusal.
+function callTo(follow, ctx, from, to, writers) {
+  const leads = callsIn(ctx.tokens, from, to).filter((c) => { const def = follow.target(ctx, c); return !!def?.range && follow.reach(def.ctx, def.range, def.within ?? null).bodies.some((b) => writers.some((q) => q.ctx.file === b.ctx.file && q.from === b.range[0])); });
+  return (leads.find((c) => !asksForCaller(follow, ctx, c)) ?? (leads.length ? { at: to } : { at: from })).at;
+}
+
 // createHash('sha256').update(x), or hmac.update(x) of a name bound to one: node:crypto's update() stores nothing.
 const DIGESTS = ['createHash', 'createHmac', 'createSign', 'createVerify', 'createCipheriv', 'createDecipheriv'];
 function hashes(ctx, from, i) {
@@ -75,7 +82,9 @@ function hashes(ctx, from, i) {
     k -= 2;
   }
   const init = tokens[k]?.type === 'name' && !isPunct(tokens[k - 1], '.') ? boundTo(ctx, from, i, tokens[k].value) : null;
-  return !!init && tokens.slice(init[0], init[1] + 1).some((t) => isName(t, DIGESTS));
+  if (!init) return false;
+  const at = isPunct(tokens[init[0] + 1], '.') ? init[0] + 2 : init[0];
+  return isName(tokens[at], DIGESTS) && isPunct(tokens[at + 1], '(');
 }
 
 // The first write in a handler: its token index, or -1.
@@ -298,13 +307,14 @@ export function run(root) {
       const here = firstWrite(ctx, from, to);
       const reach = follow.reach(ctx, [from, to]);
       // In the handler, or in a function it calls.
-      let at = here >= 0 ? (onStore(ctx, from, here) ? { ctx, from, w: here } : null) : reach.bodies.slice(1).map((b) => ({ ctx: b.ctx, from: b.range[0], w: firstWrite(b.ctx, ...b.range) })).find((b) => b.w >= 0 && onStore(b.ctx, b.from, b.w));
+      const writers = here >= 0 ? [] : reach.bodies.slice(1).map((b) => ({ ctx: b.ctx, from: b.range[0], w: firstWrite(b.ctx, ...b.range) })).filter((b) => b.w >= 0 && onStore(b.ctx, b.from, b.w));
+      let at = here >= 0 ? (onStore(ctx, from, here) ? { ctx, from, w: here } : null) : writers[0];
       const kept = at ? -1 : keepsUpload(follow, home, r);
       if (!at && kept >= 0) at = { ctx: home, from: kept, w: kept };
       const stored = at ? null : overwrites(home, r, ctx);
       if (stored) at = { ctx, from, w: stored.at };
       if (!at) continue;
-      const w = stored ? stored.at : at.ctx === ctx && here >= 0 ? here : to;
+      const w = stored ? stored.at : at.ctx === ctx && here >= 0 ? here : at.ctx === home && kept >= 0 ? to : callTo(follow, ctx, from, to, writers);
       judged++;
       const layers = layer ? [layer] : r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
       const quiet = new Quiet({ check: 'unauthenticated-write', file, line: r.line, route: `${r.method} ${r.path}` });

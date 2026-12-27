@@ -30,7 +30,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { headersOf, valuesOf, csp, anchorOf } from '../lib/headers.js';
+import { CATCH_ALL, headersOf, valuesOf, csp, anchorOf } from '../lib/headers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { walk } from '../lib/env.js';
 import { byHand } from '../lib/by-hand.js';
@@ -97,6 +97,8 @@ export function run(root) {
   return { findings, run: { projects: projects.length, notes }, incomplete: gaps };
 }
 
+// One route's answer, or some of the paths of a table of headers.
+const partly = (h, p) => !!h.one || h.via === 'meta' && (p.documents ?? []).some((file) => !valuesOf(p, h.name).some((x) => x.via === 'meta' && x.file === file)) || h.via !== 'meta' && !!h.scope && !CATCH_ALL.test(h.scope) && !/\(\?!/.test(h.scope);
 const UNREAD = 'its value is put together as the server runs';
 
 function judge(root, projects, notes, tell) {
@@ -138,7 +140,7 @@ function judge(root, projects, notes, tell) {
     const tables = p.anchors.some((a) => a.via !== 'server');
     // csp-missing
     const servers = new Set(p.anchors.filter((a) => a.via === 'server').map((a) => a.file));
-    const isSet = (check, name, all) => { const h = all.find((x) => x.value?.trim()); if (!h) return; if (servers.size > 1 && h.file !== anchor.file && servers.has(anchor.file)) push(check, p, 'other', anchor, `${where} is one of ${servers.size} servers here, and ${name} is set at ${h.file}:${h.line}.`, `Send ${name} from each server that a browser can reach.`, 'which of the servers send it was not followed'); else proved({ check, file: anchor.file, line: anchor.line }, `${name} is set`, { file: h.file, line: h.line }); };
+    const isSet = (check, name, all) => { const sent = all.filter((x) => x.value?.trim()); const h = sent.find((x) => !partly(x, p)) ?? sent[0]; if (!h) return; if (partly(h, p)) { push(check, p, 'some', anchor, `${h.file}:${h.line} sets ${name} for ${h.one ? 'the answer of one route' : h.scope}, and nothing that was read sets it for all.`, `Send ${name} with every answer.`, 'which answers need it was not followed'); return; } if (servers.size > 1 && h.file !== anchor.file && servers.has(anchor.file)) push(check, p, 'other', anchor, `${where} is one of ${servers.size} servers here, and ${name} is set at ${h.file}:${h.line}.`, `Send ${name} from each server that a browser can reach.`, 'which of the servers send it was not followed'); else proved({ check, file: anchor.file, line: anchor.line }, `${name} is set`, { file: h.file, line: h.line }); };
     if (p.html) {
       isSet('csp-missing', 'a Content-Security-Policy', header);
       if (!header.length) push('csp-missing', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} serves HTML, and its header configuration sets no Content-Security-Policy (looked in ${where} and the rest of the project). With none, an injected script runs with the page's full power. Add a policy for HTML responses with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, "Add Content-Security-Policy to the catch-all rule, starting from: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'. Tighten script-src to nonces or hashes where the host can add them.", maybeSent(p, 'content-security-policy', anchor) ?? (tables || sendsPages(p, anchor) ? null : `the server at ${anchor.file}:${anchor.line} was seen to send no page, and what serves the project's HTML was not seen`));

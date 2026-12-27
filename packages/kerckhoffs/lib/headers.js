@@ -213,7 +213,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     if (['setHeader', 'set', 'header', 'append'].includes(t.value) && literal(tokens[i + 2]) !== null && isPunct(tokens[i + 3], ',')) {
       const name = literal(tokens[i + 2]).toLowerCase();
       if (!HEADER_NAME.test(name)) continue;
-      p.headers.push({ name, value: literal(tokens[i + 4]), file, line: t.line, via: `res.${t.value}()`, scope: '' });
+      p.headers.push({ name, value: literal(tokens[i + 4]), file, line: t.line, via: `res.${t.value}()`, scope: '', one: inOneRoute(tokens, i) });
       continue;
     }
     // res.writeHead(status, { 'Name': 'value' })
@@ -223,7 +223,7 @@ function serverCode(p, file, tokens, nodeHttp) {
       if (!obj) continue;
       for (const [a] of parts(tokens, obj[0], closing(tokens, obj[0]))) {
         const k = literal(tokens[a]) ?? (tokens[a]?.type === 'name' ? tokens[a].value : null);
-        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: literal(tokens[a + 2]), file, line: tokens[a].line, via: 'res.writeHead()', scope: '' });
+        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: literal(tokens[a + 2]), file, line: tokens[a].line, via: 'res.writeHead()', scope: '', one: inOneRoute(tokens, i) });
       }
     }
     if (['render', 'sendFile'].includes(t.value) || (t.value === 'static' && isName(tokens[i - 2], 'express'))) p.html = true;
@@ -262,7 +262,7 @@ export function headersOf(root, gaps, perFile, all = false) {
     if (/\.html?$/.test(name)) {
       const text = decode(readFileSync(join(root, file)));
       p.html = true;
-      if (/<html[\s>]/i.test(text)) p.page ??= { file, line: 1, via: 'a page' };
+      if (/<html[\s>]/i.test(text)) { p.page ??= { file, line: 1, via: 'a page' }; (p.documents ??= []).push(file); }
       for (const m of text.matchAll(/<meta\s+[^>]*http-equiv\s*=\s*["']content-security-policy["'][^>]*>/gi)) {
         const content = m[0].match(/content\s*=\s*"([^"]*)"|content\s*=\s*'([^']*)'/i);
         p.headers.push({ name: 'content-security-policy', value: content ? (content[1] ?? content[2]) : null, file, line: lineOf(text, m.index), via: 'meta', scope: file });
@@ -295,6 +295,18 @@ export function headersOf(root, gaps, perFile, all = false) {
 }
 
 // The value of the last header named n in a project, or undefined.
+// app.get('/file', (req, res) => { res.setHeader(...) }) and export function GET: what is set there is on one answer.
+function inOneRoute(tokens, i) {
+  for (let k = i, d = 0; k > 0; k--) {
+    if (isPunct(tokens[k], ')') || isPunct(tokens[k], '}') || isPunct(tokens[k], ']')) d++;
+    else if (isPunct(tokens[k], '(') || isPunct(tokens[k], '{') || isPunct(tokens[k], '[')) {
+      if (d > 0) { d--; continue; }
+      if (!isPunct(tokens[k], '(')) { if (d === 0 && isPunct(tokens[k], '{') && /^(?:GET|POST|PUT|PATCH|DELETE)$/.test(tokens.slice(Math.max(0, k - 30), k).findLast((t, n, all) => isName(all[n - 1], 'function'))?.value ?? '')) return true; continue; }
+      if (isName(tokens[k - 1], ['get', 'post', 'put', 'patch', 'delete']) && isPunct(tokens[k - 2], '.') && tokens[k + 1]?.type === 'str' && !/^\/?\*+$/.test(tokens[k + 1].value)) return true;
+    }
+  }
+  return false;
+}
 export const valuesOf = (p, n) => p.headers.filter((h) => h.name === n);
 
 // A CSP as { directive: [values] }, lower-cased directive names.

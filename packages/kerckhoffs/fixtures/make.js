@@ -581,6 +581,8 @@ function buildBundleCheck({ check, plan, apps }) {
 //   { line, planted, title, severity?, with? }  a planted defect found at a
 //                                               line the twins share; its fix
 //                                               is a { fixes } row
+//                                               left: true where the clean twin is
+//                                               still reported, by hand (info)
 //   { v, c, fixes }                             a line that differs, fixing
 //                                               the defect named
 //   { line, decoy, title }                      the same in both twins, and
@@ -666,7 +668,7 @@ function buildRowsCheck({ check, apps, live = false, followed = false }) {
   for (const { row, place, at, app } of pending) {
     const where = (row.with ?? []).map((w) => ({ file: realPath(at(w.file)), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
     where.push(place);
-    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: followed && Object.hasOwn(UNSURE, row.check ?? check) ? 'info' : row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
+    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: followed && Object.hasOwn(UNSURE, row.check ?? check) ? 'info' : row.severity ?? 'error', ...(row.left ? { left: true } : {}), where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
   defects.sort((x, y) => x.id.localeCompare(y.id));
   expected.sort((x, y) => x.id.localeCompare(y.id));
@@ -3414,7 +3416,7 @@ const MASS_APPS = [{
       { v: '  res.json(200, await Profile.update(req.user.id, changes));', c: '  res.json(200, await Profile.update(req.user.id, { displayName, bio }));', fixes: 'k15b' },
       '});',
       "app.post('/api/orders/quick', requireUser, async (req, res) => {",
-      { line: '  const input = OrderInput.parse(req.body);', decoy: 'x15-01', title: 'The body through a schema that lists its fields, then spread' },
+      { line: '  const input = OrderInput.parse(req.body);', expected: 'x15-01', severity: 'info', title: 'The body through a schema of a stand-in for zod, whose code is not read for which fields it leaves' },
       "  res.json(201, await Order.create({ ...input, ownerId: req.user.id, status: 'pending' }));",
       '});',
       { line: "app.post('/api/feedback', async (req, res) => res.json(200, { ...req.body, received: true }));", decoy: 'x15-02', title: 'The body echoed back in the response: nothing is written' },
@@ -3657,7 +3659,7 @@ const BOUNDS_APPS = [{
       "app.post('/api/cart/items', requireUser, async (req, res) => {",
       '  const { productId, quantity } = req.body;',
       { v: '  // The quantity as the client sent it.', c: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", fixes: 'k17a' },
-      { line: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [req.user.id, productId, quantity]);", planted: 'k17a', title: 'A cart quantity inserted as sent: -3 is accepted and lowers the total' },
+      { line: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [req.user.id, productId, quantity]);", planted: 'k17a', left: true, title: 'A cart quantity inserted as sent: -3 is accepted and lowers the total' },
       '  res.json(201, { ok: true });',
       '});',
       "app.post('/api/orders/:id/tip', requireUser, async (req, res) => {",
@@ -3667,12 +3669,12 @@ const BOUNDS_APPS = [{
       '});',
       "app.patch('/api/cart/items/:id', requireUser, async (req, res) => {",
       '  const { quantity } = req.body;',
-      { line: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", decoy: 'x17-02', title: 'A quantity checked on both sides before use' },
+      { line: "  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });", expected: 'x17-02', severity: 'info', title: 'A quantity compared at both ends in the handler: that nothing gets past both was not followed' },
       "  await db.query('update cart_items set quantity = $1 where id = $2 and user_id = $3', [quantity, req.params.id, req.user.id]);",
       '  res.json(200, { ok: true });',
       '});',
       "app.post('/api/bookings', requireUser, async (req, res) => {",
-      { line: '  const seats = Math.min(Math.max(req.body.seats | 0, 1), 8);', decoy: 'x17-03', title: 'Seats clamped to 1 to 8' },
+      { line: '  const seats = Math.min(Math.max(req.body.seats | 0, 1), 8);', expected: 'x17-03', severity: 'info', title: 'Seats clamped in the handler: that both ends hold was not followed' },
       "  await db.query('insert into bookings (user_id, product_id, seats) values ($1, $2, $3)', [req.user.id, req.body.productId, seats]);",
       '  res.json(201, { ok: true });',
       '});',
@@ -3699,7 +3701,7 @@ const BOUNDS_APPS = [{
       "  if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
       '  const { productId, quantity } = await request.json();',
       "  if (!Number.isInteger(quantity)) return NextResponse.json({ error: 'quantity must be a whole number' }, { status: 400 });",
-      { v: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, quantity]);", c: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, Math.min(Math.max(quantity, 1), 99)]);", planted: 'k17Na', title: 'App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it' },
+      { v: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, quantity]);", c: "  await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [session.user.id, productId, Math.min(Math.max(quantity, 1), 99)]);", planted: 'k17Na', left: true, title: 'App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it' },
       '  return NextResponse.json({ ok: true }, { status: 201 });',
       '}',
     ],
@@ -3709,7 +3711,7 @@ const BOUNDS_APPS = [{
       '  const session = await auth();',
       "  if (!session) throw new Error('sign in');",
       "  const nights = Number(formData.get('nights'));",
-      { v: "  if (Number.isNaN(nights)) throw new Error('nights must be a number');", c: "  if (!Number.isInteger(nights) || nights < 1 || nights > 30) throw new Error('nights must be 1 to 30');", planted: 'k17Nb', title: 'App Router: the server action book prices a stay by the nights the form sends, checked only for being a number' },
+      { v: "  if (Number.isNaN(nights)) throw new Error('nights must be a number');", c: "  if (!Number.isInteger(nights) || nights < 1 || nights > 30) throw new Error('nights must be 1 to 30');", planted: 'k17Nb', left: true, title: 'App Router: the server action book prices a stay by the nights the form sends, checked only for being a number' },
       "  const { rows } = await db.query('select nightly_cents from stays where id = $1', [stayId]);",
       "  await db.query('insert into bookings (stay_id, user_id, nights, total_cents) values ($1, $2, $3, $4)', [stayId, session.user.id, nights, nights * Number(rows[0]?.nightly_cents ?? 0)]);",
       '}',
@@ -3768,7 +3770,7 @@ const FLOW_APPS = [{
       '',
       "app.get('/checkout/success', requireUser, async (req, res) => {",
       { v: '  const orderId = req.query.order;', c: "  const session = await stripe.checkout.sessions.retrieve(req.query.session_id); if (session.payment_status !== 'paid') return res.json(402, { error: 'not paid' }); const orderId = session.metadata.orderId;", fixes: 'k45a' },
-      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k45a', title: 'The success page marks the order paid: anyone can open it without paying' },
+      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k45a', left: true, title: 'The success page marks the order paid: anyone can open it without paying' },
       "  res.json(200, { thanks: true });",
       '});',
       "app.post('/api/orders/:id/confirm', requireUser, async (req, res) => {",
@@ -3810,7 +3812,7 @@ const FLOW_APPS = [{
       "  if (!session) return NextResponse.redirect(new URL('/login', request.url));",
       "  const orderId = request.nextUrl.searchParams.get('order');",
       { v: '  // the redirect itself is taken as proof of payment', c: "  const checkout = await payments.checkout.sessions.retrieve(String(request.nextUrl.searchParams.get('session_id'))); if (checkout.payment_status !== 'paid' || checkout.metadata.orderId !== orderId) return NextResponse.redirect(new URL('/cart', request.url));", fixes: 'k45Na' },
-      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, session.user.id]);", planted: 'k45Na', title: 'App Router: GET /checkout/success marks the order paid because the buyer reached the page' },
+      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, session.user.id]);", planted: 'k45Na', left: true, title: 'App Router: GET /checkout/success marks the order paid because the buyer reached the page' },
       "  return NextResponse.redirect(new URL(`/orders/${orderId}`, request.url));",
       '}',
     ],
@@ -3826,7 +3828,7 @@ const FLOW_APPS = [{
       '  const session = await auth();',
       "  if (!session) throw new Error('sign in');",
       { v: '  // the client says it paid', c: "  const intent = await payments.paymentIntents.retrieve(paymentIntentId); if (intent.status !== 'succeeded') throw new Error('not paid');", fixes: 'k45Nb' },
-      { line: "  await db.query('update orders set paid = true, payment_intent = $1 where id = $2 and user_id = $3', [paymentIntentId, orderId, session.user.id]);", planted: 'k45Nb', title: 'App Router: the server action confirmPayment marks the order paid on the client\'s report, never asking the provider' },
+      { line: "  await db.query('update orders set paid = true, payment_intent = $1 where id = $2 and user_id = $3', [paymentIntentId, orderId, session.user.id]);", planted: 'k45Nb', left: true, title: 'App Router: the server action confirmPayment marks the order paid on the client\'s report, never asking the provider' },
       '}',
     ],
     'app/api/webhooks/payments/route.ts': [
@@ -3886,13 +3888,13 @@ const SSRF_APPS = [{
       "app.post('/api/preview', requireUser, async (req, res) => {",
       { v: '  const { url } = req.body;', c: "  const target = new URL(req.body.url); if (target.protocol !== 'https:' || !PREVIEW_HOSTS.has(target.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
       { v: '  // Any page the user links to.', c: "  if (isPrivate((await lookup(target.hostname)).address)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
-      { v: '  const page = await fetch(url);', c: "  const page = await fetch(target, { redirect: 'manual' });", planted: 'k18a', title: 'A link preview fetches the submitted URL, redirects followed, no host or address check' },
+      { v: '  const page = await fetch(url);', c: "  const page = await fetch(target, { redirect: 'manual' });", planted: 'k18a', left: true, title: 'A link preview fetches the submitted URL, redirects followed, no host or address check' },
       '  const html = await page.text();',
       "  res.json(200, { title: html.match(/<title>([^<]*)/)?.[1] ?? null });",
       '});',
       "app.get('/api/image', async (req, res) => {",
       { v: '  const src = req.query.src;', c: "  const src = new URL(req.query.src); if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18b' },
-      { v: "  const image = await axios.get(src, { responseType: 'arraybuffer' });", c: "  const image = await axios.get(src.href, { responseType: 'arraybuffer', maxRedirects: 0 });", planted: 'k18b', title: 'An image proxy fetches ?src= with axios: any host, redirects followed' },
+      { v: "  const image = await axios.get(src, { responseType: 'arraybuffer' });", c: "  const image = await axios.get(src.href, { responseType: 'arraybuffer', maxRedirects: 0 });", planted: 'k18b', left: true, title: 'An image proxy fetches ?src= with axios: any host, redirects followed' },
       "  res.writeHead(200, { 'content-type': image.headers['content-type'] }); res.end(image.data);",
       '});',
       "app.get('/api/health', async (req, res) => {",
@@ -3933,7 +3935,7 @@ const SSRF_APPS = [{
       "  const target = request.nextUrl.searchParams.get('url') ?? '';",
       '  const url = new URL(target);',
       "  if (!ALLOWED_HOSTS.has(url.hostname)) return NextResponse.json({ error: 'host not allowed' }, { status: 400 });",
-      { v: '  const page = await fetch(url);', c: "  const page = await fetch(url, { redirect: 'manual' });", planted: 'k18Na', title: 'App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address' },
+      { v: '  const page = await fetch(url);', c: "  const page = await fetch(url, { redirect: 'manual' });", planted: 'k18Na', left: true, title: 'App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address' },
       '  return NextResponse.json({ status: page.status, type: page.headers.get(\'content-type\') });',
       '}',
     ],

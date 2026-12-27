@@ -60,7 +60,7 @@ is('redirect: a pattern that lets a backslash through', OWN("return /^\\/(?!\\/)
 is('redirect: both kept out', OWN("if (!to.startsWith('/') || to.startsWith('//') || to.startsWith('/\\\\')) return '/'; return to;"), []);
 is('redirect: any backslash kept out', OWN("if (!to.startsWith('/') || to.startsWith('//') || to.includes('\\\\')) return '/'; return to;"), []);
 is('redirect: both kept out by a pattern', OWN("return /^\\/(?![\\/\\\\])/.test(to) ? to : '/';"), []);
-is('redirect: the address it makes has this origin', OWN("if (!to.startsWith('/')) return '/'; return new URL(to, SITE).origin === SITE ? to : '/';"), []);
+is('redirect: the address it makes has this origin', OWN("if (!to.startsWith('/')) return '/'; return new URL(to, SITE).origin === SITE ? to : '/'; } const SITE = 'https://acme.example'; function unused() {"), []);
 is('redirect: a filtered path behind the origin', { 'app/auth/confirm/route.ts': ROUTE("return NextResponse.redirect(`${new URL(request.url).origin}${next.startsWith('/') ? next : '/'}`);") }, []);
 is('redirect: a filtered path resolved against the origin', { 'app/auth/confirm/route.ts': ROUTE("return NextResponse.redirect(new URL(next.startsWith('/') && !next.startsWith('//') ? next : '/', request.url));") }, FILTER);
 is('redirect: a filtered path in the page', { 'src/a.ts': "const next = new URLSearchParams(location.search).get('next');\nif (next.startsWith('/') && !next.startsWith('//')) location.href = next;" }, 'redirect-filter problem src/a.ts:2');
@@ -159,7 +159,7 @@ is('shell: a command a route takes a name into', { 'src/a.ts': `${CP}app.post('/
 is('shell: a shell every caller leaves off', { 'src/a.ts': `${CP}function run(cmd, args, options = {}) {\n return spawn(cmd, args, { shell: options.shell ?? false }); }\nrun('zip', [process.env.A]);` }, []);
 
 is('eval: a timer that is only a name', { 'src/A.tsx': "import { useState } from 'react';\nexport function A({ data }) { const [interval, setInterval] = useState(1);\n setInterval(data.interval + 5); }" }, []);
-is('eval: Redis runs Lua, and a type runs nothing', { 'src/a.ts': 'interface Client { eval(script: string, keys: number): Promise<unknown> }\nexport const go = (redis: Client, s: string) => redis.eval(s, 1);' }, []);
+is('eval: Redis runs Lua, and a type runs nothing', { 'src/a.ts': 'interface Client { eval(script: string, keys: number): Promise<unknown> }\nexport const go = (redis: Client, s: string) => redis.eval(s, 1);' }, 'dynamic-eval hand src/a.ts:2');
 is('eval: a sum the code made', { 'src/a.ts': "const ops = ['+', '-'];\nexport const sum = () => { const a = Math.floor(Math.random() * 9); const text = a.toString() + ops[1] + '3';\n return eval(text); };" }, []);
 is('eval: a rule from the request', { 'src/a.ts': "app.post('/x', (req, res) => {\n eval(req.body.rule); });" }, 'eval problem src/a.ts:2'.replace('eval', 'dynamic-eval'));
 is('eval: a tool the project carries with it', { '.yarn/releases/yarn-4.0.2.cjs': "module.exports = (x) => new Function('a', x);" }, 'dynamic-eval hand .yarn/releases/yarn-4.0.2.cjs:1');

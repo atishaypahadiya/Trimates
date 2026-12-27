@@ -28,6 +28,10 @@ const fps = (r) => r.findings.map((f) => f.fingerprint);
 // What is by hand on both twins, since the code does not settle it (the expected rows of fixtures/make.js).
 const STAYS = new Set(['object-ownership|server.js|GET /api/catalogue/:id', 'unauthenticated-write|next-shop/app/api/newsletter/route.ts|POST /api/newsletter', 'ssrf|next-shop/app/api/webhooks/test/route.ts|POST /api/webhooks/test', 'auth-rate-limit|.|server.js|POST /api/auth/login']);
 const beside = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info' || !STAYS.has(f.fingerprint)) });
+// What is called a problem, without what is left to a person.
+const problems = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info') });
+// What a report says that the clean twin's does not, or says for another reason.
+const more = (check, r) => { const say = (f) => `${f.fingerprint} ${f.kerckhoffs.byHand?.why ?? ''}`; const had = new Set(report(check, 'clean').findings.map(say)); return { ...r, findings: r.findings.filter((f) => !had.has(say(f))) }; };
 // The fingerprints of what a check judged, without its notes that routes
 // in a framework or language are not read.
 const judged = (r) => fps(r).filter((x) => !x.includes('|not-read|'));
@@ -589,7 +593,7 @@ for (const signup of [true, false]) {
     "app.post('/api/orders/alias', requireUser, async (req, res) => { const data = req.body; res.json(201, await Order.create(data)); });",
     "app.listen(3000",
   ].join('\n')));
-  ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(scan(d, { only: [MA] })).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
+  ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(more(MA, scan(d, { only: [MA] }))).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
 }
 
 // ---- client-derived-value (k16) ----
@@ -614,7 +618,7 @@ for (const signup of [true, false]) {
   t = t.replace("  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });\n  await db.query('update cart_items", "  if (quantity < 1) return res.json(400, { error: 'at least one' });\n  await db.query('update cart_items");
   t = t.replace('Math.min(Math.max(req.body.seats | 0, 1), 8)', 'Math.max(req.body.seats | 0, 1)');
   writeFileSync(f, t);
-  ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(scan(d, { only: [IB] })).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
+  ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(more(IB, scan(d, { only: [IB] }))).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
 }
 
 // ---- flow-order (k45) ----
@@ -623,7 +627,7 @@ for (const signup of [true, false]) {
   const d = copy(FO, 'unverified-hook', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  const event = stripe.webhooks.constructEvent(JSON.stringify(req.body), req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);", '  const event = req.body;'));
-  ok('flow order: a webhook that trusts the body without verifying it marks orders paid for anyone, and is reported', fps(scan(d, { only: [FO] })).join() === `${FO}|server.js|POST /api/webhooks/stripe`, fps(scan(d, { only: [FO] })).join(', '));
+  ok('flow order: a webhook that trusts the body without verifying it marks orders paid for anyone, and is reported', fps(problems(scan(d, { only: [FO] }))).join() === `${FO}|server.js|POST /api/webhooks/stripe`, fps(scan(d, { only: [FO] })).join(', '));
   const j = copy(FO, 'jwt-verify', { twin: 'vulnerable' });
   const g = join(j, 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace('  const orderId = req.query.order;', '  const orderId = jwt.verify(req.query.token, process.env.LINK_SECRET).orderId;'));
@@ -636,12 +640,12 @@ for (const signup of [true, false]) {
   const d = copy(SS, 'redirects', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("await fetch(target, { redirect: 'manual' })", 'await fetch(target)'));
-  const r = beside(scan(d, { only: [SS] }));
+  const r = problems(scan(d, { only: [SS] }));
   ok('ssrf: the checked preview, with redirects followed again, is reported for the redirects only', fps(r).join() === `${SS}|server.js|POST /api/preview` && /with redirects followed\./.test(r.findings[0]?.message ?? ''), r.findings.map((x) => x.message.slice(0, 120)).join(' | '));
   const h = copy(SS, 'no-host', { twin: 'clean' });
   const g = join(h, 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace(" if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", ''));
-  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(beside(scan(h, { only: [SS] }))).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(beside(scan(h, { only: [SS] })).findings[0]?.message ?? ''), fps(beside(scan(h, { only: [SS] }))).join(', '));
+  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(problems(scan(h, { only: [SS] }))).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(problems(scan(h, { only: [SS] })).findings[0]?.message ?? ''), fps(beside(scan(h, { only: [SS] }))).join(', '));
 }
 
 // ---- Next.js forms: what keeps their decoys quiet ----
@@ -1496,6 +1500,15 @@ const P = 'secret-public-prefix';
   c.findings.push({ ...report(B, 'vulnerable').findings[0], fingerprint: 'x', where: { locations: [s.decoys.find((x) => x.id === 'x10-07').where] } });
   const r = score(s, { planted: report(B, 'vulnerable'), clean: c });
   ok('scorer: a finding on a decoy is a named false positive', !passed(r) && r.decoysReported.join() === 'x10-07');
+}
+{
+  const s = spec('ssrf');
+  const [v, c] = [report('ssrf', 'vulnerable'), report('ssrf', 'clean')];
+  const at = (f) => f.fingerprint === 'ssrf|server.js|GET /api/image';
+  const gone = score(s, { planted: v, clean: { ...c, findings: c.findings.filter((f) => !at(f)) } });
+  ok('scorer: what the clean twin leaves to a person has to be there', !passed(gone) && gone.expectedMissing.join() === 'k18b', gone.expectedMissing.join());
+  const raised = score(s, { planted: v, clean: { ...c, findings: c.findings.map((f) => (at(f) ? { ...f, severity: 'error' } : f)) } });
+  ok('scorer: and called a problem there, it is a false positive', !passed(raised) && raised.falsePositives.length === 1);
 }
 {
   let threw = false;

@@ -13,6 +13,7 @@
       "check": "flow-order",
       "title": "The success page marks the order paid: anyone can open it without paying",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "server.js",
         "line": 12
@@ -33,6 +34,7 @@
       "check": "flow-order",
       "title": "App Router: GET /checkout/success marks the order paid because the buyer reached the page",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "next-shop/app/checkout/success/route.ts",
         "line": 13
@@ -43,6 +45,7 @@
       "check": "flow-order",
       "title": "App Router: the server action confirmPayment marks the order paid on the client's report, never asking the provider",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "next-shop/app/orders/actions.ts",
         "line": 12

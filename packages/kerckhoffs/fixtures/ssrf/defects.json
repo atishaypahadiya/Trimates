@@ -13,6 +13,7 @@
       "check": "ssrf",
       "title": "A link preview fetches the submitted URL, redirects followed, no host or address check",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "server.js",
         "line": 14
@@ -23,6 +24,7 @@
       "check": "ssrf",
       "title": "An image proxy fetches ?src= with axios: any host, redirects followed",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "server.js",
         "line": 20
@@ -43,6 +45,7 @@
       "check": "ssrf",
       "title": "App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address",
       "severity": "error",
+      "left": true,
       "where": {
         "file": "next-shop/app/api/link-preview/route.ts",
         "line": 10

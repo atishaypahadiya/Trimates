@@ -11,7 +11,7 @@ import { callsIn } from './follow.js';
 import { asksWho, before, behind, boundTo, byCookie, callerKnown, layersBefore, layersOn, onStore, provedByProgram } from './guards.js';
 import { authMiddleware, guardAt, insideCallerIf, middlewareOf } from './routes.js';
 import { handlerOf, isFn } from './rows.js';
-import { nextOnlyAfter, strangersStopped } from './proofs.js';
+import { layerProves, nextOnlyAfter, strangersStopped } from './proofs.js';
 import { closedBy } from '../checks/unauthenticated-read.js';
 
 const WRITES = /^(?:insert\w*|update\w*|upsert\w*|delete(?:One|Many|From)?|remove|destroy|create(?:Many\w*)?|save|bulkWrite|bulkCreate|findOneAnd\w+|findByIdAnd\w+|set|add|put|increment)$/;
@@ -210,8 +210,7 @@ const named = (r, uses) => middlewareOf(r, uses).find((m) => words(m).some(authM
 const optional = (m) => words(m).some((w) => /optional/i.test(w ?? ''));
 
 // A layer whose every next() stands behind a refusal, or a package that is known to refuse.
-const KNOWN = /^(?:express-jwt|express-oauth2-jwt-bearer|express-openid-connect|express-basic-auth|passport|@clerk\/express|connect-ensure-login)$/;
-const refusesSome = (follow, layer) => layer.packages.some((c) => KNOWN.test(c.spec) && !/^(?:initialize|session|use|serializeUser|deserializeUser|clerkMiddleware)$/.test(c.name))
+const refusesSome = (follow, layer) => !!layerProves(follow, layer)?.proof
   || (asksWho(layer) || layer.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => ASKS.test(c.name)))) && nextOnlyAfter(follow, layer, (at, a, k) => refusedAt(follow, at, a, k, k, DEEP));
 
 function guardBefore(follow, ctx, r, uses) {

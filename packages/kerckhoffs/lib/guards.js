@@ -126,7 +126,9 @@ export function byCookie(reach) {
   if (reach.bodies.some((b) => takesCookie(tokensOf(b))) || reach.packages.some((c) => SESSION_PACKAGE.test(c.spec) && !/^(?:signIn|signOut|createServerClient)$/.test(c.name))) return 'yes';
   const asks = (c) => ASKS_SESSION.test(c.name);
   const unread = reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => asks(c) && c.chain.length > 1 && c.chain.slice(0, -1).some((n) => n === null || /auth|session|clerk|supabase|payload|passport/i.test(n))));
-  return reach.cut || unread || reach.lost.some(asks) || reach.packages.some(asks) ? 'maybe' : 'no';
+  // A call that is handed the whole request may read its cookie: its code has to be here to say that it does not.
+  const handed = [...reach.lost, ...reach.packages, ...reach.bodies.flatMap(({ ctx, range }) => callsIn(ctx.tokens, ...range).filter((c) => c.chain.length > 1 && !(c.chain[0] === 'console')).map((c) => ({ ...c, ctx })))].some((c) => c.args && c.name !== 'next' && parts(c.ctx.tokens, ...c.args).some(([x, y]) => x === y && isName(c.ctx.tokens[x], ['req', 'request'])));
+  return reach.cut || unread || handed || reach.lost.some(asks) || reach.packages.some(asks) ? 'maybe' : 'no';
 }
 
 // Whether code asks who is calling at all, whatever it does with the answer:
@@ -516,7 +518,8 @@ export function readsOnlyJson(follow, project) {
 }
 
 // if (req.headers.get('content-type') !== 'application/json') return
-export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ cond }) => { const all = flat(ctx.tokens, ...cond); return all.some((t) => ['!', '!==', '!='].some((p) => isPunct(t, p))) && !all.some((t) => isPunct(t, '&&')) && all.some((t) => t.type === 'str' && /^content-type$/i.test(t.value)) && all.some((t) => t.type === 'str' && /^application\/json/i.test(t.value)); });
+// The whole of it, or how it starts: text/plain; application/json needs no asking, and holds the word.
+export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ cond }) => { const all = flat(ctx.tokens, ...cond); return isName(all.find((t) => t.type === 'name'), ['req', 'request']) && (all.some((t) => ['!==', '!='].some((p) => isPunct(t, p))) || isPunct(all[0], '!') && all.some((t) => isName(t, 'startsWith'))) && !all.some((t) => isPunct(t, '&&')) && all.some((t) => t.type === 'str' && /^content-type$/i.test(t.value)) && all.some((t) => t.type === 'str' && /^application\/json/i.test(t.value)); });
 
 // ---- What is written, and where ----
 

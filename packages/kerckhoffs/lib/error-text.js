@@ -562,7 +562,7 @@ export class ErrorText {
   around({ file, program }, path) {
     const loose = this.loose(file, program);
     if (loose) return loose;
-    if (path.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? ''))) return true;
+    if (path.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? ''))) return 'by its name it is part of the development server of Vite, and that only that runs it was not followed';
     const ADMIN = /^(?:require|assert|ensure|verify|check|must|only|is)\w*Admin/i;
     for (let i = path.length - 1; i >= 0; i--) {
       if (!isFn(path[i])) continue;

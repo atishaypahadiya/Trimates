@@ -412,8 +412,8 @@ such as products, and is left to a person. The migrations are the route's own
 project's (the directory with its package.json) and those in the
 directories above it; a sibling project's never count.
 
-A helper that is handed the id and the caller, and refuses, is followed
-(lib/guards.js); one whose code is not here leaves it to a person.
+A helper that is handed the id and the caller, and a role in a group that is
+asked for first, leave it to a person.
 
 The commonest shape only: ownership checked in middleware that loads the
 record, or by row-level security, is not seen. A handler that
@@ -556,7 +556,8 @@ the request, that the account is looked up by one that says who, and that a
 token or a cookie goes back. Any field that could prove it (a password, a
 code, a token, a signature), any call that verifies or asks somebody else,
 a guard before the route, or a mail that carries the token keeps it silent:
-whether those are used well is another check's question. A request body that
+whether those are used well is another check's question. A password or a code
+that a helper checks is left to a person. A request body that
 is handed on whole is left to a person.
 
 Not seen: a sign-in made with an authentication library's own callbacks,
@@ -1028,10 +1029,9 @@ Two shapes, in JavaScript and TypeScript route handlers and schemas:
   - a body field named like a quantity or amount (quantity, qty, count,
     amount, price, tip, discount, seats, units, credits, points, days,
     nights, guests, percent, and _cents or Cents forms; lib/body.js),
-    used in a write, a payment create or arithmetic, in a handler that
-    does not bound it: a refusal below one end and above the other
-    (if (quantity < 1 || quantity > 99) return ...), or a clamp (Math.min
-    and Math.max around it);
+    used in a write, a payment create or arithmetic. Where the handler
+    compares it at both ends (if (quantity < 1 || quantity > 99) return
+    ...) or clamps it (Math.min and Math.max), it is left to a person;
   - a schema (z.object({ ... })) giving such a field a number type
     without both a lower bound (min, gte, gt, positive, nonnegative)
     and an upper one (max, lte, lt).
@@ -1069,9 +1069,10 @@ setting status to paid, succeeded, complete, completed, fulfilled or
 active, or paid / is_paid to true; an object with status: 'paid',
 paymentStatus: 'paid', paid: true, isPaid: true) with no confirmation
 from the payment provider in the handler: a verified webhook event
-(constructEvent, a verify call, or signature middleware on the route) or
-a lookup of the payment itself (sessions.retrieve,
-paymentIntents.retrieve, a capture). Admin routes, which mark payments
+(constructEvent, or a signature or a secret that has to be right first). A
+lookup of the payment itself (sessions.retrieve, paymentIntents.retrieve, a
+capture) is left to a person: whether it is the one for this order was not
+followed. Admin routes, which mark payments
 by hand (a bank transfer), are not judged.
 
 On Hono and Fastify a project that names no payment provider, in a route
@@ -1100,7 +1101,7 @@ methods, got, needle, superagent, undici's request, http(s).get and
 or req.params, a name bound from them, or new URL(...) of one. A
 template whose host is written before its first hole
 (`https://api.example/x?q=${q}`) has a fixed destination and is not one.
-Accepted when the handler both turns redirects off (redirect: 'manual'
+Left to a person when the handler both turns redirects off (redirect: 'manual'
 or 'error', maxRedirects: 0, followRedirects: false) and checks the
 destination: a host allow-list (the URL's hostname, host or origin
 compared or looked up in a list) or the resolved address (a DNS lookup,
@@ -1142,9 +1143,9 @@ Per route, in such an app, two findings:
     protect: a link or an image tag sends it. One finding per route.
 A route is left out where the code shows that another site cannot use it:
 nothing it runs knows the caller by a cookie, a layer before its router
-compares the Origin, or the app reads JSON bodies alone. Where its method
-makes a browser ask first and no answer in the code says yes, it is left
-to a person.
+compares the Origin, or a Next.js handler refuses all but JSON. Where its
+method or its JSON body makes a browser ask first and no answer in the code
+says yes, it is left to a person.
 SameSite cookies are a second layer, not the control (HDR-13): where the
 code sets Lax or Strict, the finding is left to a person.
 On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
@@ -1292,7 +1293,8 @@ signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
 verifyOtp) is limited by that service, and is left to a person, since
 how is not in the code. A limit is also looked for in the functions the
 handler calls and in what runs before its router where that is mounted
-(lib/guards.js). Not read: one applied by the host (a WAF, an edge rule).
+(lib/guards.js). Only a limiter package that the route itself runs is taken
+for enough: tries counted in the project's own code are left to a person. Not read: one applied by the host (a WAF, an edge rule).
 A route that takes only a long random token, and a costly one behind a
 permission, are left to a person.
 ```

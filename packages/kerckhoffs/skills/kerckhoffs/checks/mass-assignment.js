@@ -75,7 +75,7 @@ function leftOf(follow, ctx, by) {
     if (a === b) { const def = follow.define(ctx, tokens[a].value); if (!def?.range) return UNREAD; own = def.ctx; [a, b] = def.range; }
     const all = own.tokens.slice(a, b + 1);
     if (all.some((t) => isName(t, LETS))) return 'whole';
-    const close = isName(own.tokens[a], ['z', 'zod']) && isName(own.tokens[a + 2], ['object', 'strictObject']) ? closing(own.tokens, a + 3) : -1;
+    const close = isName(own.tokens[a], ['z', 'zod']) && /^zod(?:\/|$)/.test(follow.define(own, own.tokens[a].value)?.ext ?? '') && isName(own.tokens[a + 2], ['object', 'strictObject']) ? closing(own.tokens, a + 3) : -1;
     if (close < 0) return UNREAD;
     for (let k = close + 1; k <= b; k++) {
       if (isPunct(own.tokens[k], ';')) break;

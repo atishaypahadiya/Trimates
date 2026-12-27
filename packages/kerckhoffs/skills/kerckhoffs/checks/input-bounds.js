@@ -6,10 +6,9 @@
 //   - a body field named like a quantity or amount (quantity, qty, count,
 //     amount, price, tip, discount, seats, units, credits, points, days,
 //     nights, guests, percent, and _cents or Cents forms; lib/body.js),
-//     used in a write, a payment create or arithmetic, in a handler that
-//     does not bound it: a refusal below one end and above the other
-//     (if (quantity < 1 || quantity > 99) return ...), or a clamp (Math.min
-//     and Math.max around it);
+//     used in a write, a payment create or arithmetic. Where the handler
+//     compares it at both ends (if (quantity < 1 || quantity > 99) return
+//     ...) or clamps it (Math.min and Math.max), it is left to a person;
 //   - a schema (z.object({ ... })) giving such a field a number type
 //     without both a lower bound (min, gte, gt, positive, nonnegative)
 //     and an upper one (max, lte, lt).
@@ -644,7 +643,8 @@ export function run(root) {
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
-      if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) { proved({ check: CHECK, file, line: tokens[f.at].line }, `every route that reads ${f.name} holds it at both ends before it is used`, { file, line: tokens[f.at].line }); continue; } }
+      if (use === 'read') written ??= survey(root);
+      if (use === 'read' && written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null) && proved({ check: CHECK, file, line: tokens[f.at].line }, `every route that reads ${f.name} holds it at both ends before it is used`, { file, line: tokens[f.at].line })) continue;
       if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at) && proved({ check: CHECK, file, line: tokens[f.at].line }, 'nothing that a caller sends is read with this schema: only its type is taken, or an answer is described with it', { file, line: tokens[f.at].line })) continue;
       const framework = frameworkAt(root, file);
       // Neither brought in nor made here: a piece of code shown as text, which cannot run.
@@ -698,8 +698,7 @@ export function run(root) {
         const use = usedIn(tokens, from, to, occ, v);
         if (use < 0) continue;
         const held = heldBetween(tokens, from, use, occ, v, new Set([req, ...body.fields.keys(), ...body.wholes?.keys() ?? []]));
-        if (held && proved({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` }, `${v.field} is refused outside two ends, or held between them`, { file, line: held })) continue;
-        loose.push({ ...v, use, seems: boundedIn(tokens, from, to, occ, v) });
+        loose.push({ ...v, use, seems: !!held || boundedIn(tokens, from, to, occ, v) });
       }
       if (!loose.length) continue;
       loose.sort((x, y) => x.seems - y.seems);

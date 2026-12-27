@@ -8,7 +8,8 @@
 // token or a cookie goes back. Any field that could prove it (a password, a
 // code, a token, a signature), any call that verifies or asks somebody else,
 // a guard before the route, or a mail that carries the token keeps it silent:
-// whether those are used well is another check's question. A request body that
+// whether those are used well is another check's question. A password or a code
+// that a helper checks is left to a person. A request body that
 // is handed on whole is left to a person.
 //
 // Not seen: a sign-in made with an authentication library's own callbacks,
@@ -94,7 +95,7 @@ export function run(root) {
       const issued = callsIn(tokens, from, to).find((c) => c.at >= looked.at && issues(ctx, c));
       const calls = [...reach.packages, ...reach.lost, ...reach.bodies.flatMap(({ ctx: c, range }) => callsIn(c.tokens, ...range))];
       const quiet = new Quiet({ check: 'sign-in-unproven', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(proofAsked(follow, ctx, from, issued?.at ?? to, issues)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
+      if (quiet.weigh(proofAsked(follow, ctx, from, issued?.at ?? to)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
       quiet.sign(calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '')), 'something it calls is named like a check of a proof, and that a wrong one is refused was not followed');
       quiet.sign(calls.some((c) => SENDS_MAIL.test(c.name)), 'it sends a mail, which may be what the sign-in rests on');
       quiet.sign(read2.some((x) => PROOF.test(x)), 'it is sent something that may be the proof, and what is done with it was not followed');

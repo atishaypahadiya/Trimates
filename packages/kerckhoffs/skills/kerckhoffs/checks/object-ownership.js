@@ -17,8 +17,8 @@
 // project's (the directory with its package.json) and those in the
 // directories above it; a sibling project's never count.
 //
-// A helper that is handed the id and the caller, and refuses, is followed
-// (lib/guards.js); one whose code is not here leaves it to a person.
+// A helper that is handed the id and the caller, and a role in a group that is
+// asked for first, leave it to a person.
 //
 // The commonest shape only: ownership checked in middleware that loads the
 // record, or by row-level security, is not seen. A handler that
@@ -48,7 +48,7 @@ import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersO
 import { expressRoutes, madeActions } from '../lib/handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
-import { adminFor, askedByOwner, heldByLayers, heldToThem, rankFor } from '../lib/proofs.js';
+import { adminFor, askedByOwner, heldByLayers, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1221,7 +1221,6 @@ export function run(root) {
     if (!r.kind) follow.outside(ctx.file, (l) => { outer.push(l); return false; });
     const asks = asksRank([follow.reach(at, [from, to]), ...layers, ...outer]);
     const about = new Quiet({ check: CHECK, file: r.file, line: r.line, route: `${r.method} ${r.path}` });
-    if (about.weigh(rankFor(follow, { r, ctx: at, home: ctx, uses, layer }, change.at))) return false;
     about.sign(asks === 'yes', 'something it runs looks at a role, and that whoever has too low a one is refused was not followed');
     const where = spot(change.at);
     const said = say(r, 'rank', `${r.method} ${r.path} ${change.what === 'bills' ? "opens the page where the group's plan and card are changed" : change.what === 'gives' ? 'gives the role that the request names' : `removes the member that the request names (${change.field})`} (${where.file}:${where.line}) for anyone who is signed in, and never looks at what the caller is in the group, though the project's own code holds an owner or an admin to be more than a member. ${change.what === 'gives' ? 'Any member can make an owner, of themselves under a second address too' : 'Any member can remove any other, the owner included'}. Look up the caller's own role in that group first, and refuse where it does not allow this.`, 'Load the caller\'s own membership of the group, compare its role on the server, and answer 403 where it does not allow this. What the page shows or hides is no check.', [{ file: r.file, line: r.line }, where]);

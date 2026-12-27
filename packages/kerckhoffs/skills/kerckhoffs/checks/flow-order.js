@@ -8,9 +8,10 @@
 // active, or paid / is_paid to true; an object with status: 'paid',
 // paymentStatus: 'paid', paid: true, isPaid: true) with no confirmation
 // from the payment provider in the handler: a verified webhook event
-// (constructEvent, a verify call, or signature middleware on the route) or
-// a lookup of the payment itself (sessions.retrieve,
-// paymentIntents.retrieve, a capture). Admin routes, which mark payments
+// (constructEvent, or a signature or a secret that has to be right first). A
+// lookup of the payment itself (sessions.retrieve, paymentIntents.retrieve, a
+// capture) is left to a person: whether it is the one for this order was not
+// followed. Admin routes, which mark payments
 // by hand (a bank transfer), are not judged.
 //
 // On Hono and Fastify a project that names no payment provider, in a route
