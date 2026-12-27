@@ -386,9 +386,8 @@ function alterTable(state, c, at) {
       if (a.words('alter')) {
         a.words('column');
         const col = a.ident();
-        const set = a.words('set');
-        if (a.words('data') || !set) a.words('type') ? retype(t, col, a.rest()) : a.words('drop', 'default') || a.words('drop', 'not', 'null') || a.words('drop', 'identity') || unknown(t, col);
-        else if (!a.words('default') && !a.words('not', 'null') && !a.words('statistics') && !a.words('storage') && !a.words('compression')) unknown(t, col);
+        if (a.words('set', 'data', 'type') || a.words('type')) retype(t, col, a.rest());
+        else if (!KEEPS_VALUES.some((form) => a.words(...form))) unknown(t, col);
       }
       continue;
     }
@@ -458,6 +457,7 @@ export function valuesOf(enums, t, column) {
 
 const isName = (t, name) => ['word', 'ident'].includes(t.type) && t.value === name;
 const names = (constraint, column) => constraint.columns.includes(column) || !!constraint.check?.some((t) => isName(t, column));
+const KEEPS_VALUES = [['set', 'default'], ['drop', 'default'], ['set', 'not', 'null'], ['drop', 'not', 'null'], ['set', 'statistics'], ['set', 'storage'], ['set', 'compression']];
 // using (...) says how the old values are turned into the new type.
 function retype(t, column, tokens) {
   const end = tokens.findIndex((x) => x.type === 'word' && x.value === 'using');
