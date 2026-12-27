@@ -1,0 +1,52 @@
+// Whether anything that was read loads a file: a guess good enough to ask a
+// person, never to drop a finding. A framework may load a file by where it
+// stands, and code may load a directory at run time, so both count as loading.
+
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { walk } from './env.js';
+import { jsFiles } from './routes.js';
+import { decode } from './isolate.js';
+
+const IMPORT = /(?:\bfrom|\bimport|\brequire(?:\.resolve)?)\s*\(?\s*['"`]([^'"`\n]+)['"`]/g;
+const STARTS = /\b(?:listen|serve|createServer)\s*\(|\bexport\s+default\b/;
+const BY_PLACE = /(?:^|\/)(?:app|pages|api|functions|plugins)\/|(?:^|\/)(?:index|main|server|app|worker|handler|middleware|proxy|hooks[\w.]*|\+\w+)\.[^/]+$/;
+const LOADS_DIRECTORY = /\breaddir(?:Sync)?\b|\bautoload\b|\bglob(?:Sync)?\b|import\.meta\.glob/i;
+const MANIFEST = /^(?:package\.json|(?:.*\.)?Dockerfile.*|Procfile|.*\.(?:ya?ml|toml)|.*\.config\.[cm]?[jt]s)$/;
+const stem = (f) => f.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
+
+export function unloaded(root) {
+  const text = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  let known = null;
+  const learn = () => {
+    const files = jsFiles(root);
+    const texts = new Map(files.map((f) => [f, text(f)]));
+    const importers = new Map(files.map((f) => [f, []]));
+    const byName = new Map();
+    for (const f of files) { const n = posix.basename(stem(f)); byName.set(n, [...(byName.get(n) ?? []), f]); }
+    for (const [f, t] of texts) for (const m of (t ?? '').matchAll(IMPORT)) {
+      const relative = m[1].startsWith('.');
+      const to = stem(relative ? posix.join(posix.dirname(f), m[1]) : m[1]);
+      // An alias is not resolved: any file of that name counts.
+      for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
+    }
+    return { texts, importers, loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
+  };
+  return (file) => {
+    known ??= learn();
+    if (known.unread) return false;
+    const seen = new Set([file]);
+    for (const f of seen) {
+      const by = known.importers.get(f);
+      if (!by) return false;
+      for (const g of by) seen.add(g);
+      if (by.length) continue;
+      const dir = posix.basename(posix.dirname(f));
+      const named = posix.basename(stem(f));
+      if (BY_PLACE.test(f) || STARTS.test(known.texts.get(f)) || !/\bexports\b|\bexport\b/.test(known.texts.get(f))) return false;
+      if (known.manifests.some((t) => t === null || t.includes(`${dir}/${named}`))) return false;
+      if (known.loaders.some((t) => new RegExp(`['"\`/]${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"\`/]`).test(t))) return false;
+    }
+    return true;
+  };
+}

@@ -2447,6 +2447,11 @@ const fileOf = (f) => f.where.locations[0].file;
   const late = (name) => `import jwt from 'jsonwebtoken';\nexport const ${name} = async (req, res) => {\n  const u = jwt.verify(req.headers.authorization, process.env.K, { ignoreExpiration: true });\n  res.json(await end(u.sid));\n};\n`;
   const served = (name) => ({ 'controller.js': late(name), 'server.js': `import { ${name} } from './controller.js';\napp.post('/x', ${name});\napp.listen(1);\n` });
   ok('jwt: an expired token let into a sign-out is by hand, and into a refresh a problem', judge('logout', served('logout')) === 'info controller.js:3' && judge('refresh', served('refresh')) === 'error controller.js:3', `${judge('logout', served('logout'))} ${judge('refresh', served('refresh'))}`);
+  const routes = "import { refresh } from '../controller.js';\nexport default undefined;\nexport async function routes(app) { app.post('/refresh', refresh); }\n".replace('export default undefined;\n', '');
+  const parts = { 'src/controller.js': late('refresh'), 'src/routes/auth.js': routes };
+  ok('jwt: code only a routes file nothing loads uses is by hand', judge('dead', { ...parts, 'src/server.js': "import x from './x.js';\napp.listen(1);\n" }) === 'info src/controller.js:3');
+  ok('jwt: and a problem once the server loads that file', judge('alive', { ...parts, 'src/server.js': "import { routes } from './routes/auth.js';\nroutes(app);\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  ok('jwt: or loads its directory', judge('autoload', { ...parts, 'src/server.js': "for (const f of readdirSync(join(here, 'routes'))) app.register(await import(f));\napp.listen(1);\n" }) === 'error src/controller.js:3');
 }
 
 {

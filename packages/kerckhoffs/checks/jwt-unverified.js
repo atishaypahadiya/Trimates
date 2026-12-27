@@ -17,7 +17,8 @@
 // token this code has just been answered with, by a fetch of its own, is not
 // the caller's either. Tests are not judged.
 //
-// To check by hand: a skipped expiry check in a sign-out.
+// To check by hand: a skipped expiry check in a sign-out, and code that
+// nothing that was read loads.
 //
 // Not seen: a decode wrapped in a helper in another module, and a verify
 // of a copy of the token under another name (which suppresses nothing, so
@@ -29,6 +30,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { unloaded } from '../lib/loaded.js';
 
 export const CHECK = 'jwt-unverified';
 const DECODERS = new Set(['jwtDecode', 'jwt_decode', 'decodeJwt']);
@@ -211,6 +213,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const neverLoaded = unloaded(root);
   const push = (file, kind, n, locations, message, note, doubt = null) => {
     const f = finding({
     specialist: 'kerckhoffs',
@@ -230,7 +233,7 @@ export function run(root) {
       fix: { kind: 'guided', locations, note },
     }, file),
     });
-    const why = doubt;
+    const why = doubt ?? (neverLoaded(file) ? 'nothing that was read loads this file, so it may be code that no longer runs' : null);
     findings.push(why ? byHand(f, why) : f);
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
