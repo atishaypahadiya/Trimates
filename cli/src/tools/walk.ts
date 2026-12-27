@@ -69,7 +69,7 @@ function parseIgnore(text: string): Rule[] {
   return rules;
 }
 
-export type WalkOptions = { signal?: AbortSignal; gitignore?: boolean; noise?: boolean; maxEntries?: number; maxDepth?: number; home?: string };
+export type WalkOptions = { signal?: AbortSignal; gitignore?: boolean; noise?: boolean; maxEntries?: number; maxDepth?: number; home?: string; onSecret?: (rel: string, dir: boolean) => void };
 
 // Every file and folder under root, breadth first, skipping credentials always, noise folders and what
 // .gitignore lists unless told not to, and stopping after maxEntries so a huge tree stays quick.
@@ -98,7 +98,10 @@ export async function* walk(root: string, options: WalkOptions = {}): AsyncGener
     for (const e of entries) {
       if (++seen > maxEntries) return;
       const path = join(dir, e.name);
-      if (isSecret(path, options.home)) continue;
+      if (isSecret(path, options.home)) {
+        options.onSecret?.(relative(root, path).split(sep).join('/'), e.isDir);
+        continue;
+      }
       if (e.isDir && noise && NOISE.has(e.name)) continue;
       if (e.name === '.git') continue;
       // From the home folder, ~/Library holds every app's data and would use up the walk before anything else.

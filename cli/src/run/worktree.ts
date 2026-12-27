@@ -234,6 +234,21 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
 
   const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
   const reason = lockReason(id);
+  const place = await runPlace(id, home);
+  if ('error' in place) return place;
+  const { parent } = place;
+  // Named after the project folder, so tools that read the folder's name see the project's.
+  const path = join(parent, basename(state.root) || 'checkout');
+  const hadRecords = existsSync(join(state.commonDir, 'worktrees'));
+  const made = await make(state.root, state.commonDir, path, head, reason, home, limit);
+  if ('error' in made || options.signal?.aborted) {
+    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git') || halfMade(r, path, reason), !hadRecords);
+    return 'error' in made ? made : { error: STOPPED };
+  }
+  return { ...made, id };
+}
+
+async function runPlace(id: string, home: string): Promise<{ parent: string } | { error: string }> {
   const runs = runsFolder(home, true);
   if (typeof runs !== 'string') return runs ?? { error: 'Trimates could not make a folder for the run’s checkout' };
   let parent: string;
@@ -250,15 +265,20 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
     rmSync(parent, { recursive: true, force: true });
     return { error: `Trimates could not make a folder for the run’s checkout: ${(error as Error).message}` };
   }
-  // Named after the project folder, so tools that read the folder's name see the project's.
-  const path = join(parent, basename(state.root) || 'checkout');
-  const hadRecords = existsSync(join(state.commonDir, 'worktrees'));
-  const made = await make(state.root, state.commonDir, path, head, reason, home, limit);
-  if ('error' in made || options.signal?.aborted) {
-    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git') || halfMade(r, path, reason), !hadRecords);
-    return 'error' in made ? made : { error: STOPPED };
-  }
-  return { ...made, id };
+  return { parent };
+}
+
+// An empty folder in a run's own place, for a copy of a folder git has no commit of. The sweep for runs that
+// crashed takes it away as it does a checkout's; remove takes away this one.
+export async function addRunFolder(id: string, name: string, options: Pick<WorktreeOptions, 'home'> = {}): Promise<{ path: string; remove: () => void } | { error: string }> {
+  if (!RUN_ID.test(id)) return { error: `not a run id: ${JSON.stringify(id)}` };
+  const place = await runPlace(id, options.home ?? homedir());
+  if ('error' in place) return place;
+  const path = join(place.parent, basename(name) || 'copy');
+  // The owner file has the one name the copy cannot take.
+  const at = path === join(place.parent, 'owner') ? `${path}-copy` : path;
+  mkdirSync(at, { mode: 0o700 });
+  return { path: at, remove: () => rmSync(place.parent, { recursive: true, force: true }) };
 }
 
 async function make(root: string, commonDir: string, path: string, head: string, reason: string, home: string, limit: Limit): Promise<Omit<RunWorktree, 'id'> | { error: string }> {
