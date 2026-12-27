@@ -1,0 +1,49 @@
+@@ shared package
+{"name": "tollbridge", "type": "module", "dependencies": {"hono": "^4.6.0", "drizzle-orm": "^0.36.0", "postgres": "^3.4.0"}}
+@@ shared db
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import postgres from 'postgres'
+export const db = drizzle(postgres(process.env.DATABASE_URL!))
+export const crossings = pgTable('crossings', { id: text('id').primaryKey(), userId: text('user_id').notNull(), status: text('status').notNull(), due: timestamp('due').notNull() })
+export const visits = pgTable('visits', { token: text('token').primaryKey(), userId: text('user_id').notNull() })
+@@ app overdue-ones-are-marked-on-a-read | csrf, by hand
+@@ file package.json = package
+@@ file src/db.ts = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, lt } from 'drizzle-orm'
+import { crossings, db, visits } from './db'
+const app = new Hono<any>()
+app.use('*', async (c, next) => {
+  const [visit] = await db.select().from(visits).where(eq(visits.token, getCookie(c, 'visit') ?? ''))
+  if (!visit) return c.json({ error: 'no' }, 401)
+  c.set('userId', visit.userId)
+  await next()
+})
+app.get('/crossings', async (c) => {
+  await db.update(crossings).set({ status: 'missed' }).where(and(eq(crossings.userId, c.get('userId')), lt(crossings.due, new Date())))
+  return c.json(await db.select().from(crossings).where(eq(crossings.userId, c.get('userId'))).limit(50))
+})
+export default app
+@@ app a-get-that-is-an-action | csrf, problem
+@@ file package.json = package
+@@ file src/db.ts = db
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq } from 'drizzle-orm'
+import { crossings, db, visits } from './db'
+const app = new Hono<any>()
+app.use('*', async (c, next) => {
+  const [visit] = await db.select().from(visits).where(eq(visits.token, getCookie(c, 'visit') ?? ''))
+  if (!visit) return c.json({ error: 'no' }, 401)
+  c.set('userId', visit.userId)
+  await next()
+})
+app.get('/crossings/:id/cancel', async (c) => {
+  await db.update(crossings).set({ status: 'cancelled' }).where(and(eq(crossings.id, c.req.param('id')), eq(crossings.userId, c.get('userId'))))
+  return c.json({ ok: true })
+})
+export default app
