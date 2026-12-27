@@ -9,6 +9,7 @@ import { findPostgres, startDatabase } from '../lib/rehearse/database.js';
 import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
+import { rehearse } from '../lib/rehearse/run.js';
 import { migrationFor } from '../lib/rehearse/migration.js';
 import { bySite, fullest, settle, verdictOf, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
 import { compare, fixedCopy, improve, knownFix } from '../lib/rehearse/improve.js';
@@ -302,6 +303,11 @@ if (spawnSync(process.env.ERLANG_K6 ?? 'k6', ['version']).status === 0) {
   ok('step: a run that was stopped for a while is said to be', (await cold).frozen === true);
   const dead = await step({ app: run.app, request: { path: '/die' }, rate: 5, seconds: 5, dir });
   ok('step: an app that dies is said to, and the load stops', dead.died === true, JSON.stringify(dead));
+  { const root = join(DIR, 'between'); mkdirSync(root);
+    writeFileSync(join(root, 'rehearse.json'), JSON.stringify({ entry: 's.mjs', outside: {}, request: { path: '/' } }));
+    writeFileSync(join(root, 's.mjs'), `${SERVER}let n = 0; process.on('message', (m) => { if (m.erlang === 'start' && ++n === 2) process.exit(1); }); http.createServer((q, r) => r.end('x')).listen(1)`);
+    const r = await rehearse(root, { seconds: 1, cap: 10, hold: 1, holdStep: 1 }).catch((e) => e);
+    ok('run: an app that dies between two steps is said to have died', !(r instanceof Error) && r.steps.some((x) => x.died), String(r.message ?? JSON.stringify(r.steps?.map((x) => x.bent)))); }
   const over = await step({ app: run.app, request: { path: '/' }, rate: 5, seconds: 1, dir }).then(() => null, (e) => e);
   ok('step: no load goes to an app that has died', over instanceof guard.Refused, String(over));
   await run.stop();

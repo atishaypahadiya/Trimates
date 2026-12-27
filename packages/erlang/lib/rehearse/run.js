@@ -32,7 +32,9 @@ export async function rehearse(root, { onStep = null, ...limits } = {}) {
   const run = async (rate, { seconds, fresh, poolTimes }) => {
     if (fresh || !now) await start(poolTimes);
     await now.ask('start');
-    const s = await step({ app: now.app, request: spec.request, rate, seconds, first: sent, dir });
+    // It may have died of the step before, just after that one was over.
+    const gone = now.child.exitCode !== null || now.child.signalCode !== null;
+    const s = gone ? { died: true, answered: 0, errors: 0, unsent: 0, p95Ms: null, medMs: null } : await step({ app: now.app, request: spec.request, rate, seconds, first: sent, dir });
     sent += Math.ceil(rate * seconds);
     const seen = s.died ? null : await now.ask('stop');
     // Its last words may still be on their way.
