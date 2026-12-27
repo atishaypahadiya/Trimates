@@ -3604,6 +3604,43 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('turned down: what a Hono app settles was measured apart, and stays a problem', turnDown(weigh('Hono', f('unauthenticated-write'), false)).severity === 'error');
 }
 
+// route-callers: every route that does something gets one of three answers.
+{
+  const C = 'route-callers';
+  const answers = (files) => {
+    const dir = join(UNIT, 'callers');
+    rmSync(dir, { recursive: true, force: true });
+    for (const [path, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"4","next":"15"}}', ...files })) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
+    const r = scan(dir, { only: [C] });
+    return { notes: r.findings.filter((f) => f.check === C), run: r.kerckhoffs.checks[C] };
+  };
+  const answer = (name, files, want, at) => {
+    const { notes, run } = answers(files);
+    const { checked, open, unsure } = run.routes;
+    const got = checked ? 'checked' : open ? 'open' : unsure ? 'unsure' : 'nothing';
+    ok(`${C}: ${name}`, checked + open + unsure <= 1 && got === want && (at === undefined || run.seen[0]?.check === at) && notes.every((f) => f.severity === 'info' && f.kerckhoffs.byHand), `${got} ${run.seen[0]?.check ?? notes[0]?.message ?? ''}`);
+  };
+  const app = (route, more = '') => ({ 'src/app.js': `import express from 'express';\nimport { db } from './db.js';\n${more}\nconst app = express();\n${route}\napp.listen(3000);\n`, 'src/db.js': "import { PrismaClient } from '@prisma/client';\nexport const db = new PrismaClient();\n" });
+  answer('a change nobody is asked for', app("app.post('/items', async (req, res) => { await db.item.create({ data: req.body }); res.end(); });"), 'open');
+  answer('one after a middleware that signs in', app("app.post('/items', requireAuth, async (req, res) => { await db.item.create({ data: req.body }); res.end(); });", "import { requireAuth } from './auth.js';"), 'checked', 'src/app.js:5');
+  answer('one after a middleware that says it is optional', app("app.post('/items', optionalAuth, async (req, res) => { await db.item.create({ data: req.body }); res.end(); });", "import { optionalAuth } from './auth.js';"), 'open');
+  answer('one that is refused in its own code', app("app.post('/items', async (req, res) => {\n  if (!req.session.user) return res.status(401).end();\n  await db.item.create({ data: req.body }); res.end(); });"), 'checked', 'src/app.js:6');
+  answer('a list kept in memory, by its id', app("app.get('/items/:id', (req, res) => { res.json(pick(items, req.params.id)); });", "import { pick, items } from './items.js';"), 'open');
+  answer('a page that says nothing of what is stored', app("app.get('/about', (req, res) => { res.json({ name: 'about' }); });"), 'nothing');
+  answer('a page asking an API is no route', { 'src/page.js': "import { api } from './api.js';\nexport async function save(values) {\n  const { data } = await api.post('/items', values);\n  return data;\n}\n" }, 'nothing');
+  answer('a handler that is nowhere to be found', app("app.post('/items', deps.items.add);"), 'unsure');
+  const next = (body, more = {}) => ({ 'app/api/items/route.ts': body, 'lib/db.ts': "import { PrismaClient } from '@prisma/client';\nexport const db = new PrismaClient();\n", 'lib/session.ts': "import NextAuth from 'next-auth';\nexport const { auth } = NextAuth({});\nexport async function memberSession() {\n  const session = await auth();\n  if (!session?.user) return { ok: false, response: new Response('no', { status: 401 }) };\n  return { ok: true, id: session.user.id };\n}\nexport async function run(work) {\n  const session = await auth();\n  if (!session) return { error: 'no' };\n  return work(session.user);\n}\nexport async function count(work) {\n  return work({ at: Date.now() });\n}\n", ...more });
+  const top = "import { db } from '../../../lib/db';\nimport { memberSession, run, count } from '../../../lib/session';\n";
+  answer('a helper that hands back its refusal', next(`${top}export async function DELETE(request: Request) {\n  const gate = await memberSession();\n  if (!gate.ok) return gate.response;\n  await db.item.deleteMany();\n  return Response.json({});\n}\n`), 'checked', 'app/api/items/route.ts:5');
+  answer('the same helper, whose answer is never looked at', next(`${top}export async function DELETE(request: Request) {\n  const gate = await memberSession();\n  await db.item.deleteMany();\n  return Response.json({});\n}\n`), 'unsure');
+  answer('code that a wrapper runs once it knows the caller', next(`${top}export async function DELETE(request: Request) {\n  return Response.json(await run((user) => db.item.deleteMany({ where: { userId: user.id } })));\n}\n`), 'checked', 'lib/session.ts:10');
+  answer('code that a wrapper runs for anyone', next(`${top}export async function DELETE(request: Request) {\n  return Response.json(await count(() => db.item.deleteMany()));\n}\n`), 'open');
+  answer('work and its check in another file', next("import { removeAll } from '../../../lib/items';\nexport async function DELETE(request: Request) {\n  return removeAll(request);\n}\n", { 'lib/items.ts': "import { db } from './db';\nimport { auth } from './session';\nexport async function removeAll(request) {\n  const session = await auth();\n  if (!session) return new Response('no', { status: 401 });\n  await db.item.deleteMany();\n  return Response.json({});\n}\n" }), 'checked', 'lib/items.ts:5');
+  answer('a paid call', next("import OpenAI from 'openai';\nconst ai = new OpenAI();\nexport async function POST(request: Request) {\n  const { prompt } = await request.json();\n  return Response.json(await ai.chat.completions.create({ model: 'm', messages: [{ role: 'user', content: prompt }] }));\n}\n"), 'open');
+  const many = answers(app(['login', 'items', 'orders'].map((n) => `app.post('/${n}', async (req, res) => { await db.${n}.create({ data: req.body }); res.end(); });`).join('\n')));
+  ok(`${C}: one note for a project, a line for each file, and what its name says is for everyone apart`, many.notes.length === 1 && many.notes[0].where.locations.length === 3 && /2 routes never ask who is calling:\n {2}src\/app\.js: POST \/items \(line 6\), POST \/orders \(line 7\)/.test(many.notes[0].message) && /1 more asks nobody, and sounds by name like one for everyone:\n {2}src\/app\.js: POST \/login/.test(many.notes[0].message), many.notes[0]?.message);
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

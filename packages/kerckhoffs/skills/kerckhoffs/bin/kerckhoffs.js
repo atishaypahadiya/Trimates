@@ -57,6 +57,7 @@ import * as unauthenticatedWrite from '../checks/unauthenticated-write.js';
 import * as unauthenticatedRead from '../checks/unauthenticated-read.js';
 import * as passwordHashSent from '../checks/password-hash-sent.js';
 import * as mailRelay from '../checks/mail-relay.js';
+import * as routeCallers from '../checks/route-callers.js';
 import * as signInUnproven from '../checks/sign-in-unproven.js';
 import * as clientOnlyAuth from '../checks/client-only-auth.js';
 import * as jwtUnverified from '../checks/jwt-unverified.js';
@@ -93,7 +94,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, unauthenticatedRead, passwordHashSent, mailRelay, signInUnproven, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, unauthenticatedRead, passwordHashSent, mailRelay, routeCallers, signInUnproven, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

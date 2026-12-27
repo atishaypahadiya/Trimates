@@ -42,6 +42,7 @@ const TITLES: Record<string, string> = {
   'owner-word': 'Taken on your word',
   'object-ownership': 'Records reachable by anyone’s id',
   'mail-relay': 'Sends mail for anyone, to anyone',
+  'route-callers': 'Routes that may answer anyone',
   'password-hash-sent': 'Password hash sent to a caller',
   'pii-in-url': 'Personal data in a URL',
   'postgrest-filter': 'Database filter built from the request',

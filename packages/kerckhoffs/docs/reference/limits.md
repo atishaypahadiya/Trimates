@@ -10,6 +10,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
 
+## lib/callers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `3` | Reads the caller to make a session or a line in a log, and refuses nobody. |
+
 ## lib/compose.js
 
 | Constant | Value | Comment in the source |
