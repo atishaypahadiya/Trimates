@@ -44,6 +44,8 @@ import { resolver } from '../lib/issuers.js';
 import { excludedBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
+import { databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, readable, saysFake } from '../lib/made-up.js';
+import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -135,12 +137,14 @@ export function run(root) {
       if (k.key.public) continue;
       if (k.key.test && TESTY.test(file)) continue;
       keyLines.add(at.line);
+      const doubt = doubtOfKey(k.key, k.value, file);
+      if (doubt?.safe) continue;
       const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
       const copies = (places.get(k.value) ?? []).filter((p) => !(p.file === file && p.line === at.line));
       const what = `${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''}`;
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: local ? 'info' : !isTracked && index.paths ? 'warning' : 'error',
@@ -162,7 +166,8 @@ export function run(root) {
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
           fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
-      }, { forbidden: [k.value] }));
+      }, { forbidden: [k.value] });
+      findings.push(doubt?.why && !local ? byHand(said, doubt.why) : said);
     }
     if (!(env || compose) || EXAMPLE.test(file)) return;
     const names = {};

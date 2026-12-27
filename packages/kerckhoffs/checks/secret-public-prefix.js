@@ -34,6 +34,7 @@ import { walk, isEnvFile, read } from '../lib/env.js';
 import { classifyNamed, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
+import { madeUpKey } from '../lib/made-up.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
 
@@ -122,7 +123,7 @@ export function run(root) {
       if (!exposedBy.length) continue;
       const prefix = exposedBy[0].prefixes.find((p) => v.name.startsWith(p));
       const found = classifyNamed(v.value, v.name);
-      const key = found && resolve(found, { file, variable: v.name });
+      const key = found && !madeUpKey(found, v.value) ? resolve(found, { file, variable: v.name }) : null;
       if (key?.public) continue;
       const token = key ? null : secretToken(v.name.slice(prefix.length), v.value);
       if (!key && !token) continue;

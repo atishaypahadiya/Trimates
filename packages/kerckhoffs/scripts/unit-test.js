@@ -2446,6 +2446,29 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a seed the server runs when it starts', { 'db/seed.js': seed, 'src/server.js': "import { seed } from '../db/seed.js';\nseed();\n" }, 'problem');
 }
 
+// Keys that were thought up. Every value is put together here, so no file
+// holds one in a live format.
+{
+  const R = 'secret-in-repo';
+  const words = ['sk', 'live', 'website', 'secret', '4173'].join('_');
+  const drawn = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_');
+  const url = (password, host) => `postgres${'://'}shop:${password}@${host}:5432/shop`;
+  says(R, 'words with a live prefix are no key', { 'src/pay.js': `export const k = '${words}';\n` }, 'nothing');
+  says(R, 'a drawn one is', { 'src/pay.js': `export const k = '${drawn}';\n` }, 'problem');
+  says(R, 'words in an example file, under the name of a key', { '.env.example': `STRIPE_SECRET_KEY=${['sk', 'test', 'your', 'stripe', 'key'].join('_')}\n` }, 'nothing');
+  says(R, 'a database on a private name in a test', { 'test/url.test.js': `split('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'nothing');
+  says(R, 'the same address in code', { 'src/db.js': `connect('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'problem');
+  says(R, 'a password of words for a public host, in a test', { 'test/url.test.js': `split('${url('orchard', 'db.shop.com')}');\n` }, 'by hand');
+  says(R, 'a drawn password for a public host, in a test', { 'test/url.test.js': `split('${url('q7Rt2LmZx9Kd', 'db.shop.com')}');\n` }, 'problem');
+  const pem = `-----BEGIN ${'RSA '}PRIVATE KEY-----\n${'MIICXQIBAAKBgQ'.repeat(4)}\n-----END ${'RSA '}PRIVATE KEY-----`;
+  says(R, 'a private key in a test', { 'test/sign.test.js': `const key = \`${pem}\`;\n` }, 'by hand');
+  says(R, 'a private key in code', { 'src/sign.js': `const key = \`${pem}\`;\n` }, 'problem');
+  const L = 'live-key-in-tests';
+  says(L, 'words with underscores between them', { 'test/pay.test.js': `const k = '${words}';\n` }, 'nothing');
+  says(L, 'words written as one still set scanners off', { 'test/pay.test.js': `const k = '${['sk', 'live', 'thisisnotakeybutlookslikeone'].join('_')}';\n` }, 'problem');
+  says(L, 'a drawn one', { 'test/pay.test.js': `const k = '${drawn}';\n` }, 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

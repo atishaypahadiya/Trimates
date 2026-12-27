@@ -55,11 +55,25 @@ export function doubtOfUrl(text, inTest, inExample = false) {
   const u = databaseUrl(text.replace(/^[a-z+]+:\/\//i, (s) => s.toLowerCase()));
   if (!u) return inTest ? { safe: true } : null;
   if (saysFake(u.password) || saysFake(u.user) && readable(u.password)) return { safe: true };
-  const words = readable(u.password);
+  const words = readable(u.password) && !/[${}]/.test(u.password);
   if (inTest) {
     if (u.password.length <= 3 || !/^[a-z0-9.\[\]:-]+$/.test(u.host) || PRIVATE.test(u.host)) return { safe: true };
     return words ? { why: 'the password is made of words and stands in a test, and whether that database is there was not tried' } : null;
   }
   if (words && u.password === u.user && (inExample || PRIVATE.test(u.host) || !/^[a-z0-9.\[\]:-]+$/.test(u.host))) return { why: 'the password is only the name of the user, on a host that is private or filled in when it runs, which is how a local default is written' };
+  return null;
+}
+
+// Files that only a test runner loads.
+const IN_TESTS = /(?:^|\/)(?:[\w-]*tests?|__tests__|specs?|fixtures?|[\w-]*e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
+export const inTests = (file) => IN_TESTS.test(file);
+
+// The same as doubtOfUrl, for any key lib/keys.js recognised.
+export function doubtOfKey(key, value, file) {
+  if (madeUpKey(key, value)) return { safe: true };
+  const testing = inTests(file);
+  if (key.kind === 'connection string with a password') return doubtOfUrl(value, testing, /\.(?:example|sample|template|dist|defaults?)$/i.test(file));
+  if (testing && key.issuer === 'private-key') return { why: 'it stands in a test, which signs with a key of its own, and whether anything outside the tests trusts it was not seen' };
+  if (testing && key.kind === 'webhook signing secret') return { why: 'it stands in a test, which signs its own requests with one, and whether a real endpoint has the same was not seen' };
   return null;
 }
