@@ -144,3 +144,53 @@ app.get('/harbour/log', async (req, reply) => {
   return { lines: [] }
 })
 app.listen({ port: 3000 })
+@@ app kept-address-checked-in-one-worker-of-two | ssrf, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "bullmq": "^5.0.0"}}
+@@ file src/a.ts
+import { Worker } from 'bullmq'
+import { isAllowedUrl } from './allowed'
+new Worker('checked', async (job) => {
+  const { callbackUrl } = job.data
+  if (!isAllowedUrl(callbackUrl)) return
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/b.ts
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl } = job.data
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Queue } from 'bullmq'
+const reports = new Queue('reports', { connection: { host: 'redis' } })
+const app = new Hono()
+app.post('/reports', async (c) => {
+  const { callbackUrl } = await c.req.json()
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return c.json({ ok: true })
+})
+export default app
+@@ app kept-address-beside-a-path-that-is-resolved | ssrf, problem
+@@ file package.json
+{"name": "parcelboat", "type": "module", "dependencies": {"hono": "^4.6.0", "bullmq": "^5.0.0"}}
+@@ file src/b.ts
+import path from 'node:path'
+export const at = path.resolve('out')
+import { Worker } from 'bullmq'
+new Worker('reports', async (job) => {
+  const { callbackUrl } = job.data
+  await fetch(callbackUrl, { method: 'POST' })
+}, { connection: { host: 'redis' } })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Queue } from 'bullmq'
+const reports = new Queue('reports', { connection: { host: 'redis' } })
+const app = new Hono()
+app.post('/reports', async (c) => {
+  const { callbackUrl } = await c.req.json()
+  await reports.add('send', { callbackUrl, summary: 'ready' })
+  return c.json({ ok: true })
+})
+export default app

@@ -445,12 +445,31 @@ function laterFetches(root) {
       const last = tokens[b];
       if (last?.type !== 'name' || !KEPT_NAME.test(last.value) || !tokens.slice(a, b + 1).every((t) => t.type === 'name' || isPunct(t, '.') || isPunct(t, '?.'))) continue;
       const kept = a === b ? tokens.some((t, k) => isPunct(t, '}') && isPunct(tokens[k + 1], '=') && bound(tokens, k).includes(last.value) && ofJob(tokens, k + 2)) : !FROM_REQUEST.test(tokens[a].value);
-      if (!kept || by.has(last.value)) continue;
-      const held = tokens.some((t, k) => t.type === 'name' && (ADDRESS.test(t.value) || /(?:safe|valid|allow|private|internal|ssrf|blocked)\w*(?:url|uri|host|address|ip)|(?:url|uri|host)\w*(?:safe|valid|allowed)/i.test(t.value)) && isPunct(tokens[k + 1], '('));
-      by.set(last.value, { file, line: tokens[c.at].line, column: tokens[c.at].column, name: c.name, held });
+      if (!kept) continue;
+      const held = checkOf(tokens, last.value, c.at);
+      const was = by.get(last.value);
+      // One fetch without a check is not made good by another that has one.
+      if (!was || RANK[held] < RANK[was.held]) by.set(last.value, { file, line: tokens[c.at].line, column: tokens[c.at].column, name: c.name, held });
     }
   });
   return by;
+}
+const RANK = { no: 0, unsure: 1, yes: 2 };
+const CHECKS_IT = /(?:safe|valid|allow|private|internal|ssrf|blocked)\w*(?:url|uri|host|address|ip)|(?:url|uri|host)\w*(?:safe|valid|allowed)/i;
+// Whether the field was looked at before the fetch: yes where a check is given
+// it, unsure where one stands there and is given something else.
+function checkOf(tokens, field, before) {
+  let held = 'no';
+  for (let k = 0; k < before; k++) {
+    const t = tokens[k];
+    if (t.type !== 'name' || !isPunct(tokens[k + 1], '(') || !ADDRESS.test(t.value) && !CHECKS_IT.test(t.value)) continue;
+    // path.resolve() and mime.lookup() look nothing up on the network.
+    if (/^(?:resolve|lookup)$/.test(t.value) && isPunct(tokens[k - 1], '.') && !/^(?:dns|promises|resolver)$/i.test(tokens[k - 2]?.value ?? '')) continue;
+    const end = closing(tokens, k + 1);
+    if (end > 0 && tokens.slice(k + 2, end).some((q) => q.type === 'name' && q.value === field)) return 'yes';
+    held = 'unsure';
+  }
+  return held;
 }
 // The names in the braces that close at k, and whether what follows an equals
 // sign is a job's data or an awaited row.
@@ -537,7 +556,8 @@ export function run(root) {
       if (e.type !== 'call' || sent.some((q) => q.e === e) || /^(?:log|info|warn|error|debug|trace|parse|safeParse|test|match)$/.test(e.v.name ?? '')) continue;
       const w = find({ k: 'arr', items: e.v.args ?? [] }, (q) => chosenBy(q) && KEPT_NAME.test(String(q.src.path.at(-1) ?? '')));
       const to = w && (later ??= laterFetches(root)).get(w.src.path.at(-1));
-      if (!to || to.held || checkedHost({ v: w }, [...e.facts], r.trace, routedByHost(root, r.file), e)) continue;
+      if (!to || to.held === 'yes' || checkedHost({ v: w }, [...e.facts], r.trace, routedByHost(root, r.file), e)) continue;
+      if (to.held === 'unsure') { on.unsure(`the URL it keeps (${w.src.path.at(-1)}) is fetched at ${to.file}:${to.line}, where something is checked first, and whether that is this URL was not seen`); continue; }
       judged++;
       report({ ...r, at: { file: e.file, line: e.line } }, to.name, to, ['no check of the host or the address it resolves to'], [{ file: to.file, line: to.line, column: to.column }, place(e)], w.src.path.at(-1));
       return !!on.hit(e);
