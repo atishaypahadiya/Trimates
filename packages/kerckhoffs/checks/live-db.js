@@ -303,7 +303,8 @@ async function g05(root, p, db, out, reach) {
   }
   const live = new Set();
   const written = readMigrations(root, p);
-  const about = { ...columns.aboutOf(written), older: true, tenanted: (id) => (tables.has(id) ? columns.isTenanted(tables.get(id).columns) : undefined) };
+  // The columns of a table with row-level security off are not read.
+  const about = { ...columns.aboutOf(written), older: true, columns: (id) => (tables.get(id)?.columns.size ? tables.get(id).columns : undefined) };
   for (const [id, t] of tables) {
     if (!t.rls || undecided.has(id)) continue;
     const reach = (role, cmd) => t.usage[role] && t.any[cmd][role];

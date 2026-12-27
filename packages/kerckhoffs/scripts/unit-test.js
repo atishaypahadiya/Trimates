@@ -2547,7 +2547,16 @@ const fileOf = (f) => f.where.locations[0].file;
     ['one in an outer join', "exists (select 1 from public.a a left join public.profiles p on p.role = 'admin' where a.id = auth.uid())", open],
     ['a union that lets the rest in', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' union select 1)", open],
     ['the caller named without a comparison', "exists (select auth.uid() from public.profiles p where p.role = 'admin')", open],
-    ['a power in the condition of a join', "exists (select 1 from public.profiles p join public.profiles q on q.id = auth.uid() and q.is_admin)", ''],
+    ['a power in the condition of a join', "exists (select 1 from public.profiles p join public.profiles q on q.id = auth.uid() and q.is_admin)", byHand],
+    ['a role of another row than the caller\'s', "exists (select 1 from public.profiles a join public.profiles b on true where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['one with the second table after a comma', "exists (select 1 from public.profiles a, public.profiles b where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['a second table after a comma that is an organisation\'s', "exists (select 1 from public.profiles a, public.seats b where b.user_id = auth.uid() and b.role = 'admin')", byHand],
+    ['the role of the row being written', "exists (select 1 from public.profiles p where p.id = auth.uid() and user_roles.role = 'admin')", byHand],
+    ['the caller compared with the row being written', "exists (select 1 from public.profiles p where user_roles.user_id = auth.uid() and p.role = 'admin')", byHand],
+    ['a count, which is always there', "exists (select count(*) from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['a row the caller made, not theirs', "exists (select 1 from public.profiles p where p.made_by = auth.uid() and p.role = 'admin')", byHand, ', made_by uuid'],
+    ['one more condition, which only narrows', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('admin', 'superadmin') and p.active limit 1)", '', ', active boolean'],
+    ['the caller\'s own role compared with admin', "(select role from public.profiles where id = (select auth.uid())) = 'admin'", ''],
     ['a query of a table that is not in the migrations', "exists (select 1 from public.elsewhere p where p.id = auth.uid() and p.role = 'admin')", byHand],
     ['the owner of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner')", byHand],
     ['the admin of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand, ', org_id uuid'],
@@ -2556,6 +2565,12 @@ const fileOf = (f) => f.where.locations[0].file;
     got = writes(`gate-${how.replace(/\W/g, '-')}`, own(q, more) + after);
     ok(`privilege columns: ${how}: ${want === open ? 'a problem' : want ? 'by hand' : 'a gate'}`, got === want, got);
   }
+  const lead = (using, check) => judge(`update-${using.length}-${check.length}`, `${profiles(', org_id uuid')}create table public.seats (id uuid primary key, user_id uuid, org_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\ncreate policy u on public.seats for update to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  const tied = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = seats.org_id)";
+  got = [lead(tied, ''), lead(tied, tied), lead('user_id is not null', tied), lead(tied, 'user_id is not null')].join(' / ');
+  ok('privilege columns: a power over the row\'s organisation must be asked of the row as it is written; asked of the old row alone it is by hand', got === ' /  /  / info public.seats update', got);
+  got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
+  ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
   ok('privilege columns: an overloaded helper is by hand at most', ['info public.user_roles insert', open].includes(got) || /overload/.test(judge('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`)), got);
   ok('privilege columns: a function that asks for a role anyone has is no such gate', writes('gate-user', roles("public.has_role(auth.uid(), 'user')") + held) === open);
@@ -2616,15 +2631,19 @@ const fileOf = (f) => f.where.locations[0].file;
   ].join('\n'));
   const own = '(id = auth.uid())';
   const direct = "(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = auth.uid()) AND (p.role = 'admin'::text))))";
-  const live = { chat: own, helped: 'is_boss()', direct, plain: own };
-  const cols = (n) => ['id', 'role'].map((c) => ['public', n, c, 't', 't', 't', 't']);
+  const flag = '(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND p.is_admin)))';
+  const live = { chat: own, helped: 'is_boss()', direct, flag, plain: own };
+  const cols = (n) => ['id', 'role', ...(n === 'profiles' ? ['is_admin'] : [])].map((c) => ['public', n, c, 't', 't', 't', 't']);
   const probed = (extra = []) => probe(dir, { only: ['privilege-column-writable', 'function-definer-exposed'], db: { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? [] : sql.includes('p.prosecdef')
     ? [['public', 'mine', 't', 't', 'sql', 'select id from public.profiles where id::text = private.org()', 'f', 't', 't', 't', 't', '']]
     : sql.includes('pg_policies') ? Object.entries(live).flatMap(([n, q]) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', own, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', q, null]])
-      : sql.includes('has_any_column_privilege') ? [...Object.keys(live), 'profiles'].map((n) => ['public', n, 't', 't', 't', 't', 't', 't', 't']) : sql.includes('has_column_privilege') ? [...[...Object.keys(live), 'profiles'].flatMap(cols), ...extra] : [] }) } });
-  const got = Object.fromEntries((await probed()).findings.map((f) => [f.kerckhoffs.table ?? f.kerckhoffs.function, f.severity]));
-  ok('live-db: a chat role, a policy\'s helper and a function\'s helper known only from the migrations are by hand; a policy that says it all itself is a gate', JSON.stringify(got) === JSON.stringify({ 'public.mine': 'info', 'public.chat': 'info', 'public.helped': 'info', 'public.plain': 'error' }), JSON.stringify(got));
-  const tenant = (await probed([['public', 'profiles', 'org_id', 't', 't', 't', 't']])).findings.find((f) => f.kerckhoffs.table === 'public.direct');
+      : sql.includes('has_any_column_privilege') ? [...Object.keys(live), 'profiles'].map((n) => ['public', n, 't', 't', 't', 't', 't', 't', 't']) : sql.includes('has_column_privilege') ? [...Object.keys(live).flatMap(cols), ...extra] : [] }) } });
+  const got = Object.fromEntries((await probed(cols('profiles'))).findings.map((f) => [f.kerckhoffs.table ?? f.kerckhoffs.function, f.severity]));
+  ok('live-db: a chat role, a policy\'s helper and a function\'s helper known only from the migrations are by hand; a policy that asks for a role or a flag itself, of a table that was read, is a gate', JSON.stringify(got) === JSON.stringify({ 'public.mine': 'info', 'public.chat': 'info', 'public.helped': 'info', 'public.plain': 'error' }), JSON.stringify(got));
+  const flagged = async (extra) => (await probed(extra)).findings.find((f) => f.kerckhoffs.table === 'public.flag');
+  const tenant = await flagged([...cols('profiles'), ['public', 'profiles', 'org_id', 't', 't', 't', 't']]);
+  const unread = await flagged([]);
+  ok('live-db: a table whose columns were not read is not known to belong to nobody', unread?.severity === 'info', unread?.severity);
   ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
 }
 
