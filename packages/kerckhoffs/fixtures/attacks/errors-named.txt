@@ -82,3 +82,113 @@ app.get('/stalls/:id', async (c) => {
 })
 app.onError((err, c) => c.json({ error: 'Something went wrong' }, 500))
 export default app
+@@ app message-named-in-the-constructor | error-detail, problem
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly message: string) { super() }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw new Busy(err.message) }
+})
+app.onError((err, c) => {
+  if (err instanceof Busy) return c.json({ error: err.message }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app kept-text-given-to-another | error-detail, said
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly detail: string) { super('Try again in a moment.') }
+}
+export class Refused extends Error {}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy, Refused } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+const list = async () => { try { return await sql`select id, name from stalls limit 50` } catch (err: any) { throw new Busy(err.message) } }
+app.get('/stalls', async (c) => {
+  try { return c.json(await list()) }
+  catch (err) { if (err instanceof Busy) throw new Refused(err.detail); throw err }
+})
+app.onError((err, c) => {
+  if (err instanceof Refused) return c.json({ error: err.message }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app kept-text-sent-where-no-route-is-followed | error-detail, said
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly detail: string) { super('Try again in a moment.') }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+export const load = async () => { try { return await sql`select id from stalls limit 5` } catch (err: any) { throw new Busy(err.message) } }
+const answer = (c: any, err: unknown) => {
+  if (err instanceof Busy) return c.json({ error: err.detail }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+}
+app.get('/stalls', async (c) => {
+  try { return c.json(await load()) } catch (err) { return answer(c, err) }
+})
+export default app
+@@ app any-status-at-all | error-detail, said
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly detail: string) { super('Try again in a moment.') }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw Object.assign(new Error(err.message), { status: 500 }) }
+})
+app.onError((err: any, c) => {
+  if (err.status) return c.json({ error: err.message }, err.status)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app handler-of-two-sources | error-detail, problem
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw new Busy(err.message) }
+})
+app.get('/keys', async (c) => {
+  const { error } = await fetch('https://keys.example').then((r) => r.json()) as any
+  if (error) throw new Busy(process.env.KEYS_TOKEN + ' was refused')
+  return c.json({ ok: true })
+})
+app.onError((err, c) => {
+  if (err instanceof Busy) return c.json({ error: err.message }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app

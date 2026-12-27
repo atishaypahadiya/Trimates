@@ -100,7 +100,7 @@ function ofOwn(program, n, wraps, named) {
     return isCall(call) && call.arguments[0] === b.fn && /^(?:map|flatMap)$/.test(nameIn(bare(call.callee)) ?? '') ? rootOf(bare(call.callee).object) : root;
   };
   for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const said = bare(m.object); const from = rootOf(said); const root = whole(from); const on = said === from ? root : said; const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
-  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
+  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named, n.arguments.some((a) => some(a, (w) => isMember(w) && bare(w.object)?.name === [...names][0] && !/^(?:message|name|code|status|statusCode)$/.test(nameIn(w) ?? ''))) ? 'field' : 'message') === true;
 }
 
 // A text of the app's own errors that no library's error has too: 'not
@@ -281,7 +281,7 @@ const texted = (cls, args, held) => {
     some(ctor.node.body, (w) => { if (w.type === 'VariableDeclarator' && w.init && has(w.init)) for (const n of names(w.id)) got.add(n); return false; });
     const set = (w) => w.type === 'AssignmentExpression' && isMember(w.left) && has(w.right);
     return {
-      message: some(ctor.node.body, (w) => isCall(w) && w.callee.type === 'Super' && w.arguments.some(has) || set(w) && nameIn(w.left) === 'message'),
+      message: some(ctor.node.body, (w) => isCall(w) && w.callee.type === 'Super' && w.arguments.some(has) || set(w) && nameIn(w.left) === 'message') || ctor.node.params.some((p) => p.type === 'TSParameterProperty' && names(p).includes('message') && got.has('message')),
       field: ctor.node.params.some((p) => p.type === 'TSParameterProperty' && names(p).some((n) => got.has(n))) || some(ctor.node.body, (w) => set(w) && !['message', 'cause', 'stack'].includes(nameIn(w.left))),
     };
   }

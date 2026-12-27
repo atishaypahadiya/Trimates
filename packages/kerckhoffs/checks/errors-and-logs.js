@@ -286,8 +286,6 @@ let framed = false;
 const STATUS = /^status(?:Code)?$/;
 const statusOf = (q, v) => (q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q)?.recv === v && STATUS.test((q.k === 'any' ? q.alts.find((a) => a.v.k === 'x')?.v : q).name ?? '');
 function ofStatus(f, v) {
-  // if (err.status) ...: it has one.
-  if (!f.eq && f.v?.k === 'x' && !f.v.op && statusOf(f.v, v)) return f.t;
   const four = (n) => n?.k === 'c' && n.v >= 400 && n.v < 500;
   // Not 500, which is what one without a status is given.
   if (f.eq) return f.eq.some((q) => statusOf(q, v)) && (f.t ? f.eq.some(four) : f.eq.some((q) => q.k === 'c' && q.v === 500) && f.eq.some((q) => q.k === 'any' && q.alts.some((a) => a.v.k === 'c' && a.v.v === 500)));
@@ -373,6 +371,8 @@ function raisedBy(f, v) {
   // if ('showToUser' in err)
   if (f.v?.op === 'in') return f.t && f.v.deps[1] === v && isStr(f.v.deps[0]) && NAMED.test(f.v.deps[0].v) ? byField(f.v.deps[0].v, v, f) : false;
   if (ofStatus(f, v)) return byStatus(v, f);
+  // if (err.status) ...: it has one, which may be 500.
+  if (!f.eq && f.t && f.v?.k === 'x' && !f.v.op && statusOf(f.v, v)) return 'an error with a status is mostly one meant for the caller, and which have one here was not seen';
   // switch (err.constructor) { case NotFound:
   if (f.eq?.some((q) => q.k === 'cls')) return f.t && f.eq.some((q) => q.name === 'constructor' && q.recv === v) && !f.eq.some((q) => carriers.has(q)) ? safe('class-of-its-own', f) : false;
   if (f.eq) return f.t && f.eq.some((q) => alts(q).some(({ v: w }) => w.recv === v && ['name', 'code', '_tag', 'type', 'kind'].includes(w.name))) ? byName(f.eq.filter(isStr), v, f) : false;
@@ -513,13 +513,13 @@ function repeated(facts, v, part) {
   if (part === 'stack') return null;
   const thrown = thrownIn(v);
   const classes = facts.flatMap((q) => (q.is === 'raised' ? q.ways : [q])).filter((f) => f.inst === v && f.t && f.of.k === 'cls').map((f) => f.of);
-  if (!thrown) return part !== 'field' && classes.some((c) => secretive.has(c)) ? null : classes.map((c) => elsewhere(c)).find(Boolean) ?? safe('own-words', classes[0]?.node ?? null);
-  for (const c of classes) { const q = given(thrown, c.name, reading.wraps(), c); if (q !== null) return q === true ? null : q; }
+  if (!thrown) return part !== 'field' && classes.some((c) => secretive.has(c)) ? null : classes.map((c) => elsewhere(c, part)).find(Boolean) ?? safe('own-words', classes[0]?.node ?? null);
+  for (const c of classes) { const q = given(thrown, c.name, reading.wraps(), c, part); if (q !== null) return q === true ? null : q; }
   const said = classes.length ? classes.map((c) => wordsOf(thrown, c, part)) : [wordsOf(thrown, undefined, part)];
   return worst(said);
 }
 // A class that is given a library's text somewhere no followed route comes by.
-const elsewhere = (c) => (reading?.wraps().has(c.name) && (partly || !seen.has(c)) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
+const elsewhere = (c, part = 'message') => ((reading?.wraps().has(c.name) || part !== 'message' && reading?.wraps().kept?.has(c.name)) && (partly || !seen.has(c)) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
 // The project's classes an error is known to be one of.
 const classesOf = (facts, v) => [...facts].flatMap((q) => (q.is === 'raised' ? q.ways : [q])).filter((f) => f.inst === v && f.t && f.of?.k === 'cls').map((f) => f.of);
 // { text, doubt }: what is sent, and what is unsure of it. json: whether what
@@ -699,7 +699,7 @@ function leaksOf(root) {
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
     // new Fault(err.message) in one file and an error handler that sends what
     // a Fault says in another: the first is the one to change.
-    const inner = leak && !leak.doubt && leak.by ? carriers.get(leak.by).filter((q) => q?.at?.file && q.at.line) : [];
+    const inner = leak && !leak.doubt && leak.by ? ((all) => (all.every((q) => q?.at?.file && q.at.line) ? all : []))(carriers.get(leak.by)) : [];
     for (const q of inner) { const k = `${q.at.file}:${q.at.line}`; if (!leaks.has(k) || leaks.get(k).doubt) leaks.set(k, { at: q.at, verb: 'sends', leak: q.text, doubt: null, by: leak.by.name, through: at }); }
     if (leak && !inner.length && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt });
   } }
@@ -830,7 +830,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       if (into?.reason) continue;
       const from = mod?.program === quiet ? tryAround(quiet, at, name) : null;
       const thrown = from && throwsOf(reading.ev, mod, from.block, reading.wraps(), reading.named);
-      const part = /\.(stack|cause)$/.exec(leak)?.[1] ?? (leak === name && t.value === 'json' && alone(quiet, at, t.start) && !words().written ? 'json' : 'message');
+      const part = /\.(stack|cause)$/.exec(leak)?.[1] ?? (leak === name && t.value === 'json' && alone(quiet, at, t.start) && !words().written ? 'json' : /\.(?!message$|to(?:String|JSON)$)\w+$/.test(leak) ? 'field' : 'message');
       const own = ownError(quiet, at, name, reading.wraps(), texts, thrown, reading.named, part);
       if (own === true) continue;
       const by = weighed(thrown, file, part);
