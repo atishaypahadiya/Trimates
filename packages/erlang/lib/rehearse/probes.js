@@ -1,0 +1,183 @@
+// What the app's own process sees while it is under load: loaded by inside.js,
+// asked over the channel at the start and the end of a step. Only counts and
+// places in the code leave the process, never a query's values.
+
+import { createRequire } from 'node:module';
+import { Session } from 'node:inspector';
+import { performance, PerformanceObserver } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import v8 from 'node:v8';
+
+// The app's own frames, nearest first: [{ file, line }].
+export function framesOf(stack, root) {
+  const out = [];
+  for (const l of String(stack).split('\n').slice(1)) {
+    const m = /\(?((?:file:\/\/)?\/[^()]*?):(\d+):(\d+)\)?$/.exec(l.trim());
+    if (!m) continue;
+    const file = m[1].startsWith('file:') ? fileURLToPath(m[1]) : m[1];
+    if (file.startsWith(`${root}/`) && !file.includes('/node_modules/')) out.push({ file: file.slice(root.length + 1), line: Number(m[2]) });
+  }
+  return out;
+}
+const HERE = Error.stackTraceLimit;
+function chain(root) {
+  Error.stackTraceLimit = 40;
+  const { stack } = new Error();
+  Error.stackTraceLimit = HERE;
+  return framesOf(stack, root).slice(0, 6);
+}
+
+const sites = new Map();
+const siteOf = (kind, at) => {
+  const key = `${kind} ${at.map((f) => `${f.file}:${f.line}`).join(' < ')}`;
+  if (!sites.has(key)) sites.set(key, { kind, at, count: 0, totalMs: 0, waitMs: 0, queryMs: 0, maxMs: 0 });
+  return sites.get(key);
+};
+const pools = [];
+
+// pg, wrapped where the app itself finds it.
+// poolTimes makes every pool that many times larger, for the one run that asks
+// whether the pool or the database is the limit.
+export function watchDatabase(entry, root, poolTimes = 1) {
+  let pg;
+  try { pg = createRequire(entry)('pg'); } catch { return null; }
+  const query = pg.Client.prototype.query;
+  const holding = new WeakMap();
+  pg.Client.prototype.query = function (...args) {
+    const site = siteOf('query', this.erlangAt ?? chain(root));
+    const from = performance.now();
+    const done = () => { const ms = performance.now() - from; site.count++; site.totalMs += ms; site.maxMs = Math.max(site.maxMs, ms); const h = holding.get(this); if (h) h.queryMs += ms; };
+    const k = args.findLastIndex((a) => typeof a === 'function');
+    if (k >= 0) { const cb = args[k]; args[k] = function (...r) { done(); return cb.apply(this, r); }; return query.apply(this, args); }
+    const p = query.apply(this, args);
+    if (typeof p?.then === 'function') p.then(done, done); else p?.once?.('end', done);
+    return p;
+  };
+  const Pool = pg.Pool;
+  const Base = Object.getPrototypeOf(Pool.prototype);
+  const { connect, query: poolQuery } = Base;
+  Base.connect = function (cb) {
+    const direct = this.erlangAt;
+    const at = direct ?? chain(root);
+    const asked = performance.now();
+    const hold = siteOf('hold', at);
+    const took = (client) => {
+      const from = performance.now();
+      hold.waitMs += from - asked;
+      const h = { queryMs: 0 };
+      holding.set(client, h);
+      if (direct) client.erlangAt = at;
+      const { release } = client;
+      client.release = function (...r) {
+        const ms = performance.now() - from;
+        hold.count++; hold.totalMs += ms; hold.queryMs += Math.min(ms, h.queryMs); hold.maxMs = Math.max(hold.maxMs, ms);
+        holding.delete(client); delete client.erlangAt;
+        client.release = release;
+        return release.apply(client, r);
+      };
+    };
+    // Callers that give up waiting are counted by the pool's own numbers.
+    if (typeof cb === 'function') return connect.call(this, (e, client, rel) => { if (client) took(client); cb(e, client, client ? client.release : rel); });
+    return connect.call(this).then((client) => { took(client); return client; });
+  };
+  // pool.query() asks connect() itself, a tick later at times: the caller is
+  // known only here.
+  Base.query = function (...args) { this.erlangAt = chain(root); try { return poolQuery.apply(this, args); } finally { this.erlangAt = null; } };
+  pg.Pool = class extends Pool {
+    constructor(o) { super(poolTimes > 1 ? { ...o, max: (o?.max ?? 10) * poolTimes } : o); pools.push({ pool: this, at: chain(root) }); }
+  };
+  return pg;
+}
+
+let elu = null;
+let gcMs = 0;
+let gcMajor = 0;
+const gc = new PerformanceObserver((l) => { for (const e of l.getEntries()) { gcMs += e.duration; if (e.detail?.kind === 4) gcMajor++; } });
+let waits = { samples: 0, waiting: 0, busy: 0 };
+let timer = null;
+let session = null;
+const ask = (method, params) => new Promise((ok, no) => session.post(method, params, (e, r) => (e ? no(e) : ok(r))));
+
+export async function start() {
+  if (!session) {
+    gc.observe({ entryTypes: ['gc'] });
+    session = new Session();
+    session.connect();
+    await ask('Profiler.enable');
+    await ask('Profiler.setSamplingInterval', { interval: 1000 });
+    await ask('HeapProfiler.enable');
+    await ask('HeapProfiler.startSampling', { samplingInterval: 65536 });
+  }
+  sites.clear();
+  for (const e of gc.takeRecords()) gcMs += e.duration;
+  gcMs = 0; gcMajor = 0;
+  waits = { samples: 0, waiting: 0, busy: 0 };
+  clearInterval(timer);
+  timer = setInterval(() => { waits.samples++; if (pools.some(({ pool }) => pool.waitingCount > 0)) waits.waiting++; if (pools.some(({ pool }) => pool.totalCount - pool.idleCount >= pool.options.max)) waits.busy++; }, 20);
+  timer.unref();
+  await ask('Profiler.start');
+  elu = performance.eventLoopUtilization();
+}
+
+// { file, line, ms } for each place of the app the main thread stood in: the
+// app's nearest frame above whatever ran. Where that ran something that is
+// not the app's own, `call` names it, since the profile has the function and
+// not the line it was called from.
+function placesOf(profile, root) {
+  const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+  for (const n of profile.nodes) for (const c of n.children ?? []) byId.get(c).up = n;
+  const ours = (n) => { const u = n.callFrame.url; if (!u) return null; const f = u.startsWith('file:') ? fileURLToPath(u) : u; return f.startsWith(`${root}/`) && !f.includes('/node_modules/') ? f.slice(root.length + 1) : null; };
+  const self = new Map();
+  for (const [i, id] of profile.samples.entries()) self.set(id, (self.get(id) ?? 0) + profile.timeDeltas[i] / 1000);
+  const out = new Map();
+  let total = 0;
+  const add = (key, v, ms) => { if (!out.has(key)) out.set(key, { ...v, ms: 0 }); out.get(key).ms += ms; };
+  for (const [id, ms] of self) {
+    const n = byId.get(id);
+    if (['(idle)', '(program)'].includes(n.callFrame.functionName)) continue;
+    total += ms;
+    if (n.callFrame.functionName === '(garbage collector)') continue;
+    let below = null;
+    for (let at = n; at; below = at, at = at.up) {
+      const file = ours(at);
+      if (!file) continue;
+      const fn = { file, name: at.callFrame.functionName, from: at.callFrame.lineNumber + 1, column: at.callFrame.columnNumber + 1 };
+      if (at === n) { const ticks = at.positionTicks ?? []; const all = ticks.reduce((s, t) => s + t.ticks, 0); for (const t of ticks) add(`${file}:${t.line}`, { ...fn, line: t.line }, ms * t.ticks / all); if (!all) add(`${file}:${fn.from}`, { ...fn, line: fn.from }, ms); }
+      else add(`${file}:${fn.from}:${fn.column}>${below.callFrame.functionName}`, { ...fn, line: null, call: below.callFrame.functionName }, ms);
+      break;
+    }
+  }
+  return { totalMs: total, places: [...out.values()].sort((a, b) => b.ms - a.ms).slice(0, 12) };
+}
+
+// What is still held of what the app's own functions made.
+function keptBy(profile, root) {
+  const out = new Map();
+  let total = 0;
+  const walk = (n, above) => {
+    const f = n.callFrame.url?.startsWith('file:') ? fileURLToPath(n.callFrame.url) : n.callFrame.url;
+    const own = f?.startsWith(`${root}/`) && !f.includes('/node_modules/') ? { file: f.slice(root.length + 1), name: n.callFrame.functionName, from: n.callFrame.lineNumber + 1, column: n.callFrame.columnNumber + 1 } : null;
+    const at = own ?? above;
+    total += n.selfSize;
+    if (at && n.selfSize) { const key = `${at.file}:${at.from}:${at.column}`; if (!out.has(key)) out.set(key, { ...at, bytes: 0 }); out.get(key).bytes += n.selfSize; }
+    for (const c of n.children) walk(c, at);
+  };
+  walk(profile.head, null);
+  return { totalBytes: total, places: [...out.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 12) };
+}
+
+export async function stop(root) {
+  const u = performance.eventLoopUtilization(elu);
+  const { profile } = await ask('Profiler.stop');
+  clearInterval(timer);
+  for (const e of gc.takeRecords()) gcMs += e.duration;
+  const heap = v8.getHeapStatistics();
+  const { profile: held } = await ask('HeapProfiler.getSamplingProfile');
+  return {
+    loop: { busy: u.utilization, ms: u.active + u.idle, cpu: placesOf(profile, root) },
+    memory: { usedBytes: heap.used_heap_size, limitBytes: heap.heap_size_limit, gcMs, gcMajor, kept: keptBy(held, root) },
+    pools: pools.map(({ pool, at }) => ({ at, max: pool.options.max })),
+    waits,
+    sites: [...sites.values()].sort((a, b) => b.totalMs + b.waitMs - a.totalMs - a.waitMs).slice(0, 40),
+  };
+}
