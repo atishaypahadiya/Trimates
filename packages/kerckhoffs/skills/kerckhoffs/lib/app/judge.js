@@ -1370,7 +1370,11 @@ const movedHere = (trace, table, name) => operations(trace).flatMap(({ e, op }) 
 const singularly = (t) => t.replace(/s$/, '');
 const sameAs = (v, w, depth = 0) => { const o = settled(v); return o === w || o.k === 'c' || depth < 6 && (o.k === 'any' ? o.alts.every((a) => sameAs(a.v, w, depth + 1)) : ['??', '||'].includes(o.op) && (o.deps ?? []).every((q) => sameAs(q, w, depth + 1))); };
 const starving = new WeakMap();
+// hits.get(names.get(sent)?.id ?? sent): names is asked who it is, and holds no
+// count that somebody would have to add to.
+const inItsKey = (w, whole) => !!w.store && !!whole && !!find(whole, (q) => q !== w && !!q.store && q.name === 'get' && (q.args ?? []).some((a) => !!find(a, (z) => z === w)));
 function starved(w, trace, whole = null, most = null) {
+  if (inItsKey(w, whole)) return null;
   if (!trace) return starves(w, trace, whole, most);
   let of = starving.get(trace);
   if (!of) starving.set(trace, of = new Map());
@@ -1517,6 +1521,15 @@ const inFuture = (w) => !!w.call && /^gte?$/.test(w.name ?? '') && !!find(w.args
 const outOfReach = (f) => ORDER.test(f.v?.op ?? '') && f.v.deps.some((v, i) => { const most = settled(f.v.deps[1 - i] ?? con0); const w = most.k === 'c' && find(v, (q) => !!q.call && !!dataOp(q)); return !!w && (!!find(w, inFuture) || dataOp(w).links.some((l) => ['limit', 'take'].includes(l.name) && ((q) => q.k === 'c' && (q.v < most.v || q.v === most.v && !f.v.op.includes('=')))(settled(l.args?.[0] ?? con0)))); });
 const SCORE = /score|moderat|toxic|similar|confidence|probab/i;
 const CHANGED_ROWS = /^(?:changes|rowCount|affectedRows|affected|rowsAffected|matchedCount|modifiedCount|deletedCount|numDeletedRows|numUpdatedRows|count)$/;
+// const kept = cache.get(key); if (now > kept.until) look it up; use(kept.value.id):
+// a row kept for a while, which says when it was read and counts nothing.
+const TIMED = /(?:_at|At|until|expir\w*)$/i;
+const keepsARow = (w, trace) => {
+  if (w.name !== 'get' || dataOp(w)) return false;
+  const read = [];
+  for (const f of factsIn(trace)) for (const v of sidesOf(f)) find(v, (q) => { if (q.k === 'x' && !q.call && q.name && q.recv && find(q.recv, (z) => z.k === 'x' && !z.call && !!z.recv && settled(z.recv) === w)) read.push({ q, f }); return false; });
+  return read.some(({ q }) => !/^(?:length|size|\[\]|\d+)$/.test(q.name ?? '') && !COUNT.test(q.name ?? '')) && !read.some(({ q, f }) => ORDER.test(f.v?.op ?? '') && !TIMED.test(q.name ?? '') && !f.v.deps.some((d) => settled(d).k === 'c' && settled(d).v <= 0));
+};
 function counted(f, trace = null) {
   if (outOfReach(f)) return null;
   const once = spent(f, trace);
@@ -1544,13 +1557,14 @@ function counted(f, trace = null) {
       if (w.name === 'length' && w.recv?.k === 'x' && !w.recv.call && !/^(?:rows|data|results?|items|\d+|\[\])$/.test(w.recv.name ?? '') && w.recv.recv) { dead = true; return false; }
       if (SCORE.test(w.name ?? '')) { dead = true; return false; }
       if (w.name && !/_at$|At$/.test(w.name)) names += ` ${w.name}`;
-      if (w.k !== 'x' || !w.call) return false;
+      if (w.k !== 'x' || !w.call || inItsKey(w, v)) return false;
       if (limiterCall(w)?.looks && !(trace && limiterCalls(trace).some((c) => /^(?:consume|penalty|limit)$/.test(c.v.name ?? '')))) return false;
       if (/^(?:last)?indexOf$|^(?:findIndex|search|localeCompare)$/i.test(w.name ?? '')) return false;
       const op = dataOp(w);
       if (!op && !(chain(w)[0].v.env || /^(?:get|incr|increment|hincrby|incrby|eval|evalsha)$/.test(w.name ?? ''))) return false;
       key = keptUnder(w, op);
       // since(now - DAY), asked of a table, is no key.
+      if (trace && !!find(v, (q) => !!q.recv && TIMED.test(q.name ?? '')) && keepsARow(w, trace)) { dead = true; return false; }
       if (key.some(op && !op.keyed && !/redis|valkey|keyv|vercel\/kv/i.test(specOf(w) ?? '') ? random : anew) || starved(w, trace, v, to.v) || op && caps(op)) { dead = true; return false; }
       // wrong.length > 0, of what a binding read out of the request.
       if (none && !op && / length\b/.test(names) && !names.split(' ').some((n) => COUNT.test(n))) { dead = true; return false; }
@@ -1754,16 +1768,40 @@ function byPlace(trace) {
 }
 const asking = new WeakMap();
 const asksOf = (list) => { if (!asking.has(list)) asking.set(list, [...list].filter((q) => !CONFIG(q)).map((q) => q.key)); return asking.get(list); };
+// if (process.env.LIMIT_OFF === 'true') return next(): a way that is there only
+// where somebody turned the limiter off, for a test or a machine of their own.
+// Asked of a deployment that set nothing, and says that it is production.
+const whenUnset = (v) => {
+  const all = alts(settled(v)).map((a) => settled(a.v));
+  const fixed = all.filter((q) => q.k === 'c');
+  if (!all.some((q) => q.k === 'x' && q.recv?.env)) return fixed.length === 1 && all.length === 1 ? { v: fixed[0].v } : null;
+  if (all.some((q) => q.k !== 'c' && !(q.k === 'x' && q.recv?.env))) return null;
+  if (all.some((q) => q.name === 'NODE_ENV')) return { v: 'production' };
+  return fixed.length > 1 ? null : { v: fixed[0]?.v };
+};
+const onlyWhenSet = (f) => {
+  if (f.t === undefined || !(f.v || f.eq) || !sidesOf(f).some((v) => alts(settled(v)).some((a) => !!settled(a.v).recv?.env))) return false;
+  const [a, b] = sidesOf(f).map(whenUnset);
+  return !!a && (!f.eq || !!b) && (f.eq ? a.v === b.v : !!a.v) !== f.t;
+};
 // { ok, key, name, at }, at being what shows it (quiet.js); { maybe }; or { none }.
-export function limitedAt(trace, facts, before = Infinity, what = null) {
+// `been` holds the events already asked: two settings can each lead to the other.
+export function limitedAt(trace, facts, before = Infinity, what = null, been = new Set([before])) {
   const r = limitedBy(trace, facts, before, what);
   if (!r.ok && !r.maybe && trace.events[before]) {
     // if (!env.LIMITER) return next(): the way of a deployment that was not
     // given its limiter. What counts is the way of one that was.
     const off = [...facts].find((f) => f.v && !f.t && f.v.recv?.env && limiterCalls(trace).some((c) => c.v.recv && settled(c.v.recv) === settled(f.v)));
     const at = trace.events[before];
-    const i = off ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(off.key)) ?? -1 : -1;
-    if (i >= 0) return limitedAt(trace, trace.events[i].facts, i, what);
+    const i = off ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(off.key) && !been.has(n)) ?? -1 : -1;
+    if (i >= 0) return limitedAt(trace, trace.events[i].facts, i, what, been.add(i));
+  }
+  if (!r.ok && trace.events[before]) {
+    const set = [...facts].find(onlyWhenSet);
+    const at = trace.events[before];
+    const i = set ? byPlace(trace).get(`${at.type} ${at.file}:${at.line}`).find((n) => !trace.events[n].facts.has(set.key) && !been.has(n)) ?? -1 : -1;
+    const other = i >= 0 ? limitedAt(trace, trace.events[i].facts, i, what, been.add(i)) : null;
+    if (other?.ok || other?.maybe && !r.maybe) return other;
   }
   const m = r.ok && [...facts].find((f) => f.is === 'maybe' && f.path);
   const at = m && trace.events[before];
@@ -1787,6 +1825,13 @@ function turnsAway(trace) {
   if (turning.get(trace)?.of === all.length) return turning.get(trace);
   const out = { of: all.length, soon: [], counts: [] };
   turning.set(trace, out);
+  // if (sentAt > aMinuteAgo) return c.json({ ok: true }): says nothing of it, and
+  // sends none. An answer kept from last time is no such wait: another question
+  // is asked anew.
+  trace.events.forEach((e, i) => {
+    if (e.type !== 'respond' || refusesWith(e.v.status)) return;
+    for (const f of e.facts) if (ORDER.test(f.v?.op ?? '') && find(f.v, (w) => /sent|request|resend|notif|mail/i.test(w.name ?? '') && SENT_AT.test(w.name) && !!w.recv)) { const k = cooled(f, trace, true); if (k) out.soon.push({ r: { e, i: Math.min(i, (e.v.seq ?? i + 1) - 0.5), status: e.v.status?.v }, f, k }); }
+  });
   for (const r of all) {
     const ordered = [...r.e.facts].filter((f) => ORDER.test(f.v?.op ?? ''));
     for (const f of ordered) { const k = cooled(f, trace, true); if (k) out.soon.push({ r, f, k }); }
@@ -1847,6 +1892,7 @@ function limitedBy(trace, facts, before, what) {
   const inside = !!trace.events[before]?.own;
   let uncounted = null;
   let lostCount = null;
+  let lostRow = null;
   const halves = new Set();
   for (const { r, many, idle } of turnsAway(trace).counts) {
     if (r.lost !== undefined && !stops(r, before) || r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
@@ -1865,11 +1911,14 @@ function limitedBy(trace, facts, before, what) {
     // Read by a key that is the same for everyone and held to a word: a
     // switch someone flips.
     if (why.some((f) => f.eq?.some(isStr)) && why.every((f) => (f.eq ? f.eq.some(isStr) : f.t) && sidesOf(f).some((q) => q.k === 'x' && find(q, (w) => !!w.call && !hasInput({ k: 'arr', items: w.args ?? [] }) && /^(?:get|getItem)$/.test(w.name ?? ''))))) continue;
-    const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !!starved(q, trace, whole, most)); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
+    const lost = why.flatMap((f) => sidesOf(f).flatMap((v) => (ORDER.test(f.v?.op ?? '') ? f.v.deps.map((q, i) => [q, settled(f.v.deps[1 - i] ?? con0).v]) : [[v, null]])).map(([v, most]) => { const whole = ORDER.test(f.v?.op ?? '') ? v : null; const w = find(v, (q) => !!q.call && !inItsKey(q, v) && !!starved(q, trace, whole, most)); return w && { ...w, says: starved(w, trace, whole, most) }; })).find(Boolean);
     if (lost) { if (lost.says === 'never') uncounted ??= `what adds to the count read at ${lost.file ?? r.e.file}:${lost.line ?? r.e.line} was not found on this route`; continue; }
     // A wait that nothing here starts.
     const unstarted = why.map((f) => (ORDER.test(f.v?.op ?? '') ? waits(f, trace, true) : null)).find((q) => q && !q.kept && !q.from.write);
     if (unstarted) { uncounted ??= `what starts the wait read at ${unstarted.at.file ?? r.e.file}:${unstarted.at.line ?? r.e.line} was not found on this route`; continue; }
+    // The time a row was kept until is no count: what does count was lost on the way.
+    const ofRow = (f) => ORDER.test(f.v?.op ?? '') && !!find(f.v, (q) => !!q.recv && TIMED.test(q.name ?? '')) && !!find(f.v, (q) => !!q.call && keepsARow(q, trace));
+    if (why.some(ofRow) && !why.some((f) => !ofRow(f) && counted(f))) { lostRow = lostCount ??= `${r.e.file}:${r.e.line} says there were too many, and what counts them could not be told`; continue; }
     const by = why.map((f) => counted(f));
     const n = [...by, ...why.map((f) => (ORDER.test(f.v?.op ?? '') ? cooled(f, trace, true) : null)).filter((q) => q?.wide)].find((q) => q?.wide) ?? by.find(Boolean) ?? null;
     const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, (w) => w.k === 'x' && !!w.call && never(w)));
@@ -1886,7 +1935,7 @@ function limitedBy(trace, facts, before, what) {
   for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name, at: q } : { maybe: q.why };
   if (named) return { maybe: named };
   if (trace.opaque) return { maybe: trace.opaque };
-  return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe } : { none: true };
+  return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe, lost: lostRow } : { none: true };
 }
 
 // The ways a route answers a request it did what was asked for.
