@@ -25,6 +25,9 @@
 // Fixes are guided: which columns the caller uses, which endpoint to batch
 // behind, and whether a proxy compresses are judgements.
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { excluded } from '../lib/scope.js';
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, origin, isLib, isGlobal, symbolAt, functionName, declOf, evalObject, lookup } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
@@ -86,6 +89,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const list = low.match(/^\(?\s*select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/);
     if (!list || !splitTop(list[1]).some((c) => /^(\w+\.)?\*$/.test(c.trim()))) return null;
     stats.selects++;
+    // A star over a query that names its columns gives those.
+    if (/\bfrom\s*\(/.test(low) && low.indexOf('from') === low.search(/\bfrom\s*\(/)) return null;
     const from = low.match(/\bfrom\s+"?(?:\w+"?\.)?"?(\w+)"?/);
     const table = from?.[1] ?? null;
     if (table && small.has(table)) { stats.skipped.smallTable++; return null; }
@@ -252,6 +257,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   // Proxies in the repository that compress.
   for (const { file, text } of proxyFiles(root, gaps)) if (/\bgzip\s+on\b/.test(text) || /^\s*encode\b/m.test(text)) stats.proxyCompresses.push(file);
+  // Vercel and Netlify compress what an app of theirs answers.
+  for (const file of ['vercel.json', 'netlify.toml']) for (const dir of new Set(['', ...apps.map((a) => fileOf(a.node).split('/').slice(0, -1)).flatMap((p) => p.map((_, i) => `${p.slice(0, i + 1).join('/')}/`))])) if (existsSync(join(root, dir, file)) && !excluded(join(root, dir, file))) stats.proxyCompresses.push(`${dir}${file}`);
+  if ([...files.values()].some((t) => /['"]onSend['"]/.test(t) && /createGzip|createBrotli|gzipSync|brotliCompress|[cC]ompress\w*Hook/.test(t))) compressed = true;
   stats.apps = apps.length;
   if (compressed || stats.proxyCompresses.length) stats.skipped.compressed += apps.length;
   else if (H.handlers.length || apps.length) {

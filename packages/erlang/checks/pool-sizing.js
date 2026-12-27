@@ -68,6 +68,8 @@ export const DIRECT_NAMES = ['DIRECT_URL', 'DIRECT_DATABASE_URL', 'NON_POOLING']
 
 export function run(root, { handlers: brief = [], database = null } = {}) {
   const { files, gaps } = readSources(root);
+  // Through Prisma Accelerate a client asks over HTTP and holds no connection.
+  const overHttp = [...files.values()].some((t) => /\bwithAccelerate\s*\(/.test(t));
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
@@ -106,7 +108,7 @@ export function run(root, { handlers: brief = [], database = null } = {}) {
     if (isLib(o, 'pg', 'Pool') || (o.module === 'pg' && o.path.join('.') === 'Pool') || isLib(o, 'pg-pool')) return 'pg Pool';
     if (isLib(o, 'pg', 'Client') || (o.module === 'pg' && o.path.join('.') === 'Client')) return 'pg Client';
     if (o.module === '@prisma/adapter-pg' && o.path.at(-1) === 'PrismaPg') return 'PrismaPg';
-    if (o.path.at(-1) === 'PrismaClient') return 'PrismaClient';
+    if (o.path.at(-1) === 'PrismaClient' && !overHttp) return 'PrismaClient';
     return null;
   }
   const byNode = new Map(made.map((m) => [m.node, m]));

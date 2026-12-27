@@ -52,8 +52,9 @@ const MAX_CALLER_DEPTH = 3;
 const AUTO_NOTE = `${PAGE} rows by default and ${MAX_PAGE} at most are starting values (fixtures/CATALOGUE.md, L02), not measured ones: set them from what the page shows.`;
 // Uses of a list that keep its size out of the response.
 const REDUCERS = new Set(['reduce', 'reduceRight', 'length', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'includes', 'indexOf', 'at', 'slice', 'size']);
-// A column that names whose rows they are.
-const OWNER = /(?:^|[a-z_])(?:Id|_id|Uid|_uid)$|^(?:uid|email|slug)$/;
+// A column that names the one person whose rows they are. What belongs to a
+// thing, such as the comments of a post, can still grow without end.
+const OWNER = /^(?:user|owner|author|creator|account|customer|member|profile|player|student|patient|employee|client|sender|recipient|receiver)_?(?:id|uid)$|^(?:uid|email)$|(?:created|owned)_?by(?:_?id)?$/i;
 const SINKS = new Set(['json', 'send', 'jsonp', 'end', 'write']);
 const AGGREGATE = /^(count|sum|avg|min|max|bool_and|bool_or|every|coalesce\s*\(\s*(count|sum|avg|min|max))\s*\(/i;
 
@@ -65,7 +66,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const prisma = prismaFacts(root, gaps);
   const sql = sqlFacts(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
-  const { dbCall } = databases(cx);
+  const { dbCall, drizzle } = databases(cx);
   const reads = [];
   const { callers } = indexCalls(cx, rels, gaps, (n) => {
     if (ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
@@ -90,7 +91,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (isStream(d.node)) { stats.skipped.streamed++; return; }
     const reach = H.reach(d.node);
     if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
-    const v = d.db === 'supabase-js' ? judgeSupabase(d) : d.db === 'prisma' && d.model ? judgePrisma(d) : judgeSql(d);
+    const v = d.db === 'supabase-js' ? judgeSupabase(d) : d.db === 'drizzle' ? judgeDrizzle(d) : d.db === 'prisma' && d.model ? judgePrisma(d) : judgeSql(d);
     if (v.skip) { stats.skipped[v.skip]++; return; }
     const flow = rowsGo(d.node, 0, !!v.packed, d.db === 'supabase-js' ? 'data' : null);
     const who = symbolAt(d.node) ?? (reach.length ? `The ${reach[0].label} handler` : 'Module code');
@@ -109,16 +110,17 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       const where = flow.sent ? `its rows go into the response${at}, which grows with the table` : `every row is loaded to compute ${endpoints.length ? `the response${at}` : 'a result'}, so time and memory grow with the table`;
       message = `${who} reads without a bound: ${d.text} has ${v.what}, and ${where}. Static analysis sees the shape, not the table's size; a table that stays small can be named under smallTables in erlang.config.json.`;
       const note = flow.sent
-        ? `Page the list on the server: ${d.db === 'supabase-js' ? '.limit() or .range()' : d.db === 'prisma' && d.model ? 'take' : 'LIMIT'} a default page of ${PAGE} with a maximum of ${MAX_PAGE} the client cannot raise, and a cursor for the next page (keyset: where id < the last id seen, ordered by id).`
-        : `Compute it in the database instead of loading every row: ${d.db === 'supabase-js' ? "select with { count: 'exact', head: true } for a count, or an rpc that aggregates" : d.db === 'prisma' && d.model ? 'aggregate with _sum, _count, _avg (or groupBy)' : 'SUM(), COUNT() or AVG() in the query'}, or page through the rows.`;
+        ? `Page the list on the server: ${d.db === 'supabase-js' ? '.limit() or .range()' : d.db === 'drizzle' ? 'limit' : d.db === 'prisma' && d.model ? 'take' : 'LIMIT'} a default page of ${PAGE} with a maximum of ${MAX_PAGE} the client cannot raise, and a cursor for the next page (keyset: where id < the last id seen, ordered by id).`
+        : `Compute it in the database instead of loading every row: ${d.db === 'supabase-js' ? "select with { count: 'exact', head: true } for a count, or an rpc that aggregates" : d.db === 'drizzle' ? 'count(), sum() or avg() in the select' : d.db === 'prisma' && d.model ? 'aggregate with _sum, _count, _avg (or groupBy)' : 'SUM(), COUNT() or AVG() in the query'}, or page through the rows.`;
       fix = guided([d.node, ...flow.uses], note);
     }
     if (unsure) { severity = 'info'; message = `${message} Unknown: ${unsure}.`; }
     const locations = [locationOf(d.node)];
     const eps = [];
     for (const h of reach) if (h.endpoint && !eps.some((x) => x.method === h.endpoint.method && x.route === h.endpoint.route)) eps.push(h.endpoint);
-    const names = [d.model, prisma.models.get(d.model), v.table];
+    const names = [d.model, prisma.models.get(d.model), v.table, d.table?.name];
     const doubt = v.client ? null
+      : v.grouped ? 'it gives one row for each group, and the code does not show how many groups there get to be'
       : v.one ? `it reads the rows of one ${v.one}, and the code does not show that one of them gets many`
         : names.some(Boolean) && !addsTo(files, names) ? 'nothing in the app was seen to add rows to it, so whether it grows is unknown' : null;
     findings.push({
@@ -166,6 +168,42 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const one = where.absent || where.open ? null : evalObject(cx, where.value).entries.find((en) => !en.open && OWNER.test(en.key) && !isConstant(en.value) && !(ts.isObjectLiteralExpression(unwrap(en.value)) && evalObject(cx, en.value).entries.some((x) => x.key !== 'equals')))?.key;
     return { what: 'no take and no unique key in its where', one };
   }
+  function judgeDrizzle(d) {
+    const t = d.table;
+    if (small.has(t.name) || small.has(t.prop.toLowerCase())) return { skip: 'smallTable' };
+    if (d.method === 'findFirst') return { skip: 'limited' };
+    const many = d.method === 'findMany' ? evalObject(cx, d.steps[0].args[0]) : null;
+    if (d.steps.some((s) => s.name === '$dynamic')) return { skip: 'unreadable' };
+    // const [user] = await ...: written for one row, by whoever knows there is one.
+    if (d.steps.at(-1).name === 'get' || !many && takesFirst(d.node)) return { skip: 'limited' };
+    const limit = many ? lookup(many, 'limit') : { value: d.steps.find((s) => s.name === 'limit')?.args[0] };
+    if (limit.open) return { skip: 'unreadable' };
+    if (limit.value) {
+      const page = pageSize(limit.value);
+      return page ? { client: limit.value, what: 'the limit', source: page } : { skip: 'limited' };
+    }
+    const shape = many ? null : unwrap(d.steps[0].args[0]);
+    if (shape && ts.isObjectLiteralExpression(shape) && !d.steps.some((s) => s.name === 'groupBy') && shape.properties.length && shape.properties.every((p) => ts.isPropertyAssignment(p) && drizzle.aggregate(p.initializer))) return { skip: 'aggregate' };
+    const where = many ? lookup(many, 'where').value : d.steps.find((s) => s.name === 'where')?.args[0];
+    const held = where ? drizzle.holds(where, many ? t : null) : [];
+    if (held === null) return { skip: 'unreadable' };
+    const exact = held.filter((h) => h.table === t && (h.op === 'eq' || h.op === 'inArray'));
+    const cols = new Set(exact.map((h) => h.col));
+    const joined = d.steps.some((s) => /Join$/.test(s.name));
+    if (!joined && t.indexes.some((ix) => ix.unique && ix.cols.every((c) => cols.has(c)))) return { skip: 'boundedByKey' };
+    if (joined && t.indexes.some((ix) => ix.unique && ix.cols.length === 1 && cols.has(ix.cols[0]))) return { skip: 'boundedByKey' };
+    if (held.open) return { skip: 'unreadable' };
+    return { what: 'no limit and no unique key in its where', grouped: d.steps.some((s) => s.name === 'groupBy'), one: exact.find((h) => h.op === 'eq' && OWNER.test(h.col) && !isConstant(h.value))?.col };
+  }
+  function takesFirst(node) {
+    let n = node;
+    while (n.parent && (ts.isAwaitExpression(n.parent) || ts.isParenthesizedExpression(n.parent))) n = n.parent;
+    const p = n.parent;
+    if (!p) return false;
+    if (ts.isElementAccessExpression(p) || ts.isPropertyAccessExpression(p) && p.name.text === 'at') return true;
+    if (ts.isPropertyAccessExpression(p) && p.name.text === 'then' && ts.isCallExpression(p.parent)) return /\[\s*0\s*\]|\.at\(0\)/.test(p.parent.arguments[0]?.getText() ?? '');
+    return ts.isVariableDeclaration(p) && ts.isArrayBindingPattern(p.name) && p.name.elements.length === 1 && !(ts.isBindingElement(p.name.elements[0]) && p.name.elements[0].dotDotDotToken);
+  }
   function isConstant(e) {
     e = unwrap(e);
     return !!e && (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e) || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind));
@@ -189,10 +227,10 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const text = parts.text.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, ' ').trim();
     const low = text.toLowerCase();
     if (!/^\(?\s*(select|with)\b/.test(low)) return { skip: 'aggregate' };
-    const limit = low.match(/\blimit\s+(\$\d+|__hole\d+__|\d+|all)\b|\bfetch\s+(?:first|next)\s+(\$\d+|__hole\d+__|\d+)?/);
+    const limit = low.match(/\blimit\s+(\$\d+|\$__hole\d+__|__hole\d+__|\d+|all)\b|\bfetch\s+(?:first|next)\s+(\$\d+|__hole\d+__|\d+)?/);
     if (limit && limit[1] !== 'all') {
       const ref = limit[1] ?? limit[2];
-      const value = ref?.startsWith('$') ? paramValue(d, Number(ref.slice(1))) : ref?.startsWith('__hole') ? parts.holes[Number(ref.slice(6, -2))] : null;
+      const value = ref?.startsWith('$__') ? null : ref?.startsWith('$') ? paramValue(d, Number(ref.slice(1))) : ref?.startsWith('__hole') ? parts.holes[Number(ref.slice(6, -2))] : null;
       const page = value ? pageSize(value) : null;
       return page ? { client: value, what: `the LIMIT's value (${ref.startsWith('$') ? ref : 'interpolated'})`, source: page } : { skip: 'limited' };
     }
@@ -216,7 +254,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       }
     }
     // json_agg and array_agg pack every row into one: its first row is all of them.
-    return { what: 'no LIMIT and no unique key in its WHERE', one, table: from[1], packed: /\b(json|jsonb|array)_agg\s*\(/.test(selectList?.[1] ?? '') };
+    return { what: 'no LIMIT and no unique key in its WHERE', one, table: from[1], grouped: /\bgroup\s+by\b/.test(low), packed: /\b(json|jsonb|array)_agg\s*\(/.test(selectList?.[1] ?? '') };
   }
   function uniqueColumns(table) {
     const out = new Set(['id']);
@@ -266,9 +304,24 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   // A page size from request input with no cap: the request text, or null.
   function pageSize(e) {
-    if (capped(e, 0)) return null;
+    if (capped(e, 0) || cappedByRule(e)) return null;
     const s = sizeOf(e);
     return s.kind === 'request' ? s.text : null;
+  }
+  // A maximum in the rules that the request was held to before: limit:
+  // z.coerce.number().max(100), or limit: { type: 'integer', maximum: 100 }.
+  function cappedByRule(e) {
+    const names = new Set();
+    const visit = (n, depth) => {
+      if (ts.isIdentifier(n)) { names.add(n.text); const d = declOf(cx, n)?.decl; if (depth < 3 && d && ts.isVariableDeclaration(d) && d.initializer && ts.isIdentifier(d.name)) visit(d.initializer, depth + 1); if (d && ts.isBindingElement(d)) names.add((d.propertyName ?? d.name).getText()); }
+      ts.forEachChild(n, (x) => visit(x, depth));
+    };
+    visit(e, 0);
+    const said = [...names].filter((n) => /limit|size|take|count|per_?page|first|top/i.test(n) && /^\w+$/.test(n)).join('|');
+    if (!said) return false;
+    const rule = new RegExp(`\\b(?:${said})['"]?\\s*:\\s*(?:[^;{}]{0,240}?\\.(?:max|lte|lt)\\(|\\{[^{}]{0,240}?\\bmaximum\\s*:)`);
+    for (const text of files.values()) if (rule.test(text)) return true;
+    return false;
   }
   function capped(e, depth) {
     e = unwrap(e);

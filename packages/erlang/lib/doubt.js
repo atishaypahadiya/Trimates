@@ -5,6 +5,7 @@
 import { ts } from './program.js';
 import { unwrap, nameOf } from './resolve.js';
 import { functionOf, reachFrom } from './handlers.js';
+import { relOf } from './program.js';
 
 export function byHand(f, why) {
   if (f.severity === 'info') return f;
@@ -22,6 +23,16 @@ export const TURNED_DOWN = {
 
 const isClient = (sf) => sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use client');
 const hasModifier = (st, kind) => ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === kind);
+
+// What runs where no request waits for it: a visitor's browser, or a script
+// that somebody starts. Null where the code does not say so.
+export function notServed(cx, rel, H) {
+  const sf = cx.sourceFile(rel);
+  if (/(?:^|\/)(?:scripts?|tools?|bin|cli|examples?|seeds?|migrations?|benchmarks?)\//.test(rel) || /^#!/.test(sf.text)) return 'a script somebody starts';
+  if (isClient(sf) || /\.(?:vue|svelte)$/.test(rel) || /(?:^|\/)(?:hooks|components|stores?|composables|client|frontend|public)\//.test(rel) && !H.handlers.some((h) => relOf(h.fn.getSourceFile().fileName) === rel)) return 'code of the browser\'s';
+  if (/\bfrom\s+['"](?:react-dom|react-native|expo[\w-]*|@tanstack\/react-query|swr|zustand)\b|\b(?:use(?:State|Effect|Query|Mutation)|localStorage\.|document\.|window\.)/.test(sf.text)) return 'code of the browser\'s';
+  return null;
+}
 
 // Whether a request waits for the code at a node: a handler reaches it, or a
 // page Next.js renders on the server does. A component of the browser's does
@@ -71,7 +82,10 @@ export function looksUp(files, tables, column) {
   const cols = [...new Set([column, camel(column), snake(column)])].map(escape).join('|');
   const names = [...new Set(tables.filter(Boolean).flatMap((t) => [t, camel(t), snake(t), t[0].toLowerCase() + t.slice(1)]))].map(escape).join('|');
   const asked = new RegExp(`\\b(?:eq|inArray)\\(\\s*(?:\\w+\\.)*(?:${names})\\.(?:${cols})\\b|\\.(?:${names})\\s*\\.\\s*(?:find\\w*|count|aggregate|groupBy|updateMany|deleteMany)\\(\\s*\\{[^;]{0,200}?\\bwhere\\s*:\\s*\\{[^;}]{0,200}?\\b(?:${cols})\\b|\\bfrom\\(\\s*['"\`](?:${names})['"\`]\\s*\\)[^;]{0,300}?\\.(?:eq|in|match)\\(\\s*(?:\\{\\s*)?['"\`]?(?:${cols})\\b|\\b(?:from|join|update)\\s+["\`]?(?:\\w+["\`]?\\.["\`]?)?(?:${names})\\b[^;]{0,400}?\\b(?:where|on|and)\\b[^;]{0,200}?\\b(?:${cols})["\`]?\\s*(?:=|in\\b)`, 'i');
-  for (const text of files.values()) if (asked.test(text)) return true;
+  // Its rows loaded along with their parent: include: { comments: true }, with:
+  // { comments: ... }, select('*, comments(*)').
+  const along = new RegExp(`\\b(?:include|with|select)\\s*:\\s*\\{[^;]{0,400}?\\b(?:${names})(?:s|es)?\\s*:\\s*(?:true\\b|\\{)|\\.select\\(\\s*['"\`][^)]{0,400}?\\b(?:${names})(?:s|es)?(?:!\\w+)?\\s*\\(`, 'i');
+  for (const text of files.values()) if (asked.test(text) || along.test(text)) return true;
   return false;
 }
 

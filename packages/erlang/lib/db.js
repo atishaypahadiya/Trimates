@@ -18,11 +18,15 @@
 //           a project function, a value typed SupabaseClient, or a property
 //           named supabase. The call is the whole chain; steps lists its
 //           calls in order.
+//   Drizzle  db.select().from(table), insert, update and delete, and
+//           db.query.<table>.findMany, on a table the project declares
+//           (lib/drizzle.js). The call is the whole chain, as above.
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ts } from './program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, nameOf } from './resolve.js';
+import { drizzle } from './drizzle.js';
 import { functionOf } from './handlers.js';
 import { perFile, decode } from './isolate.js';
 import { OUTPUT_DIRS } from './sources.js';
@@ -39,6 +43,7 @@ export const SUPABASE_WRITE = new Set(['insert', 'update', 'upsert', 'delete']);
 // gives { db, method, model?, op, node, callee, text } for a database call,
 // or null; op is read, write, tx or unknown.
 export function databases(cx) {
+  const orm = drizzle(cx, [...cx.files.keys()]);
   function dbCall(n) {
     const tagged = ts.isTaggedTemplateExpression(n);
     const callee = unwrap(tagged ? n.tag : n.expression);
@@ -51,6 +56,8 @@ export function databases(cx) {
       return { db: 'prisma', method, model: model.name.text, op: PRISMA_READ.has(method) ? 'read' : 'write', node: n, callee, text: callee.getText() };
     }
     if (method === 'query' && isPg(callee.expression)) return { db: 'pg', method, op: sqlOp(n.arguments[0]), node: n, callee, text: callee.getText() };
+    const q = orm.query(n);
+    if (q) return { db: 'drizzle', method: q.method, model: q.table.prop, op: q.write ? 'write' : 'read', node: n, callee: q.steps[0].callee, text: q.steps[0].name.startsWith('find') ? q.steps[0].callee.getText() : `${unwrap(q.steps[0].callee.expression)?.getText() ?? 'db'}.${q.method === 'select' ? 'select().from' : q.method}(${q.table.prop})`, steps: q.steps, table: q.table };
     return supabaseCall(n);
   }
 
@@ -173,7 +180,7 @@ export function databases(cx) {
     return 'unknown';
   }
 
-  return { dbCall, isPrisma, isPg, sqlText, sqlOp };
+  return { dbCall, drizzle: orm, isPrisma, isPg, sqlText, sqlOp };
 }
 
 // The Prisma version a project resolves (lockfile first, then package.json's
