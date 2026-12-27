@@ -17,7 +17,13 @@
 //   - a GET route that writes (an insert, update or delete, as
 //     unauthenticated-write reads them), which no forgery check can
 //     protect: a link or an image tag sends it. One finding per route.
-// SameSite cookies are a second layer, not the control (HDR-13).
+// A route is left out where the code shows that another site cannot use it:
+// nothing it runs knows the caller by a cookie, a layer before its router
+// compares the Origin, or the app reads JSON bodies alone. Where its method
+// makes a browser ask first and no answer in the code says yes, it is left
+// to a person.
+// SameSite cookies are a second layer, not the control (HDR-13): where the
+// code sets Lax or Strict, the finding is left to a person.
 // On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
 // code shows no page of someone else's on the same site. The browser still
 // sends it along from another subdomain and from another port of the host:
@@ -63,8 +69,20 @@ import { apps, TEST } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand as leftToPerson } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
 
 export const CHECK = 'csrf';
+// What another site can still do where the cookie is not sent along with a
+// form of its own: nothing the code can settle.
+const ASKED_FIRST = 'no form can send this method, and a script on another site has the browser ask the server first; nothing in the code answers yes, and whether something in front of it does is not here';
+const PASSED_ON = 'the handler written here calls next() and changes nothing itself, and what answers after it was not found';
+const HELD_BACK = {
+  lax: 'the code sets a cookie SameSite=Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
+  strict: 'the code sets a cookie SameSite=Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
+  library: 'the session library sets its cookie SameSite=Lax unless it is told otherwise, and no other setting was found; a page on another subdomain of this one could still send it',
+};
 // Next.js: cookies() from next/headers, request.cookies, and the session
 // libraries that keep the session in a cookie (next-auth, Auth.js, Clerk,
 // Supabase's SSR client).
@@ -74,11 +92,12 @@ const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.ori
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete)\b/i;
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|save)$/;
 
-function writesIn(tokens, from, to) {
+function writesIn(ctx, from, to) {
+  const { tokens } = ctx;
   for (let i = from; i <= to; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i - 1], '.')) continue;
-    if (WRITE_CALL.test(t.value)) return i;
+    if (WRITE_CALL.test(t.value) && !keepsNothing(ctx, from, i)) return i;
     if (['query', 'execute', 'exec', 'run', 'none', 'any', 'one'].includes(t.value) && closing(tokens, i + 1) > 0) {
       const first = tokens[i + 2];
       if (first && (first.type === 'str' || first.type === 'tpl') && WRITE_SQL.test(first.value)) return i;
@@ -377,28 +396,32 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const follow = follower(root);
   const reads = (r, at, locations) => {
-    findings.push(weigh(r.framework, finding({
+    const said = weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
       message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. ${r.trace?.socket ? 'It is a WebSocket, which any page may open, and the browser sends the cookie along: compare the Origin header with the app\'s own before anything else.' : 'Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app\'s forgery check, and keep GET for reads.'}`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-    })));
+    }));
+    findings.push(said);
+    return said;
   };
-  const unguarded = (file, open, certain = false, doubt = null) => {
+  const unguarded = (file, open, certain = false, doubt = null, held = null) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
     const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
     // The code itself lets the cookie go along: nothing is left in doubt.
-    findings.push(weigh(open[0].framework, finding({
+    const said = weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
       message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }), certain ? false : doubt));
+    }), certain ? false : doubt);
+    findings.push(held ? leftToPerson(said, held) : said);
   };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
@@ -413,13 +436,15 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
+    const ctx = follow.own(file, text, tokens);
+    const proj = projectOf(root, file) ?? '.';
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) if (r.kind === 'action') {
-      const proj = projectOf(root, file) ?? '.';
       if (!actions.has(proj)) actions.set(proj, []);
       actions.get(proj).push(r);
     }
     const open = [];
+    const later = [];
     for (const r of routes) {
       if (!r.handler) continue;
       // A Next.js server action accepts only POST, and Next.js aborts one
@@ -430,18 +455,29 @@ export function run(root) {
       const { from, to } = r.handler;
       const guarded = middlewareOf(r, uses).some((m) => m.name && GUARD_NAME.test(m.name)) || GUARD_TEXT.test(text.slice(tokens[from].start, tokens[to].end));
       if (r.method === 'GET') {
-        const w = writesIn(tokens, from, to);
-        if (w < 0 || !authenticatedAt(r, uses, tokens, w)) continue;
+        const w = writesIn(ctx, from, to);
+        if (w < 0 || !authenticatedAt(r, uses, tokens, w) || provedByProgram(follow, ctx, from, w) || knownByCookie(follow, ctx, r, uses) === 'no') continue;
         const locations = [{ file, line: r.line }, ...(tokens[w].line !== r.line ? [{ file, line: tokens[w].line }] : [])];
-        reads({ path: r.path, file }, { file, line: tokens[w].line }, locations);
+        const said = reads({ path: r.path, file }, { file, line: tokens[w].line }, locations);
+        if (sameSiteOf(follow, proj) === 'strict') leftToPerson(said, HELD_BACK.strict);
         continue;
       }
       if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || guarded) continue;
       if (!authenticatedAt(r, uses, tokens, to)) continue;
+      const reach = follow.reach(ctx, [from, to]);
+      const wrote = writesIn(ctx, from, to);
+      if (turnsOthersAway(reach) || behind(follow, ctx, r, uses, turnsOthersAway) || provedByProgram(follow, ctx, from, wrote < 0 ? to : wrote) || knownByCookie(follow, ctx, r, uses) === 'no') continue;
+      const asked = !letsEverySite(follow, proj);
+      if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }
+      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, ctx, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.')))))) continue;
       open.push(r);
     }
-    if (!open.length) return;
-    unguarded(file, open);
+    if (!open.length) { if (later.length) unguarded(file, later, false, null, ASKED_FIRST); return; }
+    const passes = (r) => { const { from, to } = r.handler; return !r.kind && writesIn(ctx, from, to) < 0 && tokens.slice(from, to + 1).some((t, k, all) => isName(t, 'next') && isPunct(all[k + 1], '(') && isPunct(all[k + 2], ')')); };
+    const does = open.filter((r) => !passes(r));
+    const held = HELD_BACK[sameSiteOf(follow, proj)] ?? null;
+    if (does.length) unguarded(file, does, false, null, held);
+    else unguarded(file, open, false, null, held ?? PASSED_ON);
   });
   // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
   // to every host it matches: one finding per wildcard entry.

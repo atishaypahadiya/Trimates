@@ -2403,6 +2403,18 @@ const fileOf = (f) => f.where.locations[0].file;
   const MAIL = (guard) => `import { mustRun } from '../../../lib/who';\nexport async function POST(req) {\n${guard}  const { to } = await req.json();\n  await resend.emails.send({ to, subject: 'Hi', text: 'Hi' });\n  return Response.json({});\n}\n`;
   const SECRET = "export function mustRun(req) { if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) throw new Error('no'); }\n";
   guarded('costly-unlimited', 'a program proves itself with a secret first', 'none', { 'lib/who.js': SECRET, 'app/api/digest/route.js': MAIL('  mustRun(req);\n') }, { 'app/api/digest/route.js': MAIL('') });
+
+  const WRITES = (method, first = '') => `import { Router } from 'express';\nimport { requireUser } from '../auth.js';\nconst router = Router();\nrouter.${method}('/email', requireUser, async (req, res) => {\n${first}  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\nexport default router;\n`;
+  const COOKIE = "export async function requireUser(req, res, next) { req.user = await sessions.get(req.cookies.sid); if (!req.user) return res.status(401).end(); next(); }\n";
+  const BEARER = "export async function requireUser(req, res, next) { req.user = await verify(req.headers.authorization); if (!req.user) return res.status(401).end(); next(); }\n";
+  const APP = (layer = '', reads = 'express.urlencoded()') => `import express from 'express';\nimport account from './routes/account.js';\nimport { sameSite } from './origin.js';\nconst app = express();\napp.use(${reads});\napp.use('/account', ${layer}account);\napp.listen(3000);\n`;
+  const ORIGIN = "export function sameSite(req, res, next) { if (req.headers.origin !== process.env.APP_URL) return res.status(403).end(); next(); }\n";
+  const site = { 'origin.js': ORIGIN, 'auth.js': COOKIE, 'server.js': APP(), 'routes/account.js': WRITES('post') };
+  guarded('csrf', 'a route that knows its caller by a header, not a cookie', 'none', { ...site, 'auth.js': BEARER, 'theme.js': "export const theme = (req) => req.cookies.theme;\n" }, { 'auth.js': COOKIE });
+  guarded('csrf', 'the Origin is compared before the router where another file mounts it', 'none', { ...site, 'server.js': APP('sameSite, ') }, { 'server.js': APP() });
+  guarded('csrf', 'an app that reads JSON bodies alone', 'none', { ...site, 'server.js': APP('', 'express.json()') }, { 'server.js': APP() });
+  guarded('csrf', 'a method no form can send is left to a person', 'by hand', { ...site, 'routes/account.js': WRITES('put') }, { 'routes/account.js': WRITES('post') });
+  guarded('csrf', 'a cookie the code sets SameSite=Lax is left to a person', 'by hand', { ...site, 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'lax' });\n" }, { 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'none', secure: true });\n" });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
