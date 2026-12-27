@@ -275,7 +275,7 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   };
   const work = hits.sort((a, b) => a.at - b.at).filter((x) => !isCheck(x));
   const w = (work.find((x) => x.kind !== 'reads') ?? work.at(-1))?.at ?? to - 1;
-  const answer = (more) => ({ does: [...does].sort(), ...more });
+  const answer = (more) => ({ does: [...does].sort(), ...more, at: { own, from, w, h } });
 
   const wrap = runsKnown(follow, own, calls, w);
   if (wrap) return answer({ says: 'checked', seen: { file: own.file, line: own.tokens[wrap.at].line } });

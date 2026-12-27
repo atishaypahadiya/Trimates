@@ -1736,8 +1736,11 @@ that ask nobody are meant for everyone, as a sign-in is. It is there so that
 nothing is passed over without a word. Those with a check are in the run's
 own part of the report, each with its place.
 
-Not covered: whether the caller owns what they ask for (object-ownership),
-and Hono and Fastify, whose routes are judged one by one.
+Of a route that does ask, and that picks a row by an id it was sent, it also
+says whether anything ties that row to the caller (lib/whose.js). Rows that
+are tied, and tables whose rows are nobody's, stand in the run's own part.
+
+Not covered: Hono and Fastify, whose routes are judged one by one.
 ```
 
 ## checks/live.js

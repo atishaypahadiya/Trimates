@@ -15,7 +15,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 
 ### Added
 
-- **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
+- **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js. For a route that does ask, and that picks a row by an id it was sent, the note says where nothing ties that row to the caller.
 - **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
 
 ### Fixed

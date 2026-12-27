@@ -120,6 +120,13 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `DEEP` | `40` |  |
 | `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
 
+## lib/whose.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `5` |  |
+| `STEPS` | `30000` (`30_000`) |  |
+
 ## lib/yaml.js
 
 | Constant | Value | Comment in the source |

@@ -1,0 +1,219 @@
+// Whose row an id from the request names, for each place that can tie it to
+// the caller, and beside it the same route without that place.
+// Usage: node scripts/whose-test.js
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { run } from '../checks/route-callers.js';
+
+const base = mkdtempSync(join(tmpdir(), 'whose-'));
+let count = 0;
+let failed = 0;
+function is(name, files, want, at = null) {
+  const root = join(base, String(++count));
+  for (const [f, text] of Object.entries({ 'package.json': '{"name":"t","dependencies":{"next":"15.0.0","express":"4.21.0"}}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); }
+  const got = run(root).run;
+  const place = got.whose.tied[0]?.by ?? null;
+  const said = Object.entries(got.whose).filter(([, l]) => l.length).map(([k, l]) => `${k}${l.length > 1 ? ` ${l.length}` : ''}`).join(', ') || 'nothing';
+  const good = said === want && (at === null || place === at);
+  if (!good) failed++;
+  console.log(`${good ? 'PASS' : 'FAIL'}  whose: ${name}${good ? '' : `  (${said} ${place ?? ''} ${got.whose.unsure.map((x) => x.why).join('; ')})`}`);
+}
+
+const PRISMA = `model User { id String @id
+  email String
+  teams Member[]
+}
+model Team {
+  id String @id
+  name String
+  members Member[]
+}
+model Member {
+  id String @id
+  userId String
+  teamId String
+  role String
+}
+model Note {
+  id String @id
+  text String
+  userId String
+  teamId String
+  lines Line[]
+}
+model Line {
+  id String @id
+  text String
+  noteId String
+  note Note @relation(fields: [noteId], references: [id])
+}
+model Product {
+  id String @id
+  name String
+  price Int
+}
+`;
+const LIB = {
+  'prisma/schema.prisma': PRISMA.replace('model User { id', 'model User {\n  id'),
+  'lib/db.ts': "import { PrismaClient } from '@prisma/client';\nexport const db = new PrismaClient();\n",
+  'lib/session.ts': "import NextAuth from 'next-auth';\nexport const { auth } = NextAuth({});\n",
+};
+const TOP = "import { db } from '../../../../lib/db';\nimport { auth } from '../../../../lib/session';\n";
+const route = (method, body, more = {}, top = '') => ({ ...LIB, 'app/api/notes/[id]/route.ts': `${TOP}${top}export async function ${method}(request: Request, { params }: { params: Promise<{ id: string }> }) {\n  const session = await auth();\n  if (!session?.user) return new Response(null, { status: 401 });\n  const { id } = await params;\n${body}\n}\n`, ...more });
+
+is('the caller stands in the query', route('DELETE', '  await db.note.deleteMany({ where: { id, userId: session.user.id } });\n  return Response.json({});'), 'tied', 'app/api/notes/[id]/route.ts:7');
+is('nothing stands beside the id', route('DELETE', '  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('the caller is only written into the row', route('PATCH', '  await db.note.update({ where: { id }, data: { text: "x", userId: session.user.id } });\n  return Response.json({});'), 'loose');
+is('either the id or the caller', route('DELETE', '  await db.note.deleteMany({ where: { OR: [{ id }, { userId: session.user.id }] } });\n  return Response.json({});'), 'loose');
+is('compared after the read', route('GET', '  const note = await db.note.findUnique({ where: { id } });\n  if (!note || note.userId !== session.user.id) return new Response(null, { status: 404 });\n  return Response.json(note);'), 'tied', 'app/api/notes/[id]/route.ts:8');
+is('read, and only asked whether it is there', route('GET', '  const note = await db.note.findUnique({ where: { id } });\n  if (!note) return new Response(null, { status: 404 });\n  return Response.json(note);'), 'loose');
+is('compared under a name', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  const mine = note?.userId === session.user.id;\n  if (!mine) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'tied', 'app/api/notes/[id]/route.ts:8');
+is('compared, and only said in the answer', route('GET', '  const note = await db.note.findUnique({ where: { id } });\n  const mine = note?.userId === session.user.id;\n  return Response.json({ note, mine });'), 'loose');
+is('compared after the change', route('DELETE', '  const note = await db.note.delete({ where: { id } });\n  if (note.userId !== session.user.id) return new Response(null, { status: 403 });\n  return Response.json({});'), 'loose');
+is('compared in one branch, changed in another', route('POST', '  const note = await db.note.findUnique({ where: { id } });\n  if (request.headers.get("x-mode") === "a") {\n    if (note.userId !== session.user.id) return new Response(null, { status: 403 });\n  }\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('changed only where they are the same', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  if (note?.userId === session.user.id) {\n    await db.note.delete({ where: { id } });\n  }\n  return Response.json({});'), 'tied');
+is('a row that ties the caller to it is looked for first', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  const member = await db.member.findFirst({ where: { teamId: note.teamId, userId: session.user.id } });\n  if (!member) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'tied');
+is('and its answer is never looked at', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  const member = await db.member.findFirst({ where: { teamId: note.teamId, userId: session.user.id } });\n  console.log(member);\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('the id is among those of the caller', route('DELETE', '  const mine = await db.note.findMany({ where: { userId: session.user.id } });\n  if (!mine.some((n) => n.id === id)) return new Response(null, { status: 404 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'tied');
+
+const GUARD = "import { db } from './db';\nimport { auth } from './session';\nexport async function assertCanWrite(noteId) {\n  const session = await auth();\n  const note = await db.note.findUnique({ where: { id: noteId } });\n  if (note.userId !== session.user.id) throw new Error('no');\n}\nexport async function mayWrite(userId, noteId) {\n  const note = await db.note.findUnique({ where: { id: noteId } });\n  return note?.userId === userId;\n}\nexport async function exists(userId, noteId) {\n  const note = await db.note.findUnique({ where: { id: noteId } });\n  return note !== null;\n}\n";
+const guards = { 'lib/guard.ts': GUARD };
+const USE = "import { assertCanWrite, mayWrite, exists } from '../../../../lib/guard';\n";
+is('a helper that throws', route('DELETE', '  await assertCanWrite(id);\n  await db.note.delete({ where: { id } });\n  return Response.json({});', guards, USE), 'tied', 'lib/guard.ts:6');
+is('a helper that answers yes or no', route('DELETE', '  if (!(await mayWrite(session.user.id, id))) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});', guards, USE), 'tied', 'lib/guard.ts:10');
+is('the same, whose answer is never looked at', route('DELETE', '  await mayWrite(session.user.id, id);\n  await db.note.delete({ where: { id } });\n  return Response.json({});', guards, USE), 'loose');
+is('a helper that is handed both and asks only if it is there', route('DELETE', '  if (!(await exists(session.user.id, id))) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});', guards, USE), 'loose');
+is('a helper that is handed another id', route('DELETE', '  const other = new URL(request.url).searchParams.get("otherId");\n  await assertCanWrite(other);\n  await db.note.delete({ where: { id } });\n  return Response.json({});', guards, USE), 'loose');
+is('a helper that is handed what was read with the id', route('PATCH', '  const line = await db.line.findUnique({ where: { id } });\n  await assertCanWrite(line.noteId);\n  await db.line.update({ where: { id }, data: { text: "x" } });\n  return Response.json({});', guards, USE), 'tied', 'lib/guard.ts:6');
+is('a helper whose code is not here', route('DELETE', '  if (!(await canWrite(session.user.id, id))) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});', {}, "import { canWrite } from '@acme/access';\n"), 'unsure');
+is('the work is done in another file', route('DELETE', '  await remove(id, session.user.id);\n  return Response.json({});', { 'lib/notes.ts': "import { db } from './db';\nexport const remove = (id, userId) => db.note.deleteMany({ where: { id, userId } });\n" }, "import { remove } from '../../../../lib/notes';\n"), 'tied', 'lib/notes.ts:2');
+is('there, and handed the caller for nothing', route('DELETE', '  await remove(id, session.user.id);\n  return Response.json({});', { 'lib/notes.ts': "import { db } from './db';\nexport const remove = (id, userId) => db.note.delete({ where: { id } });\n" }, "import { remove } from '../../../../lib/notes';\n"), 'loose');
+is('both handed over in one object', route('GET', '  const note = await load({ id, userId: session.user.id });\n  return Response.json(note);', { 'lib/notes.ts': "import { db } from './db';\nexport async function load({ id, userId }) { return db.note.findFirst({ where: { id, userId } }); }\n" }, "import { load } from '../../../../lib/notes';\n"), 'tied');
+
+is('rows of nobody', route('GET', '  return Response.json(await db.product.findUnique({ where: { id } }));'), 'nobody');
+is('rows whose parent is somebody\'s', route('DELETE', '  await db.line.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('a person\'s own row by an id that was sent', route('GET', '  return Response.json(await db.user.findUnique({ where: { id } }));'), 'loose');
+is('a table nobody declares', route('DELETE', '  await db.secretNote.delete({ where: { id } });\n  return Response.json({});'), 'unsure');
+is('a row under a parent that was sent', route('POST', '  await db.line.create({ data: { noteId: id, text: "x" } });\n  return Response.json({});'), 'loose');
+is('a row under a parent shown to be the caller\'s', route('POST', '  const note = await db.note.findFirst({ where: { id, userId: session.user.id } });\n  if (!note) return new Response(null, { status: 404 });\n  await db.line.create({ data: { noteId: id, text: "x" } });\n  return Response.json({});'), 'tied');
+is('an administrator\'s route', route('DELETE', '  if (session.user.role !== "admin") return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'nothing');
+is('no id at all', route('GET', '  return Response.json(await db.note.findMany({ where: { userId: session.user.id } }));'), 'nothing');
+is('read to see whether it is there, then changed as the caller\'s', route('DELETE', '  const there = await db.note.findUnique({ where: { id } });\n  if (!there) return new Response(null, { status: 404 });\n  await db.note.deleteMany({ where: { id, userId: session.user.id } });\n  return Response.json({});'), 'tied');
+
+const SERVER = "import express from 'express';\nimport { requireAuth } from './auth.js';\nimport { pool } from './db.js';\nconst app = express();\napp.use(express.json());\n";
+const JWT = "import jwt from 'jsonwebtoken';\nexport function requireAuth(req, res, next) {\n  try { req.userId = jwt.verify(req.headers.authorization, process.env.JWT_SECRET).sub; next(); } catch { res.status(401).end(); }\n}\n";
+const SQL = 'create table notes (id uuid primary key, user_id uuid not null, body text);\ncreate table lines (id uuid primary key, note_id uuid references notes(id), body text);\ncreate table countries (id int primary key, name text);\n';
+const app = (code, more = {}) => ({ 'package.json': '{"dependencies":{"express":"4.21.0"}}', 'src/app.js': `${SERVER}${code}\napp.listen(3000);\n`, 'src/auth.js': JWT, 'src/db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'schema.sql': SQL, ...more });
+is('SQL that asks for both', app("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  await pool.query('delete from notes where id = $1 and user_id = $2', [req.params.id, req.userId]);\n  res.end();\n});"), 'tied', 'src/app.js:7');
+is('SQL that asks for the id', app("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});"), 'loose');
+is('SQL that writes the caller and asks for the id', app("app.put('/notes/:id', requireAuth, async (req, res) => {\n  await pool.query('update notes set user_id = $2 where id = $1', [req.params.id, req.userId]);\n  res.end();\n});"), 'loose');
+is('SQL read and compared', app("app.get('/notes/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from notes where id = $1', [req.params.id]);\n  if (rows[0].user_id !== req.userId) return res.status(403).end();\n  res.json(rows[0]);\n});"), 'tied', 'src/app.js:8');
+is('SQL of a table of nobody', app("app.get('/countries/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from countries where id = $1', [req.params.id]);\n  res.json(rows[0]);\n});"), 'nobody');
+is('SQL with a foreign key to a table with an owner', app("app.get('/lines/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from lines where id = $1', [req.params.id]);\n  res.json(rows[0]);\n});"), 'loose');
+const OWNS = "async function ownNote(req, res, next) {\n  const { rows } = await pool.query('select * from notes where id = $1', [req.params.id]);\n  if (rows[0]?.user_id !== req.userId) return res.status(403).end();\n  next();\n}\n";
+is('a middleware that looks first', app(`${OWNS}app.delete('/notes/:id', requireAuth, ownNote, async (req, res) => {\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});`), 'tied', 'src/app.js:8');
+is('a middleware that looks at another id', app(`${OWNS.replace('params.id', 'params.other')}app.delete('/notes/:id', requireAuth, ownNote, async (req, res) => {\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});`), 'loose');
+
+const MONGO = { 'src/note.js': "import mongoose from 'mongoose';\nconst schema = new mongoose.Schema({ text: String, owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User' } });\nexport const Note = mongoose.model('Note', schema);\n" };
+const note = (code) => app(`import { Note } from './note.js';\n${code}`, MONGO);
+is('Mongoose, compared with equals', note("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  const n = await Note.findById(req.params.id);\n  if (!n.owner.equals(req.userId)) return res.status(403).end();\n  await Note.deleteOne({ _id: req.params.id });\n  res.end();\n});"), 'tied');
+is('Mongoose, by the id alone', note("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  await Note.findByIdAndDelete(req.params.id);\n  res.end();\n});"), 'loose');
+
+const DRIZZLE = { 'lib/schema.ts': "import { pgTable, uuid, text } from 'drizzle-orm/pg-core';\nexport const users = pgTable('users', { id: uuid('id').primaryKey(), email: text('email') });\nexport const notes = pgTable('notes', { id: uuid('id').primaryKey(), userId: uuid('user_id').references(() => users.id), text: text('text') });\n", 'lib/db.ts': "import { drizzle } from 'drizzle-orm/node-postgres';\nexport const db = drizzle(process.env.DATABASE_URL);\n", 'prisma/schema.prisma': '' };
+const D = "import { and, eq, or } from 'drizzle-orm';\nimport { notes } from '../../../../lib/schema';\n";
+is('Drizzle, with and()', route('DELETE', '  await db.delete(notes).where(and(eq(notes.id, id), eq(notes.userId, session.user.id)));\n  return Response.json({});', DRIZZLE, D), 'tied');
+is('Drizzle, with or()', route('DELETE', '  await db.delete(notes).where(or(eq(notes.id, id), eq(notes.userId, session.user.id)));\n  return Response.json({});', DRIZZLE, D), 'loose');
+is('Drizzle, by the id alone', route('PATCH', '  await db.update(notes).set({ userId: session.user.id }).where(eq(notes.id, id));\n  return Response.json({});', DRIZZLE, D), 'loose');
+
+const POLICY = "create table public.notes (id uuid primary key, user_id uuid not null, body text);\nalter table public.notes enable row level security;\ncreate policy own on public.notes for all to authenticated using (auth.uid() = user_id);\n";
+const SUPA = (sql) => ({ 'prisma/schema.prisma': '', ...(sql ? { 'supabase/migrations/20250101000000_notes.sql': sql } : {}), 'lib/server.ts': "import { createServerClient } from '@supabase/ssr';\nimport { cookies } from 'next/headers';\nexport async function createClient() { return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { cookies: await cookies() }); }\n", 'lib/admin.ts': "import { createClient } from '@supabase/supabase-js';\nexport const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);\n" });
+const asCaller = '  const supabase = await createClient();\n  await supabase.from("notes").delete().eq("id", id);\n  return Response.json({});';
+const S1 = "import { createClient } from '../../../../lib/server';\nimport { admin } from '../../../../lib/admin';\n";
+is('row security, asked as the caller', route('DELETE', asCaller, SUPA(POLICY), S1), 'tied', 'supabase/migrations/20250101000000_notes.sql:3');
+is('row security, asked as the service', route('DELETE', '  await admin.from("notes").delete().eq("id", id);\n  return Response.json({});', SUPA(POLICY), S1), 'loose');
+is('a policy that lets everyone', route('DELETE', asCaller, SUPA(POLICY.replace('auth.uid() = user_id', 'true')), S1), 'unsure');
+is('row security that is off', route('DELETE', asCaller, SUPA(POLICY.split('\n')[0]), S1), 'loose');
+is('policies that are not in the repository', route('DELETE', asCaller, SUPA(''), S1), 'unsure');
+is('the service, held to the caller by hand', route('DELETE', '  await admin.from("notes").delete().eq("id", id).eq("user_id", session.user.id);\n  return Response.json({});', SUPA(POLICY), S1), 'tied');
+
+const action = (body) => ({ ...LIB, 'app/page.tsx': "import { remove } from './actions';\nexport default () => <form action={remove} />;\n", 'app/actions.ts': `'use server';\nimport { db } from '../lib/db';\nimport { auth } from '../lib/session';\nexport async function remove(id: string, userId: string) {\n  const session = await auth();\n  if (!session?.user) throw new Error('no');\n${body}\n}\n` });
+is('a server action, tied', action('  await db.note.deleteMany({ where: { id, userId: session.user.id } });'), 'tied');
+is('a server action that believes the user id it is sent', action('  await db.note.deleteMany({ where: { id, userId } });'), 'loose');
+is('a server action that compares the user id it is sent', action('  if (userId !== session.user.id) throw new Error("no");\n  await db.note.deleteMany({ where: { id, userId } });'), 'tied');
+
+// Shapes that a reader could take for a tie, or miss one in.
+is('compared, and the refusal is swallowed', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  try {\n    if (note.userId !== session.user.id) throw new Error("no");\n  } catch (e) { console.error(e); }\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('compared the wrong way round', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId === session.user.id) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('compared, or something the request says', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  const { force } = await request.json();\n  if (note.userId !== session.user.id && !force) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('compared, or an administrator', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId !== session.user.id && session.user.role !== "admin") return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'tied');
+is('missing or not theirs', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  if (!note || note.userId !== session.user.id) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'tied');
+is('two ids, and one is tied', route('POST', '  const { otherId } = await request.json();\n  await db.note.deleteMany({ where: { id, userId: session.user.id } });\n  await db.note.delete({ where: { id: otherId } });\n  return Response.json({});'), 'loose');
+is('only some are asked', route('DELETE', '  const where = { id };\n  if (session.user.role !== "admin") where.userId = session.user.id;\n  await db.note.deleteMany({ where });\n  return Response.json({});'), 'tied');
+is('only a mode the request asks for is held', route('DELETE', '  const where = { id };\n  if (request.headers.get("x-mode")) where.userId = session.user.id;\n  await db.note.deleteMany({ where });\n  return Response.json({});'), 'loose');
+is('compared with a header', route('DELETE', '  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId !== request.headers.get("x-user-id")) return new Response(null, { status: 403 });\n  await db.note.delete({ where: { id } });\n  return Response.json({});'), 'loose');
+is('the caller\'s own row by a sent id', route('PATCH', '  if (id !== session.user.id) return new Response(null, { status: 403 });\n  await db.user.update({ where: { id }, data: { email: "x" } });\n  return Response.json({});'), 'tied');
+is('everything in one transaction', route('DELETE', '  await db.$transaction(async (tx) => {\n    const note = await tx.note.findUnique({ where: { id } });\n    if (note.userId !== session.user.id) throw new Error("no");\n    await tx.note.delete({ where: { id } });\n  });\n  return Response.json({});'), 'tied');
+is('the parent of the row is held to the caller', route('DELETE', '  await db.line.deleteMany({ where: { id, note: { userId: session.user.id } } });\n  return Response.json({});'), 'tied');
+is('a list of ids', route('POST', '  const { ids } = await request.json();\n  await db.note.deleteMany({ where: { id: { in: ids } } });\n  return Response.json({});'), 'loose');
+is('a loop over what was sent', route('POST', '  const { items } = await request.json();\n  for (const item of items) await db.note.update({ where: { id: item.id }, data: { text: item.text } });\n  return Response.json({});'), 'loose');
+is('a loop over what was sent, each compared', route('POST', '  const { items } = await request.json();\n  for (const item of items) {\n    const note = await db.note.findUnique({ where: { id: item.id } });\n    if (note?.userId !== session.user.id) continue;\n    await db.note.update({ where: { id: item.id }, data: { text: item.text } });\n  }\n  return Response.json({});'), 'tied');
+is('team rows held to the caller\'s own team', route('GET', '  const member = await db.member.findFirst({ where: { userId: session.user.id } });\n  return Response.json(await db.note.findFirst({ where: { id, teamId: member.teamId } }));'), 'tied');
+is('team rows held to a team that was sent', route('GET', '  const teamId = new URL(request.url).searchParams.get("teamId");\n  return Response.json(await db.note.findFirst({ where: { id, teamId } }));'), 'loose');
+
+// Helpers that answer in their own way.
+const helper = (body) => ({ 'lib/gate.ts': `import { db } from './db';\nimport { auth } from './session';\nexport async function gate(noteId) {\n  const session = await auth();\n  const note = await db.note.findUnique({ where: { id: noteId } });\n${body}\n}\n` });
+const GATE = "import { gate } from '../../../../lib/gate';\n";
+const gone = '  await db.note.delete({ where: { id } });\n  return Response.json({});';
+const OBJECT = helper('  if (!note || note.userId !== session.user.id) return { ok: false, error: "no" };\n  return { ok: true, note };');
+is('a helper that answers with ok', route('DELETE', `  const got = await gate(id);\n  if (!got.ok) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'tied', 'lib/gate.ts:6');
+is('the same, taken apart', route('DELETE', `  const { ok } = await gate(id);\n  if (!ok) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'tied');
+is('the same, asked for its error', route('DELETE', `  const got = await gate(id);\n  if (got.error) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'tied');
+is('the same, asked with in', route('DELETE', `  const got = await gate(id);\n  if ("error" in got) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'tied');
+is('the same, asked only whether it answered', route('DELETE', `  const got = await gate(id);\n  if (!got) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'loose');
+is('the same, asked the wrong way round', route('DELETE', `  const got = await gate(id);\n  if (got.ok) return new Response(null, { status: 403 });\n${gone}`, OBJECT, GATE), 'loose');
+const REFUSAL = helper('  if (note.userId !== session.user.id) return Response.json({}, { status: 403 });\n  return null;');
+is('a helper that hands back a refusal or null', route('DELETE', `  const denied = await gate(id);\n  if (denied) return denied;\n${gone}`, REFUSAL, GATE), 'tied');
+is('a refusal that nobody hands on', route('DELETE', `  await gate(id);\n${gone}`, REFUSAL, GATE), 'loose');
+const EITHER = helper('  if (note.userId !== session.user.id) return new Response(null, { status: 403 });\n  return { note };');
+is('a helper that hands back a Response or the row', route('DELETE', `  const got = await gate(id);\n  if (got instanceof Response) return got;\n${gone}`, EITHER, GATE), 'tied');
+const ROW = helper('  if (note.userId !== session.user.id) return null;\n  return note;');
+is('a helper that hands back the row or null', route('DELETE', `  const note = await gate(id);\n  if (!note) return new Response(null, { status: 404 });\n${gone}`, ROW, GATE), 'tied');
+is('and its row is the answer', route('GET', '  return Response.json(await gate(id));', ROW, GATE), 'tied');
+is('a helper with a way round its check', route('DELETE', `  if (!(await gate(id))) return new Response(null, { status: 404 });\n${gone}`, helper('  if (note.text === "x") return true;\n  if (note.userId !== session.user.id) return false;\n  return true;'), GATE), 'loose');
+is('a helper that throws, or comes back early', route('DELETE', `  await gate(id);\n${gone}`, helper('  if (!note) return;\n  if (note.text === "x") return;\n  if (note.userId !== session.user.id) throw new Error("no");'), GATE), 'loose');
+is('a flag set where they are the same', route('DELETE', `  const note = await db.note.findUnique({ where: { id } });\n  let mine = false;\n  if (note.userId === session.user.id) mine = true;\n  if (!mine) return new Response(null, { status: 403 });\n${gone}`), 'tied');
+is('a flag that starts as yes', route('DELETE', `  const note = await db.note.findUnique({ where: { id } });\n  let mine = true;\n  if (note.userId === session.user.id) mine = true;\n  if (!mine) return new Response(null, { status: 403 });\n${gone}`), 'loose');
+is('a middleware with a second way through', app(`async function ownNote(req, res, next) {\n  if (req.query.fast) return next();\n  const { rows } = await pool.query('select * from notes where id = $1', [req.params.id]);\n  if (rows[0]?.user_id !== req.userId) return res.status(403).end();\n  next();\n}\napp.delete('/notes/:id', requireAuth, ownNote, async (req, res) => {\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});`), 'loose');
+is('a middleware that keeps what it found on the request', app(`async function loadNote(req, res, next) {\n  const { rows } = await pool.query('select * from notes where id = $1', [req.params.id]);\n  req.note = rows[0];\n  next();\n}\napp.delete('/notes/:id', requireAuth, loadNote, async (req, res) => {\n  if (req.note.user_id !== req.userId) return res.status(403).end();\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});`), 'tied');
+is('a service class', route('DELETE', '  await notes.remove(session.user.id, id);\n  return Response.json({});', { 'lib/notes.ts': "import { db } from './db';\nclass Notes {\n  async own(userId, id) {\n    const note = await db.note.findUnique({ where: { id } });\n    if (note.userId !== userId) throw new Error('no');\n    return note;\n  }\n  async remove(userId, id) {\n    await this.own(userId, id);\n    await db.note.delete({ where: { id } });\n  }\n}\nexport const notes = new Notes();\n" }, "import { notes } from '../../../../lib/notes';\n"), 'tied');
+is('SQL in a template', { ...route('DELETE', '  await sql`delete from notes where id = ${id} and user_id = ${session.user.id}`;\n  return Response.json({});', { 'prisma/schema.prisma': '', 'schema.sql': SQL }, "import { sql } from '@vercel/postgres';\n") }, 'tied');
+is('SQL in a template, by the id alone', { ...route('DELETE', '  await sql`delete from notes where id = ${id}`;\n  return Response.json({});', { 'prisma/schema.prisma': '', 'schema.sql': SQL }, "import { sql } from '@vercel/postgres';\n") }, 'loose');
+is('SQL with or between the id and the caller', app("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  await pool.query('delete from notes where id = $1 or user_id = $2', [req.params.id, req.userId]);\n  res.end();\n});"), 'loose');
+
+is('a helper that has nothing to do where there is no row', route('DELETE', `  await gate(id);\n${gone}`, helper('  if (!note) return;\n  if (note.userId !== session.user.id) throw new Error("no");'), GATE), 'tied', 'lib/gate.ts:7');
+is('a row that is not there, and nothing else asked', route('DELETE', `  if (!(await db.note.findUnique({ where: { id } }))) return new Response(null, { status: 404 });\n${gone}`), 'loose');
+
+{
+  const root = join(base, 'note');
+  const files = { ...LIB, 'package.json': '{"name":"t","dependencies":{"next":"15.0.0"}}' };
+  const at = (table, body) => { files[`app/api/${table}/[id]/route.ts`] = `${TOP}export async function DELETE(request: Request, { params }) {\n  const session = await auth();\n  if (!session?.user) return new Response(null, { status: 401 });\n  const { id } = await params;\n${body}\n  return Response.json({});\n}\n`; };
+  at('notes', '  await db.note.delete({ where: { id } });');
+  at('lines', '  await db.line.delete({ where: { id } });');
+  at('secrets', '  await db.secretNote.delete({ where: { id } });');
+  at('products', '  await db.product.delete({ where: { id } });');
+  at('mine', '  await db.note.deleteMany({ where: { id, userId: session.user.id } });');
+  for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); }
+  const { findings, run: said } = run(root);
+  const m = findings[0]?.message ?? '';
+  const good = findings.length === 1 && findings[0].severity === 'info' && /2 routes ask who is calling, and not whose row it is:\n {2}app\/api\/lines\/\[id\]\/route\.ts: DELETE [^\n]+ \(line 3\)\n {2}app\/api\/notes/.test(m)
+    && /For 1 route that asks who is calling it could not be told whose row it is:\n {2}app\/api\/secrets/.test(m) && !/products|mine/.test(m) && findings[0].where.locations.length === 3 && said.whose.nobody[0]?.table === 'Product' && said.whose.tied.length === 1;
+  count++;
+  if (!good) failed++;
+  console.log(`${good ? 'PASS' : 'FAIL'}  whose: one note, a line for each file, and nothing of rows that are tied or nobody's${good ? '' : `\n${m}\n${JSON.stringify(said.whose)}`}`);
+}
+
+rmSync(base, { recursive: true, force: true });
+console.log(failed ? `${failed} of ${count} failed` : `all ${count} passed`);
+process.exit(failed ? 1 : 0);
