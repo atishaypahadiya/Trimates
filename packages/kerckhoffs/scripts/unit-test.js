@@ -1392,6 +1392,199 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('google-api-key: in a project that uses Gemini, the same key is an error from secret-in-repo instead', gem.findings.length === 1 && gem.findings[0].check === 'secret-in-repo' && gem.findings[0].severity === 'error' && /Gemini API \(package\.json depends on @google\/generative-ai\)/.test(gem.findings[0].message), gem.findings.map((f) => `${f.check} ${f.severity}`).join());
 }
 
+// What the checks on answers and settings say of code that no route reader
+// follows: beside each case that is right, a near twin that is still a problem.
+const saidOf = (() => {
+  let n = 0;
+  return (check, files) => {
+    const dir = join(UNIT, 'answers', String(n += 1));
+    rmSync(dir, { recursive: true, force: true });
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+    const { findings } = scan(dir, { only: [check] });
+    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
+  };
+})();
+const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
+{
+  const pkg = { 'package.json': '{"name":"x"}' };
+  const page = '<!doctype html><html><head><title>x</title></head><body><script src="/a.js"></script></body></html>';
+  const node = (extra = '', listen = 'listen(3000)') => `import { createServer } from 'node:http';\ncreateServer((req, res) => {\n  res.setHeader('Content-Type', 'text/html');\n${extra}  res.end('<!doctype html><p>hi</p>');\n}).${listen};\n`;
+  const csp = (value) => ({ ...pkg, 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }, null, 1), 'index.html': page });
+  saysOf('a server of a test alone is not the project\'s server', 'nosniff', { ...pkg, 'test/stub.test.js': node() }, '');
+  saysOf('a server of the app is', 'nosniff', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
+  saysOf('a header another file names with a value is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/headers.js': "export const SAFE = { 'X-Content-Type-Options': 'nosniff' };\n" }, 'hand src/server.js:2');
+  saysOf('a header that is only read elsewhere is still missing', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/look.js': "export const seen = (res) => res.headers.get('X-Content-Type-Options');\n" }, 'problem src/server.js:2');
+  saysOf('a server that listens on this machine alone is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node('', "listen(3000, '127.0.0.1')") }, 'hand src/server.js:2');
+  saysOf('a server that sends only JSON needs no Referrer-Policy', 'referrer-policy', { ...pkg, 'src/server.js': "import { createServer } from 'node:http';\ncreateServer((req, res) => { res.end(JSON.stringify({ ok: true })); }).listen(3000);\n" }, '');
+  saysOf('one that sends a page does', 'referrer-policy', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
+  saysOf("base-uri 'self' keeps a base tag from another host", 'csp-missing', csp("default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"), '');
+  const none = saidOf('csp-missing', csp("default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'"));
+  ok('csp-missing: a policy with a nonce and no base-uri is still a problem', /^problem vercel\.json:/.test(none), none);
+}
+{
+  const app = (body) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/login.js': body });
+  saysOf('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), '');
+  saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
+  saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
+  saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+  saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
+  saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
+  saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('the same behind ?.', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response?.cookies?.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('a store of the framework inside, a Map outside', 'cookie-flags', app("const cookieStore = new Map();\nexport async function login() {\n  const cookieStore = await cookies();\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:4');
+  for (const [name, params, line] of [
+    ['a parameter taken out of an object', '{ cookies }', ''],
+    ['one taken out under another name', '{ jar: cookies }', ''],
+    ['one with a default', '{ cookies = fallback }', ''],
+    ['one taken out of a list', '[, cookies]', ''],
+    ['a const taken out of an object', 'event', 'const { cookies } = event;'],
+    ['a const taken out of a list', 'event', 'const [cookies] = event;'],
+  ]) saysOf(`${name}, beside a Map of that name`, 'cookie-flags', app(`const cookies = new Map();\nexport function login(${params}) {\n  ${line} cookies.set('session', 'v');\n}\n`), 'problem src/login.js:3');
+  saysOf('a Map that is given another value later', 'cookie-flags', app("let cookies = new Map();\nexport function login(event) {\n  cookies = event.cookies; cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('a parameter that is a Map', 'cookie-flags', { 'package.json': '{"name":"x"}', 'src/a.ts': "export function keep(cookies: Map<string, string>): void {\n  cookies.set('session', 'v');\n}\n" }, '');
+}
+{
+  const echo = (test, extra = '') => ({ 'src/server.js': `${extra}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (${test}) {\n    res.setHeader('Access-Control-Allow-Origin', origin);\n    res.setHeader('Access-Control-Allow-Credentials', 'true');\n    res.setHeader('Vary', 'Origin');\n  }\n  res.setHeader('Set-Cookie', 'session=1');\n}\n` });
+  const LIST = "const ALLOWED = new Set(['https://app.example.com']);\n";
+  saysOf('a function that asks a list about the Origin guards it', 'cors-origin', echo('isAllowed(origin)', `${LIST}function isAllowed(o) { return ALLOWED.has(o); }\n`), '');
+  const loose = saidOf('cors-origin', echo('isAllowed(origin)', "function isAllowed(o) { return o.startsWith('https://app.example'); }\n"));
+  ok('cors-origin: one that asks only how it starts does not', /^problem src\/server\.js:/.test(loose), loose);
+  saysOf('an app that asks nothing', 'cors-origin', echo('origin'), 'problem src/server.js:4');
+  saysOf('a start with a scheme, a host and a colon leaves only the port open', 'cors-origin', echo("origin.startsWith('http://localhost:')"), '');
+  const open = saidOf('cors-origin', echo("origin.startsWith('http://localhost')"));
+  ok('cors-origin: without the colon another host fits it', /^problem src\/server\.js:/.test(open), open);
+  const asked = (body, top = '') => saidOf('cors-origin', echo('isAllowed(origin)', `${top}function isAllowed(o) { ${body} }\n`));
+  const kind = (said) => said.split(' ')[0] || 'nothing';
+  for (const [name, body, expected, top] of [
+    ['typeof is no comparison', "return typeof o === 'string';", 'hand'],
+    ['a list asked about something else is none', "return ALLOWED.has('https://app.example.com');", 'hand', LIST],
+    ['a list asked about the host alone is left to a person', 'return ALLOWED.has(new URL(o).hostname);', 'hand', LIST],
+    ['the end of the host is loose', "return o === 'https://app.example.com' || new URL(o).hostname.endsWith('example.com');", 'problem'],
+    ['the end of a lower-cased origin is loose', "return o === 'https://app.example.com' || o.toLowerCase().endsWith('example.com');", 'problem'],
+    ['the end of a name made from it is loose', "const host = new URL(o).hostname; return o === 'https://app.example.com' || host.endsWith('example.com');", 'problem'],
+    ['the end of a name taken out of it is loose', "const { hostname } = new URL(o); return o === 'https://app.example.com' || hostname.endsWith('example.com');", 'problem'],
+    ['a loose test behind ?. is loose', "return o === 'https://app.example.com' || o?.endsWith('example.com');", 'problem'],
+    ['a loose test on the next line is loose', "return o === 'https://app.example.com' ||\n    o.endsWith('example.com');", 'problem'],
+    ['a function that ends in true lets all through', "if (o === 'https://app.example.com') log(o);\n  return true;", 'hand'],
+    ['a pattern open at its end is loose', "return ALLOWED.has(o) || /^https:\\/\\/app\\.example/.test(o);", 'problem', LIST],
+    ['a named pattern open at its end is loose', 'return ALLOWED.has(o) || RE.test(o);', 'problem', `${LIST}const RE = /example\\.com/;\n`],
+    ['a named pattern for all of it is exact', 'return ALLOWED.has(o) || RE.test(o);', 'nothing', `${LIST}const RE = /^https:\\/\\/app\\.example\\.com$/;\n`],
+    ['a pattern from elsewhere is not read', 'return ALLOWED.has(o) || RE.test(o);', 'hand', `import { RE } from './re.js';\n${LIST}`],
+    ['the host beside the list is not read', 'return ALLOWED.has(o) || HOSTS.has(new URL(o).hostname);', 'hand', `${LIST}const HOSTS = new Set(['app.example.com']);\n`],
+    ['a switch beside the list lets all through', 'return DEV || ALLOWED.has(o);', 'hand', `${LIST}const DEV = process.env.DEV;\n`],
+    ['a switch in front of the list lets none through', 'if (!o || OFF) return false;\n  return ALLOWED.has(o);', 'nothing', `${LIST}const OFF = process.env.OFF;\n`],
+    ['a setting searched as one text', 'return process.env.ORIGINS.includes(o);', 'hand'],
+    ['a helper asked by a helper is read too', 'return second(o);', 'problem', "const second = (x) => x.endsWith('example.com');\n"],
+    ['a comparison of the whole of it is exact', "return o === 'https://app.example.com';", 'nothing'],
+    ['a list asked about an alias is exact', 'const given = o; return ALLOWED.has(given);', 'nothing', LIST],
+  ]) { const got = asked(body, top); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const EXACT = `${LIST}const listed = (o) => ALLOWED.has(o);\n`;
+  const LOOSER = "const ours = (o) => o.endsWith('example.com');\n";
+  for (const [name, test, top, expected] of [
+    ['two helpers, one of them loose', 'listed(origin) || ours(origin)', EXACT + LOOSER, 'problem'],
+    ['two helpers, one from elsewhere', 'listed(origin) || other(origin)', `import { other } from './other.js';\n${EXACT}`, 'hand'],
+    ['two helpers, both exact', 'listed(origin) || same(origin)', `${EXACT}const same = (o) => o === 'https://b.example.com';\n`, 'nothing'],
+    ['a helper from elsewhere beside the list', 'ALLOWED.has(origin) || other(origin)', `import { other } from './other.js';\n${LIST}`, 'hand'],
+    ['a test that decides nothing of the header', "listed(origin)) log('known'); if (true", EXACT, 'hand'],
+  ]) { const got = saidOf('cors-origin', echo(test, top)); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const early = saidOf('cors-origin', { 'src/server.js': `${EXACT}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (!origin || !listed(origin)) { res.statusCode = 403; return res.end(); }\n  res.setHeader('Access-Control-Allow-Origin', origin);\n  res.setHeader('Vary', 'Origin');\n}\n` });
+  ok('cors-origin: an answer given before it to every other origin', early === '', early);
+  const arrow = saidOf('cors-origin', echo('isAllowed(origin)', `${LIST}const isAllowed = (o) => ALLOWED.has(o) ||\n  o.endsWith('example.com');\n`));
+  ok('cors-origin: an arrow function is read to its end', kind(arrow) === 'problem', arrow || 'nothing');
+  const inline = saidOf('cors-origin', echo("ALLOWED.has(origin) || new URL(origin).hostname.endsWith('example.com')", LIST));
+  ok('cors-origin: a loose test beside the list, in the handler itself', kind(inline) === 'problem', inline || 'nothing');
+  const cors = (body, top = '') => saidOf('cors-origin', { 'src/server.js': `import cors from 'cors';\n${top}app.use(cors({ credentials: true, origin: ${body} }));\n` });
+  for (const [name, body, expected] of [
+    ['a pattern the origin is matched with', '(o, cb) => cb(null, o.match(/example\\.com/) !== null)', 'problem'],
+    ['a pattern that tidies the origin before it is tested', "(o, cb) => cb(null, LIST.includes(o.replace(/\\.evil/, '')))", 'problem'],
+    ['a loose test behind ?.', "(o, cb) => cb(null, o?.endsWith('example.com'))", 'problem'],
+    ['a loose test on the host', "(o, cb) => cb(null, new URL(o).hostname.endsWith('example.com'))", 'problem'],
+    ['a pattern that tidies a setting', "process.env.FRONTEND_URL.replace(/\\/+$/, '')", 'nothing'],
+  ]) { const got = cors(body); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const bearer = (more = {}, line = '') => saidOf('cors-origin', { 'package.json': JSON.stringify({ name: 'x', dependencies: more.deps ?? {} }), 'src/server.js': `export function handle(req, res) {\n  const user = verify(req.headers.authorization);\n  ${line}\n  res.setHeader('Access-Control-Allow-Origin', req.headers.origin);\n  res.setHeader('Access-Control-Allow-Credentials', 'true');\n}\n`, ...more.files });
+  ok('cors-origin: callers known by a token alone are left to a person', kind(bearer()) === 'hand', bearer());
+  for (const [name, more, line] of [
+    ['a cookie named in a string', {}, "res.setHeader('Set-Cookie', 'sid=1');"],
+    ['a cookie named in a template', {}, 'res.append(`cookie-${user}`, 1);'],
+    ['a dependency that keeps sessions', { deps: { 'express-session': '1' } }],
+    ['a cookie set in another file', { files: { 'src/login.js': "export const login = (req, res) => res.cookie('sid', '1');\n" } }],
+  ]) { const got = bearer(more, line); ok(`cors-origin: ${name} may sign them in`, got.includes('problem src/server.js'), got || 'nothing'); }
+}
+{
+  const pkg = (scripts, more = {}) => JSON.stringify({ name: 'x', scripts, ...more }, null, 1);
+  const DEV = 'FROM node:22\nCOPY . .\nCMD ["npm", "run", "dev"]\n';
+  saysOf('an image that runs dev is a problem', 'debug-mode', { Dockerfile: DEV }, 'problem Dockerfile:3');
+  saysOf('the image named for development is to be looked at', 'debug-mode', { 'Dockerfile.dev': DEV }, 'hand Dockerfile.dev:3');
+  saysOf('so is one the source is mounted over', 'debug-mode', { Dockerfile: DEV, 'compose.yml': 'services:\n  web:\n    build: .\n    volumes:\n      - .:/app\n' }, 'hand Dockerfile:3');
+  saysOf('a volume for data is no such mount', 'debug-mode', { Dockerfile: DEV, 'compose.yml': 'services:\n  web:\n    build: .\n    volumes:\n      - data:/app/data\n' }, 'problem Dockerfile:3');
+  saysOf('a stage for development that the last one is not built from', 'debug-mode', { Dockerfile: 'FROM node:22 AS dev\nCMD ["npm", "run", "dev"]\nFROM node:22\nCMD ["node", "server.js"]\n' }, '');
+  saysOf('one that the last one is built from', 'debug-mode', { Dockerfile: 'FROM node:22 AS base\nENV NODE_ENV=development\nFROM base\nCMD ["node", "server.js"]\n' }, 'problem Dockerfile:2');
+  saysOf('vite preview serves what was built', 'debug-mode', { 'package.json': pkg({ start: 'vite preview' }, { license: 'UNLICENSED' }) }, '');
+  saysOf('vite as start, beside a build of the site, is to be looked at', 'debug-mode', { 'package.json': pkg({ start: 'vite', build: 'vite build' }) }, 'hand package.json:4');
+  saysOf('unless a Procfile runs it', 'debug-mode', { 'package.json': pkg({ start: 'vite', build: 'vite build' }), Procfile: 'web: npm start\n' }, 'problem package.json:4');
+  saysOf('nodemon alone turns no development mode on', 'debug-mode', { 'package.json': pkg({ start: 'nodemon server.js' }) }, 'hand package.json:4');
+  saysOf('with NODE_ENV=development it is on', 'debug-mode', { 'package.json': pkg({ start: 'NODE_ENV=development nodemon server.js' }) }, 'problem package.json:4');
+  const maps = 'export default {\n  build: { sourcemap: true },\n};\n';
+  saysOf('maps of a site', 'debug-mode', { 'vite.config.js': maps }, 'problem vite.config.js:2');
+  saysOf('maps of a project with an open licence', 'debug-mode', { 'vite.config.js': maps, 'package.json': pkg({}, { license: 'MIT' }) }, 'hand vite.config.js:2');
+  saysOf('the ISC that npm init writes is no such sign', 'debug-mode', { 'vite.config.js': maps, 'package.json': pkg({}, { license: 'ISC' }) }, 'problem vite.config.js:2');
+}
+{
+  const route = (inside, top = '') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${top}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${inside}\n  }\n}\n` });
+  const at = (n) => `src/route.js:${n}`;
+  const own = "class RateError extends Error {}\nexport const bad = (v) => { throw new RateError(`Invalid rate: ${String(v)}`); };\n";
+  const wrap = 'class RateError extends Error {}\nexport const bad = (err) => { throw new RateError(err.message); };\n';
+  const tested = 'if (error instanceof RateError) return res.status(400).json({ error: error.message });';
+  saysOf('the text of the project\'s own class', 'error-detail', route(tested, own), '');
+  saysOf('a class that repeats another error\'s text', 'error-detail', route(tested, wrap), `problem ${at(5)}`);
+  saysOf('no class is asked for', 'error-detail', route('res.status(500).json({ error: error.message });', own), `problem ${at(5)}`);
+  saysOf('the error only chooses between two texts', 'error-detail', route("res.status(500).send(error instanceof RateError ? 'Bad rate' : 'It failed');", own), '');
+  saysOf('a function that answers with fixed text', 'error-detail', route('res.status(500).json({ error: describe(error) });', "const describe = (error) => (error.code === 'ENOSPC' ? 'The disk is full' : 'It failed');\n"), '');
+  saysOf('a function that gives its text back', 'error-detail', route('res.status(500).json({ error: describe(error) });', 'const describe = (error) => `It failed: ${error.message}`;\n'), `problem ${at(4)}`);
+  saysOf('a function that gathers the texts in a list first', 'error-detail', route('res.status(500).json({ error: describe(error) });', "function describe(error) { const all = []; let at = error; while (at) { all.push(at.message); at = at.cause; } return all.join(', '); }\n"), `problem ${at(4)}`);
+  saysOf('fixed text in production for part of it', 'error-detail', route("res.status(500).json({ error: process.env.NODE_ENV === 'production' && error.status >= 500 ? 'It failed' : error.message });"), `hand ${at(3)}`);
+  const guarded = (test) => ({ 'package.json': '{"name":"x"}', 'app/api/hook/route.ts': `export async function POST(request) {\n  ${test}\n  try { await load(); } catch (error) {\n    return Response.json({ error: error.message }, { status: 500 });\n  }\n}\n` });
+  saysOf('a caller that knows a secret', 'error-detail', guarded("if (request.headers.get('x-key') !== process.env.HOOK_SECRET) return new Response(null, { status: 401 });"), 'hand app/api/hook/route.ts:4');
+  saysOf('a test that the secret is set lets anyone in', 'error-detail', guarded("if (process.env.HOOK_SECRET === undefined) return new Response(null, { status: 500 });"), 'problem app/api/hook/route.ts:4');
+  saysOf('a hook of the development server', 'error-detail', { 'package.json': '{"name":"x"}', 'plugin.js': "export const plugin = () => ({\n  configureServer(server) {\n    server.middlewares.use('/x', async (req, res) => {\n      try { await make(); } catch (error) { res.end(`Failed: ${error}`); }\n    });\n  },\n});\n" }, '');
+  const sent = (body) => ({ 'package.json': '{"name":"x"}', 'src/server.js': `export function get(req, res) {\n  ${body}\n}\n` });
+  saysOf('an answer inside a call that void or a condition stands before', 'error-detail', sent('void load().catch((error) => { res.status(500).json({ error: error.message }); });'), 'problem src/server.js:2');
+  saysOf('an answer inside what a condition waits for', 'error-detail', sent('if (load().catch((error) => { res.status(500).json({ error: error.message }); })) done();'), 'problem src/server.js:2');
+  saysOf('each of a list of errors', 'error-detail', sent('try { a(); } catch (error) { log(error); } const failed = load(); res.json({ errors: failed.map((error) => error.message) });'), 'hand src/server.js:2');
+  saysOf('an error that a call gave back', 'error-detail', sent('try { a(); } catch (error) { log(error); } const error = check(req); res.json({ error: String(error) });'), 'hand src/server.js:2');
+  saysOf('a text by the name of an error', 'error-detail', sent("const error = req.ok ? 'Fine' : 'It failed'; res.json({ error: String(error) });"), '');
+  const action = (more = {}) => ({ 'package.json': '{"name":"x"}', 'src/actions/save.ts': "'use server';\nexport async function save(form) {\n  try { await write(form); } catch (error) {\n    return { error: error.message };\n  }\n}\n", ...more });
+  saysOf('an action that no file imports', 'error-detail', action(), 'problem src/actions/save.ts:4');
+  saysOf('one that another file has taken the place of', 'error-detail', action({ 'src/save.ts': 'export async function save(form) { await write(form); }\n', 'src/page.ts': "import { save } from './save';\nsave();\n" }), 'hand src/actions/save.ts:4');
+  const local = "import http from 'node:http';\nhttp.createServer(async (req, res) => {\n  try { await load(); } catch (error) { res.end(String(error)); }\n}).listen(3000, '127.0.0.1');\n";
+  saysOf('a server on this machine alone, which a proxy may stand in front of', 'error-detail', { 'package.json': '{"name":"x"}', 'server.js': local }, 'problem server.js:3');
+  saysOf('the same started by a script', 'error-detail', { 'package.json': '{"name":"x"}', 'scripts/preview.js': local }, 'hand scripts/preview.js:3');
+}
+{
+  const shop = (use, field = 'z.number()', name = 'amount') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5', zod: '4' } }), 'src/schema.ts': `import { z } from 'zod';\nexport const saleSchema = z.object({\n  ${name}: ${field},\n});\n`, 'src/use.ts': `import { saleSchema } from './schema';\n${use}` });
+  const problem = 'problem src/schema.ts:3';
+  const hand = 'hand src/schema.ts:3';
+  saysOf('a schema a request is read with', 'input-bounds', shop('export const post = (req, res) => save(saleSchema.parse(req.body));\n'), problem);
+  saysOf('a schema another server\'s answer is read with', 'input-bounds', shop("export async function sales() {\n  const res = await fetch('https://api.example.com/sales');\n  return saleSchema.parse(await res.json());\n}\n"), '');
+  saysOf('one that a function of the project reads an answer with', 'input-bounds', shop("async function apiGet(path, schema) {\n  const res = await fetch(path);\n  return schema.parse(await res.json());\n}\nexport const sales = () => apiGet('/sales', saleSchema);\n"), '');
+  saysOf('the same function, reading the body it is sent', 'input-bounds', shop('async function read(req, schema) {\n  return schema.parse(await req.json());\n}\nexport const post = (req) => read(req, saleSchema);\n'), problem);
+  saysOf('both a request and an answer', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\nexport const docs = { responses: { 200: saleSchema } };\n'), problem);
+  saysOf('only what the app answers', 'input-bounds', shop('export const docs = { responses: { 200: saleSchema } };\n'), '');
+  saysOf('a list of it that a request is read with', 'input-bounds', shop("import { z } from 'zod';\nconst many = z.array(saleSchema);\nexport const post = (req) => many.parse(req.body);\n"), problem);
+  saysOf('a value whose origin was not found is taken for input', 'input-bounds', shop('export const make = (data) => saleSchema.parse(data);\n'), problem);
+  saysOf('a part of the body by a name that sounds like a setting', 'input-bounds', shop('export const post = (req) => { const { config } = req.body; return saleSchema.parse(config); };\n'), problem);
+  saysOf('a setting that is handed in is left to a person', 'input-bounds', shop('export const check = (config) => saleSchema.parse(config);\n'), hand);
+  saysOf('what a middleware kept on the answer', 'input-bounds', shop('export const post = (req, res) => saleSchema.parse(res.locals.sale);\n'), problem);
+  saysOf('the settings of the process', 'input-bounds', shop('export const settings = saleSchema.parse(process.env);\n'), '');
+  saysOf('nothing uses it', 'input-bounds', shop('export const x = 1;\n'), hand);
+  saysOf('only the upper bound is missing', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()'), hand);
+  saysOf('and the field gives its sender something', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()', 'discount'), problem);
+  saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, '');
+  const handler = (guard) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'server.js': `const app = require('express')();\napp.post('/products', ${guard}async (req, res) => {\n  const { price } = req.body;\n  await db.product.create({ data: { price } });\n  res.end();\n});\n` });
+  saysOf('a handler that staff alone reach', 'input-bounds', handler('requireOwner, '), 'hand server.js:4');
+  saysOf('one that anyone signed in reaches', 'input-bounds', handler('requireUser, '), 'problem server.js:4');
+}
+
 // Large file versions: searched in 1 MB windows that overlap by 8 KB, each
 // key counted once by its position.
 {
