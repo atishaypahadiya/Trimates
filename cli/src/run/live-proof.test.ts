@@ -439,6 +439,24 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction({ 'public/_headers': csp }, 'wrangler pages dev dist')[0]).toBe('csp-missing proved');
   });
 
+  // Afilmory's site: Cloudflare Pages sends both headers with every file it serves, whatever the project sets.
+  it('rules out what Cloudflare Pages itself sends, on a dev server or not', () => {
+    const live = report([{ check: 'nosniff', detection: ['live'], endpoints: ON_HOME }, { check: 'referrer-policy', detection: ['live'], endpoints: ON_HOME }, { check: 'csp-missing', detection: ['live'], endpoints: ON_HOME }]);
+    const on = (files: Record<string, string>, start = 'vite preview', headers = '/assets/*\n  Cache-Control: immutable\n') => {
+      const root = appWith({ 'apps/site/public/_headers': headers, ...files });
+      return said(prove(live, 1, [], TEXT, ONE_APP, productionOf(join(root, 'apps/site'), 'apps/site', start)));
+    };
+    const why = (h: string) => `${h} not-reproducible: Cloudflare Pages, where this app is deployed, sends this header itself`;
+    const pages = { 'apps/site/wrangler.toml': 'pages_build_output_dir = "dist"\n' };
+    expect(on(pages)).toEqual([why('nosniff'), why('referrer-policy'), 'csp-missing proved']);
+    expect(on({ 'apps/site/package.json': '{"scripts":{"deploy":"wrangler pages deploy dist"}}' }, 'vite')[0]).toBe(why('nosniff'));
+    const deploys = (dir: string) => ({ '.github/workflows/site.yml': `jobs:\n  d:\n    steps:\n      - run: npx wrangler pages deploy ${dir}/dist\n` });
+    expect(on(deploys('apps/site'))[0]).toBe(why('nosniff'));
+    expect(on(deploys('apps/docs'))[0]).toBe('nosniff proved');
+    expect(on(pages, 'vite preview', '/*\n  ! X-Content-Type-Options\n  Referrer-Policy: unsafe-url\n').slice(0, 2)).toEqual(['nosniff proved', 'referrer-policy proved']);
+    expect(on({ 'apps/site/wrangler.toml': 'main = "src/index.ts"\n' })[0]).toBe('nosniff proved');
+  });
+
   // andrediashexa/prisma-web: Caddy, the only port open to the internet, sets nosniff; the VM starts the app without it.
   it('takes no proof that a header is missing when what stands in front of the app may set it', () => {
     const both = (why: string) => {

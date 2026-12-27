@@ -135,6 +135,8 @@ const SET_IN_FRONT = /This is not counted as a problem: (\S*(?:Caddyfile[^\s/]*|
 // seen on the dev server, when that is all that showed it. A server that is not a dev server may be the live
 // site itself, which reads no host's header file, so what it lacked stands.
 function onlyLiveProof(e: Entry, host: Finding[], production: Production | undefined): ProofState {
+  const by = (e.routes.length ? e.routes : ['GET /']).map((r) => production?.hostSends?.(e.finding.rule, r));
+  if (by.every(Boolean) && !host.some((h) => h.rule === e.finding.rule)) return { state: 'not-reproducible', reason: `${by[0]}, where this app is deployed, sends this header itself` };
   if (!production?.dev) return { state: 'proved' };
   if (!host.some((h) => h.rule === e.finding.rule)) {
     const at = (e.routes.length ? e.routes : ['GET /']).map((r) => production.sends(e.finding.rule, r));
