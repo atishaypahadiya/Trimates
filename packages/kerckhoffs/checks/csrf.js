@@ -18,9 +18,9 @@
 //     unauthenticated-write reads them), which no forgery check can
 //     protect: a link or an image tag sends it. One finding per route.
 // SameSite cookies are a second layer, not the control (HDR-13).
-// On Hono and Fastify, a SameSite=Strict cookie, or on a POST a Lax one, which a
-// browser holds back there just the same, is taken for enough where the code
-// shows no page of someone else's on the same site. The browser still
+// On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
+// code shows no page of someone else's on the same site; a Lax one is named as
+// what stands between, and the route is still to be looked at. The browser still
 // sends it along from another subdomain and from another port of the host:
 // where someone else's pages run there, compare the Origin header as well.
 // Next.js: route handlers are judged, and middleware.ts counts as the
@@ -382,7 +382,7 @@ const REASONS = quiet(CHECK, {
   'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
   'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
   'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
-  'strict-cookie': { says: 'the cookie is SameSite=Strict, or Lax on a POST, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
   'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
   'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
 });
@@ -408,7 +408,7 @@ export function run(root) {
     findings.push(weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
-      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
+      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page ${doubt ? 'on another subdomain' : 'elsewhere'} can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
@@ -522,11 +522,12 @@ export function run(root) {
   const parent = new Set(apps(root).routes.flatMap(({ trace }) => trace.events.filter((e) => e.type === 'cookie' && !e.gone && widened(e)).map((e) => (isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null))));
   const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
   const strict = new Set();
+  const lax = new Set();
   const siteOf = (r, facts) => {
     const all = namesOf(facts).map((name) => {
       const ways = name ? set.get(name) : null;
       if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
-      return ways.includes('none') ? 'none' : !set.has(null) && !wide.size && !byHand && ways.every((w) => w === 'strict' || w === 'lax' && r.method === 'POST') ? 'strict' : null;
+      return ways.includes('none') ? 'none' : set.has(null) || wide.size || byHand ? null : ways.every((w) => w === 'strict') ? 'strict' : r.method === 'POST' && ways.every((w) => w === 'strict' || w === 'lax') ? 'lax' : null;
     });
     return all.length && all.every((w) => w === all[0]) ? all[0] : null;
   };
@@ -576,6 +577,7 @@ export function run(root) {
       if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
       const site = siteOf(r, e.facts);
       if (site === 'strict') { if (!oneSite(e.facts)) { on.safe('strict-cookie', strictly(e.facts)); continue; } strict.add(r); }
+      if (site === 'lax') lax.add(r);
       if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
@@ -585,7 +587,7 @@ export function run(root) {
     return false;
   }, null, REASONS));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite, which stops a POST from other sites, and not one from a page on another subdomain of this one' : null);
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : list.every((r) => strict.has(r) || lax.has(r)) ? 'its cookie is SameSite=Lax, which a browser keeps back on a POST from another site, and not on one from another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

@@ -969,9 +969,9 @@ Per route, in such an app, two findings:
     unauthenticated-write reads them), which no forgery check can
     protect: a link or an image tag sends it. One finding per route.
 SameSite cookies are a second layer, not the control (HDR-13).
-On Hono and Fastify, a SameSite=Strict cookie, or on a POST a Lax one, which a
-browser holds back there just the same, is taken for enough where the code
-shows no page of someone else's on the same site. The browser still
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
+code shows no page of someone else's on the same site; a Lax one is named as
+what stands between, and the route is still to be looked at. The browser still
 sends it along from another subdomain and from another port of the host:
 where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the

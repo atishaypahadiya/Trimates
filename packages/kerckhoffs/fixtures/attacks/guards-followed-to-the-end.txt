@@ -2081,7 +2081,7 @@ const known = async (c: any, next: any) => {
 const rung: Record<string, string> = {}
 app.post('/hello', known, (c) => { const who = c.get('who'); console.log(who); rung[who] = 'yes'; return c.json({ hello: true }) })
 export default app
-@@ app gf-cookie-lax-post | silent, csrf
+@@ app gf-cookie-lax-post | csrf, by hand
 @@ file package.json = g21
 @@ file src/index.ts
 import { Hono } from 'hono'
