@@ -16,6 +16,8 @@ import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { isAside } from './aside.js';
 
+// The key a member is read by; null where that is worked out as it runs.
+const keyOf = (n) => (!n.computed ? n.property.name ?? null : n.property.type === 'StringLiteral' ? n.property.value : null);
 const isFn = (n) => /^(?:Arrow)?Function|(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
 const isMember = (n) => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
@@ -39,7 +41,7 @@ function onlyAsked(path, from = 0) {
     const [n, up] = [path[i], path[i - 1]];
     // What stands around the function it is in asks about that, not about it.
     if (isFn(up)) return false;
-    if (isMember(up) && up.object === n && LITTLE.test(up.property.name ?? '')) return true;
+    if (isMember(up) && up.object === n && LITTLE.test(keyOf(up) ?? '')) return true;
     if (up.type === 'BinaryExpression' && up.operator !== '+' || up.type === 'UnaryExpression' && up.operator !== 'void') return true;
     if (up.type === 'ConditionalExpression' && up.test === n || up.type === 'IfStatement' && up.test === n || up.type === 'LogicalExpression' && up.operator === '&&' && up.left === n) return true;
     if (isCall(up) && isMember(up.callee) && up.callee === n && /^(?:test|includes|startsWith|endsWith|has)$/.test(n.property.name ?? '')) return true;
@@ -53,13 +55,25 @@ const uses = (node, wanted, path = []) => {
   return kids(node).flatMap((k) => uses(k, wanted, at));
 };
 
+// What is read of the name at the end of a path, past (err as Error) and err!:
+// 'stack' and what caused it, which no class of the project's writes, or its text.
+function partOf(path) {
+  let i = path.length - 1;
+  while (i > 0 && /^(?:TS(?:As|Satisfies|NonNull|TypeAssertion)|Parenthesized)/.test(path[i - 1].type)) i--;
+  const up = path[i - 1];
+  if (!isMember(up) || up.object !== path[i]) return 'message';
+  const key = keyOf(up);
+  return key === null || key === 'stack' || key === 'cause' ? 'stack' : 'message';
+}
+
 // What a name stands for at the end of a path, and the scope that gives it.
 function boundIn(name, path, from) {
   for (let i = path.length - 1; i >= 0; i--) {
     const n = path[i];
     if (n.type === 'CatchClause' && names(n.param).includes(name)) return { how: 'caught', node: n };
     if (isFn(n) && n.params.some((p) => names(p).includes(name))) return { how: n.start >= from && from >= 0 && !(isCall(path[i - 1]) && bare(path[i - 1].callee).property?.name === 'catch') ? 'inner' : 'param', node: n };
-    const list = n.type === 'SwitchCase' ? n.consequent : Array.isArray(n.body) && n.type !== 'ClassBody' ? n.body : /^For/.test(n.type) ? [n.init ?? n.left] : null;
+    const list = n.type === 'SwitchCase' ? n.consequent : Array.isArray(n.body) && n.type !== 'ClassBody' ? n.body : n.type === 'ForStatement' ? [n.init] : null;
+    if (/^For(?:Of|In)Statement$/.test(n.type) && n.left.type === 'VariableDeclaration' && names(n.left.declarations[0].id).includes(name)) return { how: 'each', node: n };
     for (const one of list ?? []) {
       const s = one?.declaration ?? one;
       const d = s?.type === 'VariableDeclaration' && s.declarations.find((q) => names(q.id).includes(name));
@@ -73,7 +87,7 @@ function boundIn(name, path, from) {
 // One that is given a parameter may be given an error's text by any caller,
 // which is 'maybe' unless every caller in the file writes the text there.
 const ERRORISH = /^(?:e|ex|exc|err|error|cause|reason|exception)$|(?:Err|Error|Exception)$/;
-const errorIn = (a) => some(a, (w) => w.type === 'Identifier' && ERRORISH.test(w.name) || isMember(w) && ['message', 'stack'].includes(w.property.name));
+const errorIn = (a) => some(a, (w) => w.type === 'Identifier' && ERRORISH.test(w.name) || isMember(w) && ['message', 'stack', null].includes(keyOf(w)));
 function repeats(program, name) {
   const out = new Set();
   const visit = (n, path) => {
@@ -281,6 +295,10 @@ export class ErrorText {
       if (id.type !== 'Identifier') continue;
       out.names.add(id.name);
       some(body, (n) => {
+        // for (const one of err.errors): each may be anyone's. What a schema
+        // lists as issues is of what the caller sent.
+        const held = n.type === 'ForOfStatement' && n.left.type === 'VariableDeclaration' ? bare(n.right) : null;
+        if (isMember(held) && bare(held.object).name === id.name && !/^(?:issues|details)$/.test(keyOf(held) ?? '')) for (const name of names(n.left.declarations[0].id)) out.names.add(name);
         const [to, init] = n.type === 'VariableDeclarator' ? [n.id, bare(n.init)] : n.type === 'AssignmentExpression' ? [n.left, bare(n.right)] : [];
         if (!init) return false;
         if (to.type === 'ObjectPattern' && init.name === id.name) pick(to, id.name);
@@ -302,7 +320,7 @@ export class ErrorText {
     const on = (q) => this.carries(file, q, err, known);
     const first = (list) => list.map(on).find((v) => v && v !== 'all') ?? null;
     if (t.type === 'Identifier') return t.name === err ? 'all' : known.get(t.name) ? { err: known.get(t.name).err, field: known.get(t.name).field } : null;
-    if (isMember(t)) return bare(t.object).name === err && TELLS.test(t.property.name ?? '') ? { err, field: t.property.name } : null;
+    if (isMember(t)) return bare(t.object).name === err && TELLS.test(keyOf(t) ?? 'stack') ? { err, field: keyOf(t) ?? 'stack' } : null;
     if (t.type === 'ConditionalExpression') return on(t.consequent) ?? on(t.alternate);
     if (t.type === 'LogicalExpression') return on(t.left) ?? on(t.right);
     const whole = (list) => (list.some((q) => bare(q)?.name === err) ? { err, field: 'message' } : first(list));
@@ -360,7 +378,7 @@ export class ErrorText {
     const { file, program, caught, seen } = asked;
     const n = path.at(-1);
     const b = this.bound(n.name, path, from);
-    if (b?.how === 'inner') return caught.has(n.name) && !onlyAsked(path) ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : undefined;
+    if (b?.how === 'inner' || b?.how === 'each') return caught.has(n.name) && !onlyAsked(path) ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : undefined;
     if (b?.how === 'var') {
       if (seen.has(b.d)) return undefined;
       seen.add(b.d);
@@ -375,8 +393,6 @@ export class ErrorText {
     }
     if (!caught.has(n.name)) return undefined;
     if (onlyAsked(path)) return true;
-    const up = path.at(-2);
-    const field = isMember(up) && up.object === n ? up.property.name : null;
     let doubt = null;
     for (let i = path.length - 1; i > 0 && path[i].start >= from; i--) {
       const call = path[i - 1];
@@ -388,7 +404,7 @@ export class ErrorText {
       if (gives === 'none') return true;
       if (gives === 'some') doubt = `${callee.name}() has fixed text for most errors and repeats the ones it picks out, and whether the project wrote those was not seen`;
     }
-    const part = field === 'stack' || field === 'cause' ? 'stack' : 'message';
+    const part = partOf(path);
     const own = this.own(asked, path, part);
     if (own === true || own?.sure) return own === true ? true : own.sure;
     return (typeof own === 'string' ? own : null) ?? doubt ?? (part === 'stack' ? null : this.picked(path, n.name)) ?? (part === 'stack' ? null : this.chosen(program, path, new Set([n.name])) ?? this.checking(path, n.name) ?? this.passedOn(path, n.name)) ?? this.shown(path, from, asked);
@@ -411,15 +427,17 @@ export class ErrorText {
     const given = from2.length;
     const fill = (w, up) => { if (w.type === 'AssignmentExpression' && w.left.name === n.name && this.bound(n.name, up, from)?.d === b.d) for (const u of uses(w.right, others)) from2.push([...up, w, ...u]); for (const k of kids(w)) fill(k, [...up, w]); };
     fill(program, []);
-    if (!from2.length) return !caught.has(n.name) ? undefined
-      : b.d.init && some(b.d.init, isCall) ? `${n.name} is what a call gave back, and whether the project wrote that text was not seen` : true;
+    if (!from2.length) {
+      if (!caught.has(n.name)) return undefined;
+      const later = some(program, (w) => w.type === 'AssignmentExpression' && names(w.left).includes(n.name) && !written(w.right) || /^For(?:Of|In)Statement$/.test(w.type) && names(w.left).includes(n.name));
+      return !later && b.d.init && !some(b.d.init, (w) => isCall(w) || isMember(w)) ? true : onlyAsked(path) ? true : `${n.name} is what a call gave back or was filled further on, and whether the project wrote that text was not seen`;
+    }
     if (onlyAsked(path)) return undefined;
     // if (err instanceof Refused) send(said): safe where each value said can
     // hold is of an error that was tested, or where said is the error itself.
-    const part = (u) => { const up = u.at(-2); return isMember(up) && up.object === u.at(-1) && /^(?:stack|cause)$/.test(up.property.name ?? '') ? 'stack' : 'message'; };
     const same = (name) => !some(program, (w) => w.type === 'AssignmentExpression' && names(w.left).includes(name));
-    const source = (u) => (this.classes(path, u.at(-1).name).size && same(u.at(-1).name) && this.bound(u.at(-1).name, u, -1)?.node === this.bound(u.at(-1).name, path, -1)?.node ? this.own(asked, path, part(u), u.at(-1).name) : false);
-    const all = this.classes(path, n.name).size ? [this.own(asked, path, part(path))] : from2.map(source);
+    const source = (u) => (this.classes(path, u.at(-1).name).size && same(u.at(-1).name) && this.bound(u.at(-1).name, u, -1)?.node === this.bound(u.at(-1).name, path, -1)?.node ? this.own(asked, path, partOf(u), u.at(-1).name) : false);
+    const all = this.classes(path, n.name).size ? [this.own(asked, path, partOf(path))] : from2.map(source);
     if (all.every((v) => v === true || v?.sure)) return all.find((v) => v?.sure)?.sure ?? true;
     const fixed = some(program, (w) => w.type === 'IfStatement' && w.start > b.d.start && this.mode(file, program, w.test) && some(w.consequent, (q) => q.type === 'AssignmentExpression' && q.left.name === n.name && !uses(q.right, others).length));
     const said = from2.map((u) => this.one(asked, u, given ? b.d.init.start : u.find((q) => q.type === 'AssignmentExpression')?.right.start ?? from)).filter((v) => v !== undefined);

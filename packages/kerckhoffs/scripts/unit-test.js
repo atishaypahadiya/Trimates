@@ -1396,14 +1396,15 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
 // follows: beside each case that is right, a near twin that is still a problem.
 const saidOf = (() => {
   let n = 0;
-  return (check, files) => {
+  return (check, files, tell = null) => {
     const dir = join(UNIT, 'answers', String(n += 1));
     rmSync(dir, { recursive: true, force: true });
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
     const { findings } = scan(dir, { only: [check] });
-    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
+    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => tell?.(f) ?? `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
   };
 })();
+const whyOf = (check, files) => saidOf(check, files, (f) => f.kerckhoffs?.byHand?.why ?? '');
 const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
 {
   const pkg = { 'package.json': '{"name":"x"}' };
@@ -1604,6 +1605,14 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('one that a nested catch of the same name fills again', 'error-detail', twice('let said = error.message;', 'try { await tidy(); } catch (error) { said = error.message; }'), `problem ${at(7)}`);
   saysOf('one that holds the stack in one of two cases', 'error-detail', twice('let said = error.message;', 'if (req.query.all) said = error.stack;'), `problem ${at(7)}`);
   saysOf('one filled before another error was put in its place', 'error-detail', twice('let said = error.message;', 'error = new RateError(`Too many`);'), `problem ${at(7)}`);
+  saysOf('each error of a list that an error has', 'error-detail', told('try { await run(); } catch (err) { log(err.message); for (const error of err.errors) res.send(error.message); }'), hand);
+  saysOf('each of a list, where such an error is caught elsewhere', 'error-detail', told('try { await run(); } catch (error) { log(error); } for (const error of await all()) res.send(error.message);'), hand);
+  for (const way of ['(error as Error).stack', 'error!.stack', '(error).stack', "error['stack']", '((error as any)).cause', 'error[req.query.part]']) {
+    const file = { ...inClass('message') };
+    const typed = (line) => ({ 'package.json': file['package.json'], 'src/route.ts': file['src/route.js'].replace('const said = error.message; ', '').replace('error: said', line) });
+    saysOf(`the project's own class, read as ${way}`, 'error-detail', typed(`error: ${way}`), 'problem src/route.ts:5');
+    saysOf(`the same put in a name first, read as ${way}`, 'error-detail', { 'package.json': file['package.json'], 'src/route.ts': file['src/route.js'].replace('error.message;', `${way};`) }, 'problem src/route.ts:5');
+  }
   const top = (inside) => raising(`const SAID = 'Too many'; const go = async (list) => { ${inside} };`);
   saysOf('a class raised with a fixed text of the file', 'error-detail', top('throw new RateError(SAID);'), '');
   for (const [what, inside] of [['a const', 'const SAID = await list.text(); throw new RateError(SAID);'], ['a catch clause', 'try { await list.run(); } catch (SAID) { throw new RateError(SAID); }'], ['a name taken out of something', 'const { SAID } = await list.json(); throw new RateError(SAID);'], ['a loop', 'for (const SAID of list) throw new RateError(SAID);'], ['a var further in', 'if (list) { var SAID = await list.text(); } throw new RateError(SAID);']]) saysOf(`the same name taken by ${what}`, 'error-detail', top(inside), `hand ${at(5)}`);
