@@ -80,6 +80,30 @@ export const holds = pgTable('holds', { userId: text('user_id').notNull(), quant
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0","drizzle-orm":"0.44.0","jsonwebtoken":"9.0.2"}}
 @@ shared g21
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0","token-house":"1.0.0"}}
+@@ shared g22
+{"name":"house","private":true,"workspaces":["packages/*","apps/*"]}
+@@ shared g23
+{"name":"@kiln/core","type":"module","exports":{".":"./src/index.ts","./limit":"./src/limit.ts"},"dependencies":{"hono":"4.13.28","hono-rate-limiter":"0.4.2"}}
+@@ shared g24
+import { createMiddleware } from 'hono/factory'
+const rateLimit = (options: { name: string, max: number, windowSeconds: number }) => createMiddleware(async (c: any, next) => {
+  const limiter = c.env.LIMITS
+  if (!limiter) return next()
+  const { success } = await limiter.limit({ key: options.name + c.req.header('cf-connecting-ip') })
+  if (!success) return c.json({ e: 'slow down' }, 429)
+  await next()
+})
+export const signInLimiter = rateLimit({ name: 'auth', max: 10, windowSeconds: 60 })
+@@ shared g25
+{"name":"web","type":"module","dependencies":{"hono":"4.13.28","@kiln/core":"workspace:*"}}
+@@ shared g26
+import { Hono } from 'hono'
+const app = new Hono()
+app.get('/', (c) => c.text('hi'))
+export default app
+@@ shared g27
+import { Hono } from 'hono'
+export const health = new Hono().get('/health', (c) => c.text('ok'))
 @@ app gf-switch-off-by-a-setting | unauthenticated-write, by hand
 @@ file package.json = g2
 @@ file src/index.ts
@@ -2257,3 +2281,36 @@ app.use(async (c, next) => {
 })
 app.post('/revoke', async (c) => { return await house.revoke(c.req.raw) })
 export default app
+@@ app gf-limiter-used-in-another-package | silent, limiter-unmounted
+@@ file apps/web/package.json = g25
+@@ file apps/web/src/index.ts = g26
+@@ file apps/web/src/mount.ts
+import { signInLimiter } from '@kiln/core/limit'
+export const mount = (app: any) => { app.use('/sign-in', signInLimiter) }
+@@ file package.json = g22
+@@ file packages/core/package.json = g23
+@@ file packages/core/src/index.ts = g27
+@@ file packages/core/src/limit.ts = g24
+@@ app gf-limiter-one-of-that-name-elsewhere | limiter-unmounted
+@@ file apps/web/package.json = g25
+@@ file apps/web/src/index.ts = g26
+@@ file apps/web/src/limit.ts
+export const signInLimiter = (c: any, next: any) => next()
+@@ file apps/web/src/mount.ts
+import { signInLimiter } from './limit'
+export const mount = (app: any) => { app.use('/sign-in', signInLimiter) }
+@@ file package.json = g22
+@@ file packages/core/package.json = g23
+@@ file packages/core/src/index.ts = g27
+@@ file packages/core/src/limit.ts = g24
+@@ app gf-limiter-only-named-elsewhere | limiter-unmounted
+@@ file apps/web/package.json = g25
+@@ file apps/web/src/index.ts = g26
+@@ file apps/web/src/mount.ts
+import { other } from '@kiln/core/limit'
+// signInLimiter is not used yet
+export const mount = () => other
+@@ file package.json = g22
+@@ file packages/core/package.json = g23
+@@ file packages/core/src/index.ts = g27
+@@ file packages/core/src/limit.ts = g24

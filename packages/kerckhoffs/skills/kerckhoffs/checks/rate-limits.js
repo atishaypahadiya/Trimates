@@ -1033,7 +1033,14 @@ export function run(root, { only = null } = {}) {
   // limits.mailLimiter.consume(), in a file no route gets to.
   const read = apps(root).projects;
   const asked = (d) => read.has(d.project) && files.some((f) => f.project === d.project && f.file !== d.file && new RegExp(`\\.\\s*${d.name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\b`).test(f.text));
-  const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => f.project === d.project && usedIn(d.name, f.text, f.tokens)));
+  const called = new Map();
+  const nameOf = (project) => {
+    if (!called.has(project)) { let name = null; try { ({ name } = JSON.parse(readFileSync(join(root, project, 'package.json'), 'utf8'))); } catch { /* no name to be asked for by */ } called.set(project, typeof name === 'string' && name ? name : null); }
+    return called.get(project);
+  };
+  // import { limiter } from '@app/core/limits', in another package of the workspace.
+  const asksFor = (f, name) => !!name && f.tokens.some((t) => t.type === 'str' && (t.value === name || t.value.startsWith(`${name}/`)));
+  const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => (f.project === d.project || asksFor(f, nameOf(d.project))) && usedIn(d.name, f.text, f.tokens)));
   const push = (check, key, project, loc, message, note, endpoints = null, extra = [], framework = null, doubt = null) => {
     const m = META[check];
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }, ...extra];
