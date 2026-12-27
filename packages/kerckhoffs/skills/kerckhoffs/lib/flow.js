@@ -40,10 +40,17 @@ export function* children(n) {
   }
 }
 
-const NUMERIC = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|round|floor|ceil|abs|min|max|random|now|getTime|getFullYear|getMonth|getDate|toFixed|indexOf|findIndex|lastIndexOf|charCodeAt|codePointAt|valueOf|isInteger|isSafeInteger|localeCompare|toISOString|includes|has|some|every|startsWith|endsWith|test)$/;
-const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|createHash|digest|createHmac|getTimezoneOffset|keys)$/;
+// The language's own: what they answer holds no text of what they were given.
+const COUNTS = /^(?:toFixed|indexOf|findIndex|lastIndexOf|charCodeAt|codePointAt|localeCompare|toISOString|includes|some|every|has|test|startsWith|endsWith|getTime|getFullYear|getMonth|getDate|getTimezoneOffset)$/;
+const NUMBER = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|isFinite)$/;
+const NUMERIC = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|round|floor|ceil|abs|min|max|random|now|isInteger|isSafeInteger)$/;
+const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|createHash|digest|createHmac)$/;
+const MAKERS = /^(?:(?:node:)?crypto|uuid|nanoid|@paralleldrive\/cuid2|cuid|ulidx?|react|qrcode)$/;
+const SCHEMAS = /^(?:zod(?:\/.*)?|@hono\/zod-openapi|valibot|yup|@sinclair\/typebox)$/;
+// Only their own text or list goes on; what they are given picks a part of it.
+const PART = /^(?:toString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|repeat|at|charAt|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|pop|shift|match|matchAll|clone)$/;
 // These hand back what they were given, or a part of it.
-const SAME = /^(?:String|toString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|padStart|padEnd|repeat|at|charAt|join|concat|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|fromEntries|from|pop|shift|assign|freeze|structuredClone|resolve|all|allSettled|stringify|parse|decodeURIComponent|decodeURI|unescape|atob|btoa|match|matchAll|exec|raw|toRaw|unref|computed|ref|shallowRef|reactive|readonly|cache|memo|forwardRef|format|toValue|unwrap|Promise|Array|Object|URLSearchParams|URL|Date|Set|Map|dedent)$/;
+const SAME = /^(?:String|toString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|padStart|padEnd|repeat|at|charAt|join|concat|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|fromEntries|from|pop|shift|assign|freeze|structuredClone|clone|resolve|all|allSettled|stringify|parse|decodeURIComponent|decodeURI|unescape|atob|btoa|match|matchAll|exec|raw|toRaw|unref|computed|ref|shallowRef|reactive|readonly|cache|memo|forwardRef|format|toValue|unwrap|Promise|Array|Object|URLSearchParams|URL|Date|Set|Map|dedent)$/;
 const EACH = /^(?:map|flatMap|forEach|filter|find|findLast|some|every|sort|findIndex)$/;
 const REQUEST_FIELD = /^(?:query|body|params|param|queries|parseBody|rawBody|files|file|headers|header|cookies|cookie|searchParams|search|pathname|href|url|originalUrl|json|text|formData|valid|pathParameters|queryStringParameters)(?:\(\))?$/;
 const REQUEST_NAME = /^_?(?:req|request|ctx|c|context|event|evt|args)$/;
@@ -52,7 +59,8 @@ const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const PAGE = /(?:^|\/)(?:page|layout|default|template)\.[jt]sx?$/;
 const FETCH = /^(?:fetch|\$fetch|ofetch|axios|ky|got|request|useFetch|useSWR|useQuery|useSuspenseQuery|useLazyFetch|useMutation|useLoaderData|useRouteLoaderData|useActionData|mutateAsync|\$get|\$post|\$put|\$patch|\$delete|fetchApi|apiFetch|invoke)$/;
 const STORE = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findOne|findAll|findById|findByPk|queryRaw|\$queryRaw|\$queryRawUnsafe|queryRow|maybeSingle|single|toArray|getDocs|getDoc|hgetall|hget|lrange|query|execute|returning|onSnapshot)$/;
-const FILES = /^(?:readFileSync|readFile|readdirSync|readdir|execSync|spawnSync|execFileSync|cwd|homedir|tmpdir|hostname|platform|mkdtempSync|mkdtemp|fileURLToPath|dirname|basename|extname|relative|isAbsolute|realpathSync|question|prompt|prompts|text|select|input|confirm|parseArgs|glob|globSync|statSync)$/;
+const NODE = /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/;
+const ASKS = /^(?:(?:node:)?readline(?:\/promises)?|prompts|inquirer|@inquirer\/.*|@clack\/prompts|enquirer|commander|yargs|minimist)$/;
 const TOOL = /(?:^|\/)(?:scripts?|bin|tools?|tooling|\.github|\.husky|ci|bench(?:marks?)?|generators?|migrations?|prisma)\//i;
 
 class Binding {
@@ -322,6 +330,36 @@ export class Flow {
     }
   }
 
+  // What a piece of the reading finds, kept apart from the rest.
+  aside(read) {
+    const [found, active] = [this.found, this.active];
+    this.found = new Map(); this.active = new Set(active);
+    read();
+    const got = [...this.found];
+    this.found = found; this.active = active;
+    return got;
+  }
+
+  builtin(on, f, names) { return on.type === 'Identifier' && names.test(on.name) && !this.lookup(this.scopeOf(f, on), on.name); }
+
+  // createHash('sha256').update(x), whose digest is letters and digits.
+  hashes(on, f) {
+    let at = bare(on);
+    for (let k = 0; k < 6; k++) {
+      if (at?.type === 'Identifier') { const b = this.lookup(this.scopeOf(f, at), at.name); if (b?.kind !== 'var' || b.writes.length || b.path.length) return false; at = bare(b.init); }
+      if (!isCall(at)) return false;
+      if (/^createH(?:ash|mac)$/.test(nameOf(at.callee) ?? '')) { const d = this.def(at.callee, f); const o = isMember(bare(at.callee)) && bare(bare(at.callee).object); return MAKERS.test(d?.ext ?? '') || !!o && this.builtin(o, f, /^crypto$/); }
+      at = isMember(bare(at.callee)) ? bare(bare(at.callee).object) : null;
+    }
+    return false;
+  }
+
+  // A type is the word of whoever wrote it: nothing holds a value to it as the code runs.
+  onItsType(got, n, f) {
+    for (const [k, s] of got) if (s.k === 'request' || s.k === 'person' || s.k === 'fixed' || s.k === 'own' || s.k === 'host') this.found.set(k, s);
+    if (got.some(([, s]) => s.k === 'stored' || s.k === 'reply' || s.k === 'unknown') || !got.length) this.start('unknown', n, f, [], 'its type says it is a number or one of a few words, and nothing was seen to hold it to that');
+  }
+
   // The pieces of a built string, for a use where only its beginning matters.
   pieces(n, f, ctx, path, depth) {
     const list = [];
@@ -358,7 +396,7 @@ export class Flow {
     if (b.other) this.at(b.other, f, ctx, path, depth);
     if (b.kind === 'param') return this.param(b, n, f, ctx, full, depth);
     if (!b.init) return b.writes.length || b.puts.length ? undefined : this.start(b.loop ? 'unknown' : 'fixed', n, f, path, 'it is set outside the code that was read');
-    if (this.typed(b, path, f) && !this.reaches(b.init, f, ctx, full, depth)) return this.start('fixed', n, f);
+    if (this.typed(b, path, f)) return this.onItsType(this.aside(() => this.at(b.init, f, ctx, full, depth)), n, f);
     const init = bare(b.init);
     if (isCall(init) && /^(?:useState|useReducer|createSignal|useRef|signal)$/.test(nameOf(init.callee) ?? '')) return this.state(b, init, f, ctx, path, depth);
     return this.at(b.init, f, ctx, full, depth);
@@ -400,7 +438,8 @@ export class Flow {
     if (/^process\.(?:env|argv|cwd|platform|pid|execPath|version|stdin)|^(?:Bun|Deno)\.(?:env|argv|args)/.test(all)) return this.start('own', n, f, path);
     if (/^(?:(?:window|document|self|globalThis)\.)?location\b/.test(all)) return this.start(/\.(?:origin|host|hostname|protocol|port)\b/.test(all) || this.sink.scheme && /\blocation(?:\.(?:href|pathname))?$/.test(all) ? 'host' : /\.(?:search|hash|href)\b/.test(all) ? 'request' : 'host', n, f, path, "the page's address");
     if (/^(?:window|document)\.(?:referrer|name)\b/.test(all)) return this.start('request', n, f, path, "the page's address");
-    if (/^(?:document|window|localStorage|sessionStorage)\b/.test(all)) return this.start('own', n, f, path);
+    if (/^(?:document|(?:window\.)?(?:localStorage|sessionStorage|inner|outer|scroll|screen|devicePixelRatio))/.test(all) && !/^document\.(?:URL|documentURI|baseURI)\b/.test(all)) return this.start('own', n, f, path);
+    if (/^document\./.test(all)) return this.start('request', n, f, path, "the page's address");
     const each = f.each?.get(n.name);
     if (each) return this.at(each.node, each.f, null, ['*', ...path], 0);
     return this.start('unknown', n, f, path, `${n.name} is not defined in the code that was read`);
@@ -447,11 +486,14 @@ export class Flow {
     if (this.guarded(n, f)) return this.start('fixed', n, f);
     if (this.doubt) { const what = this.doubt; this.doubt = null; return this.start('unknown', n, f, [], what, true); }
     const key = keyName(n.property, n.computed);
-    if ((key === 'length' || key === 'size') && !this.bag(n.object, f)) return this.start('fixed', n, f);
+    // A size is a count on a Map or a Set, and a word like any other on a thing in a shop.
+    if (key === 'length' && !this.bag(n.object, f) || key === 'size' && this.counted(n.object, f)) return this.start('fixed', n, f);
     const o = bare(n.object);
     if (o.type === 'ThisExpression' && key) return this.own(n, key, f, ctx, path, depth);
     return this.at(o, f, ctx, [key ?? '*', ...path], depth);
   }
+
+  counted(node, f) { const m = this.def(node, f)?.node; return m?.type === 'NewExpression' && this.builtin(bare(m.callee), f, /^(?:Map|Set|URLSearchParams)$/); }
 
   // this.name: the class's own field, or what its constructor put there.
   own(n, key, f, ctx, path, depth) {
@@ -511,16 +553,8 @@ export class Flow {
       return a ? this.at(a.node, a.f, a.ctx, rest, depth) : b.other ? undefined : this.start('fixed', n, f);
     }
     if (this.asRequest(b, n, f, path)) return undefined;
-    const typed = this.typed(b, path.slice(b.path.length), f);
-    const before = this.found;
-    if (typed) this.found = new Map();
-    this.callers(b, n, f, path, depth);
-    if (typed) {
-      const got = this.found;
-      this.found = before;
-      for (const [k, s] of got) if (s.k === 'request' || s.k === 'person') this.found.set(k, s);
-      this.start('fixed', n, f);
-    }
+    if (this.typed(b, path.slice(b.path.length), f)) this.onItsType(this.aside(() => this.callers(b, n, f, path, depth)), n, f);
+    else this.callers(b, n, f, path, depth);
     return undefined;
   }
 
@@ -543,7 +577,8 @@ export class Flow {
       if (this.sink.home && /^(?:nextUrl|url|originalUrl)$/.test(rest[0]) && !/^searchParams|^query/.test(rest[1] ?? '')) return said('host', '');
       // A page cannot choose these for the visitor it sends here.
       const header = /^headers?(?:\(\))?$/.test(rest[0]) ? rest.slice(1).find((x) => x !== 'get()') : null;
-      if (header && (/^(?:host|x-forwarded-.*|x-real-ip)$/i.test(header) || this.sink.scheme && /^(?:referer|referrer|origin|user-agent)$/i.test(header))) return said('host', '');
+      if (header && !this.sink.direct && (/^(?:host|x-forwarded-.*|x-real-ip)$/i.test(header) || this.sink.scheme && /^(?:referer|referrer|origin|user-agent)$/i.test(header))) return said('host', '');
+      if (rest[0] === 'ip' && this.sink.direct) return said('unknown', 'it is the address of the caller, which a proxy may take from a header');
       if (/^(?:method|ip|log|server)$/.test(rest[0] ?? '')) return said('fixed', '');
       if (REQUEST_FIELD.test(rest[0] ?? '') || rest[0] === 'nextUrl') return said('request', 'the request');
       if (/^(?:user|session|auth)$/.test(rest[0] ?? '')) return said('unknown', 'it is what the app keeps about who is signed in');
@@ -638,14 +673,17 @@ export class Flow {
     const name = nameOf(call.callee) ?? '';
     const on = isMember(bare(call.callee)) ? bare(call.callee).object : null;
     if (on && EACH.test(name) && b.index === 0) return this.at(on, f, null, ['*', ...path], depth);
-    if (on && EACH.test(name)) return this.start('fixed', n, f);
+    if (on && name === 'sort') return this.at(on, f, null, ['*', ...path], depth);
+    if (on && EACH.test(name) && b.index > 1) return this.at(on, f, null, path, depth);
+    // The second thing forEach gives is a place in a list, and a name in a Map or a query.
+    if (on && EACH.test(name)) return name === 'forEach' && (this.bag(on, f) || this.counted(on, f) || this.reaches(on, f, null, ['*'], depth)) ? this.start('unknown', n, f, [], `it is what ${name} gives beside the value`) : this.start('fixed', n, f);
     if (on && name === 'reduce') return b.index === 1 ? this.at(on, f, null, ['*', ...path], depth) : this.many([call.arguments[1]], f, null, path, depth);
     if (on && name === 'then') return this.at(on, f, null, path, depth);
     if (name === 'from' && b.index === 0) return this.many([call.arguments[0]], f, null, ['*', ...path], depth);
     const word = bare(call.arguments[0]);
     if (/^(?:on|addEventListener|once|subscribe)$/.test(name)) {
       if (/^(?:message|chat|data|msg|receive)/i.test(word?.value ?? '') || /^(?:socket|io|ws|channel|room|wss|conn|connection)$/i.test(nameOf(on) ?? '')) return this.start('person', n, f, path, 'what the other side of a socket sends');
-      if (path.includes('target') || path.includes('currentTarget') || path[0] === 'detail') return this.start('own', n, f, path);
+      if (path.includes('target') || path.includes('currentTarget')) return this.start('own', n, f, path);
       return this.start('unknown', n, f, path, 'it comes with an event');
     }
     if (i > 0 && /^(?:get|post|put|patch|delete|all|use|route|register)$/.test(name) && b.index <= 1 && REQUEST_FIELD.test(path[0] ?? '')) return this.start('request', n, f, path, 'the request');
@@ -673,43 +711,49 @@ export class Flow {
     const args = n.arguments;
     const on = isMember(callee) ? bare(callee.object) : null;
     const d = this.def(callee, f);
-    if (this.sink.clean?.(n, name, d, f, this)) return this.start('fixed', n, f);
+    // true where the library that does it is known; 'by name' where only a name says so.
+    const cleans = this.sink.clean?.(n, name, d, f, this);
+    if (cleans === true) return this.start('fixed', n, f);
     if (isFn(callee)) return this.returns(callee, f, ctx, path, depth, args.map((node) => ({ node, f, ctx })));
     if (d?.node && isFn(d.node)) {
       if (d.node.generator) return this.start('unknown', n, f, path, `${name} is a generator`);
       const given = args.map((node) => ({ node, f, ctx }));
       // Named for making a value safe, with a decision in it: whether it does is not a thing to guess.
-      if (!this.sink.readsHelpers && /safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
-        const [found, active] = [this.found, this.active];
-        this.found = new Map(); this.active = new Set(active);
-        this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given);
-        const got = [...this.found]; this.found = found; this.active = active;
+      if (cleans || !this.sink.readsHelpers && /safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
+        const got = this.aside(() => this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given));
         if (got.some(([, s]) => s.k === 'request' || s.k === 'person')) this.start('unknown', n, f, [], checkedBy(name), true);
         for (const [k, s] of got) if (s.k !== 'request' && s.k !== 'person') this.found.set(k, s);
         return undefined;
       }
       return this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given);
     }
-    if (name === 'encodeURIComponent' || name === 'encodeURI' && !this.sink.scheme) return this.start('fixed', n, f);
+    if (cleans) return this.start('unknown', n, f, [], checkedBy(name), true);
+    // It leaves a quote and a bracket as they are, which SQL and a shell read.
+    if (!d && !on && (name === 'encodeURIComponent' || name === 'encodeURI' && !this.sink.scheme)) return this.sink.direct ? this.many(args, f, ctx, [], depth) : this.start('fixed', n, f);
     if (/^(?:parse|safeParse|parseAsync|safeParseAsync|validate|validateSync)$/.test(name) && on && !(on.type === 'Identifier' && on.name === 'JSON')) {
       const inner = name.startsWith('safe') && path[0] === 'data' ? path.slice(1) : path;
       if (this.schemaSays(on, f, inner)) return this.start('fixed', n, f);
       return this.many([args[0]], f, ctx, inner, depth);
     }
-    if (NUMERIC.test(name) || MADE.test(name) && !(on && REQUEST_FIELD.test(nameOf(on) ?? ''))) return name === 'keys' ? this.at(args[0] ?? on, f, ctx, ['#'], depth) : this.start('fixed', n, f);
+    if (name === 'keys') return this.at(args[0] ?? on, f, ctx, ['#'], depth);
+    if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
+    if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
+    if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');
     if (/^(?:useSearchParams|useParams|useLocation|useRoute|headers|cookies|getQuery|getRouterParams?|readBody)$/.test(name)) return this.start('request', n, f, path, "the page's address");
     if (name === 'useRouter') return this.start(/^(?:query|asPath)$/.test(path[0] ?? '') ? 'request' : 'unknown', n, f, path, "the page's address");
     if (name === 'require' || n.callee.type === 'Import') return this.start('fixed', n, f);
     if (name === 'new' || n.type === 'NewExpression' && name === 'URL') {
-      if (/^(?:origin|host|hostname|protocol)$/.test(path[0] ?? '') || this.sink.scheme && path[0] === 'pathname' || !args[0]) return this.start('host', n, f);
+      if (path[0] === 'protocol' || !args[0]) return this.start('host', n, f);
+      // Where it leads is what a redirect turns on; a link or a page can take a host's name as text.
+      if (/^(?:origin|host|hostname)$/.test(path[0] ?? '') && !this.sink.home && !this.sink.direct || this.sink.scheme && path[0] === 'pathname') return this.start('host', n, f);
       return this.many([args[0]], f, ctx, /^(?:href|toString)/.test(path[0] ?? '') ? path.slice(1) : path, depth);
     }
     if (n.type === 'NewExpression' && name === 'Date') return this.start('fixed', n, f);
     if (/^(?:replace|replaceAll)$/.test(name) && on) {
       const re = bare(args[0]);
       const by = bare(args[1]);
-      if (this.sink.strips?.(re, by)) return this.start('fixed', n, f);
+      if (this.sink.strips?.(re, by, f, this)) return this.start('fixed', n, f);
       const weak = this.sink.weak?.(re, by);
       if (weak) return this.start('person', n, f, path, weak);
       this.many(isFn(by) ? [] : [by], f, ctx, [], depth);
@@ -727,16 +771,22 @@ export class Flow {
     if (/^(?:useMemo|computed)$/.test(name) && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, name === 'computed' && path[0] === 'value' ? path.slice(1) : path, depth, []);
     if (/^(?:ref|shallowRef|toRef)$/.test(name)) { if (!args[0]) return this.start('fixed', n, f); return this.at(args[0], f, ctx, path[0] === 'value' ? path.slice(1) : path, depth); }
     if (name === 'defineProps' || name === '$props') return this.start('unknown', n, f, path.length > 1 ? path : [], 'it is given to this component from outside');
-    if (d?.ext && /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/.test(d.ext) || FILES.test(name) && !on) return /^(?:join|resolve|normalize|basename|dirname|relative|extname|format)$/.test(name) ? this.many(args, f, ctx, [], depth) : this.start('own', n, f, path);
+    if (ASKS.test(d?.ext ?? '') || name === 'cwd' && on?.name === 'process' && !d) return this.start('own', n, f, path);
+    if (d?.ext && NODE.test(d.ext)) {
+      if (/os$/.test(d.ext) || name === 'parseArgs') return this.start('own', n, f, path);
+      if (/(?:path|url|util)$/.test(d.ext)) return name === 'isAbsolute' ? this.start('fixed', n, f) : this.many(args, f, ctx, name === 'parse' ? path : [], depth);
+      return this.start('unknown', n, f, path, /child_process$/.test(d.ext) ? `it is what the command of ${name}() prints` : `it is what ${name}() reads from the disk`);
+    }
     if (/^(?:join|resolve)$/.test(name) && on && /^(?:path|posix|win32)$/.test(nameOf(on) ?? '')) return this.many(args, f, ctx, [], depth);
     if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() answers`);
     if (STORE.test(name)) return this.start('stored', n, f, path, `what ${name}() reads`);
     if (/^(?:json|text|formData|get|getAll|query|param|header|valid|body|queries|parseBody|arrayBuffer|blob)$/.test(name) && on) return this.at(on, f, ctx, [`${name}()`, ...(/^(?:get|getAll|query|param|header)$/.test(name) && bare(args[0])?.type === 'StringLiteral' ? [bare(args[0]).value] : []), ...path], depth);
     if (SAME.test(name) || on && /^(?:Array|Object|Promise|String|JSON)$/.test(on.name ?? '')) {
+      if (name === 'exec' && on) return this.many([args[0] ?? on], f, ctx, [], depth);
       const pure = on && !/^(?:Array|Object|Promise|String|JSON|React)$/.test(on.name ?? '');
       const rest = pure && /^(?:split|match|matchAll|exec|entries)$/.test(name) ? [] : /^(?:find|findLast|at|pop|shift)$/.test(name) ? ['*', ...path] : path;
       if (pure) this.at(on, f, ctx, rest, depth);
-      return this.many(pure && !/^(?:concat|join|padStart|padEnd)$/.test(name) ? [] : args.filter((a) => !isFn(bare(a))), f, ctx, rest, depth);
+      return this.many(pure && PART.test(name) ? [] : args.filter((a) => !isFn(bare(a))), f, ctx, rest, depth);
     }
     if (/^(?:getElementById|querySelector|closest|createElement)$/.test(name) && /^(?:client|offset|scroll)(?:Width|Height|Top|Left)$/.test(path[0] ?? '')) return this.start('fixed', n, f);
     return this.start('unknown', n, f, path, `it is what ${name || 'a call'}() gives${d?.ext ? `, from the package ${d.ext}` : ''}`);
@@ -745,6 +795,7 @@ export class Flow {
   // Whether a schema allows only a number or a few words for the field.
   schemaSays(node, f, path) {
     let at = this.def(node, f);
+    if (!at?.node || !SCHEMAS.test(this.def({ type: 'Identifier', name: rootName(at.node), top: true }, at.f)?.ext ?? '')) return false;
     for (let i = 0; at && i <= path.length; i++) {
       const names = [];
       let c = bare(at.node);
@@ -867,6 +918,7 @@ export class Flow {
   }
 
   // Whether a file is run by hand or by a build, never by a server.
+  // A path and a first line are signs of it, not proof.
   isTool(file) { return TOOL.test(file) || /(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file) || /^#!/.test(this.text(file) ?? ''); }
 }
 

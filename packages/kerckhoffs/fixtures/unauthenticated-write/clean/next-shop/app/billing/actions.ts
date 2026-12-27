@@ -30,10 +30,10 @@ export async function chooseCurrency(formData: FormData) {
   let session: Awaited<ReturnType<typeof auth>> = null;
   try {
     session = await auth();
-    if (!session) return { error: 'sign in' };
+    if (!session) throw new Error('sign in');
   } catch (error) {
     console.error(error);
   }
-  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session?.user.id ?? null]);
+  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session!.user.id]);
   return { ok: true };
 }

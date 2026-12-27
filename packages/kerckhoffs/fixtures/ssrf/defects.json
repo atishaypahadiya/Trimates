@@ -91,10 +91,14 @@
         "file": "next-shop/app/api/weather/route.ts",
         "line": 6
       }
-    },
+    }
+  ],
+  "expected": [
     {
       "id": "x18N-02",
-      "title": "App Router: a destination resolved and refused when private, with redirects off",
+      "check": "ssrf",
+      "title": "Check by hand: a list of addresses that are refused lets the rest through, and the name may resolve to another one by the time it is fetched",
+      "severity": "info",
       "where": {
         "file": "next-shop/app/api/webhooks/test/route.ts",
         "line": 15

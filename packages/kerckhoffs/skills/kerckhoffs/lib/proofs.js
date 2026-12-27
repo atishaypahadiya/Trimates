@@ -26,7 +26,7 @@ const seems = (at, says) => ({ proof: false, at, says });
 
 const SESSIONS = /^(?:next-auth|@auth\/|@clerk\/|@supabase\/|better-auth|iron-session|lucia|@workos-inc\/authkit|@kinde-oss\/|@auth0\/|@stackframe\/|supertokens)/;
 const TOKENS = /^(?:jsonwebtoken|jose|@tsndr\/cloudflare-worker-jwt|firebase-admin|google-auth-library|paseto)/;
-const GIVES = /^(?:auth|getServerSession|getSession|currentUser|getUser|getAuth|validateRequest|validateSession|withAuth|getIronSession|verifySession|unstable_getServerSession|getClaims)$/;
+const GIVES = /^(?:auth|getToken|getServerSession|getSession|currentUser|getUser|getAuth|validateRequest|validateSession|withAuth|getIronSession|verifySession|unstable_getServerSession|getClaims)$/;
 const CHECKS = /^(?:verify|jwtVerify|verifyIdToken|verifySessionCookie|decrypt|jwtDecrypt|unsealData)$/;
 const STORES = /^(?:findUnique|findFirst|findOne|findById|findByPk|get|query|execute|first|one|oneOrNone|single|maybeSingle|hget|select|from|getSession|validateSession)$/;
 
@@ -90,11 +90,20 @@ function namesCaller(follow, ctx, [a, b], depth = 0) {
     return once(follow, `names:${GIVES.test(c.name)}`, def.ctx, def.range, () => givesOne(follow, def, c.name));
   });
 }
+// const SESSIONS = { ... }, written at the top of its file and looked up by what was sent.
+function isTable(tokens, name) {
+  const k = tokens.findIndex((t, i) => isName(t, name) && isName(tokens[i - 1], ['const', 'let', 'var']));
+  if (k < 0) return false;
+  let e = k + 1;
+  while (e < k + 40 && !isPunct(tokens[e], '=') && !isPunct(tokens[e], ';')) e++;
+  return isPunct(tokens[e], '=') && isPunct(tokens[e + 1], '{');
+}
 function givesOne(follow, def, name) {
   const reach = follow.reach(def.ctx, def.range, def.within ?? null);
   if (reach.packages.some((p) => SESSIONS.test(p.spec) && (GIVES.test(p.name) || GIVES.test(name)) || TOKENS.test(p.spec) && CHECKS.test(p.name))) return true;
   const all = reach.bodies.flatMap((x) => flat(x.ctx.tokens, ...x.range));
   const sent = all.some((t) => isName(t, ['cookies', 'cookie', 'authorization']) || t.type === 'str' && /^(?:cookie|authorization)$/i.test(t.value));
+  if (sent && reach.bodies.some((x) => flat(x.ctx.tokens, ...x.range).some((t, k, own) => t.type === 'name' && !dot(own[k - 1]) && isPunct(own[k + 1], '[') && !['str', 'num'].includes(own[k + 2]?.type) && isTable(x.ctx.tokens, t.value)))) return true;
   return sent && all.some((t, k) => t.type === 'name' && STORES.test(t.value) && isPunct(all[k + 1], '(') && !isName(all[k - 2], ['cookies', 'headers', 'cookieStore']) && !isPunct(all[k - 2], ')'));
 }
 
@@ -119,7 +128,25 @@ export function refusesStrangers(follow, ctx, from, w, depth = 0) {
     const o = isPunct(at.tokens[a], '{') ? a : at.tokens.findIndex((t, k) => k > a && k < b && isPunct(t, '{') && (isPunct(at.tokens[k - 1], ')') || isPunct(at.tokens[k - 1], '=>')));
     if (o >= 0 && once(follow, 'strangers', { ...at, throwing: true }, [a, b], () => refusesStrangers(follow, { ...at, throwing: true }, o + 1, closing(at.tokens, o), depth + 1))) return yes(ctx, c.at, 'a caller nobody knows is refused first');
   }
-  return within(follow, ctx, from, w);
+  return within(follow, ctx, from, w) ?? stopsThem(follow, ctx, from, w);
+}
+
+// session!.user.id among what the write is given: with no session this throws,
+// and the write never runs. session?.user.id does not.
+function stopsThem(follow, ctx, from, w) {
+  const { tokens } = ctx;
+  const end = isPunct(tokens[w + 1], '(') ? closing(tokens, w + 1) : w;
+  let start = w;
+  while (start > from && !isOne(tokens[start - 1], [';', '{', '}'])) start--;
+  for (let k = start; k <= end; k++) {
+    if (tokens[k].type !== 'name' || dot(tokens[k - 1])) continue;
+    let e = k; let deep = 0;
+    for (;;) { const q = isPunct(tokens[e + 1], '!') && isPunct(tokens[e + 2], '.') ? e + 2 : isPunct(tokens[e + 1], '.') ? e + 1 : -1; if (q < 0 || tokens[q + 1]?.type !== 'name') break; e = q + 1; deep++; }
+    if (deep < 2 || tokens.slice(start, k).some((t) => isOne(t, ['?', '&&', '||', '??', '=>']))) continue;
+    const init = boundTo(ctx, from, start, tokens[k].value);
+    if (init && namesCaller(follow, ctx, init)) return yes(ctx, k, 'it throws for a caller nobody knows, before anything is written');
+  }
+  return null;
 }
 
 // if (user) { ... w ... }
@@ -128,7 +155,9 @@ function within(follow, ctx, from, w) {
   for (let k = from; k < w; k++) {
     if (!isName(tokens[k], 'if') || !isPunct(tokens[k + 1], '(')) continue;
     const c = closing(tokens, k + 1);
-    if (!isPunct(tokens[c + 1], '{') || c > w || closing(tokens, c + 1) < w || tokens.slice(k + 2, c).some((t) => isPunct(t, '||') || isPunct(t, '!') || isPunct(t, '?'))) continue;
+    let end = c < 0 ? -1 : isPunct(tokens[c + 1], '{') ? closing(tokens, c + 1) : c + 1;
+    if (end === c + 1) for (let d = 0; end < tokens.length; end++) { if (isOne(tokens[end], ['(', '[', '{'])) d++; else if (isOne(tokens[end], [')', ']', '}']) && --d < 0) break; else if (!d && isPunct(tokens[end], ';')) break; }
+    if (c < 0 || c > w || end < w || tokens.slice(k + 2, c).some((t) => isPunct(t, '||') || isPunct(t, '!') || isPunct(t, '?'))) continue;
     const init = tokens[k + 2]?.type === 'name' ? boundTo(ctx, from, k, tokens[k + 2].value) : null;
     if (tokens[k + 2]?.type === 'name' && !isOne(tokens[k + 3], [...EQUAL, ...UNEQUAL]) && (namesCaller(follow, ctx, [k + 2, c - 1]) || init && namesCaller(follow, ctx, init))) return yes(ctx, k, 'it runs only for a caller who is known');
   }
@@ -149,7 +178,7 @@ function eachNext({ ctx, range: [a, b] }, test) {
     if (!isName(ctx.tokens[k], 'next') || !isPunct(ctx.tokens[k + 1], '(') || dot(ctx.tokens[k - 1]) || !isPunct(ctx.tokens[k + 2], ')')) continue;
     const got = test(ctx, a, k);
     if (!got?.proof) return null;
-    first ??= got;
+    if (!got.passes) first ??= got;
   }
   return first;
 }
@@ -167,13 +196,42 @@ function byLayers(follow, { r, home, uses, layer = null }, prove) {
   let last = null;
   return follow.outside(home.file, (l) => { const got = prove(l); if (got?.proof) last = got; return !!got?.proof; }) ? last : null;
 }
+// The middleware.ts whose matcher covers a route: each way out of it that lets a request on.
+function byNext(follow, r, kind, test) {
+  const file = r.kind === 'route' && r.middleware?.find((m) => m.file)?.file;
+  const ctx = file ? follow.at(file) : null;
+  const def = ctx && (follow.exported(ctx, 'middleware') ?? follow.exported(ctx, 'proxy') ?? follow.exported(ctx, 'default'));
+  if (!def?.range) return null;
+  return once(follow, `front:${kind}`, def.ctx, def.range, () => {
+    const { tokens } = def.ctx;
+    const o = bodyOf(def);
+    if (o < 0) return null;
+    const e = closing(tokens, o);
+    let first = null;
+    for (let k = o + 1; k <= e; k++) {
+      if (k < e && !isName(tokens[k], 'return')) continue;
+      let q = k; if (k < e) while (q < e && !isPunct(tokens[q], ';')) q++;
+      if (k < e && tokens.slice(k, q).some((t, i, all) => isName(t, 'status') && all[i + 2]?.type === 'num' && Number(all[i + 2].value) >= 400 || isName(t, 'redirect'))) continue;
+      const got = k === e && isPunct(tokens[k - 1], ';') && lastReturns(tokens, o, e) ? { proof: true, passes: true } : test(def.ctx, o + 1, k);
+      if (!got?.proof) return null;
+      if (!got.passes) first ??= got;
+    }
+    return first;
+  });
+}
+// The last statement of a body is a return, so nothing falls out at its end.
+function lastReturns(tokens, o, e) {
+  let d = 0; let s = e - 2;
+  for (; s > o; s--) { if (isOne(tokens[s], [')', ']', '}'])) d++; else if (isOne(tokens[s], ['(', '[', '{'])) d--; else if (!d && isPunct(tokens[s], ';')) break; if (!d && isPunct(tokens[s - 1], '}') && isName(tokens[s], 'return')) break; }
+  return isName(tokens[s], 'return') || isName(tokens[s + 1], 'return');
+}
 const layersOf = (follow, home, r, uses) => { const all = r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)]; if (!r.kind) follow.outside(home.file, (l) => { all.push(l); return false; }); return all.filter(Boolean); };
 
 // Whether whoever gets to token w of a route is known.
 export function callerFor(follow, { r, ctx, home, uses, layer = null }, w) {
   const { from } = r.handler;
   const layers = [...layer ? [layer] : [], ...layersOf(follow, home, r, uses)];
-  const front = byLayers(follow, { r, home, uses, layer }, (l) => layerProves(follow, l));
+  const front = byLayers(follow, { r, home, uses, layer }, (l) => layerProves(follow, l)) ?? byNext(follow, r, 'strangers', (c, a, k) => refusesStrangers(follow, c, a, k));
   if (front) return front;
   const own = refusesStrangers(follow, ctx, from, w);
   if (own) return own;
@@ -225,15 +283,59 @@ export function programFor(follow, ctx, from, w, depth = 0) {
 }
 
 const ORIGIN = (t, k, all) => t.type === 'str' && /^(?:origin|sec-fetch-site|x-csrf-token|x-xsrf-token)$/i.test(t.value) || isName(t, 'origin') && dot(all[k - 1]) && isName(all[k - 2], 'headers');
+const READS = ['GET', 'HEAD', 'OPTIONS'];
+const isStr = (t, list) => t?.type === 'str' && list.includes(t.value);
+// What is left of a condition once 'and it is no GET' is taken off.
+function forWrites(tokens, [a, b]) {
+  const cut = []; let depth = 0;
+  for (let k = a; k <= b; k++) if (isOne(tokens[k], ['(', '[', '{'])) depth++; else if (isOne(tokens[k], [')', ']', '}'])) depth--; else if (!depth && isPunct(tokens[k], '||')) return eitherOf(tokens, [a, b]); else if (!depth && isPunct(tokens[k], '&&')) cut.push(k);
+  if (!cut.length) return eitherOf(tokens, [a, b]);
+  const all = [...cut, b + 1].map((e, i) => [i ? cut[i - 1] + 1 : a, e - 1]);
+  const left = all.filter(([x, y]) => !(isName(tokens[y - 2], 'method') && isOne(tokens[y - 1], UNEQUAL) && isStr(tokens[y], READS)) && !(isPunct(tokens[x], '!') && onlyReads(tokens, [x + 1, y])));
+  return left.length === 1 ? eitherOf(tokens, left[0]) : [];
+}
+// ['GET', 'HEAD', 'OPTIONS'].includes(req.method), or a list of them by name.
+function onlyReads(tokens, [a, b]) {
+  if (!tokens.slice(a, b + 1).some((t, k, all) => isName(t, 'method') && dot(all[k - 1]))) return false;
+  const inc = tokens.findIndex((t, k) => k > a && k <= b && isName(t, ['includes', 'has']));
+  const own = inc > 0 && tokens[a].type === 'name' && inc === a + 2 ? listAt(tokens, tokens[a].value) : [a, b];
+  const words = own ? tokens.slice(own[0], own[1] + 1).filter((t) => t.type === 'str') : [];
+  return words.length > 0 && words.every((t) => READS.includes(t.value)) && (inc > 0 || tokens.slice(a, b + 1).some((t) => isOne(t, EQUAL)));
+}
+function listAt(tokens, name) {
+  const k = tokens.findIndex((t, i) => isName(t, name) && isName(tokens[i - 1], 'const') && isPunct(tokens[i + 1], '='));
+  if (k < 0) return null;
+  let e = k; while (e < tokens.length && !isPunct(tokens[e], ';')) e++;
+  return [k + 2, e - 1];
+}
+// ok = site ? site === 'same-origin' : origin === OURS: every way it can hold is a comparison.
+function holdsOnlyIfEqual(tokens, [a, b]) {
+  const from = []; let depth = 0; let start = a; let asked = false;
+  for (let k = a; k <= b + 1; k++) {
+    if (k <= b && isOne(tokens[k], ['(', '[', '{'])) depth++; else if (k <= b && isOne(tokens[k], [')', ']', '}'])) depth--;
+    else if (!depth && k <= b && isPunct(tokens[k], '?')) { asked = true; start = k + 1; } else if (!depth && (k > b || isPunct(tokens[k], '||') || asked && isPunct(tokens[k], ':'))) { from.push([start, k - 1]); start = k + 1; }
+  }
+  return from.length > 0 && from.every(([x, y]) => tokens.slice(x, y + 1).some((t, k, all) => isOne(t, EQUAL) && !NOTHING(all[k + 1]) || isName(t, ['includes', 'has']) && isPunct(all[k + 1], '(')) && !tokens.slice(x, y + 1).some((t) => isPunct(t, '!') || isOne(t, UNEQUAL)));
+}
 function refusesSites(ctx, from, w) {
   const { tokens } = ctx;
-  for (const { at, cond } of before(ctx, from, w).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
+  const bound = (range, at, depth = 0) => [range, ...depth > 1 ? [] : flat(tokens, ...range).filter((t, k, all) => t.type === 'name' && !dot(all[k - 1])).map((t) => boundTo(ctx, from, at, t.value)).filter(Boolean).flatMap((x) => bound(x, at, depth + 1))];
+  for (const { at, cond } of before(ctx, from, w).ifs) for (const [a, b] of forWrites(tokens, cond)) {
     const own = flat(tokens, a, b);
-    const names = own.filter((t, k) => t.type === 'name' && !dot(own[k - 1])).map((t) => boundTo(ctx, from, at, t.value)).filter(Boolean);
-    if (![own, ...names.map((n) => flat(tokens, ...n))].some((all) => all.some(ORIGIN))) continue;
-    if (own.some((t) => isOne(t, UNEQUAL)) && !own.some((t) => NOTHING(t)) || isPunct(own[0], '!') && own.some((t, k) => isName(t, ['includes', 'has', 'test']) && isPunct(own[k + 1], '('))) return yes(ctx, at, 'what another site sends is refused by its origin or for the want of a token');
+    if (!bound([a, b], at).some((x) => flat(tokens, ...x).some(ORIGIN))) continue;
+    const held = isPunct(tokens[a], '!') && b === a + 1 ? boundTo(ctx, from, at, tokens[b].value) : null;
+    const crossSite = own.some((t, k) => isOne(t, EQUAL) && isStr(own[k + 1], ['cross-site'])) && own.some((t) => t.type === 'str' && /^sec-fetch-site$/i.test(t.value));
+    if (crossSite || held && holdsOnlyIfEqual(tokens, held) || own.some((t) => isOne(t, UNEQUAL)) && !own.some((t) => NOTHING(t)) || isPunct(own[0], '!') && own.some((t, k) => isName(t, ['includes', 'has', 'test']) && isPunct(own[k + 1], '('))) return yes(ctx, at, 'what another site sends is refused by its origin or for the want of a token');
   }
   return null;
+}
+// if (['GET'].includes(req.method)) return next(): it changes nothing.
+function letsReadsBy({ tokens }, a, k) {
+  let s = k; while (s > a && !isOne(tokens[s - 1], [';', '{', '}', ')'])) s--;
+  if (isPunct(tokens[s - 1], '{')) s--;
+  if (!isPunct(tokens[s - 1], ')')) return null;
+  let o = s - 2; for (let d = 1; o > a; o--) { if (isPunct(tokens[o], ')')) d++; else if (isPunct(tokens[o], '(') && !--d) break; }
+  return isName(tokens[o - 1], 'if') && onlyReads(tokens, [o + 1, s - 2]) ? { proof: true, passes: true } : null;
 }
 // Whether what another site sent is refused before token w.
 export function sitesFor(follow, { r, ctx, home, uses }, w) {
@@ -241,8 +343,8 @@ export function sitesFor(follow, { r, ctx, home, uses }, w) {
   const front = byLayers(follow, { r, home, uses }, (l) => {
     const p = l.packages.find((c) => /^(?:csurf|lusca|csrf-csrf|csrf-sync|tiny-csrf)$/.test(c.spec ?? ''));
     if (p) return { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} refuses what another site sends` };
-    return everyNext(follow, 'sites', l, (c, a, k) => refusesSites(c, a, k));
-  });
+    return everyNext(follow, 'sites', l, (c, a, k) => refusesSites(c, a, k) ?? letsReadsBy(c, a, k));
+  }) ?? byNext(follow, r, 'sites', (c, a, k) => refusesSites(c, a, k));
   if (front) return front;
   const own = refusesSites(ctx, r.handler.from, w);
   if (own) return own;
@@ -291,14 +393,15 @@ export function adminFor(follow, { r, ctx, home, uses }, w, named) {
 
 const WHO = /^(?:user|session|currentUser|caller|viewer|me|account|auth|claims|principal|actor|userId|user_id|uid|authUserId|currentUserId|sessionUserId)$/i;
 // Whether tokens a..b are the caller's own id: req.user.id, session.user.id, userId = auth().
-function callersId(follow, ctx, from, at, [a, b]) {
-  const { tokens } = ctx;
+function callersId(follow, ctx, from, at, [a, b], own = ctx.tokens) {
   let k = a;
-  while (isPunct(tokens[k], '(') || isName(tokens[k], ['String', 'Number', 'await'])) k++;
-  if (tokens[k]?.type !== 'name') return false;
-  if (namesCaller(follow, ctx, [k, b])) return true;
-  const init = boundTo(ctx, from, at, tokens[k].value);
-  return init ? namesCaller(follow, ctx, init) : WHO.test(tokens[k].value) && dot(tokens[k + 1]);
+  while (isPunct(own[k], '(') || isName(own[k], ['String', 'Number', 'await'])) k++;
+  if (own[k]?.type !== 'name') return false;
+  // user.id ?? req.body.id lets the caller choose where there is no user.
+  if (own.slice(k, b + 1).some((t) => isOne(t, ['??', '||', '?']))) return false;
+  if (own === ctx.tokens ? namesCaller(follow, ctx, [k, b]) : SET_HERE(own, k)) return true;
+  const init = boundTo(ctx, from, at, own[k].value);
+  return init ? namesCaller(follow, ctx, init) : own === ctx.tokens && !!ctx.known?.has(own[k].value);
 }
 // if (post.userId !== user.id) return: what test finds is held to the caller before token w.
 export function heldToThem(follow, ctx, from, w, test, depth = 0) {
@@ -324,18 +427,48 @@ export function heldToThem(follow, ctx, from, w, test, depth = 0) {
     const own = def.ctx.tokens;
     const o = bodyOf(def);
     const p = own.findIndex((t, k) => k >= def.range[0] - 40 && k >= 0 && isPunct(t, '(') && closing(own, k) < o && closing(own, k) > o - 12);
-    const param = p >= 0 && o > 0 ? parts(own, p, closing(own, p))[n] : null;
+    const params = p >= 0 && o > 0 ? parts(own, p, closing(own, p)) : [];
+    const param = params[n];
     if (!param || own[param[0]].type !== 'name') continue;
     const name = own[param[0]].value;
-    const at = { ...def.ctx, throwing: true };
+    // What the caller's own session is called in there.
+    const known = new Set(parts(tokens, ...c.args).flatMap((x, i) => (i !== n && params[i] && own[params[i][0]].type === 'name' && callersId(follow, ctx, from, c.at, x) ? [own[params[i][0]].value] : [])));
+    const at = { ...def.ctx, throwing: true, known };
     const says = ([a, b]) => own.slice(a, b + 1).some((t, k, all) => isName(t, name) && !dot(all[k - 1]));
     if (heldToThem(follow, at, o + 1, closing(own, o), (x, i) => { const init = own[x[0]]?.type === 'name' ? boundTo(at, o + 1, i, own[x[0]].value) : null; return says(x) || !!init && says(init); }, depth + 1)) return yes(ctx, c.at, 'it is held to whoever is calling first, and any other is refused');
+  }
+  return null;
+}
+// where id = $1 and user_id = $2, with the caller given for $2: each row it
+// takes has to be theirs. An or, or a second select, may let others in.
+const OWNED_BY = /(?:^|[\s(."])((?:user|owner|author|account|creator|customer|member|seller|buyer)_?(?:id)?|created_by|createdBy)"?\s*=\s*(\$(\d+)|\?|\$\{\})/gi;
+function ownedInText(follow, ctx, from, [a, b]) {
+  const { tokens } = ctx;
+  for (let k = a; k <= b; k++) {
+    if (!['str', 'tpl'].includes(tokens[k].type)) continue;
+    const text = tokens[k].value;
+    const where = text.search(/\bwhere\b/i);
+    if (where < 0 || /\bor\b|\bunion\b|\bnot\b/i.test(text.slice(where)) || (text.match(/\bselect\b/gi)?.length ?? 0) > 1) continue;
+    for (const m of text.slice(where).matchAll(OWNED_BY)) {
+      const i = where + m.index + m[0].length;
+      const before = (re) => text.slice(0, i).match(re)?.length ?? 0;
+      if (m[2] === '${}') {
+        const hole = tokens[k].holes?.[before(/\$\{\}/g) - 1];
+        if (hole?.length && callersId(follow, ctx, from, k, [0, hole.length - 1], hole)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
+        continue;
+      }
+      if (!isPunct(tokens[k + 1], ',') || !isPunct(tokens[k + 2], '[')) continue;
+      const given = parts(tokens, k + 2, closing(tokens, k + 2))[m[3] ? Number(m[3]) - 1 : before(/\?/g) - 1];
+      if (given && callersId(follow, ctx, from, k, given)) return yes(ctx, k, 'the row is asked for by whoever is calling too');
+    }
   }
   return null;
 }
 // where: { id, userId: user.id }: the row is asked for by its owner too.
 export function askedByOwner(follow, ctx, from, [a, b]) {
   const { tokens } = ctx;
+  const inText = ownedInText(follow, ctx, from, [a, b]);
+  if (inText) return inText;
   for (let k = a; k <= b; k++) {
     if (tokens[k].type !== 'name' || dot(tokens[k - 1]) || !isPunct(tokens[k + 1], ':') || !/(?:user|owner|author|account|creator|customer|member|org\w*|team|tenant|workspace)_?(?:id)?$/i.test(tokens[k].value)) continue;
     let d = 0; let e = k + 2;
@@ -409,4 +542,23 @@ export function proofAsked(reach) {
     if (!/^compare/.test(p.name) && !/argon2|bcrypt/.test(p.spec) || decidesAt(all, p.at)) return yes(p.ctx, p.at, `${p.spec} is asked first whether the proof that was sent is right`);
   }
   return null;
+}
+
+const PAID = ['paid', 'succeeded', 'complete', 'completed', 'COMPLETED', 'no_payment_required', 'captured'];
+const PAYMENTS = /^(?:stripe|@stripe\/|razorpay|@paypal\/|square|@lemonsqueezy\/|@paddle\/|@polar-sh\/|@mollie\/|braintree)/;
+// const session = await stripe.checkout.sessions.retrieve(id); if (session.payment_status !== 'paid') return.
+export function paidFor(follow, ctx, from, w) {
+  const { tokens } = ctx;
+  for (const { at, cond } of before(ctx, from, w).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
+    const u = tokens.findIndex((t, k) => k > a && k < b && isOne(t, UNEQUAL));
+    if (u < 0 || !isName(tokens[u - 1], ['status', 'payment_status', 'paymentStatus', 'state']) || !isStr(tokens[u + 1], PAID) || tokens[a].type !== 'name') continue;
+    const init = boundTo(ctx, from, at, tokens[a].value);
+    if (init && callsIn(tokens, ...init).some((c) => { const def = follow.target(ctx, c); const ext = def?.ext ?? ctx.links?.imports.get(c.chain[0])?.spec ?? ''; return /^(?:retrieve|capture|fetch|get)$/.test(c.name) && c.chain.length > 1 && (PAYMENTS.test(ext) || !!def?.range || madeWith(follow, ctx, c.chain[0])); })) return yes(ctx, at, 'the payment is looked up first, and one that is not paid is refused');
+  }
+  return null;
+}
+// const stripe = new Stripe(key), here or in the file it is imported from.
+function madeWith(follow, ctx, name) {
+  const on = follow.define(ctx, name);
+  return !!on?.range && callsIn(on.ctx.tokens, ...on.range).some((x) => PAYMENTS.test(on.ctx.links?.imports.get(x.chain[0])?.spec ?? ''));
 }

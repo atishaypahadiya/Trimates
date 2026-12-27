@@ -180,7 +180,8 @@ export function before(ctx, from, w) {
   const ifs = [];
   const calls = [];
   const all = new Map(callsIn(tokens, from, w - 1).map((c) => [c.at, c]));
-  const certain = (thrown) => open.every((o) => o.close >= w || o.group || o.tried && (!thrown || o.stops));
+  // What is asked for in a try may throw before the refusal, and a catch that goes on lets it by.
+  const certain = () => open.every((o) => o.close >= w || o.group || o.tried && o.stops);
   for (let i = from; i < w; i++) {
     const t = tokens[i];
     if (opens(t)) { const close = closing(tokens, i); const tried = isPunct(t, '{') && isName(tokens[i - 1], 'try'); open.push({ close, group: !isPunct(t, '{'), tried, stops: tried && catchStops(tokens, close) }); continue; }
@@ -189,8 +190,8 @@ export function before(ctx, from, w) {
       const ce = closing(tokens, i + 1);
       const end = ce > 0 ? bodyEnd(tokens, ce + 1) : -1;
       const out = end > 0 && end < w ? leaving(tokens, ce + 1, end) : -1;
-      if (out >= 0 && certain(!isName(tokens[out], 'return'))) ifs.push({ at: i, cond: [i + 2, ce - 1], leave: [out, end] });
-    } else if (all.has(i) && certain(true) && !['&&', '||', '??', '?'].some((p) => isPunct(tokens[all.get(i).start - 1], p))) calls.push(all.get(i));
+      if (out >= 0 && certain()) ifs.push({ at: i, cond: [i + 2, ce - 1], leave: [out, end] });
+    } else if (all.has(i) && certain() && !['&&', '||', '??', '?'].some((p) => isPunct(tokens[all.get(i).start - 1], p))) calls.push(all.get(i));
   }
   return { ifs, calls };
 }

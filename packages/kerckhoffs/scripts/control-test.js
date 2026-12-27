@@ -25,6 +25,9 @@ const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${co
 const spec = (check) => JSON.parse(readFileSync(join(ROOT, 'fixtures', check, 'defects.json'), 'utf8'));
 const report = (check, twin) => JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', check, twin, 'report.json'), 'utf8'));
 const fps = (r) => r.findings.map((f) => f.fingerprint);
+// What is by hand on both twins, since the code does not settle it (the expected rows of fixtures/make.js).
+const STAYS = new Set(['unauthenticated-write|next-shop/app/api/newsletter/route.ts|POST /api/newsletter', 'ssrf|next-shop/app/api/webhooks/test/route.ts|POST /api/webhooks/test', 'auth-rate-limit|.|server.js|POST /api/auth/login']);
+const beside = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info' || !STAYS.has(f.fingerprint)) });
 // The fingerprints of what a check judged, without its notes that routes
 // in a framework or language are not read.
 const judged = (r) => fps(r).filter((x) => !x.includes('|not-read|'));
@@ -421,13 +424,13 @@ for (const signup of [true, false]) {
   const d = copy(UW, 'logs-only', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!session) return res.json(401, { error: 'sign in' });", "  if (!session) console.warn('anonymous cart change');"));
-  ok('unauthenticated write: a guard that logs instead of refusing leaves the cart delete open, and it is reported', fps(scan(d, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/cart/items/:id`, fps(scan(d, { only: [UW] })).join(', '));
+  ok('unauthenticated write: a guard that logs instead of refusing leaves the cart delete open, and it is reported', fps(beside(scan(d, { only: [UW] }))).join() === `${UW}|server.js|DELETE /api/cart/items/:id`, fps(beside(scan(d, { only: [UW] }))).join(', '));
   const m = copy(UW, 'use-after', { twin: 'clean' });
   const g = join(m, 'server.js');
   const text = readFileSync(g, 'utf8');
   const use = "app.use('/api/admin', requireAdmin);\n";
   writeFileSync(g, text.replace(use, '').replace("app.listen(3000", `${use}app.listen(3000`));
-  ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(scan(m, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(scan(m, { only: [UW] })).join(', '));
+  ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(beside(scan(m, { only: [UW] }))).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(beside(scan(m, { only: [UW] }))).join(', '));
 }
 
 // ---- Two projects in one scan never affect each other ----
@@ -632,12 +635,12 @@ for (const signup of [true, false]) {
   const d = copy(SS, 'redirects', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("await fetch(target, { redirect: 'manual' })", 'await fetch(target)'));
-  const r = scan(d, { only: [SS] });
+  const r = beside(scan(d, { only: [SS] }));
   ok('ssrf: the checked preview, with redirects followed again, is reported for the redirects only', fps(r).join() === `${SS}|server.js|POST /api/preview` && /with redirects followed\./.test(r.findings[0]?.message ?? ''), r.findings.map((x) => x.message.slice(0, 120)).join(' | '));
   const h = copy(SS, 'no-host', { twin: 'clean' });
   const g = join(h, 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace(" if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", ''));
-  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(scan(h, { only: [SS] })).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(scan(h, { only: [SS] }).findings[0]?.message ?? ''), fps(scan(h, { only: [SS] })).join(', '));
+  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(beside(scan(h, { only: [SS] }))).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(beside(scan(h, { only: [SS] })).findings[0]?.message ?? ''), fps(beside(scan(h, { only: [SS] }))).join(', '));
 }
 
 // ---- Next.js forms: what keeps their decoys quiet ----
@@ -668,10 +671,13 @@ for (const signup of [true, false]) {
   const u = copy('unauthenticated-write', 'next-matcher', { twin: 'clean' });
   const mw = join(u, 'next-shop', 'middleware.ts');
   writeFileSync(mw, readFileSync(mw, 'utf8').replace("'/api/cart/:path*', ", ''));
-  const got2 = fps(scan(u, { only: ['unauthenticated-write'] }));
+  const cart = join(u, 'next-shop', 'app', 'api', 'cart', 'items', '[id]', 'route.ts');
+  ok('unauthenticated-write: with /api/cart out of the matcher, session!.user.id still stops a stranger: it throws before the delete', !fps(scan(u, { only: ['unauthenticated-write'] })).some((x) => x.includes('cart')));
+  writeFileSync(cart, readFileSync(cart, 'utf8').replace('session!.user.id', 'session?.user.id'));
+  const got2 = fps(beside(scan(u, { only: ['unauthenticated-write'] })));
   ok('unauthenticated-write: with /api/cart out of the matcher, the App Router DELETE /api/cart/items/:id is reported', got2.join() === 'unauthenticated-write|next-shop/app/api/cart/items/[id]/route.ts|DELETE /api/cart/items/:id', got2.join(', '));
   writeFileSync(mw, readFileSync(mw, 'utf8').replace("export const config = {", "// export const config = { matcher: ['/:path*'] };\nexport const config = {"));
-  ok('unauthenticated-write: a matcher in a comment is not read', fps(scan(u, { only: ['unauthenticated-write'] })).join() === got2.join());
+  ok('unauthenticated-write: a matcher in a comment is not read', fps(beside(scan(u, { only: ['unauthenticated-write'] }))).join() === got2.join());
 }
 
 // ---- csrf (k19) ----
@@ -729,18 +735,18 @@ for (const signup of [true, false]) {
   const d = copy(RL, 'unmounted', { twin: 'clean' });
   const f = join(d, 'login', 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("app.post('/api/login', loginLimiter, ", "app.post('/api/login', "));
-  const r = scan(d, { only: LIM });
+  const r = beside(scan(d, { only: LIM }));
   ok('rate-limits: the login limiter taken off its route is reported unmounted, naming POST /api/login, and the route is not reported twice', fps(r).join() === 'limiter-unmounted|login|login/server.js|loginLimiter' && r.findings[0].where.endpoints?.[0]?.route === '/api/login', fps(r).join(', '));
   const k = copy(RL, 'header-key', { twin: 'clean' });
   const g = join(k, 'reset', 'server.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace('keyGenerator: (req) => req.socket.remoteAddress', "keyGenerator: (req) => req.get('X-Forwarded-For') ?? req.socket.remoteAddress"));
-  ok("rate-limits: an express-rate-limit keyGenerator reading X-Forwarded-For is reported", fps(scan(k, { only: LIM })).join() === 'limiter-spoofable-key|reset|reset/server.js|otpLimiter', fps(scan(k, { only: LIM })).join(', '));
+  ok("rate-limits: an express-rate-limit keyGenerator reading X-Forwarded-For is reported", fps(beside(scan(k, { only: LIM }))).join() === 'limiter-spoofable-key|reset|reset/server.js|otpLimiter', fps(beside(scan(k, { only: LIM }))).join(', '));
   const u = copy(RL, 'use-before', { twin: 'vulnerable' });
   const h = join(u, 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace("app.post('/api/signup',", "app.use('/api/signup', rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));\napp.post('/api/signup',"));
-  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(scan(u, { only: LIM })).some((x) => x.startsWith('auth-rate-limit|.|')), fps(scan(u, { only: LIM })).join(', '));
+  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(beside(scan(u, { only: LIM }))).some((x) => x.startsWith('auth-rate-limit|.|')), fps(beside(scan(u, { only: LIM }))).join(', '));
   const v = scan(copy(RL, 'notes', { twin: 'vulnerable' }), { only: LIM });
-  ok('rate-limits: the Supabase auth sign-in is noted as limited by the service', v.kerckhoffs.checks[LIM.join('+')].notes.some((n) => n.includes('POST /api/auth/login') && n.includes('managed auth service')), JSON.stringify(v.kerckhoffs.checks[LIM.join('+')].notes));
+  ok('rate-limits: the Supabase auth sign-in is by hand, as the service has limits of its own', v.findings.some((f) => f.fingerprint === 'auth-rate-limit|.|server.js|POST /api/auth/login' && /managed auth service/.test(f.kerckhoffs.byHand?.why ?? '')));
 }
 
 // ---- Injection (k31 to k35) ----

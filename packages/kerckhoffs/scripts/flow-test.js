@@ -40,7 +40,7 @@ is('redirect: a Next.js route sends the visitor where the address says', { 'app/
 is('redirect: glued to the origin with no slash between', { 'app/auth/confirm/route.ts': ROUTE('return NextResponse.redirect(`${new URL(request.url).origin}${next}`);') }, 'unsafe-url-scheme problem app/auth/confirm/route.ts:5');
 is('redirect: the origin, a slash, then the value', { 'app/auth/confirm/route.ts': ROUTE('return NextResponse.redirect(`${new URL(request.url).origin}/${next}`);') }, []);
 is('redirect: this address again, with another path', { 'proxy.ts': "import { NextResponse } from 'next/server';\nexport function proxy(request) { const url = request.nextUrl.clone(); url.pathname = '/login'; url.searchParams.set('from', request.nextUrl.pathname);\n return NextResponse.redirect(url); }" }, []);
-is('redirect: where a sign-in service says, asked with the code from the request', { 'app/api/callback/route.ts': "import { provider } from '@acme/sign-in';\nexport async function GET(request) { const code = request.nextUrl.searchParams.get('code');\n const result = await provider.finish(code);\n return NextResponse.redirect(result.url); }" }, []);
+is('redirect: where a sign-in service says, asked with the code from the request', { 'app/api/callback/route.ts': "import { provider } from '@acme/sign-in';\nexport async function GET(request) { const code = request.nextUrl.searchParams.get('code');\n const result = await provider.finish(code);\n return NextResponse.redirect(result.url); }" }, 'unsafe-url-scheme hand app/api/callback/route.ts:4');
 is('redirect: a fixed address that carries the value', { 'app/api/callback/route.ts': "export async function GET(request) { const to = new URL('/sign-in', request.url);\n to.searchParams.set('next', request.nextUrl.searchParams.get('next'));\n return NextResponse.redirect(to); }" }, []);
 is('url: this page again, with its own path and query', { 'src/a.ts': "const url = new URL(location.href); url.searchParams.delete('x');\nlocation.replace(`${url.pathname}${url.search}`);" }, []);
 is('html: the text of an error', { 'src/a.js': "export async function go(box) { try { await start(); } catch (err) {\n box.innerHTML = `<p>${err.message}</p>`; } }" }, 'html-sink hand src/a.js:2');
@@ -49,7 +49,7 @@ is('redirect: a check that asks only whether it is text', { 'app/api/go/route.ts
 is('redirect: this address over https', { 'src/a.ts': "app.use((req, res) => { const host = req.headers['x-forwarded-host'] || req.headers.host;\n res.redirect(`https://${host}${req.url}`); });" }, []);
 is('redirect: the host compared with this one', { 'src/a.ts': "const to = new URL(new URLSearchParams(location.search).get('to')); const host = to.hostname.toLowerCase();\nconst ok = host === 'localhost' || host === location.hostname; if (ok)\n location.replace(to.toString());" }, []);
 is('redirect: a host that only begins like this one', { 'src/a.ts': "const to = new URL(new URLSearchParams(location.search).get('to')); const host = to.hostname;\nconst ok = host.startsWith('acme'); if (ok)\n location.replace(to.toString());" }, 'unsafe-url-scheme problem src/a.ts:3');
-is('redirect: a row the token names', { 'src/a.ts': "app.get('/c/:token', async (req, res) => { const [row] = await sql`SELECT url FROM links WHERE token = ${req.params.token}`;\n res.redirect(row.url); });" }, []);
+is('redirect: a row the token names', { 'src/a.ts': "app.get('/c/:token', async (req, res) => { const [row] = await sql`SELECT url FROM links WHERE token = ${req.params.token}`;\n res.redirect(row.url); });" }, 'unsafe-url-scheme hand src/a.ts:2');
 is('redirect: a helper that means to make it safe', { 'lib/safe.ts': "export function safePath(req, raw) { const u = parse(raw, req); if (u && known(u)) return raw; return raw ? raw : '/'; }", 'app/api/go/route.ts': "import { safePath } from '../../../lib/safe';\nexport async function GET(request) { const to = safePath(request, request.nextUrl.searchParams.get('to'));\n return NextResponse.redirect(new URL(to, request.nextUrl.origin)); }" }, 'unsafe-url-scheme hand app/api/go/route.ts:3');
 const FILTER = 'redirect-filter problem app/auth/confirm/route.ts:5';
 const OWN = (body) => ({ 'app/auth/confirm/route.ts': `${ROUTE('redirect(safeRedirect(next));')}\nfunction safeRedirect(to) { ${body} }` });
@@ -93,6 +93,27 @@ is('html: a Vue template and its script', { 'src/A.vue': "<script setup lang=\"t
 is('html: a Svelte page that shows a comment', { 'src/A.svelte': '<script>\nlet { comment } = $props();\n</script>\n{@html comment.body}' }, 'html-sink problem src/A.svelte:4');
 
 const DB = (body) => `import { db } from './db.js';\n${body}`;
+// Beside each thing that is proved stands one that only carries its name.
+const SHOW = (v, top = '') => ({ 'src/a.js': `${top}\nexport function show(el, review) {\n el.innerHTML = ${v}; }` });
+is('sign: a sanitizer that no file defines', SHOW('sanitizeHtml(review.text)'), 'html-sink hand src/a.js:3');
+is('sign: the same, from its package', SHOW('sanitizeHtml(review.text)', "import sanitizeHtml from 'sanitize-html';"), []);
+is('sign: he.decode, from the package that also escapes', SHOW('he.decode(review.text)', "import he from 'he';"), 'html-sink hand src/a.js:3');
+is('proof: he.encode', SHOW('he.encode(review.text)', "import he from 'he';"), []);
+is('sign: a swap that puts back what it took', SHOW("review.text.replace(/[<>]/g, (m) => m)"), 'html-sink problem src/a.js:3');
+is('proof: a swap that looks in a table of what to put', SHOW("review.text.replace(/[<>]/g, (m) => MAP[m])", "const MAP = { '<': '&lt;', '>': '&gt;' };"), []);
+is('sign: a type that says number', { 'src/a.ts': "export async function go(el: HTMLElement) { const n: number = (await (await fetch('/n')).json()).n;\n el.innerHTML = `<b>${n}</b>`; }" }, 'html-sink hand src/a.ts:2');
+is('proof: Number()', { 'src/a.ts': "export async function go(el: HTMLElement) { const n = Number((await (await fetch('/n')).json()).n);\n el.innerHTML = `<b>${n}</b>`; }" }, []);
+is('sign: a max that is not the one of Math', SHOW("board.max(review.text)", "import board from './board.txt.js';"), 'html-sink hand src/a.js:3');
+is('sign: a script by its path', { 'scripts/a.js': "import { execSync } from 'node:child_process';\nexport const go = (x) =>\n execSync(`zip ${x.name}`);" }, 'shell-exec hand scripts/a.js:3');
+is('proof: a command built from this machine alone', { 'scripts/a.js': "import { execSync } from 'node:child_process';\nexport const go = () =>\n execSync(`zip ${process.argv[2]}`);" }, []);
+is('sign: a schema of no known library', { 'src/a.ts': DB("import { z } from './mine';\nconst Body = z.object({ dir: z.enum(['asc', 'desc']) });\nexport const list = (req) => { const b = Body.parse(req.body);\n return db.query(`SELECT * FROM t ORDER BY a ${b.dir}`); };") }, 'sql-concat problem src/a.ts:5');
+is('sql: a header that a proxy sets, which the caller can send', { 'src/a.ts': DB("export const log = (req) =>\n db.query(`INSERT INTO hits VALUES ('${req.headers['x-forwarded-for']}')`);") }, 'sql-concat problem src/a.ts:3');
+is('sql: encodeURIComponent leaves a quote', { 'src/a.ts': DB("export const log = (req) =>\n db.query(`INSERT INTO hits VALUES ('${encodeURIComponent(req.query.a)}')`);") }, 'sql-concat problem src/a.ts:3');
+is('sql: what a pattern found in the request', { 'src/a.ts': DB("export const log = (req) =>\n db.query(`SELECT * FROM t WHERE a = '${/a=(.*)/.exec(req.url)[1]}'`);") }, 'sql-concat problem src/a.ts:3');
+is('redirect: held to an origin that the request names too', { 'app/api/go/route.ts': ROUTE("const u = new URL(next); if (u.origin !== searchParams.get('from')) return; return NextResponse.redirect(next);") }, 'unsafe-url-scheme problem app/api/go/route.ts:5');
+is('redirect: only https is asked for', { 'app/api/go/route.ts': ROUTE("if (!next.startsWith('https://')) return; return NextResponse.redirect(next);") }, 'unsafe-url-scheme problem app/api/go/route.ts:5');
+is('html: a size that a thing in a shop has', { 'src/a.js': "export async function go(el) { const item = await (await fetch('/i')).json();\n el.innerHTML = `<b>${item.size}</b>`; }" }, 'html-sink hand src/a.js:2');
+is('html: packed code is said once', { 'public/x.min.js': "a.innerHTML=b;" }, 'html-sink hand public/x.min.js:1');
 is('sql: conditions the code writes, values apart', { 'src/a.ts': DB("export async function GET(req) { const where = []; const params = []; if (req.query.reason) { where.push('reason = ?'); params.push(req.query.reason); }\n return db.query(`SELECT * FROM t WHERE ${where.join(' AND ')}`, params); }") }, []);
 is('sql: conditions that hold the value', { 'src/a.ts': DB("export async function find(req) { const where = []; if (req.query.reason) where.push(`reason = '${req.query.reason}'`);\n return db.query(`SELECT * FROM t WHERE ${where.join(' AND ')}`); }") }, 'sql-concat problem src/a.ts:3');
 is('sql: a table from a list in the code', { 'src/a.ts': DB("const tables = ['a', 'b'] as const;\nexport async function clear() { for (const table of tables)\n await db.query(`DELETE FROM ${table} WHERE old`); }") }, []);
@@ -141,7 +162,7 @@ is('eval: a timer that is only a name', { 'src/A.tsx': "import { useState } from
 is('eval: Redis runs Lua, and a type runs nothing', { 'src/a.ts': 'interface Client { eval(script: string, keys: number): Promise<unknown> }\nexport const go = (redis: Client, s: string) => redis.eval(s, 1);' }, []);
 is('eval: a sum the code made', { 'src/a.ts': "const ops = ['+', '-'];\nexport const sum = () => { const a = Math.floor(Math.random() * 9); const text = a.toString() + ops[1] + '3';\n return eval(text); };" }, []);
 is('eval: a rule from the request', { 'src/a.ts': "app.post('/x', (req, res) => {\n eval(req.body.rule); });" }, 'eval problem src/a.ts:2'.replace('eval', 'dynamic-eval'));
-is('eval: a tool the project carries with it', { '.yarn/releases/yarn-4.0.2.cjs': "module.exports = (x) => new Function('a', x);" }, []);
+is('eval: a tool the project carries with it', { '.yarn/releases/yarn-4.0.2.cjs': "module.exports = (x) => new Function('a', x);" }, 'dynamic-eval hand .yarn/releases/yarn-4.0.2.cjs:1');
 
 rmSync(base, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
