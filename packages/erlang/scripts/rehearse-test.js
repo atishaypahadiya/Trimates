@@ -160,6 +160,9 @@ for (const limit of [7, 34, 90, 150]) {
   ok('climb: it stays under its cap', Math.max(...at.rates) === 60);
   const weak = await climb(fake({ sendable: 50 }).run).then(() => null, (e) => e.message);
   ok('climb: a load that could not be sent is not blamed on the app', /could not be sent/.test(weak ?? ''), String(weak));
+  { const f = fake({ limit: 90 }); let n = 0;
+    const once = await climb((rate, o) => (++n === 4 ? { answered: 10, errors: 0, unsent: 90, p95Ms: 5 } : f.run(rate, o))).then((c) => c.holds, (e) => e.message);
+    ok('climb: one step whose load could not be sent is sent again before the run is given up', once > 80 && once <= 90, String(once)); }
   ok('climb: errors over 1% bend it, and 1% does not', judge({ answered: 980, errors: 20, unsent: 0, p95Ms: 5 }) === 'errors' && judge({ answered: 990, errors: 10, unsent: 0, p95Ms: 5 }) === null);
   ok('climb: an app that dies bends', judge({ died: true }) === 'it died');
 }

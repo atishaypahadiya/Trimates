@@ -23,7 +23,9 @@ export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.
   const steps = [];
   let fresh = true;
   const one = async (rate, kind, secs = seconds) => {
-    const s = await run(rate, { seconds: secs, fresh });
+    let s = await run(rate, { seconds: secs, fresh });
+    // A moment in which the machine could not send says nothing of the app.
+    if (judge(s)?.invalid) s = await run(rate, { seconds: secs, fresh: true });
     const why = judge(s);
     if (why?.invalid) throw new Error(`${why.invalid} (${rate} a second)`);
     fresh = why !== null;
