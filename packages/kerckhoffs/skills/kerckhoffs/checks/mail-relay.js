@@ -19,7 +19,8 @@ import { Flow, bare, children } from '../lib/flow.js';
 import { handlerOf, keyOf, ownRoutes } from '../lib/rows.js';
 import { follower } from '../lib/follow.js';
 import { layersOn, layersBefore, limits, notBuilt, NOT_BUILT } from '../lib/guards.js';
-import { closedBy } from './unauthenticated-read.js';
+import { Quiet } from '../lib/quiet.js';
+import { closedFor } from './unauthenticated-read.js';
 import { TESTY } from './secret-in-url.js';
 
 export const CHECK = 'mail-relay';
@@ -53,7 +54,8 @@ export function run(root) {
       judged++;
       const mail = mailsIn(h, flow).find((m) => sent(m.to, m.f).length && m.says.some((n) => sent(n, m.f).some((s) => !ABOUT.test(s.field ?? ''))));
       if (!mail) continue;
-      const closed = closedBy(follow, ctx, r, uses, h, mail.node);
+      const quiet = new Quiet();
+      const closed = closedFor(quiet, follow, ctx, r, uses, h, mail.node);
       if (closed === false) continue;
       const limited = !r.kind && [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses)].some(limits);
       const doubt = closed ?? (r.kind === 'action' && notBuilt(follow, ctx, r) ? NOT_BUILT : null) ?? (limited ? 'a limit on requests stands before it, and how many mails that lets through could not be told' : null);
@@ -71,7 +73,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: 'Refuse whoever is not signed in before the mail is made. Take the recipient from your own records, not from the request, keep the subject and the text in the code, and limit how many go out for one account.' },
         }, file),
       });
-      findings.push(doubt ? byHand(f, doubt) : f);
+      findings.push(quiet.tell(doubt ? byHand(f, doubt) : f));
     }
   });
   return { findings, run: { routes: judged, notes }, incomplete: gaps };

@@ -42,6 +42,8 @@ import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
 import { onlyPicks, restrictedTo } from '../lib/guards.js';
+import { Quiet } from '../lib/quiet.js';
+import { adminFor, programFor } from '../lib/proofs.js';
 
 export const CHECK = 'flow-order';
 export const REASONS = quiet(CHECK, {
@@ -351,10 +353,9 @@ export function run(root) {
     for (const r of routes) {
       if (!r.handler) continue;
       const mw = middlewareOf(r, uses);
-      if (mw.some((m) => m.name && ADMIN.test(m.name))) continue;
       const { from, to } = r.handler;
       const g = guardAt(tokens, from, to);
-      if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
+      const named = mw.some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       const ctx = follow.own(file, text, tokens);
       const around = (i) => `${r.path} ${r.handler.name ?? ''} ${text.slice(tokens[Math.max(from, i - 60)].start, tokens[i].start)}`;
       const word = (i) => (tokens[i].type === 'name' || tokens[i].type === 'str' && isPunct(tokens[i + 1], ':') ? tokens[i + 2].value : tokens[i].value.match(DONE_SQL)?.[0].match(/'(\w+)'/)?.[1] ?? 'paid').toLowerCase();
@@ -363,15 +364,18 @@ export function run(root) {
       const w = sold ?? all[0] ?? -1;
       if (w < 0) continue;
       const who = restrictedTo(follow, ctx, from, w);
-      if (who === 'admin') continue;
       judged++;
-      if (mw.some((m) => m.name && SIGNED.test(m.name)) || confirmed(tokens, from, to)) continue;
+      const quiet = new Quiet();
+      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, w, named || who === 'admin')) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
+      quiet.sign(mw.some((m) => m.name && SIGNED.test(m.name)), 'a layer in front of it is named like a check of the sender\'s signature, and that it refuses a wrong one was not followed');
+      quiet.sign(confirmed(tokens, from, to), 'the payment provider seems to be asked first, and that an unpaid order is refused was not followed');
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line };
       const locations = write.line === route.line ? [route] : [route, write];
       report({ method: r.method, path: r.path, file }, write, locations);
       if (sold === undefined) byHand(findings.at(-1), 'what it marks as done is not named like something that is paid for, and whether it is could not be told');
       else if (who) byHand(findings.at(-1), 'it asks for a permission first, and whether those who are given it may mark a payment by hand could not be told');
+      quiet.tell(findings.at(-1));
     }
   });
   const columns = columnsIn(root, []);

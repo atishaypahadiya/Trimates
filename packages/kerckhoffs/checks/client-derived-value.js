@@ -41,6 +41,8 @@ import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
 import { aboutWrite, heldToCaller, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
 import { projectOf } from '../lib/refs.js';
+import { Quiet } from '../lib/quiet.js';
+import { adminFor, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'client-derived-value';
 export const REASONS = quiet(CHECK, {
@@ -548,7 +550,7 @@ function whoseWord(follow, ctx, r, hit, near) {
   const { from } = r.handler;
   const { field, local, w } = hit;
   const about = `${r.kind === 'action' ? r.handler.name : r.path} ${aboutWrite(ctx, from, w.at)}`;
-  if (OWNERS.test(field)) return local && heldToCaller(ctx, from, w.at, local) ? 'theirs' : null;
+  if (OWNERS.test(field)) return local && heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) ? 'theirs' : local && heldToCaller(ctx, from, w.at, local) ? 'it seems to be compared with whoever is calling first, and that any other is refused was not followed' : null;
   if (/^status$/i.test(field)) {
     const words = local ? wordsFor(follow, ctx, from, w.at, local) : null;
     if (words && weighWords(field, words) === 'ok') return 'theirs';
@@ -595,10 +597,9 @@ export function run(root) {
     const { routes, uses: appUses } = routesIn(file, text, tokens);
     for (const r of routes) {
       if (!r.handler?.req) continue;
-      if (middlewareOf(r, appUses).some((m) => m.name && ADMIN.test(m.name))) continue;
       const { from, to, req } = r.handler;
       const g = guardAt(tokens, from, to);
-      if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
+      const named = middlewareOf(r, appUses).some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       const body = bodyIn(tokens, from, to, req);
       const locals = new Map([...body.fields].filter(([, v]) => DERIVED.test(v.field)));
       if (!locals.size && !body.direct.some((d) => DERIVED.test(d.field))) continue;
@@ -608,7 +609,8 @@ export function run(root) {
       if (!found.length) continue;
       const ctx = follow.own(file, text, tokens);
       const who = restrictedTo(follow, ctx, from, found[0].w.at);
-      if (who === 'admin') continue;
+      const quiet = new Quiet();
+      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses: appUses }, found[0].w.at, named || who === 'admin'))) continue;
       const near = { money: takesMoney(follow, projectOf(root, file) ?? '.'), runs: middlewareOf(r, appUses).some((m) => m.name && RUNS_IT.test(m.name)) };
       const words = new Map(found.map((h) => [h, whoseWord(follow, ctx, r, h, near)]));
       const wrong = found.filter((h) => words.get(h) === null);
@@ -625,6 +627,7 @@ export function run(root) {
       }
       report({ ...r, file }, fields, locations);
       if (why) byHand(findings.at(-1), why);
+      quiet.tell(findings.at(-1));
     }
   });
   const columns = columnsIn(root, []);

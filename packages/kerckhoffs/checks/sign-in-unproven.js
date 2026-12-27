@@ -25,6 +25,8 @@ import { follower, callsIn } from '../lib/follow.js';
 import { asksWho, before, behind, byCookie, isRouter, provedByProgram } from '../lib/guards.js';
 import { flat, isName, isPunct } from '../lib/js.js';
 import { TESTY } from './secret-in-url.js';
+import { Quiet } from '../lib/quiet.js';
+import { callerFor, programFor, proofAsked } from '../lib/proofs.js';
 
 export const CHECK = 'sign-in-unproven';
 const WHO = /^(?:e_?mail|email_?address|user_?name|login|phone(?:_?number)?|user_?id|account_?id|google_?id|github_?id|facebook_?id|apple_?id|provider_?(?:account_?)?id|firebase_?uid|uid|sub|open_?id)$/i;
@@ -77,7 +79,7 @@ export function run(root) {
       const read2 = [...body.fields.values(), ...body.direct].map((x) => x.field);
       const all = flat(tokens, from, to);
       all.forEach((t, k) => { if (t.type === 'name' && body.wholes.has(t.value) && isPunct(all[k + 1], '.') && all[k + 2]?.type === 'name' && !isPunct(all[k - 1], '.')) read2.push(all[k + 2].value); });
-      if (!read2.some((x) => WHO.test(x)) || read2.some((x) => PROOF.test(x))) continue;
+      if (!read2.some((x) => WHO.test(x))) continue;
       const ctx = follow.own(file, text, tokens);
       const reach = follow.reach(ctx, [from, to]);
       if (!handsBack(tokens, from, to) || !makesSession(reach)) continue;
@@ -89,10 +91,13 @@ export function run(root) {
       });
       if (!looked) continue;
       const calls = [...reach.packages, ...reach.lost, ...reach.bodies.flatMap(({ ctx: c, range }) => callsIn(c.tokens, ...range))];
-      if (calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '') || SENDS_MAIL.test(c.name))) continue;
-      if (reach.bodies.some(({ ctx: c, range }) => flat(c.tokens, ...range).some((t, k, l) => isName(t, ['headers', 'NODE_ENV']) && isPunct(l[k - 1], '.')))) continue;
-      if (byCookie(reach) === 'yes' && !/session/.test(all.map((t) => t.value).join(' '))) continue;
-      if (middlewareOf(r, uses).some((m) => authMiddleware(m.name) && !isRouter(follow, ctx, m.name)) || behind(follow, ctx, r, uses, asksWho) || provedByProgram(follow, ctx, from, looked.at)) continue;
+      const quiet = new Quiet();
+      if (quiet.weigh(proofAsked(reach)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
+      quiet.sign(calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '')), 'something it calls is named like a check of a proof, and that a wrong one is refused was not followed');
+      quiet.sign(calls.some((c) => SENDS_MAIL.test(c.name)), 'it sends a mail, which may be what the sign-in rests on');
+      quiet.sign(read2.some((x) => PROOF.test(x)), 'it is sent something that may be the proof, and what is done with it was not followed');
+      if (reach.bodies.some(({ ctx: c, range }) => flat(c.tokens, ...range).some((t, k, l) => isName(t, ['headers', 'NODE_ENV']) && isPunct(l[k - 1], '.')))) quiet.sign(true, 'it reads a header or the mode it runs in, and what it does with that was not followed');
+      if (byCookie(reach) === 'yes' && !/session/.test(all.map((t) => t.value).join(' '))) quiet.sign(true, 'it reads a cookie, and what it does with that was not followed');
       const whole = all.some((t, k) => t.type === 'name' && body.wholes.has(t.value) && !isPunct(all[k - 1], '.') && !isPunct(all[k + 1], '.') && !isPunct(all[k + 1], '='));
       const who = read2.find((x) => WHO.test(x));
       const some = before(ctx, from, looked.at).calls.find((c) => !follow.target(ctx, c) && c.chain.length === 1 && flat(tokens, ...c.args).some((t) => t.type === 'name' && locals.has(t.value)));
@@ -109,7 +114,7 @@ export function run(root) {
           fix: { kind: 'guided', locations: [route, ...(at.line === route.line ? [] : [at])], note: 'Have the page send the ID token or the code the provider gave it, verify that on the server with the provider\'s library, and find the account by the address in the verified token. For an email alone, send a one-time code there first.' },
         }, file),
       });
-      findings.push(doubt ? byHand(f, doubt) : f);
+      findings.push(quiet.tell(doubt ? byHand(f, doubt) : f));
     }
   });
   return { findings, run: { routes: judged, notes }, incomplete: gaps };

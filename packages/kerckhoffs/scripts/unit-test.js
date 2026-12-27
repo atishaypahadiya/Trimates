@@ -1728,7 +1728,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const cleared = (head) => serve(`app.delete('/items', async (req, res) => { ${head} await prisma.item.deleteMany(); res.end(); });`);
   has('a cookie that holds a preference', 'unauthenticated-write', cleared('const locale = req.cookies.locale; if (!locale) return res.status(400).end();'), 'problem');
   has('one that is read by a call', 'unauthenticated-write', cleared("const look = req.cookies.get('theme'); if (!look) return res.status(400).end();"), 'problem');
-  has('one that holds a session', 'unauthenticated-write', cleared('const sid = req.cookies.sid; if (!sid) return res.status(401).end();'), '');
+  has('one that holds a session', 'unauthenticated-write', cleared('const sid = req.cookies.sid; if (!sid) return res.status(401).end();'), 'hand');
 
   const signed = (does, head) => serve(`${does}\napp.get('/customers', async (req, res) => { ${head} res.json(await prisma.customer.findMany()); });`);
   const TELLS = "function verifySignature(req) { return req.headers['x-sig'] === process.env.SIG; }";
@@ -1752,7 +1752,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
 
   const notes = (where) => serve(`app.get('/notes', async (req, res) => { res.json(await prisma.note.findMany({ where: { ${where} }, include: { customer: true } })); });`);
   has('rows asked for as not published', 'unauthenticated-read', notes('published: false'), 'hand');
-  has('rows asked for as published', 'unauthenticated-read', notes('published: true'), '');
+  has('rows asked for as published', 'unauthenticated-read', notes('published: true'), 'hand');
 
   const people = (asked, more = {}) => serve(`app.get('/users', seen, async (req, res) => { res.json(await prisma.user.findMany(${asked})); });`, SEEN, more);
   has('a search among everybody\'s mail addresses', 'password-hash-sent', people('{ where: { email: { contains: req.query.q } } }'), 'problem');
@@ -3331,7 +3331,7 @@ const fileOf = (f) => f.where.locations[0].file;
   caught('object-ownership', 'the same page where no action treats the owner as more than a member', bills, { 'app/actions.js': BILLING('', '') });
 
   const PLAIN = 'await prisma.payee.create({ data: { name, wallet } });';
-  caught('unauthenticated-write', 'a row for whoever sends it, beside the start of a sign-in from a terminal', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('await db.insert(cliAuthRequests).values({ name });') });
+  caught('unauthenticated-write', 'a row for whoever sends it, beside the start of a sign-in from a terminal', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('await db.insert(cliAuthRequests).values({ name });') }, 'by hand');
   caught('unauthenticated-write', 'a row for whoever sends it, beside a call to an API that asks for itself', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('await apiClient.delete(`payees/${name}`);') });
   caught('unauthenticated-write', 'a row for whoever sends it, beside one that a mailed token opens', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('const { poll_token } = req.body;\n  await prisma.payee.delete({ where: { hash: hashOf(poll_token) } });').replace('{ name, wallet } = req.body', '{ poll_token: name, wallet } = req.body') }, 'by hand');
 
@@ -3603,14 +3603,15 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const all = 'res.json(await prisma.customer.findMany());';
   const get = (body, layer = '', path = '/customers') => app(`app.get('${path}', ${layer}async (req, res) => { ${body} });`);
   says(C, 'every customer, to anyone', get(all), 'problem');
-  says(C, 'the same behind a middleware', app(`import { requireUser } from './auth.js';\napp.get('/customers', requireUser, async (req, res) => { ${all} });`), 'nothing');
+  says(C, 'the same behind a middleware', app(`import { requireUser } from './auth.js';\napp.get('/customers', requireUser, async (req, res) => { ${all} });`), 'by hand');
+  says(C, 'the same behind a middleware whose code refuses', app(`import { requireUser } from './auth.js';\napp.get('/customers', requireUser, async (req, res) => { ${all} });`, { 'src/auth.js': "export const requireUser = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };\n" }), 'nothing');
   says(C, 'the same behind a guard called in the handler', get(`if (!req.user) return res.status(401).end(); ${all}`), 'nothing');
   says(C, 'who is calling is read, and nobody is refused', get(`const mine = req.cookies.sid; log(mine); ${all}`), 'by hand');
   says(C, 'only the names', get('res.json(await prisma.customer.findMany({ select: { id: true, name: true } }));'), 'nothing');
   says(C, 'read whole and answered by name', get('const all = await prisma.customer.findMany(); res.json(all.map((c) => ({ name: c.name })));'), 'nothing');
   says(C, 'the phone and address of a shop', get('res.json(await prisma.shop.findMany());', '', '/shops'), 'nothing');
   says(C, 'the people behind something else', get('res.json(await prisma.note.findMany({ include: { customer: true } }));', '', '/notes'), 'problem');
-  says(C, 'the same where only what is published is asked for', get('res.json(await prisma.note.findMany({ where: { published: true }, include: { customer: true } }));', '', '/notes'), 'nothing');
+  says(C, 'the same where only what is published is asked for', get('res.json(await prisma.note.findMany({ where: { published: true }, include: { customer: true } }));', '', '/notes'), 'by hand');
   says(C, 'one by a number that counts up', get('res.json(await prisma.customer.findUnique({ where: { id: Number(req.params.id) } }));', '', '/customers/:id'), 'problem');
   says(C, 'one by an id nobody can guess', get('res.json(await prisma.note.findUnique({ where: { id: req.params.id }, include: { customer: true } }));', '', '/notes/:id'), 'by hand');
   says(C, 'the name and role of every account', get('res.json(await prisma.user.findMany({ select: { username: true, role: true } }));', '', '/login'), 'problem');
@@ -3632,7 +3633,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the names of clients alone', bills('postgresql', 'clientName'), 'nothing');
   const router = (mount) => ({ ...app(`import customers from './customers.js';\n${mount}`), 'src/customers.js': `import { Router } from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst router = Router();\nrouter.get('/', async (req, res) => { ${all} });\nexport default router;\n`, 'src/auth.js': "export const known = (req, res, next) => { if (!req.cookies.sid) return res.status(401).end(); next(); };\n" });
   says(C, 'a router another file mounts with nothing before it', router("app.use('/customers', customers);"), 'problem');
-  says(C, 'one mounted behind a function that turns strangers away', router("import { known } from './auth.js';\napp.use('/customers', known, customers);"), 'nothing');
+  // The function asks for a cookie to be there, and anybody can write one.
+  says(C, 'one mounted behind a function that turns strangers away', router("import { known } from './auth.js';\napp.use('/customers', known, customers);"), 'by hand');
   says(C, 'one that nothing mounts', router(''), 'by hand');
   says(C, 'one mounted behind a rule of the office', router("const office = (req, res, next) => { if (!allowed(req.ip)) return res.status(403).end(); next(); };\napp.use('/customers', office, customers);"), 'by hand');
   says(C, 'a handler and a query kept in other files', { ...app("import { list } from './list.js';\napp.get('/customers', list);"), 'src/list.js': "import { everyone } from './store.js';\nexport const list = async (req, res) => { const found = await everyone(); return res.status(200).json({ found }); };\n", 'src/store.js': "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport const everyone = () => prisma.customer.findMany();\n" }, 'problem');
@@ -3686,10 +3688,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const go = 'const user = await db.user.findUnique({ where: { email } }); const token = issue(user); res.json({ token });';
   says(C, 'an email from the body is believed', app(`const { email, provider } = req.body; ${go}`), 'problem');
   says(C, "the provider's token is verified", app(`const { idToken } = req.body; const { email } = await verifyIdToken(idToken); ${go}`), 'nothing');
-  says(C, 'a password is asked for', app(`const { email, password } = req.body; if (!(await compare(password))) return res.status(401).end(); ${go}`), 'nothing');
+  says(C, 'a password is asked for', app(`const { email, password } = req.body; if (!(await compare(password))) return res.status(401).end(); ${go}`), 'by hand');
+  says(C, 'a password is asked for, by a package that is known', app(`const { email, password } = req.body; if (!(await bcrypt.compare(password, await hashOf(email)))) return res.status(401).end(); ${go}`, '', "import bcrypt from 'bcrypt';"), 'nothing');
+  says(C, 'a password that is compared, and the answer thrown away', app(`const { email, password } = req.body; await bcrypt.compare(password, await hashOf(email)); ${go}`, '', "import bcrypt from 'bcrypt';"), 'by hand');
   says(C, 'the account is found, and no session given', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); res.json({ known: !!user });'), 'nothing');
-  says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'nothing');
-  says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'nothing');
+  says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'by hand');
+  says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'by hand');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
 }
 
@@ -3702,12 +3706,13 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'through a helper of the app', app('await sendEmail(req.body.to, req.body.subject, req.body.html);', '', 'async function sendEmail(to, subject, html) { await mailer.sendMail({ to, subject, html }); }'), 'problem');
   says(C, 'a contact form, to its owner', app('await mailer.sendMail({ to: process.env.OWNER, replyTo: req.body.email, subject: "Contact", text: req.body.message });'), 'nothing');
   says(C, 'the words of the app, with a name in them', app('const { email, name } = req.body; await mailer.sendMail({ to: email, subject: "Welcome", html: `<p>Hi ${name}</p>` });'), 'nothing');
-  says(C, 'a caller who is signed in', app('const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });', 'requireAuth, '), 'nothing');
+  says(C, 'a caller who is signed in', app('const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });', 'requireAuth, '), 'by hand');
+  says(C, 'a caller whom a middleware here lets by', app('const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });', 'requireAuth, ', 'const requireAuth = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };'), 'nothing');
   says(C, 'refused first without a session', app('if (!req.session.user) return res.status(401).end(); const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });'), 'nothing');
   says(C, 'a socket and not a mail', app('ws.send({ to: req.body.to, message: req.body.message });'), 'nothing');
   const next = (body) => ({ 'package.json': '{"dependencies":{"next":"15.1.0","resend":"4.0.0"}}', 'app/api/send/route.ts': `import { Resend } from 'resend';\nconst resend = new Resend(process.env.RESEND_API_KEY);\nexport async function POST(request: Request) {\n  const { to, subject, message } = await request.json();\n  ${body}\n  await resend.emails.send({ from: 'a@example.com', to, subject, html: message });\n  return Response.json({ ok: true });\n}\n` });
   says(C, 'a route of Next.js with Resend', next(''), 'problem');
-  says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'nothing');
+  says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'by hand');
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).

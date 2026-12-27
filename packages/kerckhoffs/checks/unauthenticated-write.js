@@ -44,6 +44,8 @@ import { expressRoutes, keepsUpload, madeActions } from '../lib/handlers.js';
 import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
+import { Quiet } from '../lib/quiet.js';
+import { callerFor, programFor } from '../lib/proofs.js';
 
 export const CHECK = 'unauthenticated-write';
 export const REASONS = quiet(CHECK, {
@@ -287,22 +289,27 @@ export function run(root) {
       const w = stored ? stored.at : at.ctx === ctx && here >= 0 ? here : to;
       judged++;
       const layers = layer ? [layer] : r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
-      if (layer === null || layers.some(asksWho) || authenticatedAt(r, uses, ctx.tokens, w) || callerKnown(follow, ctx, from, w) || provedByProgram(follow, ctx, from, w) || behind(follow, home, r, uses, asksWho)) continue;
+      const quiet = new Quiet();
+      const way = { r, ctx, home, uses, layer };
+      if (quiet.weigh(callerFor(follow, way, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
+      quiet.sign(layer === null, 'it is made by a function whose code was not found');
+      quiet.sign(layers.some(asksWho), 'a layer in front of it looks like a check of who is calling');
       const asks = asksAnyone(here >= 0 ? follow.reach(ctx, [from, w]) : reach);
-      if (asks) continue;
+      quiet.sign(asks, 'it seems to ask who is calling, and what it does with the answer was not followed');
       const sources = r.kind === 'action' && given ? given.flatMap(([a]) => (tokens[a].type === 'name' ? [[tokens[a].value]] : [])) : req ? ['params', 'body', 'query'].map((p) => [req, p]) : [];
       const sent = sentNames(ctx, from, to, sources);
-      if (ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value)) continue;
-      if (FOR_VISITORS.test(`${file.split('/').at(-1)} ${r.path.replace(/\([^)]*\)$/, '')} ${r.handler.name ?? ''}`.replace(/([a-z])([A-Z])/g, '$1 $2'))) continue;
+      if (ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value)) quiet.sign(true, 'it makes an account, which is most often open to everyone');
+      if (FOR_VISITORS.test(`${file.split('/').at(-1)} ${r.path.replace(/\([^)]*\)$/, '')} ${r.handler.name ?? ''}`.replace(/([a-z])([A-Z])/g, '$1 $2'))) quiet.sign(true, 'by its name it is for visitors who are not signed in');
       const project = projectOf(root, file) ?? '.';
       const spoken = `${aboutWrite(at.ctx, at.from, at.w)} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
-      if (UNDER_WAY.test(spoken)) continue;
+      quiet.sign(UNDER_WAY.test(spoken), 'by its name what it writes belongs to a sign-in that is under way');
       const why = stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent);
       const route = { file, line: r.line };
       const write = { file: at.ctx.file, line: at.ctx.tokens[at.w].line, column: at.ctx.tokens[at.w].column };
       report({ method: r.method, path: r.path, file }, write, signsPeopleIn(follow, project) ? OTHERS_ASK : NEVER_ASKS, false, write.file === file && write.line === route.line ? [route] : [route, write]);
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
       else if (why) byHand(findings.at(-1), why);
+      quiet.tell(findings.at(-1));
     }
     for (const r of routes) {
       if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || !r.handler) continue;
@@ -313,7 +320,8 @@ export function run(root) {
       const w = firstWrite(ctx, from, to);
       if (w < 0) continue;
       judged++;
-      if (authenticatedAt(r, uses, tokens, w) || callerKnown(follow, ctx, from, w) || !r.kind && follow.outside(file, asksWho)) continue;
+      const quiet = new Quiet();
+      if (quiet.weigh(callerFor(follow, { r, ctx, home, uses }, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line, column: tokens[w].column };
       const locations = write.line === route.line ? [route] : [route, write];
@@ -331,6 +339,7 @@ export function run(root) {
       ].join('');
       report({ method: r.method, path: r.path, file }, write, how, middlewareOf(r, uses).some((m) => authMiddleware(m.name)), locations);
       if (notBuilt(follow, ctx, r)) byHand(findings.at(-1), NOT_BUILT);
+      quiet.tell(findings.at(-1));
     }
   });
   const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] };

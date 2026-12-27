@@ -35,6 +35,7 @@ import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
 import { isRouter } from '../lib/guards.js';
+import { callerFor } from '../lib/proofs.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -202,17 +203,18 @@ export function run(root) {
       shape = { kind: 'mounts', prefixes: mounted.map((u) => u.path), at: { file, line: first.line, column: first.column }, name: null };
     }
     if (!shape) return;
-    const open = routes.filter((r) => r.handler
-      && !shape.prefixes.some((p) => under(r.path, p))
-      && !middlewareOf(r, uses).some((m) => authMiddleware(m.name))
-      && guardAt(tokens, r.handler.from, r.handler.to) < 0
-      && !saidPublic(r.method, r.path, CHECK));
-    if (!open.length) return;
+    const left = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.path, p)) && !callerFor(follow, { r, ctx, home: ctx, uses }, r.handler.to)?.proof);
+    // Left open on purpose, by the project's own brief.
+    const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK));
+    const open = asks.filter((r) => !middlewareOf(r, uses).some((m) => authMiddleware(m.name)) && guardAt(tokens, r.handler.from, r.handler.to) < 0);
+    if (!asks.length) return;
+    const doubt = open.length ? null : 'something named like a check of who is calling stands before each, and that it refuses a stranger was not followed';
+    if (doubt) open.push(...asks);
     const locations = [shape.at, ...open.map((r) => ({ file, line: r.line }))];
     const how = shape.kind === 'list'
       ? `the middleware asks for a session only on the paths in ${shape.name} (${shape.prefixes.join(', ')})`
       : `auth middleware is mounted on ${shape.prefixes.join(', ')} only`;
-    report(file, [shape.kind, shape.name ?? shape.prefixes.join(',')], how, open, locations);
+    report(file, [shape.kind, shape.name ?? shape.prefixes.join(',')], how, open, locations, doubt);
     if (open.every((r) => forAll(tokens, r))) byHand(findings.at(-1), 'every route that is open now answers what anyone may see, such as a health check, a page or a way to sign in, so only what is added later would start open');
   });
   const meta = { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] };

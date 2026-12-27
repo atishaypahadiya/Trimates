@@ -47,7 +47,11 @@ import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
 import { NOT_BUILT, behind, boundTo, guessable, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
+import { Quiet } from '../lib/quiet.js';
+import { adminFor, limitFor, limitIn, programFor } from '../lib/proofs.js';
 
+// Where a password or a code is first tried, or the end of the handler.
+const firstTry = (tokens, from, to) => callsIn(tokens, from, to).find((c) => /^(?:compare(?:Sync)?|verify\w*|sign_?in\w*|sign_?up\w*|log_?in\w*|authenticate\w*|send\w*)$/i.test(c.name))?.at ?? to;
 export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
 // Every database call is looked at, also through a client that is generated and
 // not in the repository.
@@ -1062,33 +1066,37 @@ export function run(root, { only = null } = {}) {
       if (!r.handler || !r.kind && sendsRequests(follow, ctx, r.call)) continue;
       const { from, to } = r.handler;
       const mw = middlewareOf(r, uses);
-      const limited = mw.some((m) => m.name && (names.has(m.name) || LIMIT_NAME.test(m.name))) || consumesIn(tokens, from, to, names).length > 0;
+      const quiet = new Quiet();
+      const limited = mw.some((m) => m.name && names.has(m.name)) || consumesIn(tokens, from, to, names).length > 0;
+      quiet.sign(mw.some((m) => m.name && LIMIT_NAME.test(m.name)), 'a layer in front of it is named like a limit, and that it counts and refuses was not followed');
       const body = text.slice(tokens[from].start, tokens[to].end);
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       const costly = isAuth || limited ? null : costlyIn(tokens, from, to);
-      if (!limited && (isAuth || costly) && behind(follow, ctx, r, uses, limits)) continue;
+      if (!limited && (isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(limitIn(follow, ctx, from, costly?.at ?? firstTry(tokens, from, to))))) continue;
       const counted = !limited && (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
-      if (counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null)) continue;
+      const first = counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null);
+      quiet.sign(first, 'something in it looks like a limit, and that tries are counted and refused was not followed');
       if (isAuth && !limited) {
-        if (MANAGED.test(body)) { notes.push(`${file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); continue; }
+        quiet.sign(MANAGED.test(body), 'it calls a managed auth service, whose own limits apply, and what they are is not in the code');
         const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
-        if (takes === 'nothing') continue;
-        const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : null;
+        if (quiet.proof(takes === 'nothing', 'it takes nothing that a script could try', { file, line: tokens[from].line })) continue;
+        const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : quiet.seen;
         if (!openAuth.has(project)) openAuth.set(project, []);
         openAuth.get(project).push({ r, file, why });
         continue;
       }
-      if (isAuth || limited || mw.some((m) => m.name && ADMIN.test(m.name))) continue;
+      if (isAuth || limited) continue;
       const c = costly;
       if (!c) continue;
       const who = restrictedTo(follow, ctx, from, c.at);
-      if (who === 'admin' || provedByProgram(follow, ctx, from, c.at)) continue;
-      const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
+      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, c.at, who === 'admin' || mw.some((m) => m.name && ADMIN.test(m.name)))) || quiet.weigh(programFor(follow, ctx, from, c.at))) continue;
+      const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
       const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
         costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),
         COSTLY_FIX, endpoints);
       if (why) byHand(said, why);
+      quiet.tell(said);
     }
     // Spoofable keys: keyGenerator of a middleware limiter, or a consume
     // call's argument, reading (directly or through one bound name) a

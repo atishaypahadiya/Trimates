@@ -74,7 +74,10 @@ import { follower } from '../lib/follow.js';
 import { expressRoutes } from '../lib/handlers.js';
 import { sentNames } from '../lib/standing.js';
 import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
+import { Quiet } from '../lib/quiet.js';
+import { programFor, sitesFor } from '../lib/proofs.js';
 
+const NO_COOKIE = 'whoever calls is known by a header that a browser never sends by itself';
 export const CHECK = 'csrf';
 // What another site can still do where the cookie is not sent along with a
 // form of its own: nothing the code can settle.
@@ -464,6 +467,7 @@ export function run(root) {
     }
     const open = [];
     const later = [];
+    const signs = [];
     for (const { r, ctx } of expressRoutes(follow, home, routes)) {
       if (!r.handler) continue;
       const { tokens, text } = ctx;
@@ -476,24 +480,31 @@ export function run(root) {
       const guarded = middlewareOf(r, uses).some((m) => m.name && GUARD_NAME.test(m.name)) || GUARD_TEXT.test(text.slice(tokens[from].start, tokens[to].end));
       if (r.method === 'GET') {
         const w = writesIn(ctx, from, to);
-        if (w < 0 || !authenticatedAt(r, uses, tokens, w) || provedByProgram(follow, ctx, from, w) || knownByCookie(follow, home, r, uses, ctx) === 'no') continue;
+        if (w < 0 || !authenticatedAt(r, uses, tokens, w)) continue;
+        const quiet = new Quiet();
+        if (quiet.weigh(programFor(follow, ctx, from, w)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
         const locations = [{ file, line: r.line }, ...(ctx !== home || tokens[w].line !== r.line ? [{ file: ctx.file, line: tokens[w].line }] : [])];
         const said = reads({ path: r.path, file }, { file: ctx.file, line: tokens[w].line }, locations);
         const little = mild(ctx, r);
         if (sameSiteOf(follow, proj) === 'strict') leftToPerson(said, HELD_BACK.strict);
         else if (little) leftToPerson(said, little);
+        quiet.tell(said);
         continue;
       }
-      if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || guarded) continue;
+      if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)) continue;
       if (!authenticatedAt(r, uses, tokens, to)) continue;
       const reach = follow.reach(ctx, [from, to]);
       const wrote = writesIn(ctx, from, to);
-      if (turnsOthersAway(reach) || behind(follow, home, r, uses, turnsOthersAway) || provedByProgram(follow, ctx, from, wrote < 0 ? to : wrote) || knownByCookie(follow, home, r, uses, ctx) === 'no') continue;
+      const quiet = new Quiet();
+      const at = wrote < 0 ? to : wrote;
+      if (quiet.weigh(sitesFor(follow, { r, ctx, home, uses }, at)) || quiet.weigh(programFor(follow, ctx, from, at)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
+      if (guarded || quiet.seen) { signs.push([{ ...r, ctx }, quiet.seen ?? 'a guard against forged requests is named in it, and that it refuses one was not followed']); continue; }
       const asked = !letsEverySite(follow, proj);
       if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }
       if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.')))))) continue;
       open.push({ ...r, ctx });
     }
+    for (const [why, list] of Map.groupBy(signs, ([, why]) => why)) unguarded(file, list.map(([r]) => r), false, null, why);
     if (!open.length) { if (later.length) unguarded(file, later, false, null, ASKED_FIRST); return; }
     const passes = (r) => { const { from, to } = r.handler; return !r.kind && writesIn(r.ctx, from, to) < 0 && r.ctx.tokens.slice(from, to + 1).some((t, k, all) => isName(t, 'next') && isPunct(all[k + 1], '(') && isPunct(all[k + 2], ')')); };
     const does = open.filter((r) => !passes(r));

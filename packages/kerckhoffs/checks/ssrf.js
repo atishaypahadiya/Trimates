@@ -35,6 +35,9 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { writtenAs } from '../lib/app/schema.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { Quiet } from '../lib/quiet.js';
+import { hostHeld } from '../lib/proofs.js';
+import { follower } from '../lib/follow.js';
 
 export const CHECK = 'ssrf';
 const SOURCES = ['body', 'query', 'params'];
@@ -481,11 +484,15 @@ export function run(root) {
           || (isName(t, ['followRedirects', 'followRedirect']) && isPunct(o[k + 1], ':') && isName(o[k + 2], 'false'))
           || (isName(t, ['agent', 'dispatcher']) && o.slice(k + 2, k + 6).some((x) => x.type === 'name' && AGENT.test(x.value))));
       });
-      if (redirectsOff && (hostCheck || addressCheck)) continue;
+      const quiet = new Quiet();
+      const own = follower(root).own(file, text, tokens);
+      if (redirectsOff && quiet.weigh(calls.map((c) => hostHeld(own, from, c.at, HOST_PARTS)).reduce((x, y) => x && y))) continue;
+      quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
       const c = calls[0];
       const locations = [{ file, line: tokens[c.at].line, column: tokens[c.at].column }];
-      report({ method: r.method, path: r.path, file }, c.name, { file, line: tokens[c.at].line }, missing, locations);
+      report({ method: r.method, path: r.path, file }, c.name, { file, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
+      quiet.tell(findings.at(-1));
     }
   });
   const meta = { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] };

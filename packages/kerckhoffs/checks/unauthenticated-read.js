@@ -35,6 +35,8 @@ import { databaseIsAFile } from '../lib/logged.js';
 import { flat, isName, parts } from '../lib/js.js';
 import { projectOf } from '../lib/refs.js';
 import { TESTY } from './secret-in-url.js';
+import { Quiet } from '../lib/quiet.js';
+import { callerFor, programFor } from '../lib/proofs.js';
 
 export const CHECK = 'unauthenticated-read';
 const PUBLIC = /publi[cs]|(?<!un)publish|visib|(?<!un)approved|(?<!un)listed|shared?\b|share_|featured/i;
@@ -155,6 +157,22 @@ export function closedBy(follow, ctx, r, uses, h, node) {
   return null;
 }
 
+// The same for a check: false on a proof alone, and where only a sign was
+// found, quiet keeps it and the report stands.
+export function closedFor(quiet, follow, ctx, r, uses, h, node) {
+  const own = h.f.file === ctx.file ? ctx : follow.at(h.f.file);
+  if (own) {
+    const from = own === ctx && r.handler ? r.handler.from : indexAt(own.tokens, h.fn.body.start) + (h.fn.body.type === 'BlockStatement' ? 1 : 0);
+    let w = own.tokens.findIndex((t, i) => i >= from && t.start >= node.loc.start.index);
+    if (w < 0) w = indexAt(own.tokens, node.start);
+    const handler = { ...r.handler, from, to: own.tokens.findLastIndex((t) => t.end <= h.fn.body.end) };
+    if (quiet.weigh(callerFor(follow, { r: { ...r, handler }, ctx: own, home: ctx, uses }, w)) || quiet.weigh(programFor(follow, own, from, w))) return false;
+  }
+  const closed = closedBy(follow, ctx, r, uses, h, node);
+  if (closed === false) quiet.sign(true, 'something in front of it looks like a check of who is calling, and that it refuses a stranger was not followed');
+  return closed || null;
+}
+
 // The lines that mount a file's router: one guard there covers every route in it.
 function mountedAt(follow, file) {
   return [...new Set(follow.mounts(file).map((m) => m.ctx))].flatMap((ctx) => callsIn(ctx.tokens, 0, ctx.tokens.length - 1).filter((c) => c.name === 'use' && parts(ctx.tokens, ...c.args).some(([a, b]) => a === b && ctx.tokens[a].type === 'name' && follow.define(ctx, ctx.tokens[a].value)?.ctx?.file === file)).map((c) => ({ file: ctx.file, line: ctx.tokens[c.at].line })));
@@ -205,7 +223,7 @@ export function run(root) {
     const ctx = follow.own(file, text, tokens);
     for (const r of routes) {
       if (r.kind === 'action' ? false : r.method !== 'GET') continue;
-      if (OPEN_PATH.test(r.path)) continue;
+      const quiet = new Quiet();
       const h = handlerOf(r, file, tokens, flow);
       if (!h && read.text.length > LARGEST) { gaps.push(`${file}: too large to follow, so what its routes answer with was not judged`); break; }
       if (!h) continue;
@@ -221,16 +239,19 @@ export function run(root) {
           const kinds = peopleIn(own);
           if (!kinds.size) continue;
           const picked = pickedBy(op, rows);
-          if (own.some((c) => c.sifted?.some((s) => PUBLIC.test(s ?? '')))) continue;
-          if (picked.how === 'public' || picked.how === 'single') continue;
-          const rank = (picked.how === 'known' ? 0 : 10) + (kinds.has('password') ? 5 : 0) + kinds.size;
-          if (!best || rank > best.rank) best = { rank, op, kinds, picked, node: a.node, cells: own };
+          const shown = picked.how === 'public' || own.some((c) => c.sifted?.some((s) => PUBLIC.test(s ?? '')));
+          // One row that the code itself names is no way to reach another's.
+          if (quiet.proof(picked.how === 'single', 'the row is the one that the code names', { file: op.f.file, line: op.node.loc.start.line })) continue;
+          const rank = (picked.how === 'known' || shown ? 0 : 10) + (kinds.has('password') ? 5 : 0) + kinds.size;
+          if (!best || rank > best.rank) best = { rank, op, kinds, picked, node: a.node, cells: own, shown };
         }
       }
       if (rows.cut) gaps.push(`${file}: what ${r.method} ${r.path} answers with was not followed to its end; the code behind it is too long to follow`);
       if (!best) continue;
-      const closed = closedBy(follow, ctx, r, uses, h, best.node);
+      const closed = closedFor(quiet, follow, ctx, r, uses, h, best.node);
       if (closed === false) continue;
+      quiet.sign(best.shown, 'a column that says whether a row is public is asked for, and what it lets through was not followed');
+      quiet.sign(OPEN_PATH.test(r.path), 'its address reads as one that is meant for everyone');
       if (best.as) {
         const { who, node } = best.as;
         const project = projectOf(root, file) ?? '.';
@@ -238,7 +259,7 @@ export function run(root) {
         const route = { file, line: r.line };
         const at = { file: best.as.f.file, line: node.loc.start.line };
         const f = made(r, file, [route, at], `${named(r)} (${file}:${r.line}) never asks who is calling: it hands ${linksOf(node).links.at(-1).name} a ${who.param} that is written in the code (${at.file}:${at.line}), and answers anyone with what that ${who.param} may see. Take the ${who.param} from the session, and refuse whoever has none.`);
-        findings.push(closed || !signed ? byHand(f, closed ?? 'nothing in the project signs anyone in, so it may be a demonstration with one user') : f);
+        findings.push(quiet.tell(closed || !signed ? byHand(f, closed ?? 'nothing in the project signs anyone in, so it may be a demonstration with one user') : f));
         continue;
       }
       const { op, kinds, picked } = best;
@@ -259,7 +280,7 @@ export function run(root) {
       const mounts = r.kind ? [] : mountedAt(follow, file).slice(0, 3);
       const locations = [...(at.file === route.file && at.line === route.line ? [route] : [route, at]), ...mounts];
       const f = made(r, file, locations, `${named(r)} (${file}:${r.line}${mounts.length ? `, mounted at ${mounts.map((x) => `${x.file}:${x.line}`).join(' and ')}` : ''}) answers anyone, signed in or not, with ${said}${picked.how === 'one' ? `, asked for by ${picked.by}, a number that counts up` : ''}${signed || doubt ? '' : ', and nothing in the project signs anyone in'}. Refuse whoever is not signed in before the query runs, and answer only with rows the caller may see.`);
-      findings.push(doubt ? byHand(f, doubt) : f);
+      findings.push(quiet.tell(doubt ? byHand(f, doubt) : f));
     }
   });
   return { findings, run: { routes: judged, notes }, incomplete: gaps };
