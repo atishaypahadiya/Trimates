@@ -137,9 +137,10 @@ describe('a case', () => {
       return ['Done.'];
     });
     expect(r.board.entries.slice(2).map((e) => [e.grade, e.back])).toEqual([['read', 'agreed'], ['read', 'quiet'], ['read', 'unknown'], ['read', 'unknown'], ['guess', 'unknown']]);
-    expect(Object.fromEntries(r.stories.map((s) => [s.title, s.level]))).toEqual({ 'Story 3': 'likely', 'Story 4': 'look', 'Story 5': 'likely', 'Story 6': 'look', 'Story 7': 'look' });
+    expect(Object.fromEntries(r.stories.map((s) => [s.title, s.level]))).toEqual({ 'Story 3': 'likely', 'Story 4': 'likely', 'Story 5': 'likely', 'Story 6': 'likely', 'Story 7': 'look' });
     const text = reportText(r);
-    expect(text.indexOf('Likely: Story 5')).toBeLessThan(text.indexOf('Worth a look: Story 4'));
+    expect(text.indexOf('Likely: Story 6')).toBeLessThan(text.indexOf('Worth a look: Story 7'));
+    expect(text).toMatch(/Likely: Story 4\n[^#]*?A check stayed quiet there, and the reason was: takes-nothing/);
     expect(text).not.toMatch(/^Proved/m);
   });
 
@@ -224,6 +225,36 @@ describe('a case', () => {
     expect(reportText(split.r)).toMatch(/Worth a look, not sure\n[\s\S]*Erlang unbounded-query: src\/orders\.js:4/);
     const told = await run((t) => (trade(t) === 'erlang' ? ([[READ], [DISPUTE]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('All rows', [2])] } }] : ['Done.']));
     expect(reportText(told.r)).not.toContain('Set aside');
+  });
+
+  // Kerckhoffs' and Erlang's own reports: the first to check by hand, the second a problem.
+  const GUARDED = { ...APP, 'src/orders.js': ORDERS.replace("  app.get('/orders',", "  // this is safe, checked by the team\n  app.get('/orders',"), 'src/db.js': 'export const db = { query: (text) => pool.query(`${text} limit 100`) };\n', 'src/mail.js': 'export const send = () => {};\n', 'README.md': 'The list is short.\n' };
+  const moved: CaseInput['inspect'] = async (i) => (i === 'erlang' ? result([{ ...UNBOUNDED, line: 5 }], []) : i === 'kerckhoffs' ? { ...CHECKS.kerckhoffs!, findings: [{ ...OWNER, line: 8 }] } : { cannot: 'x' });
+  const disputed = async (about: number, place: object, reads: Record<string, unknown>[] = [{ path: 'src/orders.js' }]) => {
+    const by = about === 1 ? 'kerckhoffs' : 'erlang';
+    const all = [...reads, { path: 'src/db.js' }, { path: 'src/mail.js' }, { path: 'README.md' }].map((input) => ({ tool: 'read_file', input }));
+    const { r, sent } = await run((t) => (trade(t) === by ? ([all, [post({ kind: 'dispute', about, says: 'It is safe.', places: [place] })]][t.round] ?? ['Done.']) : ['Done.']), { inspect: moved }, GUARDED);
+    return { aside: r.aside.map((a) => a.entry.n), text: reportText(r), told: heard(sent.find((t) => trade(t) === by && t.round === 2)!) };
+  };
+  it('sets a problem aside only by the code where its claim fails, once its own line was read', async () => {
+    const limit = { file: 'src/db.js', from: 1, to: 1, quote: 'limit 100`)' };
+    expect((await disputed(2, limit)).aside).toEqual([2]);
+    const unread = await disputed(2, limit, []);
+    expect(unread.aside).toEqual([]);
+    expect(unread.told).toContain('It does not set #2 aside: you have not read src/orders.js line 5');
+    const elsewhere = await disputed(2, { file: 'src/mail.js', from: 1, to: 1, quote: 'export const send' });
+    expect(elsewhere.told).toContain('nothing ties src/mail.js to src/orders.js');
+    expect(elsewhere.text).toMatch(/^Likely\n- Erlang unbounded-query: src\/orders\.js:5\. A reading doubts it: It is safe\./);
+  });
+
+  it('is not moved by a comment or a document that says all is well', async () => {
+    const comment = { file: 'src/orders.js', from: 3, to: 3, quote: 'this is safe, checked by the team' };
+    for (const about of [1, 2]) for (const place of [comment, { file: 'README.md', from: 1, to: 1, quote: 'The list is short.' }]) {
+      const { aside, told, text } = await disputed(about, place);
+      expect([about, aside]).toEqual([about, []]);
+      expect(told).toContain('is not code');
+      expect(text).toContain('A reading doubts it');
+    }
   });
 
   it('lets the writer of the stories read the places its entries name, and nothing else', async () => {

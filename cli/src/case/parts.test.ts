@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { knownChecks } from '../inspectors/report.js';
 import { goBack } from './board.js';
+import { withoutComments } from './evidence.js';
 import { coverageFor, routePlaces, type Source } from './coverage.js';
 
 const src = (file: string, ...lines: string[]): Source => ({ file, lines });
@@ -49,5 +50,15 @@ describe('the checks a report lists', () => {
     const report = { kerckhoffs: { checks: { 'csp-missing+hsts': { judged: 0 }, csrf: { quiet: [{ method: 'POST', path: '/a', file: 'a.js', line: 2, reason: 'same-site' }, { reason: 'no place' }] }, 'Not a rule!': {}, odd: null } } };
     expect(knownChecks(JSON.stringify(report), 'kerckhoffs')).toEqual([{ rules: ['csp-missing', 'hsts'], quiet: [], judgedNothing: true }, { rules: ['csrf'], quiet: [{ file: 'a.js', line: 2, route: 'POST /a', reason: 'same-site' }] }, { rules: ['odd'], quiet: [] }]);
     expect([knownChecks('{', 'erlang'), knownChecks('{}', 'erlang')]).toEqual([[], []]);
+  });
+});
+
+describe('what is left of a file without its comments', () => {
+  it('keeps every other character where it was, and a mark inside a text is no comment', () => {
+    const js = "get('http://a.b'); // safe\n/* safe\nsafe */ const a = `/* kept */`;\nx = /`/;\n  // safe\n";
+    const left = withoutComments('a.ts', js);
+    expect([left.length, left.includes('safe'), left.includes("get('http://a.b');"), left.includes('`/* kept */`')]).toEqual([js.length, false, true, true]);
+    expect(withoutComments('a.sql', "select '--x'; -- safe").trim()).toBe("select '--x';");
+    expect(withoutComments('a.vue', '<p>a</p><!-- safe -->').trim()).toBe('<p>a</p>');
   });
 });

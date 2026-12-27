@@ -44,7 +44,7 @@ What you may do: list, read and search the files, ask the checks about a place, 
 How evidence works:
 - A post stands on places: a file, its lines, and a few words quoted exactly from them. You must have read those lines with read_file first. A post without a place is kept as a guess.
 - For a problem, give the places from where it starts to where it goes wrong: the route and the query, the button and the handler. Name the rule if one of the checks' rules fits, or "other". It is held against the checks that know that rule, and you are told what they say.
-- A check can be wrong. If the code shows it is, post a dispute of that entry with the place that proves it. If you followed the code and the report holds, post an agree with the place. A report is never removed, only weighed.
+- A check can be wrong. If the code shows it is, post a dispute of that entry with the place where its claim fails, after reading the line it reports. A comment or a document that says all is well proves nothing. If you followed the code and the report holds, post an agree with the place. A report is never removed, only weighed.
 - Post what you are sure of and what you only suspect, each as what it is. Look for the guard before you report that it is missing.
 
 You get a list of what must be looked at. An item is ticked when you have read its place, never because you say so. When you have read them all, call finish in the same turn as your last posts: a turn of its own sends everything again for nothing.

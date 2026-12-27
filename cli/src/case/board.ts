@@ -32,6 +32,8 @@ export type Entry = {
   rule?: string;
   finding?: Finding;
   about?: number;
+  // Of a dispute: why it is only a doubt, which lowers nothing and sets nothing aside.
+  weak?: string;
   back?: Back;
   backSaid?: string;
 };
@@ -96,17 +98,14 @@ export class Board {
   }
 }
 
-// Two places that share no line: where it starts, and where it goes wrong.
-const followed = (e: Entry) => e.places.some((a) => e.places.some((b) => a.file !== b.file || a.to < b.from));
-
 export function levelOf(e: Entry, all: readonly Entry[]): Level {
   if (e.grade === 'seen') return 'proved';
   if (e.grade === 'guess') return 'look';
-  const about = (kind: Post) => all.some((o) => o.about === e.n && o.kind === kind && o.grade !== 'guess');
+  const about = (kind: Post) => all.some((o) => o.about === e.n && o.kind === kind && o.grade !== 'guess' && !o.weak);
   if (about('dispute')) return 'look';
   if (e.kind === 'check') return (e.finding?.severity !== 'info' && !e.finding?.look) || about('agree') ? 'likely' : 'look';
-  if (e.kind !== 'problem') return 'likely';
-  return e.back === 'agreed' || (e.back === 'unknown' && followed(e)) ? 'likely' : 'look';
+  // Read in the code and disputed by nobody. What the checks say of it is told beside it and lowers nothing.
+  return 'likely';
 }
 
 const PLACE = (p: Place) => `${p.file}:${p.from}${p.to > p.from ? `-${p.to}` : ''}`;

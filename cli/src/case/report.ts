@@ -20,19 +20,23 @@ function storyText(s: Story, r: CaseReport): string {
   const places = [...new Set(entries.flatMap(placesOf))];
   const checks = [...new Set(entries.flatMap((e) => (e.kind === 'check' ? [`${INSPECTORS[e.trade!].name} ${e.rule}`] : [])))];
   const quiet = [...new Set(entries.flatMap((e) => (e.back === 'quiet' && e.backSaid ? [e.backSaid] : [])))];
+  const silent = [...new Set(entries.flatMap((e) => (e.back === 'silent' && e.rule ? [e.rule] : [])))];
   const disputed = entries.some((e) => r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
   // Said only beside something surer: a story that is all doubtful says so in its heading.
   const marked = (x: Said, mark: string) => (s.level !== 'look' && saidLevel(x, r.board) === 'look' ? `${mark}${x.text}` : x.text);
-  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
 }
 
-function restText(entries: Entry[]): string[] {
+function restText(entries: Entry[], all: readonly Entry[]): string[] {
   const by = new Map<string, Entry[]>();
   for (const e of entries) {
     const key = e.kind === 'check' ? `${INSPECTORS[e.trade!].name} ${e.rule}` : e.says;
     by.set(key, [...(by.get(key) ?? []), e]);
   }
-  return [...by].map(([key, same]) => `- ${key}${same.length > 1 ? ` (${same.length})` : ''}: ${some([...new Set(same.flatMap(placesOf))], SHOWN) || 'no place named'}`);
+  return [...by].map(([key, same]) => {
+    const beside = [...new Set(same.flatMap((e) => [...(e.back === 'quiet' && e.backSaid ? [`A check stayed quiet there, and the reason was: ${e.backSaid}`] : []), ...all.flatMap((o) => (o.about === e.n && o.weak ? [`A reading doubts it: ${o.says}`] : []))]))];
+    return [`- ${key}${same.length > 1 ? ` (${same.length})` : ''}: ${some([...new Set(same.flatMap(placesOf))], SHOWN) || 'no place named'}`, ...beside.slice(0, SHOWN)].join('. ');
+  });
 }
 
 const endedSaid = (e: Ended): string | undefined => {
@@ -62,9 +66,9 @@ export function reportText(r: CaseReport): string {
   const main = r.stories.filter((s) => s.level !== 'look');
   const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level);
   if (main.length) out.push(main.map((s) => storyText(s, r)).join('\n\n'));
-  add(main.length ? 'Also likely, and in no story above' : 'Likely', [...rest('proved'), ...rest('likely')].length ? restText([...rest('proved'), ...rest('likely')]) : []);
+  add(main.length ? 'Also likely, and in no story above' : 'Likely', [...rest('proved'), ...rest('likely')].length ? restText([...rest('proved'), ...rest('likely')], r.board.entries) : []);
   const looks = r.stories.filter((s) => s.level === 'look').map((s) => storyText(s, r));
-  const lookRest = restText(rest('look'));
+  const lookRest = restText(rest('look'), r.board.entries);
   if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
   if (!out.length) out.push('Nothing was found. That is not a promise that nothing is there; what was not looked at is below.');
 

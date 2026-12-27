@@ -100,7 +100,7 @@ export type Aside = { entry: Entry; why: Entry };
 export function setAside(stories: Story[], board: Board): Aside[] {
   const told = new Set(stories.flatMap((s) => [...s.wrong, s.means, s.fix].flatMap((x) => x.entries)));
   return board.entries.flatMap((entry) => {
-    const said = (kind: Entry['kind']) => board.entries.find((o) => o.about === entry.n && o.kind === kind && o.grade !== 'guess');
+    const said = (kind: Entry['kind']) => board.entries.find((o) => o.about === entry.n && o.kind === kind && o.grade !== 'guess' && !o.weak);
     const why = said('dispute');
     return why && isProblem(entry) && entry.grade !== 'seen' && !told.has(entry.n) && !said('agree') ? [{ entry, why }] : [];
   });

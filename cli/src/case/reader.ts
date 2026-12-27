@@ -67,6 +67,7 @@ export function makeReader(at: string, hide: (text: string) => string) {
       const said = flat(lines(p.file).lines.slice(p.from - 1, p.to).join('\n'));
       return said.includes(flat(p.quote)) ? undefined : `${p.file} lines ${p.from} to ${p.to} do not say that; they say: ${said.slice(0, 300)}`;
     },
+    linesOf: (path: string) => lines(path).lines,
     length: (path: string) => lines(path).lines.length,
   };
 }

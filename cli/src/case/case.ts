@@ -10,6 +10,7 @@ import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { Board, type Checked, type Entry, entryLine, goBack, type Place, type Post, POSTS, rulesOf } from './board.js';
 import { type Answer, Budget, converse, type Ended } from './converse.js';
 import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.js';
+import { weakness } from './evidence.js';
 import { HARNESSES, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
 import { asideText } from './report.js';
@@ -246,16 +247,17 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       const says = input.says.trim().slice(0, 1000);
       const rule = kind === 'problem' ? (typeof input.rule === 'string' && input.rule !== 'other' ? input.rule.slice(0, 80) : 'other') : undefined;
       const back = kind === 'problem' ? goBack(rule, says, places, checks) : undefined;
-      if (back?.back === 'quiet') unread = true;
+      const weak = kind === 'dispute' && places.length ? weakness(about!, places, reader, files) : undefined;
+      if (back?.back === 'quiet' || weak) unread = true;
       posts++;
-      const e = board.add({ by, kind, grade: places.length ? 'read' : 'guess', says, places, ...(trades.length === 1 ? { trade: trades[0]! } : {}), ...(rule ? { rule } : {}), ...(about ? { about: about.n } : {}), ...(back ? { back: back.back, ...(back.said ? { backSaid: back.said } : {}) } : {}) });
+      const e = board.add({ by, kind, grade: places.length ? 'read' : 'guess', says, places, ...(trades.length === 1 ? { trade: trades[0]! } : {}), ...(rule ? { rule } : {}), ...(about ? { about: about.n } : {}), ...(weak ? { weak } : {}), ...(back ? { back: back.back, ...(back.said ? { backSaid: back.said } : {}) } : {}) });
       const held = {
         agreed: 'a check reports the same there',
         quiet: `a check stayed quiet there, and the reason was: ${back?.said}. Read the place it rests on: that reason may be a sign and not a proof`,
         silent: 'a check knows this rule and said nothing there, so it needs a second look',
         unknown: 'no check knows this kind of problem',
       };
-      return { output: `Posted as #${e.n}, ${e.grade === 'guess' ? 'a guess, since it names no place' : 'read in the code'}.${back ? ` The checks: ${held[back.back]}.` : ''}` };
+      return { output: `Posted as #${e.n}, ${e.grade === 'guess' ? 'a guess, since it names no place' : 'read in the code'}.${back ? ` The checks: ${held[back.back]}.` : ''}${weak ? ` It does not set #${about!.n} aside: ${weak}.` : ''}` };
     };
 
     const answer = (call: ToolCall): Answer => {
