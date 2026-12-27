@@ -10,7 +10,8 @@ const PART = /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d*$/;
 
 // Whole words, each in one case, with digits only behind them.
 export function readable(value) {
-  if (typeof value !== 'string' || STANDS_FOR_A_KEY.test(value)) return false;
+  // A ${NAME} still in it is filled in elsewhere, or is what a quote keeps from being filled in.
+  if (typeof value !== 'string' || STANDS_FOR_A_KEY.test(value) || value.includes('${')) return false;
   const parts = value.split(/[^A-Za-z0-9]+/).filter(Boolean);
   return parts.length > 0 && parts.every((p) => PART.test(p) && p.length <= 32);
 }
@@ -55,7 +56,7 @@ export function doubtOfUrl(text, inTest, inExample = false) {
   const u = databaseUrl(text.replace(/^[a-z+]+:\/\//i, (s) => s.toLowerCase()));
   if (!u) return inTest ? { safe: true } : null;
   if (saysFake(u.password) || saysFake(u.user) && readable(u.password)) return { safe: true };
-  const words = readable(u.password) && !/[${}]/.test(u.password);
+  const words = readable(u.password);
   if (inTest) {
     if (u.password.length <= 3 || !/^[a-z0-9.\[\]:-]+$/.test(u.host) || PRIVATE.test(u.host)) return { safe: true };
     return words ? { why: 'the password is made of words and stands in a test, and whether that database is there was not tried' } : null;
