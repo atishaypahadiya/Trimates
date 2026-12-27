@@ -3556,8 +3556,22 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const [said, read] = [one({ measured: true }), one()];
   ok('turned down: html-sink is to check by hand, with how often it was wrong', said?.severity === 'info' && /^Check by hand: /.test(said.message) && /57 of 60 reports/.test(said.kerckhoffs.byHand.why) && !validate(schema, said.kerckhoffs).length, said?.message);
   ok('turned down: the same finding keeps its fingerprint, and what the check itself read is an error', read?.severity === 'error' && read.fingerprint === said.fingerprint && !read.kerckhoffs.byHand);
-  const f = (check, more = {}) => ({ check, severity: 'error', message: 'Said.', detection: ['static'], where: {}, kerckhoffs: {}, ...more });
+  const f = (check, more = {}) => ({ check, severity: 'error', message: 'Said.', detection: ['static'], where: {}, kerckhoffs: { strength: 'SHOULD', cwe: [], top10: [] }, ...more });
   ok('turned down: every check listed was wrong more than half the time, with 10 or more read', TURNED_DOWN.length > 0 && TURNED_DOWN.every((c) => { const [, w, n] = turnDown(f(c)).message.match(/problem: (\d+) of (\d+) reports/); return n >= 10 && w * 2 > n; }));
+  const gate = join(UNIT, 'looks-there');
+  mkdirSync(gate, { recursive: true });
+  writeFileSync(join(gate, 'open.js'), '// 401 when nobody is signed in\nexport const save = (req, res) => res.json({});\n');
+  writeFileSync(join(gate, 'shut.js'), 'export const save = (req, res) => {\n  if (!req.member) return res.status(401).end();\n  res.json({});\n};\n');
+  const at = (check, file, more) => turnDown(f(check, { where: { locations: [{ file, line: 1 }] }, ...more }), gate);
+  const seen = at('client-only-auth', 'shut.js');
+  ok('looks there: a missing check of the caller is to check by hand where its file turns a caller away, and names the line', seen.severity === 'info' && seen.kerckhoffs.byHand.seen === 'shut.js:2' && !validate(schema, seen.kerckhoffs).length, seen.message);
+  ok('looks there: a word in a comment is no check', at('client-only-auth', 'open.js').severity === 'error');
+  ok('looks there: what the running app showed stays a problem', at('client-only-auth', 'shut.js', { detection: ['static', 'live'] }).severity === 'error');
+  ok('looks there: a check that names nothing missing is left as it is', at('csp-missing', 'shut.js').severity === 'error');
+  for (const check of ['referrer-policy', 'nosniff', 'brief-missing']) {
+    const said = turnDown(f(check, { severity: 'warning', detection: ['static', 'live'] }));
+    ok(`good practice: ${check} is said, and is no problem, seen live or not`, said.severity === 'info' && said.message === 'Good practice, not a problem: Said.' && said.kerckhoffs.goodPractice === true && !said.kerckhoffs.byHand && !validate(schema, said.kerckhoffs).length, said.message);
+  }
   ok('turned down: a finding seen on the running app stays a problem', turnDown(f('csrf', { detection: ['static', 'live'] })).severity === 'error');
   ok('turned down: a check that was right more often is left as it is', turnDown(f('csp-missing')).message === 'Said.');
   ok('turned down: what a Hono app settles was measured apart, and stays a problem', turnDown(weigh('Hono', f('unauthenticated-write'), false)).severity === 'error');

@@ -9,6 +9,7 @@ On 26 December 2026, 624 public projects were scanned, and readers who hadn't wo
 | Check | Reports read | Wrong |
 |---|---|---|
 | `client-derived-value` | 11 | 9 |
+| `cookie-flags` | 21 | 12 |
 | `cors-origin` | 20 | 11 |
 | `csrf` | 50 | 44 |
 | `dockerfile-copies-env` | 28 | 16 |
@@ -28,7 +29,13 @@ On 26 December 2026, 624 public projects were scanned, and readers who hadn't wo
 | `unauthenticated-write` | 34 | 28 |
 | `unsafe-url-scheme` | 60 | 60 |
 
+`cookie-flags` was added on 27 December. Its numbers are from the 250 of those projects that no fix was made from.
+
 A finding seen on the running app, by `--live` or in a Trimates run, is still a problem. The other checks were right more often, or too few of their reports were read to say.
+
+## Good practice
+
+`referrer-policy`, `nosniff` and `brief-missing` name something worth doing. Their findings open with `Good practice, not a problem`, are info, and don't fail a run, whether they were read in the code or seen on the running app.
 
 ## Hono and Fastify
 

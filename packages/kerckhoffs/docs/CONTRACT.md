@@ -69,6 +69,8 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 
 **Check by hand.** A finding a check is not sure enough of is info. Its message opens with `Check by hand` and ends with the reason, which `kerckhoffs.byHand` holds as `why`. The checks in `lib/turned-down.js` are held to this on every project, except for what was seen on the running app. On Hono and Fastify every route check is, and `byHand` also holds the `framework`. `lib/app/weigh.js` lists those and what each is unsure of, and [how sure a finding is](explanation/how-sure.md) has what was measured for each. There, two things stay problems: an open route that plainly makes an admin ([what that takes](explanation/how-sure.md#what-plainly-makes-an-admin)), and a finding `--live` sees on the running app.
 
+**Good practice.** `referrer-policy`, `nosniff` and `brief-missing` are info on every project, seen live or not. Their messages open with `Good practice, not a problem`, and `kerckhoffs.goodPractice` is true.
+
 **A guard that a setting switches off.** Where the check of who is calling stands only when a variable of the environment or an option says so, an open route is to check by hand, since the repository does not say how the app is set up where it runs. The same goes for a route whose 401 was found and whose other ways could not be followed to their end.
 
 ### The owner's word

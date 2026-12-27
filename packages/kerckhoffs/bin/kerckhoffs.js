@@ -178,7 +178,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
-  if (measured) findings.forEach(turnDown);
+  if (measured) for (const f of findings) turnDown(f, root);
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { heed(findings, known, word); } finally { leave(); }

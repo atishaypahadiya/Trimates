@@ -39,6 +39,9 @@ import { kept as quietOf, quiet } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { onlyPicks, restrictedTo } from '../lib/guards.js';
 
 export const CHECK = 'flow-order';
 export const REASONS = quiet(CHECK, {
@@ -64,19 +67,23 @@ const VERIFY_RECEIVER = /^(?:webhooks?|signature|svix|wh)$/i;
 const SIGNED = /signature|webhook|verify/i;
 const ADMIN = /admin|staff|role/i;
 
-// The first write of a done state in from..to: a token index, or -1.
-function doneWrite(tokens, from, to) {
+// status: 'ACTIVE' is a payment's only of what is paid for by the month.
+const LASTING = /subscri|member(?:ship)?|plan|licen[cs]e|billing|premium/i;
+// The writes of a done state in from..to, as token indexes.
+function doneWrites(ctx, from, to) {
+  const { tokens } = ctx;
+  const out = [];
   for (let i = from; i <= to; i++) {
     const t = tokens[i];
-    if ((t.type === 'str' || t.type === 'tpl') && /^\s*(?:update|insert)\b/i.test(t.value) && DONE_SQL.test(t.value)) return i;
+    if ((t.type === 'str' || t.type === 'tpl') && /^\s*(?:update|insert)\b/i.test(t.value) && DONE_SQL.test(t.value)) { out.push(i); continue; }
     if (t.type === 'name' || t.type === 'str') {
       if (!isPunct(tokens[i + 1], ':') || isPunct(tokens[i - 1], '?')) continue;
       const v = tokens[i + 2];
-      if (STATE_KEY.test(t.value) && v?.type === 'str' && DONE.test(v.value)) return i;
-      if (FLAG_KEY.test(t.value) && isName(v, 'true')) return i;
+      if (STATE_KEY.test(t.value) && v?.type === 'str' && DONE.test(v.value) && !onlyPicks(ctx, from, i)) out.push(i);
+      if (FLAG_KEY.test(t.value) && isName(v, 'true') && !onlyPicks(ctx, from, i)) out.push(i);
     }
   }
-  return -1;
+  return out;
 }
 
 const confirmed = (tokens, from, to) => tokens.slice(from, to + 1).some((t, k, all) => {
@@ -315,6 +322,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const follow = follower(root);
   const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment') => {
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -347,14 +355,23 @@ export function run(root) {
       const { from, to } = r.handler;
       const g = guardAt(tokens, from, to);
       if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
-      const w = doneWrite(tokens, from, to);
+      const ctx = follow.own(file, text, tokens);
+      const around = (i) => `${r.path} ${r.handler.name ?? ''} ${text.slice(tokens[Math.max(from, i - 60)].start, tokens[i].start)}`;
+      const word = (i) => (tokens[i].type === 'name' || tokens[i].type === 'str' && isPunct(tokens[i + 1], ':') ? tokens[i + 2].value : tokens[i].value.match(DONE_SQL)?.[0].match(/'(\w+)'/)?.[1] ?? 'paid').toLowerCase();
+      const all = doneWrites(ctx, from, to).filter((i) => word(i) !== 'active' || LASTING.test(around(i)) || SALE.test(around(i)));
+      const sold = all.find((i) => ['paid', 'true'].includes(word(i)) || SALE.test(around(i)) || LASTING.test(around(i)));
+      const w = sold ?? all[0] ?? -1;
       if (w < 0) continue;
+      const who = restrictedTo(follow, ctx, from, w);
+      if (who === 'admin') continue;
       judged++;
       if (mw.some((m) => m.name && SIGNED.test(m.name)) || confirmed(tokens, from, to)) continue;
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line };
       const locations = write.line === route.line ? [route] : [route, write];
       report({ method: r.method, path: r.path, file }, write, locations);
+      if (sold === undefined) byHand(findings.at(-1), 'what it marks as done is not named like something that is paid for, and whether it is could not be told');
+      else if (who) byHand(findings.at(-1), 'it asks for a permission first, and whether those who are given it may mark a payment by hand could not be told');
     }
   });
   const columns = columnsIn(root, []);

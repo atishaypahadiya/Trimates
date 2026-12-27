@@ -34,6 +34,22 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `MAX` | `1048576` (`1 << 20`) |  |
 
+## lib/flow.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `STEPS` | `6000` |  |
+| `DEEP` | `60` |  |
+| `CALLERS` | `30` |  |
+| `LARGEST` | `1500000` (`1_500_000`) |  |
+
+## lib/follow.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `6` |  |
+| `MANY` | `200` |  |
+
 ## lib/git.js
 
 | Constant | Value | Comment in the source |
@@ -48,11 +64,23 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `CACHE_BYTES` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 | `MAX_OBJECT` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 
+## lib/handlers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `4` |  |
+
 ## lib/issuers.js
 
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `MAX` | `1048576` (`1024 * 1024`) |  |
+
+## lib/key-in-error.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEPTH` | `6` |  |
 
 ## lib/live.js
 
@@ -78,6 +106,13 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `MAX` | `1048576` (`1 << 20`) |  |
+
+## lib/rows.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `40` |  |
+| `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
 
 ## lib/yaml.js
 

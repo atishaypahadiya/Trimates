@@ -28,6 +28,14 @@
 // Dockerfile, which is judged against that context; its build args with
 // secret names are reported where the compose file passes them.
 //
+// A Dockerfile with more than one FROM ships its last stage, and whatever
+// stage a compose file names as target (lib/stages.js). An environment file
+// that a copied directory puts in another stage is reported when a later COPY
+// --from, or Next.js's standalone output, takes it into the shipped one. An
+// ARG of a stage that is not shipped is reported when a workflow or a script
+// here passes it: the build cache and the provenance record keep it. What
+// only a stage that is built by name would hold is left to a person.
+//
 // Read: files named Dockerfile, Dockerfile.<name>, <name>.Dockerfile and
 // Containerfile, and any Dockerfile a compose file names. The build context
 // of a Dockerfile no compose file names is taken to be its directory, and
@@ -42,6 +50,8 @@ import { walk, within, isEnvFile, parse } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { globMatcher } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { stagesOf } from '../lib/stages.js';
+import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -50,7 +60,7 @@ export const BUILD_ARG = 'secret-build-arg';
 export const CHECKS = [COPIES_ENV, BUILD_ARG];
 
 const DOCKERFILE = /^(?:Dockerfile(?:\.[\w.-]+)?|[\w.-]+\.Dockerfile|Containerfile)$/;
-const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
+const EXAMPLE = /\.(?:exemple|example|sample|template|dist|defaults?)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|x{3,}|\*{3,})$/i;
 const MAX = 1024 * 1024;
@@ -64,6 +74,8 @@ function secretArg(name) {
   const words = name.toUpperCase().split(/_+/).filter(Boolean);
   const hit = ARG_SECRET.find((seq) => words.some((_, i) => seq.every((w, j) => words[i + j] === w)));
   if (!hit || ARG_SAFE.some((w) => words.includes(w)) || ARG_FLAG.includes(words[0])) return null;
+  // PostHog's project key only sends events and is meant to be public; its personal key is a secret.
+  if (words.includes('POSTHOG') && !words.includes('PERSONAL') && hit.join('_') === 'API_KEY') return null;
   if (hit.join('_') !== 'DATABASE_URL' && ARG_ABOUT.includes(words.at(-1))) return null;
   return hit.join('_');
 }
@@ -97,7 +109,7 @@ function copyArgs(args) {
   const flags = {};
   const rest = args.replace(/^(?:--[\w-]+(?:=\S*)?\s+)*/, (f) => { for (const m of f.matchAll(/--([\w-]+)(?:=(\S*))?/g)) (flags[m[1]] ??= []).push(m[2] ?? ''); return ''; });
   if (rest.startsWith('[')) { try { words = JSON.parse(rest); } catch { words = []; } } else words = rest.split(/\s+/).filter(Boolean);
-  return { flags, sources: words.slice(0, -1).filter((w) => !/^[a-z]+:\/\//i.test(w)) };
+  return { flags, sources: words.slice(0, -1).filter((w) => !/^[a-z]+:\/\//i.test(w)), dest: words.at(-1) ?? '.' };
 }
 
 const clean = (p) => posix.normalize(p.replace(/^\/+/, '')).replace(/\/+$/, '').replace(/^\.$/, '');
@@ -139,6 +151,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const seen = new Set();
+  let passes = null;
   const push = (f) => { if (!seen.has(f.fingerprint)) { seen.add(f.fingerprint); findings.push(f); } };
   // The contexts compose files build each Dockerfile with.
   const builds = new Map();
@@ -149,7 +162,7 @@ export function run(root) {
     const argsSeen = new Set();
     for (const svc of c.services) {
       if (!svc.build) continue;
-      builds.set(svc.build.dockerfile, [...(builds.get(svc.build.dockerfile) ?? []), { context: svc.build.context, compose, line: svc.build.line }]);
+      builds.set(svc.build.dockerfile, [...(builds.get(svc.build.dockerfile) ?? []), { context: svc.build.context, compose, line: svc.build.line, target: svc.build.target }]);
       for (const a of svc.build.args) {
         if (argsSeen.has(a.node) || !/^[A-Za-z_]\w*$/.test(a.name) || PUBLIC_PREFIX.test(a.name)) continue;
         argsSeen.add(a.node);
@@ -165,6 +178,7 @@ export function run(root) {
     const own = posix.dirname(file) === '.' ? '' : posix.dirname(file);
     const ops = instructions(text);
     const contexts = builds.get(file) ?? [{ context: own, compose: null }];
+    const stages = stagesOf(ops, copyArgs, contexts.flatMap((c) => c.target ?? []));
     for (const { context: dir, compose, line: composeLine } of contexts) {
       const at = (p) => (dir ? `${dir}/${p}` : p);
       notes.push(compose ? `${file}: built with the context ${dir || 'the scan root'}, from ${compose}:${composeLine}` : `${file}: the build context is taken to be ${dir || 'the scan root'}`);
@@ -186,15 +200,17 @@ export function run(root) {
           if (flags.from) continue;
           const excluded = (flags.exclude ?? []).map((p) => globMatcher(clean(p)));
           const named = sources.filter((s) => isEnvFile(posix.basename(clean(s))) && !EXAMPLE.test(s));
-          const taken = new Set(named.map(clean));
+          const taken = new Map(named.map((s) => [clean(s), 'yes']));
           for (const env of envFiles) {
             if (taken.has(env) || ignored(env) || excluded.some((x) => x(env))) continue;
-            if (sources.some((s) => covers(s, env))) taken.add(env);
+            const by = sources.filter((s) => covers(s, env)).map((s) => stages.file(op, clean(s), env));
+            const ships = by.find((x) => x === 'yes') ?? by.find((x) => x === 'other');
+            if (ships) taken.set(env, ships);
           }
-          for (const env of taken) {
+          for (const [env, ships] of taken) {
             const byName = named.map(clean).includes(env);
             const locations = [{ file, line: op.line }, ...(compose ? [{ file: compose, line: composeLine }] : [])];
-            push(finding({
+            const f = finding({
               specialist: 'kerckhoffs',
               check: COPIES_ENV,
               severity: 'error',
@@ -211,7 +227,8 @@ export function run(root) {
                 ...BASE,
                 fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
               }, file),
-            }));
+            });
+            push(ships === 'yes' ? f : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
           }
         }
       }
@@ -222,16 +239,36 @@ export function run(root) {
         const [name] = decl.split('=');
         if (!/^[A-Za-z_]\w*$/.test(name) || PUBLIC_PREFIX.test(name)) continue;
         const token = secretArg(name);
-        if (token) push(buildArg(file, op.line, name, token));
+        if (!token) continue;
+        const ships = stages.history(op);
+        const passedIn = ships === 'yes' ? null : (passes ??= passesArgs(root))(name);
+        if (ships === 'no' && !passedIn) continue;
+        const f = buildArg(file, op.line, name, token, null, passedIn && { by: passedIn, stage: stages.name(op) });
+        push(ships === 'yes' || passedIn ? f : byHand(f, 'it is declared in a stage that is not part of the last one, and whether that stage is ever built and shipped on its own was not seen'));
       }
     }
   });
   return { findings, run: { read: files.length, notes }, incomplete: gaps };
 }
 
+// Which workflow, script or Makefile passes a build argument by its name, or null.
+const BUILDS = /^(?:.+\.(?:ya?ml|sh|bash|mk|json|toml|hcl)|Makefile|Justfile|justfile)$/;
+function passesArgs(root) {
+  const texts = [];
+  for (const file of walk(root, (n) => BUILDS.test(n))) {
+    if (file.split('/').some((p) => OUTPUT_DIRS.has(p))) continue;
+    try {
+      if (statSync(join(root, file)).size > MAX) continue;
+      const text = decode(readFileSync(join(root, file)));
+      if (/build-?args?\b/i.test(text)) texts.push([file, text]);
+    } catch { /* unreadable: it names nothing */ }
+  }
+  return (name) => texts.find(([file, text]) => new RegExp(`--build-arg[\\s=]+["']?${name}\\b`).test(text) || (/\.ya?ml$/.test(file) && new RegExp(`^\\s*(?:-\\s*)?["']?${name}\\s*[=:]`, 'm').test(text.slice(text.search(/build-?args/i)))))?.[0] ?? null;
+}
+
 // A build argument with a secret name: declared by an ARG in a Dockerfile,
 // or passed by a compose file's build args for a service.
-function buildArg(file, line, name, token, service = null) {
+function buildArg(file, line, name, token, service = null, elsewhere = null) {
   const locations = [{ file, line }];
   const said = `a name that says ${token.replace(/_/g, ' ').toLowerCase()}`;
   return finding({
@@ -241,6 +278,8 @@ function buildArg(file, line, name, token, service = null) {
     fingerprint: service ? fingerprint(BUILD_ARG, file, service, name) : fingerprint(BUILD_ARG, file, name),
     message: service
       ? `${file}:${line} passes the build argument ${name} to the image build of ${service}, ${said}. A build argument's value is kept in the image's history, where anyone who can pull the image reads it. If it is a secret, pass it as a build secret instead: list it under build: secrets: for ${service} and as a top-level secrets: entry, and read it in the Dockerfile with RUN --mount=type=secret,id=${name}.`
+      : elsewhere
+      ? `${file}:${line} declares the build argument ${name}, ${said}, and ${elsewhere.by} passes it. The stage it is in${elsewhere.stage ? ` (${elsewhere.stage})` : ''} is not in the final image, but an exported build cache keeps its value, and the provenance record that docker buildx attaches to a pushed image can hold build arguments. If it is a secret, pass it as a build secret instead: RUN --mount=type=secret,id=${name} in the Dockerfile, and docker build --secret id=${name},env=${name}.`
       : `${file}:${line} declares the build argument ${name}, ${said}. A build argument's value is kept in the image's history, where anyone who can pull the image reads it. If it is a secret, pass it as a build secret instead: RUN --mount=type=secret,id=${name} in the Dockerfile, and docker build --secret id=${name},env=${name}.`,
     floor: 'security',
     detection: ['config'],

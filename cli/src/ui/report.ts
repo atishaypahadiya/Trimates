@@ -25,8 +25,8 @@ const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, hig
 
 // To check: fixed and held, but with addresses the app ships, or files, that its new policy could not be shown to
 // leave working.
-type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Ruled out', 'Not checked'];
+type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole. test: every finding in it is in a test or fixture file.
@@ -61,6 +61,7 @@ function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
   // A fix beside project checks that told nothing, or whose record of what was checked was lost, is never Fixed.
   if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
+  if (f.look === 'good-practice' && f.proof.state !== 'not-reproducible') return 'Good practice';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
   return f.look ? 'Check by hand' : 'To review';
@@ -239,9 +240,10 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   }
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
   const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
+  const practice = n('Good practice') ? ` · ${n('Good practice')} good practice` : '';
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' found no problems in the code it can read' : ' found no problems';
-  if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said }];
-  return [dot, { text: name, bold: true, ...tint }, { text: said }];
+  if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said + practice }];
+  return [dot, { text: name, bold: true, ...tint }, { text: said + practice }];
 }
 
 // What was seen and sent for one finding, as the run recorded it, for Ctrl+O.
@@ -392,7 +394,8 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
   const tint = color ? { color } : {};
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const issues = part.findings.filter((f) => !f.notRun && !f.look).length;
-  const look = part.findings.filter((f) => f.look && !f.notRun).length;
+  const practice = part.findings.filter((f) => f.look === 'good-practice').length;
+  const look = part.findings.filter((f) => f.look && !f.notRun).length - practice;
   let notRun = 0;
   let left = 0;
   for (const { notRun: n } of part.findings) {
@@ -400,6 +403,6 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
     else if (n) notRun += n.what === 'routes' ? (n.checks ?? 1) : 1;
   }
   // Nothing found by reading is no result while the app is still to be tried.
-  const said = [...(issues || !doing ? [s(issues, 'issue')] : []), ...(look ? [`${look} to check by hand`] : []), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(left ? [`${s(left, 'route')} not followed`] : []), ...(doing ? [doing] : [])].join(' · ');
+  const said = [...(issues || !doing ? [s(issues, 'issue')] : []), ...(look ? [`${look} to check by hand`] : []), ...(practice ? [`${practice} good practice`] : []), ...(notRun ? [`${s(notRun, 'check')} not run`] : []), ...(left ? [`${s(left, 'route')} not followed`] : []), ...(doing ? [doing] : [])].join(' · ');
   return wrap([{ text: '● ', chrome: true, ...tint }, { text: name, bold: true, ...tint }, { text: ` · ${said}` }], width, [{ text: '  ', chrome: true }]);
 }
