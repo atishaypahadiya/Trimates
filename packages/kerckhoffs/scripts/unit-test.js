@@ -1438,6 +1438,43 @@ const says = (name, check, files, expected) => { const got = saidOf(check, files
   says('a start with a scheme, a host and a colon leaves only the port open', 'cors-origin', echo("origin.startsWith('http://localhost:')"), '');
   const open = saidOf('cors-origin', echo("origin.startsWith('http://localhost')"));
   ok('cors-origin: without the colon another host fits it', /^problem src\/server\.js:/.test(open), open);
+  const asked = (body, top = '') => saidOf('cors-origin', echo('isAllowed(origin)', `${top}function isAllowed(o) { ${body} }\n`));
+  const kind = (said) => said.split(' ')[0] || 'nothing';
+  for (const [name, body, expected, top] of [
+    ['typeof is no comparison', "return typeof o === 'string';", 'hand'],
+    ['a list asked about something else is none', "return ALLOWED.has('https://app.example.com');", 'hand', LIST],
+    ['a list asked about the host alone is left to a person', 'return ALLOWED.has(new URL(o).hostname);', 'hand', LIST],
+    ['the end of the host is loose', "return o === 'https://app.example.com' || new URL(o).hostname.endsWith('example.com');", 'problem'],
+    ['the end of a lower-cased origin is loose', "return o === 'https://app.example.com' || o.toLowerCase().endsWith('example.com');", 'problem'],
+    ['the end of a name made from it is loose', "const host = new URL(o).hostname; return o === 'https://app.example.com' || host.endsWith('example.com');", 'problem'],
+    ['the end of a name taken out of it is loose', "const { hostname } = new URL(o); return o === 'https://app.example.com' || hostname.endsWith('example.com');", 'problem'],
+    ['a loose test behind ?. is loose', "return o === 'https://app.example.com' || o?.endsWith('example.com');", 'problem'],
+    ['a loose test on the next line is loose', "return o === 'https://app.example.com' ||\n    o.endsWith('example.com');", 'problem'],
+    ['a function that ends in true lets all through', "if (o === 'https://app.example.com') log(o);\n  return true;", 'hand'],
+    ['a pattern open at its end is loose', "return ALLOWED.has(o) || /^https:\\/\\/app\\.example/.test(o);", 'problem', LIST],
+    ['a comparison of the whole of it is exact', "return o === 'https://app.example.com';", 'nothing'],
+    ['a list asked about an alias is exact', 'const given = o; return ALLOWED.has(given);', 'nothing', LIST],
+  ]) { const got = asked(body, top); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const arrow = saidOf('cors-origin', echo('isAllowed(origin)', `${LIST}const isAllowed = (o) => ALLOWED.has(o) ||\n  o.endsWith('example.com');\n`));
+  ok('cors-origin: an arrow function is read to its end', kind(arrow) === 'problem', arrow || 'nothing');
+  const inline = saidOf('cors-origin', echo("ALLOWED.has(origin) || new URL(origin).hostname.endsWith('example.com')", LIST));
+  ok('cors-origin: a loose test beside the list, in the handler itself', kind(inline) === 'problem', inline || 'nothing');
+  const cors = (body, top = '') => saidOf('cors-origin', { 'src/server.js': `import cors from 'cors';\n${top}app.use(cors({ credentials: true, origin: ${body} }));\n` });
+  for (const [name, body, expected] of [
+    ['a pattern the origin is matched with', '(o, cb) => cb(null, o.match(/example\\.com/) !== null)', 'problem'],
+    ['a pattern that tidies the origin before it is tested', "(o, cb) => cb(null, LIST.includes(o.replace(/\\.evil/, '')))", 'problem'],
+    ['a loose test behind ?.', "(o, cb) => cb(null, o?.endsWith('example.com'))", 'problem'],
+    ['a loose test on the host', "(o, cb) => cb(null, new URL(o).hostname.endsWith('example.com'))", 'problem'],
+    ['a pattern that tidies a setting', "process.env.FRONTEND_URL.replace(/\\/+$/, '')", 'nothing'],
+  ]) { const got = cors(body); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const bearer = (more = {}, line = '') => saidOf('cors-origin', { 'package.json': JSON.stringify({ name: 'x', dependencies: more.deps ?? {} }), 'src/server.js': `export function handle(req, res) {\n  const user = verify(req.headers.authorization);\n  ${line}\n  res.setHeader('Access-Control-Allow-Origin', req.headers.origin);\n  res.setHeader('Access-Control-Allow-Credentials', 'true');\n}\n`, ...more.files });
+  ok('cors-origin: callers known by a token alone are left to a person', kind(bearer()) === 'hand', bearer());
+  for (const [name, more, line] of [
+    ['a cookie named in a string', {}, "res.setHeader('Set-Cookie', 'sid=1');"],
+    ['a cookie named in a template', {}, 'res.append(`cookie-${user}`, 1);'],
+    ['a dependency that keeps sessions', { deps: { 'express-session': '1' } }],
+    ['a cookie set in another file', { files: { 'src/login.js': "export const login = (req, res) => res.cookie('sid', '1');\n" } }],
+  ]) { const got = bearer(more, line); ok(`cors-origin: ${name} may sign them in`, got.includes('problem src/server.js'), got || 'nothing'); }
 }
 {
   const pkg = (scripts, more = {}) => JSON.stringify({ name: 'x', scripts, ...more }, null, 1);
