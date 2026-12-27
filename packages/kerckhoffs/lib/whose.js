@@ -42,6 +42,9 @@ const GROUP = /^(?:org(?:ani[sz]ation)?|tenant|team|workspace|company|household|
 const SOMEBODY = /^(?:sender|seller|buyer|host|guest|creator|created_?by|uploaded_?by|uploader|recipient|receiver|organi[sz]er|student|teacher|patient|doctor|driver|employee|requester|requested_?by|submitted_?by|assigned_?to|assignee|owner|user|author)_?(?:user_?)?id$/i;
 // The groups that people sign in to; a shop or a school may be a mere place.
 const TEAM = /^(?:org(?:ani[sz]ation)?|tenant|team|workspace)_?(?:id|slug)?$/i;
+// Who wrote a row down: its owner only where the app asks by it.
+const MAKER = /^(?:created|uploaded|submitted|entered|recorded|added)_?by(?:_?(?:user_?)?id)?$/i;
+const CLIENTELE = /^(?:customer|client|contact)s?$/i;
 const MAY_OWN = /mail|phone|user_?name|login|person|holder|belong|assign|private|(?:^|_)by$|[a-z]By$/i;
 // What is known to name nobody: a kind of value that can't, or a name made of
 // these words alone. Any other column leaves the table unclear, so a word that
@@ -94,6 +97,7 @@ const SIGNED_IN = /^_?(?:user|session|currentUser|authUser|claims|auth|principal
 // The column that names a row of its own table.
 const OWN_ID = /^(?:_?id|uuid|slug|key|pk|public_?id)$/i;
 const ADMIN = /admin|staff|super_?user|moderator/i;
+const IS_ADMIN = /^is_?(?:super_?|site_?|platform_?|system_?)?(?:admin(?:istrator)?|super_?user|staff)$/i;
 const EMPTY = new Set();
 const NO_PLACE = new Map();
 // own: the ids shown to be the caller's where the value holds; not: those
@@ -101,6 +105,8 @@ const NO_PLACE = new Map();
 // read from rows that were asked for as the caller's. A value that is one of several keeps them apart in alts.
 const label = (more = {}) => ({ from: EMPTY, me: false, own: NO_PLACE, not: NO_PLACE, some: NO_PLACE, many: EMPTY, mine: false, list: false, of: null, part: null, ext: false, team: null, looked: false, pair: false, acc: EMPTY, whole: null, props: null, truth: null, alts: null, ...more });
 const NONE = label();
+// Whether what is spread in may hold a key that the request filled.
+const mayCarry = (v, key) => (v.props && !v.more ? !!v.props.get(key)?.from.size : v.alts?.length > 1 ? v.alts.some((x) => mayCarry(x.v, key)) : v.from.size > 0 && !v.acc.size && !v.props);
 // An id whose row is not there has no place: nothing to protect, and no tie.
 const better = (x, y) => (!x ? y : !y ? x : x.read && !y.read ? y : x);
 const plus = (a, b) => {
@@ -237,10 +243,37 @@ export class Whose {
 
   // 'owned', 'nobody', or null where the table is not declared.
   ownerOf(t, name) {
-    if (person(t?.name ?? name)) return { says: 'owned' };
+    if (this.person(t?.name ?? name)) return { says: 'owned' };
     if (!t || t.unread || !t.cols.size) return null;
     if (!this.owned.has(t)) this.owned.set(t, this.leads(t, 3, new Set()));
     return this.owned.get(t);
+  }
+
+  // Customers of a business that keeps them as addresses: other people sign in.
+  person(name) { return person(name) && !(CLIENTELE.test(tableName(name)) && this.kept(tableName(name))); }
+
+  kept(name) {
+    this.keeps ??= new Map();
+    if (!this.keeps.has(name)) {
+      const t = this.declared().find((x) => tableName(x.name) === name);
+      const users = this.declared().filter((x) => /^(?:user|account|admin|staff|employee)s?$/.test(tableName(x.name)));
+      const signsIn = (x) => [...x.cols.keys(), ...x.rels.keys()].some((c) => /pass(?:word|wd)|hash|salt|otp|auth|clerk|supabase|firebase|session|token|login|^(?:user|account|owner)/i.test(c));
+      const led = users.some((u) => [...u.cols.keys(), ...u.rels.keys()].some((c) => plainName(c).replace(/id$/, '').startsWith(name.replace(/s$/, ''))));
+      this.keeps.set(name, !!t && !t.unread && t.cols.size > 0 && !t.spread && users.length > 0 && !signsIn(t) && !led);
+    }
+    return this.keeps.get(name);
+  }
+
+  // Whether the app anywhere compares a column, or asks for rows by it.
+  asksBy(column) {
+    this.askedBy ??= new Map();
+    const key = plainName(column);
+    if (!this.askedBy.has(key)) {
+      const c = [...key].join('_?');
+      const by = new RegExp(`\\b${c}["'\`]?\\s*[!=]==?\\s|[!=]==?\\s*[\\w.?!]*\\.${c}\\b|\\b(?:eq|inArray)\\(\\s*(?:[\\w.]+\\.|['"\`])${c}\\b|\\b(?:where|find\\w*)\\b[^;]{0,300}?\\b${c}\\s*[:,}]|\\b(?:where|and|or|on)\\s+\\(*["'\`\\w.]*?\\b${c}["'\`]?\\s*(?:=|\\bin\\b)`, 'i');
+      this.askedBy.set(key, this.rows.files.some((x) => by.test(this.flow.text(x) ?? '')));
+    }
+    return this.askedBy.get(key);
   }
 
   // Both answers need proof: 'owned' a column that leads to a person or a
@@ -249,19 +282,22 @@ export class Whose {
   leads(t, deep, seen) {
     if (seen.has(t)) return { says: 'nobody' };
     seen.add(t);
-    const cols = [...t.cols];
-    const rels = [...t.rels];
-    const says = (c) => (SOMEBODY.test(c) || OWNER.test(c) && /id$|by$/i.test(c) || /^(?:user|owner|account|customer|member)_?email$/i.test(c) || OWNS.test(c) && /id$|by$/i.test(c) || TEAM.test(c) && /id$|slug$/i.test(c));
+    const only = (c) => MAKER.test(c) && !this.asksBy(c);
+    const rels = [...t.rels].filter(([k]) => !only(k));
+    const cols = [...t.cols].filter(([k, c]) => !only(k) && !(c.as && only(c.as)));
+    const maker = [...t.cols.keys(), ...t.rels.keys()].find(only);
+    const clientele = (c) => { const m = c.match(/^(customer|client|contact)_?(?:id|email)?$/i); return !!m && this.kept(tableName(m[1])); };
+    const says = (c) => !clientele(c) && (SOMEBODY.test(c) || OWNER.test(c) && /id$|by$/i.test(c) || /^(?:user|owner|account|customer|member)_?email$/i.test(c) || OWNS.test(c) && /id$|by$/i.test(c) || TEAM.test(c) && /id$|slug$/i.test(c));
     if (TEAM.test(tableName(t.name)) || this.membersOf(t)) return { says: 'owned' };
-    if (cols.some(([k, c]) => person(c.to) || says(k) || c.as && says(c.as))) return { says: 'owned' };
-    if (rels.some(([k, r]) => (r.ofId ? person(r.ref) || TEAM.test(k) || says(k) : !r.many && person(r.to?.name)))) return { says: 'owned' };
-    if (rels.some(([, r]) => r.many && person(r.to?.name) && [...r.to.rels.values()].some((b) => b.many && b.to === t))) return { says: 'owned' };
+    if (cols.some(([k, c]) => this.person(c.to) || says(k) || c.as && says(c.as))) return { says: 'owned' };
+    if (rels.some(([k, r]) => (r.ofId ? this.person(r.ref) || TEAM.test(k) || says(k) : !r.many && this.person(r.to?.name)))) return { says: 'owned' };
+    if (rels.some(([, r]) => r.many && this.person(r.to?.name) && [...r.to.rels.values()].some((b) => b.many && b.to === t))) return { says: 'owned' };
     const tied = t.kind === 'sequelize' ? this.associated(t) : [];
-    if (tied.some(person)) return { says: 'owned' };
+    if (tied.some((x) => this.person(x))) return { says: 'owned' };
     const at = (c) => ({ says: 'unclear', at: `${t.name}.${c}` });
-    let unclear = tied.length ? { says: 'unclear', at: `${t.name}, which ${tied[0]} is associated with` } : GROUP.test(tableName(t.name)) ? { says: 'unclear', at: t.name } : null;
-    for (const p of this.parentsOf(t)) {
-      const got = person(p.name) ? { says: 'owned' } : deep ? this.leads(p, deep - 1, seen) : { says: 'unclear', at: p.name };
+    let unclear = tied.length ? { says: 'unclear', at: `${t.name}, which ${tied[0]} is associated with` } : GROUP.test(tableName(t.name)) ? { says: 'unclear', at: t.name } : maker ? at(maker) : null;
+    for (const p of this.parentsOf(t, only)) {
+      const got = this.person(p.name) ? { says: 'owned' } : deep ? this.leads(p, deep - 1, seen) : { says: 'unclear', at: p.name };
       if (got.says === 'owned') return got;
       if (got.says === 'unclear') unclear ??= got;
     }
@@ -291,7 +327,7 @@ export class Whose {
 
   declared() { return [...this.rows.sql.values(), ...this.rows.drizzle.values(), ...this.rows.prisma.values()]; }
 
-  parentsOf(t) { return [...[...t.cols.keys()].map((c) => this.parentBy(t, c)), ...[...t.rels.values()].filter((r) => r.ofId).map((r) => this.rows.to(r)), ...[...t.rels.values()].filter((r) => !r.ofId && !r.many && r.to).map((r) => r.to)].filter((p) => p && p !== t); }
+  parentsOf(t, less = () => false) { return [...[...t.cols.keys()].filter((c) => !less(c)).map((c) => this.parentBy(t, c)), ...[...t.rels].filter(([k]) => !less(k)).map(([, r]) => r).filter((r) => r.ofId).map((r) => this.rows.to(r)), ...[...t.rels.values()].filter((r) => !r.ofId && !r.many && r.to).map((r) => r.to)].filter((p) => p && p !== t); }
 
   // The table a column holds an id of: what it references, or by its name.
   parentBy(t, column) {
@@ -407,6 +443,7 @@ export class Whose {
     this.main = { fn, f };
     this.ends = new Map();
     this.labels = new Map();
+    this.went = new Map();
     const top = { id: 0, fn: null, f: null, fns: new Set(), params: new Map(), up: null };
     this.top = top;
     for (const m of layers) this.enter(m.fn, m.f, [label({ req: true }), NONE, NONE], { up: top, layer: true });
@@ -571,7 +608,14 @@ export class Whose {
       if (isMember(left) && this.eval(left.object, frame).req && !left.computed) this.put.set(left.property.name, this.eval(n.right, frame));
       return;
     }
+    const known = [this.ties.length, this.doubts.length];
     for (const c of children(n)) this.walk(c, frame);
+    // What refused in a try holds after it, where its catch leaves whatever was thrown.
+    if (n.type === 'TryStatement' && (!n.handler || this.leaving(n.handler.body, frame))) {
+      const rest = this.blockOf(n, f);
+      for (const x of this.ties.slice(known[0])) if (x.frame === frame && x.block === n.block) this.shows(frame, rest, x.keys);
+      for (const x of this.doubts.slice(known[1])) if (x.frame === frame && x.block === n.block) this.doubts.push({ ...x, block: rest, time: ++this.time });
+    }
   }
 
   returned(node, frame) {
@@ -660,11 +704,11 @@ export class Whose {
       const shown = [...props.values()].filter((v) => v.acc.size);
       return label({ from: sum.from, me: sum.me, acc: sum.acc, own: rest.acc.size ? NO_PLACE : inEach(shown.map((v) => v.own)), maybe: sum.maybe, props, more: n.properties.some((p) => p.type === 'SpreadElement'), truth: true });
     }
-    if (/^(?:Null|Boolean|String|Numeric)Literal$/.test(n.type)) return label({ truth: n.type !== 'NullLiteral' && !!n.value });
+    if (/^(?:Null|Boolean|String|Numeric)Literal$/.test(n.type)) return label({ truth: n.type !== 'NullLiteral' && !!n.value, lit: n.type === 'StringLiteral' ? `'${n.value}'` : null });
     if (n.type === 'ArrayExpression' && n.elements.every((e) => e && e.type !== 'SpreadElement')) {
       const each = n.elements.map((e) => this.eval(e, frame));
       const shown = each.filter((v) => v.acc.size);
-      return label({ ...this.flat(all(each)), own: inEach(shown.map((v) => v.own)), list: true, row: each });
+      return label({ ...this.flat(all(each)), own: inEach(shown.map((v) => v.own)), list: true, row: each, lit: each.length && each.every((v) => v.lit) ? each.map((v) => v.lit).join() : null });
     }
     if (n.type === 'ArrayExpression') return this.flat({ ...mixed(n.elements.map((e) => (e ? this.eval(e.type === 'SpreadElement' ? e.argument : e, frame) : NONE))), list: true });
     if (n.type === 'TemplateLiteral') return this.flat(mixed(n.expressions.map((e) => this.eval(e, frame))));
@@ -711,10 +755,26 @@ export class Whose {
     return NO_PLACE;
   }
 
+  // What a name stands for where a word was handed in under it: role, of requireRole('admin').
+  said(node, frame) { return this.eval(node, frame).lit ?? frame.f.text.slice(bare(node).start, bare(node).end); }
+
+  // RANK[actual] >= RANK[required], where the administrator's rank is the highest.
+  outranks(n, frame) {
+    const [high, low] = (n.operator[0] === '>' ? [n.left, n.right] : [n.right, n.left]).map(bare);
+    if (![high, low].every((x) => isMember(x) && x.computed)) return false;
+    const [who, role] = [this.eval(high.property, frame), this.eval(low.property, frame)];
+    if (!who.me || who.of || who.ext || who.from.size || !role.lit || !ADMIN.test(role.lit)) return false;
+    const ranks = [high, low].map((x) => this.rows.object(x.object, frame.f));
+    if (!ranks[0] || ranks[0] !== ranks[1]) return false;
+    const of = (p) => (bare(p.value)?.type === 'NumericLiteral' ? bare(p.value).value : NaN);
+    const own = ranks[0].properties.find((p) => `'${keyOf(p)}'` === role.lit);
+    return !!own && ranks[0].properties.every((p) => p === own || of(p) < of(own));
+  }
+
   compared(n, frame) {
     const [a, b] = [this.eval(n.left, frame), this.eval(n.right, frame)];
     const sum = both(a, b);
-    const admin = (x, node) => x.me && !x.of && !x.from.size && ADMIN.test(frame.f.text.slice(bare(node).start, bare(node).end));
+    const admin = (x, node) => x.me && !x.of && !x.from.size && ADMIN.test(this.said(node, frame));
     const team = (x, node) => admin(x, node) && this.ofOneTeam(frame.f.text.slice(n.start, n.end));
     const say = (own, not) => label({ from: sum.from, me: sum.me, ext: sum.ext, of: sum.of, own, not, maybe: sum.maybe });
     if (n.operator === 'in') { const v = isText(bare(n.left)) ? this.field(b, bare(n.left).value) : NONE; return say(v.own, v.not); }
@@ -744,6 +804,7 @@ export class Whose {
       return half && !keys.size ? { ...v, maybe: v.maybe ?? half } : v;
     }
     if (/^<=?$/.test(n.operator) && a.some.size) return say(NO_PLACE, new Map([...a.some].filter(([k]) => b.from.has(k))));
+    if (/^[<>]=$/.test(n.operator) && this.outranks(n, frame)) return this.ofOneTeam(frame.f.text.slice(n.start, n.end)) ? label({ me: true, maybe: { keys: new Set([ANY]), why: `an administrator may be one of a single team (${frame.f.file}:${n.loc.start.line})` } }) : say(new Map([[ANY, lineOf(frame.f, n)]]), NO_PLACE);
     return /^[<>]/.test(n.operator) ? say(sum.own, NO_PLACE) : say(NO_PLACE, NO_PLACE);
   }
 
@@ -859,7 +920,10 @@ export class Whose {
   member(n, frame) {
     const o = this.eval(n.object, frame);
     if (n.computed && n.property.type !== 'StringLiteral') return this.nth(o, bare(n.property).type === 'NumericLiteral' ? bare(n.property).value : null);
-    return this.field(o, n.property.name ?? n.property.value ?? n.property.id?.name);
+    const key = n.property.name ?? n.property.value ?? n.property.id?.name;
+    const got = this.field(o, key);
+    const runs = o.me && !o.from.size && !o.ext && !o.of && !o.maybe && !o.req && IS_ADMIN.test(key ?? '') && !this.ofOneTeam(key);
+    return runs ? label({ ...got, own: new Map([[ANY, lineOf(frame.f, n)]]) }) : got;
   }
 
   // The functions handed to a call run in it: users.filter((u) => ...).
@@ -964,11 +1028,11 @@ export class Whose {
       return NONE;
     }
     if (SAME.test(name)) {
-      const list = last.first ? '' : f.text.slice(bare(n.callee).object.start, bare(n.callee).object.end);
-      const role = f.text.slice(n.arguments[0]?.start ?? 0, n.arguments[0]?.end ?? 0);
+      const list = last.first ? '' : this.said(bare(n.callee).object, frame);
+      const role = n.arguments[0] ? this.said(n.arguments[0], frame) : '';
       if (!on.of && !sum.of && (on.me && sum.truth && ADMIN.test(role) || sum.me && !sum.from.size && ADMIN.test(list) && !ordinary(list))) return label({ own: new Map([[ANY, lineOf(f, n)]]) });
       if (name === 'every') return label({ own: this.ofRows(on, seen.own), maybe: seen.maybe });
-      const one = new Map([...seen.own].filter(([k]) => !on.many.has(k)));
+      const one = new Map([...seen.own].filter(([k]) => !on.many.has(k) && !(/^(?:some|find\w*)$/.test(name) && !on.acc.size && on.from.has(k))));
       const held = { own: plus(one, this.same(on, sum, n, f)), not: this.ofRows(on, seen.not), maybe: seen.maybe };
       if (ROWS_LEFT.test(name)) return label({ ...this.flat(on), own: plus(on.own, held.own), mine: on.mine || [...held.own.values()].some((x) => x && !x.read), list: name === 'filter' });
       return label({ own: plus(held.own, sum.own), not: held.not, maybe: held.maybe ?? sum.maybe });
@@ -985,6 +1049,7 @@ export class Whose {
       const up = d.f === f ? frame : this.top;
       const waited = !fn.async || this.waits(n, f);
       const got = this.enter(fn, d.f, args, { up, call: n, from: frame, waited });
+      this.went.set(n, { from: frame, frame: got });
       if (!waited) return asks ? label({ me: true, truth: true }) : label({ from: got.ret.from, acc: got.ret.acc, truth: true });
       if (ASKS_ADMIN.test(name) && !sum.from.size) return this.runsIt(n, name, got.ret, frame, fn, d.f);
       // A cookie or a token proves nothing until something verifies it.
@@ -1024,12 +1089,20 @@ export class Whose {
     if (parents.length) for (const u of parents) this.accesses.push({ ...a, me: u.v.mine, ids: u.v.from, each: null, table: u.table, name: u.name, write: true, client: a.client && { ...a.client }, via: { name: op.name, column: u.column }, why: null, self: EMPTY, brings: null });
     if (!op.adds) this.accesses.push(a);
     if (c.me && !c.any.size) return label({ me: true, of: this.team(op), part: c.via ? 'maybe' : null, looked: true });
+    const under = !c.me && !c.each && !op.write && !op.adds && LISTED.test(op.verb) && c.ids.size && [...c.ids].every((k) => !c.self.has(k)) && [...c.ids].some((k) => this.shownBefore(k, a));
+    if (under) return label({ me: true, of: 'parent', mine: true, list: true, looked: true });
     const keys = (many) => new Map([...c.any].filter((k) => c.many.has(k) === many).map((k) => [k, at]));
     const own = c.me ? keys(false) : NO_PLACE;
+    const maybe = !c.me && c.why && c.any.size ? { keys: c.any, why: `${c.why} (${at.file}:${at.line})` } : null;
     const verbs = linksOf(n.type === 'TaggedTemplateExpression' ? n.tag : n).links.map((l) => l.name ?? '');
     if (own.size && (verbs.some((v) => /OrThrow$|^orFail$/.test(v)) || op.lib === 'prisma' && /^(?:update|delete)$/.test(op.verb))) this.shows(frame, this.blockOf(n, f), own);
     const list = !verbs.some((v) => ONE_ROW.test(v)) && (!!op.said || !!op.returns || LISTED.test(op.verb)) || !!op.lib && !this.waited(n, f);
-    return label({ ext: c.out && person(op.name) ? 'id' : false, from: c.any, own, some: c.me ? keys(true) : NO_PLACE, pair: !!op.said && this.mysql() && /^(?:query|execute)$/.test(verbs.at(-1) ?? ''), many: c.many, mine: c.me && !c.via, list, not: c.me ? NO_PLACE : new Map([...c.self].map((k) => [k, null])), acc: new Set([a]) });
+    return label({ ext: c.out && person(op.name) ? 'id' : false, from: c.any, own, some: c.me ? keys(true) : NO_PLACE, pair: !!op.said && this.mysql() && /^(?:query|execute)$/.test(verbs.at(-1) ?? ''), many: c.many, mine: c.me && !c.via, list, not: c.me ? NO_PLACE : new Map([...c.self].map((k) => [k, null])), acc: new Set([a]), maybe });
+  }
+
+  // Whether an id was shown to be the caller's on the way to a query.
+  shownBefore(k, a) {
+    return this.ties.some((t) => { const at = t.keys.get(k); const site = a.sites.get(t.frame); return at && !at.read && (!t.block || !!site && this.inside(site.node, t.block, site.f)); });
   }
 
   // mysql2 answers [rows, fields], and rows is there without a row.
@@ -1055,7 +1128,7 @@ export class Whose {
     if (n.type === 'ObjectExpression') return join(n.properties.map((p, i) => {
       if (p.type === 'SpreadElement') return this.cond(p.argument, frame);
       // What is spread in after it and was sent may say another.
-      const over = n.properties.slice(i + 1).some((q) => { const v = q.type === 'SpreadElement' ? this.eval(q.argument, frame) : null; return !!v && v.from.size > 0 && !v.acc.size && !v.props; });
+      const over = n.properties.slice(i + 1).some((q) => q.type === 'SpreadElement' && mayCarry(this.eval(q.argument, frame), keyOf(p)));
       if (over) { const got = this.cond({ ...n, properties: [p] }, frame); return { ...got, me: false, via: false }; }
       const key = keyOf(p) ?? '';
       const v = bare(p.value);
@@ -1100,6 +1173,9 @@ export class Whose {
     }
     const v = this.eval(n, frame);
     const half = v.me && this.halfMine(n, v, frame);
+    const went = !half && isCall(n) ? this.went.get(n) : null;
+    const back = went?.from === frame ? returnsOf(went.frame.fn).map(bare) : [];
+    if (back.length === 1 && back[0]?.type === 'ObjectExpression' && !column) return this.cond(back[0], went.frame);
     const ids = new Set([...v.from].filter((k) => IDISH.test(column ?? '') || IDISH.test(k)));
     const open = !v.mine && v.from.size > 0 && [...v.from].every((k) => v.own.get(k)?.read);
     const mine = v.me && !v.from.size && !v.ext;
@@ -1291,7 +1367,9 @@ export class Whose {
 
   ofSql(text, values, frame, node) {
     const holes = [];
-    const said = text.type === 'StringLiteral' ? text.value : text.quasis.map((q, i) => (q.value.cooked ?? '') + (text.expressions[i] ? ` $hole${holes.push(text.expressions[i])} ` : '')).join('');
+    const whole = text.type === 'StringLiteral' ? text.value : text.quasis.map((q, i) => (q.value.cooked ?? '') + (text.expressions[i] ? ` $hole${holes.push(text.expressions[i])} ` : '')).join('');
+    // SELECT ... FOR UPDATE reads, and locks what it read.
+    const said = whole.replace(/\bfor\s+(?:no\s+key\s+)?update\b/gi, (x) => ' '.repeat(x.length));
     const m = said.match(/\b(select|update|delete|insert)\b/i);
     if (!/^\s*(?:with|select|update|delete|insert)\b/i.test(said) || !m) return null;
     const verb = (said.match(/\b(update|delete\s+from|insert\s+into)\b/i)?.[1] ?? 'select').split(/\s/)[0].toLowerCase();
@@ -1339,7 +1417,7 @@ function layersOf(flow, r, ctx) {
   const start = ctx.tokens[r.call]?.start;
   const calls = [...f.calls.values()].flat().sort((a, b) => a.start - b.start);
   const own = calls.find((c) => c.start === start && c.arguments.length > 1);
-  if (!own) return { found: [], lost: [] };
+  if (!own) return { found: [], lost: [], admins: [] };
   const on = bare(bare(own.callee).object);
   const before = calls.filter((c) => {
     const callee = bare(c.callee);
@@ -1349,9 +1427,13 @@ function layersOf(flow, r, ctx) {
   });
   const found = [];
   const lost = [];
+  const admins = [];
   const fnOf = (n, g, deep = 0) => {
     const x = bare(n);
     if (isFn(x)) return { fn: x, f: g };
+    // wrap(requireAdmin): what is wrapped does the asking.
+    const inner = isCall(x) && x.arguments.length === 1 && deep < 3 && bare(x.arguments[0]).type === 'Identifier' ? fnOf(x.arguments[0], g, deep + 1) : null;
+    if (inner?.fn.params.length > 1) return inner;
     const d = x && flow.def(x, g);
     const node = d?.node && bare(d.node);
     if (isFn(node)) return { fn: node, f: d.f };
@@ -1363,9 +1445,17 @@ function layersOf(flow, r, ctx) {
   for (const n of [...before.flatMap((c) => c.arguments), ...own.arguments.slice(1, -1)].flatMap((a) => (a.type === 'ArrayExpression' ? a.elements : [a]))) {
     if (!n || isText(bare(n))) continue;
     const got = fnOf(n, f);
+    const text = f.text.slice(n.start, n.end);
+    if (forAdmins({ name: text.match(/^[\w$.]+/)?.[0], text })) admins.push({ text, asks: got && asksForRole(got) });
     if (got && got.fn.params.length > 1) found.push(got); else if (!got) lost.push(f.text.slice(n.start, n.end));
   }
-  return { found, lost };
+  return { found, lost, admins };
+}
+
+// Whether a guard with an administrator's name asks for a role and refuses.
+function asksForRole({ fn, f }) {
+  const body = f.text.slice(fn.body.start, fn.body.end);
+  return /role|admin|staff|super|permission/i.test(body) && /\bthrow\b|\b(?:status|sendStatus|writeHead)\s*\(\s*40\d|status:\s*40\d|\bnext\s*\(\s*[^)\s]|\b(?:redirect|notFound|forbidden|unauthorized)\w*\s*\(|\b(?:require|assert|ensure|authori[sz]e)\w*\s*\(/i.test(body);
 }
 
 // requireAdmin, or authorize('admin'), and not authorize('admin', 'user').
@@ -1384,9 +1474,12 @@ export function whoseOf({ follow, whose, ctx, uses }, r, got) {
   const { own, from, w, h } = got.at;
   if (provedByProgram(follow, own, from, w)) return null;
   for (let at = h.fn; at; at = h.f.parent.get(at)) if (isCall(at) && ADMIN.test(h.f.text.slice(at.callee.start, at.callee.end))) return null;
-  if (middlewareOf(r, uses).some(forAdmins)) return null;
-  const { found, lost } = r.kind ? { found: [], lost: [] } : layersOf(whose.flow, r, ctx);
+  const { found, lost, admins } = r.kind ? { found: [], lost: [], admins: [] } : layersOf(whose.flow, r, ctx);
+  if (admins.some((x) => x.asks)) return null;
+  // A name whose code was read and asks for no role says nothing.
+  const named = middlewareOf(r, uses).find((m) => forAdmins(m) && !admins.some((x) => x.asks === false && x.text.startsWith(m.name)));
   const said = whose.judge({ fn: h.fn, f: h.f, kind: r.kind, wrapped: isCall(h.f.parent.get(h.fn)), layers: found });
+  if (named && said?.says === 'loose') return { says: 'unsure', why: `${named.name} may turn away whoever is no administrator, and its code was not found`, seen: said.seen };
   const unread = said?.says === 'loose' && lost.find((n) => LOOKS_AT_ROWS.test(n));
   return unread ? { says: 'unsure', why: `${unread} runs before it, and its code was not found`, seen: said.seen } : said;
 }
