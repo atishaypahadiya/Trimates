@@ -1570,6 +1570,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('the second function of then()', 'error-detail', told('run().then((rows) => { res.json(rows); }, (err) => { res.status(500).json(err); });'), bad);
   saysOf('an error the database gave back', 'error-detail', told("const { data, error } = await supabase.from('orders').select('*'); if (error) return res.status(500).json({ error: error.message }); res.json(data);"), bad);
   saysOf('only whether it gave one back', 'error-detail', told("const { count, error } = await supabase.from('orders').select('id'); res.json({ ok: !error, count });"), '');
+  saysOf('a file that names the type of a function too', 'error-detail', ts('type Done = (rows: string[]) => void; export async function get(req, res) { try { await run(); } catch (error) { const said = error.message; res.status(500).json({ error: said }); } }'), 'problem src/server.ts:2');
   const failing = (body, from = 'fail(res, error)') => ts(`import { fail } from './fail';\nexport async function get(req, res) { try { await run(); } catch (error) { ${from}; } }`, { 'src/fail.ts': `export function fail(res, error) {\n  ${body}\n}\n` });
   saysOf('a function that is handed what was caught', 'error-detail', failing('res.status(500).json({ error: error.message });'), 'problem src/fail.ts:2');
   saysOf('the same handed a text of the project', 'error-detail', failing('res.status(500).json({ error });', "fail(res, 'It failed')"), '');

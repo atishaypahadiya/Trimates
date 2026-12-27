@@ -16,7 +16,7 @@ import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { isAside } from './aside.js';
 
-const isFn = (n) => /Function|(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '');
+const isFn = (n) => /^(?:Arrow)?Function|(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
 const isMember = (n) => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
 const bare = (n) => (n && /^(?:TS(?:As|Satisfies|NonNull|TypeAssertion)|Parenthesized|Await)/.test(n.type) ? bare(n.expression ?? n.argument) : n);
