@@ -4,7 +4,7 @@ import { type Entry, type Level, levelOf } from './board.js';
 import type { CaseReport } from './case.js';
 import type { Ended } from './converse.js';
 import { HARNESSES } from './harness.js';
-import type { Said, Story } from './stories.js';
+import { type Said, saidLevel, type Story } from './stories.js';
 
 export const LEVEL_SAID: Record<Level, string> = { proved: 'Proved', likely: 'Likely', look: 'Worth a look' };
 const SHOWN = 5;
@@ -19,8 +19,11 @@ function storyText(s: Story, r: CaseReport): string {
   const entries = [...new Set([...s.wrong, s.means, s.fix].flatMap((x: Said) => x.entries))].map((n) => r.board.get(n)!);
   const places = [...new Set(entries.flatMap(placesOf))];
   const checks = [...new Set(entries.flatMap((e) => (e.kind === 'check' ? [`${INSPECTORS[e.trade!].name} ${e.rule}`] : [])))];
-  const disputed = entries.some((e) => e.back === 'disputed' || r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
-  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => x.text), s.means.text, `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(disputed ? ['The evidence is split: a check or a reading of the code says otherwise.'] : [])].join('\n');
+  const quiet = [...new Set(entries.flatMap((e) => (e.back === 'quiet' && e.backSaid ? [e.backSaid] : [])))];
+  const disputed = entries.some((e) => r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
+  // Said only beside something surer: a story that is all doubtful says so in its heading.
+  const marked = (x: Said, mark: string) => (s.level !== 'look' && saidLevel(x, r.board) === 'look' ? `${mark}${x.text}` : x.text);
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
 }
 
 function restText(entries: Entry[]): string[] {
@@ -53,9 +56,8 @@ export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
   const main = r.stories.filter((s) => s.level !== 'look');
-  const order: Level[] = ['proved', 'likely'];
   const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level);
-  if (main.length) out.push(order.flatMap((l) => main.filter((s) => s.level === l)).map((s) => storyText(s, r)).join('\n\n'));
+  if (main.length) out.push(main.map((s) => storyText(s, r)).join('\n\n'));
   add(main.length ? 'Also likely, and in no story above' : 'Likely', [...rest('proved'), ...rest('likely')].length ? restText([...rest('proved'), ...rest('likely')]) : []);
   const looks = r.stories.filter((s) => s.level === 'look').map((s) => storyText(s, r));
   const lookRest = restText(rest('look'));

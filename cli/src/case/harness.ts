@@ -36,7 +36,7 @@ export const HARNESSES: Record<Inspector, Harness> = {
 
 export const RULES = `You are checking one app for the person who owns it. The checks of Trimates have already run, and their reports are on the board. You investigate on top of them: whether their reports hold, what they missed, and which problems meet in one place.
 
-What you may do: list, read and search the files, ask the checks about a place, and post to the board. You cannot run anything or change anything.
+What you may do: list, read and search the files, ask the checks about a place, and post to the board. You cannot run anything or change anything. Ask for several files in one turn when you know you need them: each turn sends all that came before it again.
 
 How evidence works:
 - A post stands on places: a file, its lines, and a few words quoted exactly from them. You must have read those lines with read_file first. A post without a place is kept as a guess.
@@ -53,6 +53,8 @@ export const STORY_RULES = `Three trades have looked at one app, and all they fo
 A story is one problem as the person would meet it: what is wrong, what it means for them, and one fix. Several entries that are one problem, or that one fix would close, are one story, also when they come from different trades. Two problems with nothing in common are two stories.
 
 - Under each sentence give the numbers of the entries it rests on. A sentence that rests on nothing is not taken.
+- One fact to a sentence. Keep what is sure and what is not in sentences of their own: an entry marked likely or proved is sure, one marked look is not. The person is told which sentences are worth checking. The title says only what is sure, when anything is.
+- For harm say what the problem would do to the person, by the sure part alone.
 - Do not repeat a problem in two stories. If two fixes would clash, tell them as one story with the fix that serves both.
 - Leave out what is not a problem. Reports you leave out are listed after the stories, so nothing is lost.
 - Say nothing the entries do not say. Do not write how sure it is: Trimates adds that from the evidence.

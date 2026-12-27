@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -50,7 +50,7 @@ function setup(s: { answer?: Decision; mode?: SessionRules['mode']; same?: SameL
 
 describe('check_app', { timeout: 30_000 }, () => {
   it('checks a folder without git after one question, and leaves nothing behind but the board', async () => {
-    const brain = new FakeBrain('openai', 'm', { replies: [[{ tool: 'read_file', input: { path: 'api/pay.js' } }], ['Done.'], [{ tool: 'tell_stories', input: { stories: [{ title: 'Paying can hang', wrong: [{ text: 'The call has no time limit.', entries: [1] }], means: { text: 'A customer waits.', entries: [1] }, fix: { text: 'Give it one.', entries: [1] } }] } }]] });
+    const brain = new FakeBrain('openai', 'm', { replies: [[{ tool: 'read_file', input: { path: 'api/pay.js' } }], ['Done.'], [{ tool: 'tell_stories', input: { stories: [{ title: 'Paying can hang', harm: 'stops', wrong: [{ text: 'The call has no time limit.', entries: [1] }], means: { text: 'A customer waits.', entries: [1] }, fix: { text: 'Give it one.', entries: [1] } }] } }]] });
     const s = setup({ same: { kind: 'brain', name: 'Model M', brain } });
     const { outcome } = await s.check({ leave_out: ['kerckhoffs', 'itten'] });
     expect(outcome.output).toMatch(/^Likely: Paying can hang\nThe call has no time limit\.\nA customer waits\.\nFix: Give it one\.\nWhere: api\/pay\.js:1\nReported by: Erlang no-timeout/);
@@ -69,13 +69,25 @@ describe('check_app', { timeout: 30_000 }, () => {
     expect(outcome.output).toMatch(/Erlang no-timeout[\s\S]*Itten: nothing in the folder shows a page[\s\S]*No model looked through the code/);
   });
 
-  it('starts nothing on a no, in read-only mode, or for a folder outside the project', async () => {
+  it('checks any folder the person names, after a question that shows its full path, where a link really leads', async () => {
+    const s = setup();
+    const other = temp('other');
+    writeFileSync(join(other, 'a.js'), "fetch('https://pay.example')\n");
+    symlinkSync(other, join(s.home, 'link'));
+    const { outcome } = await s.check({ target: join(s.home, 'link') });
+    expect(s.asked.map((a) => a.title)).toEqual([`Check ${other}`]);
+    expect(outcome.output).toContain('Read: the folder as it is');
+  });
+
+  it('starts nothing on a no, in read-only mode, or for a folder that holds credentials', async () => {
     const no = setup({ answer: 'no' });
     expect((await no.check()).outcome.summary).toBe('You said no');
     const readOnly = setup({ mode: 'read-only' });
     expect((await readOnly.check()).outcome.output).toContain('read-only mode does not allow');
     const outside = setup();
-    expect((await outside.check({ target: temp('other') })).outcome.output).toContain('Only the folder Trimates was started in');
+    expect((await outside.check({ target: outside.home })).outcome.output).toContain('holds the home folder');
+    mkdirSync(join(outside.home, '.ssh'));
+    expect((await outside.check({ target: join(outside.home, '.ssh') })).outcome.output).toContain('credential folder');
     expect([no.declined(), readOnly.asked.length, outside.asked.length]).toEqual([1, 0, 0]);
     for (const s of [no, readOnly, outside]) expect([s.k.calls().length, existsSync(join(s.home, 'Library'))]).toEqual([0, false]);
   });

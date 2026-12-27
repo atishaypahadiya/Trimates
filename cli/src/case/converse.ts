@@ -3,6 +3,8 @@ import { type Brain, BrainError, type ChatMessage, type Native, type ToolCall, t
 // What a whole run may spend. The investigators stop at their share, so the stories always have the rest.
 export class Budget {
   spent = 0;
+  // Of the tokens spent, those that had been sent before: each round sends the whole conversation again.
+  again = 0;
   guessed = false;
   private readonly started = Date.now();
   constructor(
@@ -47,6 +49,7 @@ export async function converse(o: Talk): Promise<Ended> {
   const { brain, budget, signal } = o;
   const share = o.share ?? 1;
   const history: ChatMessage[] = [{ role: 'user', content: o.first }];
+  let before = 0;
   for (let round = 0; round < o.maxRounds; round++) {
     if (signal.aborted) return { why: 'stopped' };
     const over = budget.over(share);
@@ -65,7 +68,10 @@ export async function converse(o: Talk): Promise<Ended> {
     let output: number | undefined;
     const spend = () => {
       if (input === undefined && output === undefined) budget.guessed = true;
-      budget.spent += (input ?? Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN)) + (output ?? Math.ceil((text.length + JSON.stringify(calls).length) / CHARS_PER_TOKEN));
+      const sent = input ?? Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN);
+      budget.again += Math.min(before, sent);
+      before = sent;
+      budget.spent += sent + (output ?? Math.ceil((text.length + JSON.stringify(calls).length) / CHARS_PER_TOKEN));
     };
     const ending = (): Ended => ({ why: signal.aborted ? 'stopped' : 'minutes' });
     const iterator = brain.stream(o.system, history, limit, o.tools)[Symbol.asyncIterator]();

@@ -104,16 +104,16 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
 
 describe('/run', { timeout: 30_000 }, () => {
   it('checks the app after one question, shows the report, and leaves it for the next message', async () => {
-    const told = { title: 'Anyone can read payouts', wrong: [{ text: 'The table is open.', entries: [1] }], means: { text: 'Strangers see payouts.', entries: [1] }, fix: { text: 'Turn row-level security on.', entries: [1] } };
+    const told = { title: 'Anyone can read payouts', harm: 'exposed', wrong: [{ text: 'The table is open.', entries: [1] }], means: { text: 'Strangers see payouts.', entries: [1] }, fix: { text: 'Turn row-level security on.', entries: [1] } };
     const looked = [{ tool: 'read_file', input: { path: 'supabase/migrations/001.sql' } }];
     const { r, s, fake } = app(100, 0, { replies: [looked, looked, ['Done.'], ['Done.'], [{ tool: 'tell_stories', input: { stories: [told] } }], ['One table is open.']] });
     await at(r, READY, '/run');
     await at(r, '> /run', '\r');
-    const asking = body(await shows(r, 'Check ~/'));
+    const asking = body(await shows(r, 'Check /'));
     expect(asking).toMatch(/Runs +Kerckhoffs, Erlang, Itten, read-only/);
     expect(fake.calls()).toEqual([]);
     expect(s.brains.flatMap((b) => b.sent)).toEqual([]);
-    await answer(r, 'Check ~/', ANSWER_GUARD_MS);
+    await answer(r, 'Check /', ANSWER_GUARD_MS);
     const done = body(await shows(r, 'Nothing was run, so nothing is proved.'));
     expect(done).toMatch(/Likely: Anyone can read payouts/);
     expect(done).toMatch(/Kerckhoffs rls-disabled/);
@@ -138,13 +138,13 @@ describe('/run', { timeout: 30_000 }, () => {
     const { r, s, fake } = app(100);
     await at(r, READY, '/run everything');
     await at(r, '/run everything', '\r');
-    await shows(r, '/run checks this folder and changes nothing.');
+    await shows(r, '/run checks this folder and changes nothing;');
     await at(r, '/run checks this folder', '/run');
     await at(r, '> /run', '\r');
-    await shows(r, 'Check ~/');
+    await shows(r, 'Check /');
     await new Promise((done) => setTimeout(done, ANSWER_GUARD_MS));
     r.stdin.write('\x1b');
-    await shows(r, (f) => !f.includes('Check ~/'));
+    await shows(r, (f) => !f.includes('Check /'));
     expect(fake.calls()).toEqual([]);
     expect(s.brains.flatMap((b) => b.sent)).toEqual([]);
   });

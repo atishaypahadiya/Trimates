@@ -67,7 +67,7 @@ const READ = { tool: 'read_file', input: { path: 'src/orders.js' } };
 const post = (input: Record<string, unknown>) => ({ tool: 'post', input });
 const START = { file: 'src/orders.js', from: 7, to: 7, quote: "app.get('/orders/:id'" };
 const END = { file: 'src/orders.js', from: 8, to: 8, quote: 'where id = $1' };
-const story = (title: string, entries: number[]) => ({ title, wrong: [{ text: 'It is wrong.', entries }], means: { text: 'It matters.', entries }, fix: { text: 'Change it.', entries } });
+const story = (title: string, entries: number[]) => ({ title, harm: 'slow', wrong: [{ text: 'It is wrong.', entries }], means: { text: 'It matters.', entries }, fix: { text: 'Change it.', entries } });
 
 function run(reply: (turn: Turn) => Part[] | Promise<Part[]>, extra: Partial<CaseInput> = {}, files = APP) {
   const at = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-case-')));
@@ -136,11 +136,56 @@ describe('a case', () => {
       if (trade(t) === 'stories') return [{ tool: 'tell_stories', input: { stories: [3, 4, 5, 6, 7].map((n) => story(`Story ${n}`, [n])) } }];
       return ['Done.'];
     });
-    expect(r.board.entries.slice(2).map((e) => [e.grade, e.back])).toEqual([['read', 'agreed'], ['read', 'disputed'], ['read', 'unknown'], ['read', 'unknown'], ['guess', 'unknown']]);
-    expect(r.stories.map((s) => s.level)).toEqual(['likely', 'look', 'likely', 'look', 'look']);
+    expect(r.board.entries.slice(2).map((e) => [e.grade, e.back])).toEqual([['read', 'agreed'], ['read', 'quiet'], ['read', 'unknown'], ['read', 'unknown'], ['guess', 'unknown']]);
+    expect(Object.fromEntries(r.stories.map((s) => [s.title, s.level]))).toEqual({ 'Story 3': 'likely', 'Story 4': 'look', 'Story 5': 'likely', 'Story 6': 'look', 'Story 7': 'look' });
     const text = reportText(r);
     expect(text.indexOf('Likely: Story 5')).toBeLessThan(text.indexOf('Worth a look: Story 4'));
     expect(text).not.toMatch(/^Proved/m);
+  });
+
+  const HASH: Finding = { rule: 'secret-field-sent', severity: 'high', file: 'src/orders.js', line: 5, message: 'GET /orders sends the password hash.', routes: ['GET /orders'] };
+  const withHash: CaseInput['inspect'] = async (i) => (i === 'kerckhoffs' ? { ...CHECKS.kerckhoffs!, findings: [HASH, OWNER] } : (CHECKS[i] ?? { cannot: 'x' }));
+  const say = (text: string, ...entries: number[]) => ({ text, entries });
+  const OPEN = { title: 'The order list gives away passwords', harm: 'exposed', wrong: [say('It sends the hash.', 1), say('It sends every order.', 3), say('Nobody signs in.', 2)], means: say('Accounts can be taken.', 1), fix: say('Leave the hash out.', 1, 2) };
+  const told = async (stories: object[], inspect = withHash) => {
+    const { r, sent } = await run((t) => (trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories } }] : ['Done.']), { inspect });
+    return { r, text: reportText(r), tries: sent.filter((t) => trade(t) === 'stories') };
+  };
+
+  it('is as sure of a story as of its surest sentence, and says in words which part is not', async () => {
+    const { text } = await told([OPEN]);
+    expect(text).toMatch(/^Likely: The order list gives away passwords\nIt sends the hash\.\nIt sends every order\.\nWorth checking, not sure: Nobody signs in\.\nAccounts can be taken\./);
+    expect(text).not.toContain('Worth a look, not sure\n');
+  });
+
+  it('leaves a story whose only problem is one to check by hand as worth a look', async () => {
+    const { r } = await told([{ ...OPEN, wrong: [say('Nobody signs in.', 2)] }]);
+    expect(r.stories.map((s) => s.level)).toEqual(['look']);
+  });
+
+  it('asks for a sentence that mixes sure and unsure to be split, and buries nothing sure when it is not', async () => {
+    const { r, text, tries } = await told([{ ...OPEN, wrong: [say('It sends the hash to anyone.', 1, 2)] }]);
+    expect(heard(tries[1]!)).toContain('story 1, sentence 1 rests on #1, which is sure, and #2, which is not');
+    expect(r.stories[0]!.level).toBe('look');
+    expect(text).toMatch(/^Likely\n- Kerckhoffs secret-field-sent: src\/orders\.js:5/);
+  });
+
+  it('puts first what does the person the most harm', async () => {
+    const { r, text } = await told([{ ...story('Slow list', [3]), harm: 'slow' }, OPEN]);
+    expect(r.stories).toHaveLength(2);
+    expect(text.indexOf('gives away')).toBeLessThan(text.indexOf('Slow list'));
+  });
+
+  it('tells the model a check stayed quiet and why, and never that the place is fine', async () => {
+    const { sent } = await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [post({ kind: 'problem', says: 'GET /orders takes any field.', rule: 'mass-assignment', places: [{ file: 'src/orders.js', from: 3, to: 3, quote: "'/orders'" }] })]][t.round] ?? ['Done.']) : ['Done.']));
+    const answers = sent.map(heard).join('\n');
+    expect(answers).toContain('a check stayed quiet there, and the reason was: takes-nothing');
+    expect(answers).not.toMatch(/found it fine/);
+  });
+
+  it('counts how much of what it sent had been sent before', async () => {
+    const { r } = await run((t) => (t.round < 2 && trade(t) !== 'stories' ? [{ usage: { input: 100 * (t.round + 1), output: 10 } }, { tool: 'list_dir', input: { path: '.' } }] : [{ usage: { input: 300, output: 10 } }, 'Done.']), { way: 'one', limits: { rounds: 3 } });
+    expect(r.sentAgain).toBe(100 + 200 + 300);
   });
 
   it('lowers a check the model disproves with the code, and never removes it', async () => {

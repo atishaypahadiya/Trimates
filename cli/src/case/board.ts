@@ -11,9 +11,10 @@ export type Post = (typeof POSTS)[number];
 // check: one of our checks reports it; read: the lines cited were read and say what is quoted; guess: the rest.
 export type Grade = 'seen' | 'check' | 'read' | 'guess';
 
-// What the checks that know a kind of problem say of one a model found. silent: such a check ran and gave
-// neither a report nor a reason there, so it may not have judged the place at all.
-export type Back = 'agreed' | 'disputed' | 'silent' | 'unknown';
+// What the checks that know a kind of problem say of one a model found. quiet: such a check gave a reason for
+// reporting nothing there, which may rest on a sign and not on a proof. silent: it gave neither a report nor a
+// reason, so it may not have judged the place at all.
+export type Back = 'agreed' | 'quiet' | 'silent' | 'unknown';
 
 export type Level = 'proved' | 'likely' | 'look';
 
@@ -57,7 +58,7 @@ export function goBack(rule: string | undefined, says: string, places: Place[], 
   const same = reports.find((f) => places.some((p) => near(p, f.file, f.line)) || atRoute(says, [f.file, ...(f.routes ?? [])].filter((r) => / \//.test(r))));
   if (same) return { back: 'agreed' };
   const quiet = knowing.flatMap((k) => k.quiet).find((q) => places.some((p) => near(p, q.file, q.line)) || atRoute(says, [q.route]));
-  return quiet ? { back: 'disputed', said: quiet.reason } : { back: 'silent' };
+  return quiet ? { back: 'quiet', said: quiet.reason } : { back: 'silent' };
 }
 
 export class Board {

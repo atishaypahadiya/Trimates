@@ -68,6 +68,8 @@ export type CaseReport = {
   refusedSentences: number;
   noBrain?: string;
   tokens: number;
+  // Of those, the ones that were the same text sent again in a later round.
+  sentAgain: number;
   tokensGuessed: boolean;
   ms: number;
 };
@@ -184,6 +186,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     refusedSentences,
     ...(o.brain ? {} : { noBrain: o.noBrain ?? 'no model is connected' }),
     tokens: budget.spent,
+    sentAgain: budget.again,
     tokensGuessed: budget.guessed,
     ms: Date.now() - started,
   });
@@ -228,7 +231,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       const e = board.add({ by, kind, grade: places.length ? 'read' : 'guess', says, places, ...(trades.length === 1 ? { trade: trades[0]! } : {}), ...(rule ? { rule } : {}), ...(about ? { about: about.n } : {}), ...(back ? { back: back.back, ...(back.said ? { backSaid: back.said } : {}) } : {}) });
       const held = {
         agreed: 'a check reports the same there',
-        disputed: `a check judged that place and found it fine: ${back?.said}. If the code shows otherwise, post the place that proves it`,
+        quiet: `a check stayed quiet there, and the reason was: ${back?.said}. Read the place it rests on: that reason may be a sign and not a proof`,
         silent: 'a check knows this rule and said nothing there, so it needs a second look',
         unknown: 'no check knows this kind of problem',
       };
@@ -305,8 +308,9 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       refusedSentences += read.wrong.length;
       // The second try is taken as far as it stands, and never for less than the first gave.
       if (read.stories.length >= stories.length) stories = read.stories;
-      if (!read.wrong.length || ++tries > 1) return { output: 'Taken.', last: true };
-      return { output: `Not taken: ${read.wrong.slice(0, 20).join('; ')}. Call tell_stories again with all the stories.`, isError: true };
+      const again = [...read.wrong, ...read.split];
+      if (!again.length || ++tries > 1) return { output: 'Taken.', last: true };
+      return { output: `Not taken: ${again.slice(0, 20).join('; ')}. Call tell_stories again with all the stories.`, isError: true };
     },
     more: () => (tries++ ? undefined : 'Call tell_stories with the stories, or with none.'),
     budget,

@@ -21,7 +21,7 @@ describe('what the checks say of a problem a model found', () => {
   const known = [{ rules: ['csrf'], quiet: [{ file: 'a.js', line: 3, route: 'GET /', reason: 'reads-only' }] }];
   const checks = [{ inspector: 'kerckhoffs' as const, result: { status: 'pass' as const, counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], known, ms: 0, raw: [] } }];
   it('does not take GET / for every route that starts with it', () => {
-    expect(goBack('csrf', 'GET / can be called.', [], checks)).toEqual({ back: 'disputed', said: 'reads-only' });
+    expect(goBack('csrf', 'GET / can be called.', [], checks)).toEqual({ back: 'quiet', said: 'reads-only' });
     expect(goBack('csrf', 'GET /orders can be called.', [], checks)).toEqual({ back: 'silent' });
     expect(goBack('other', 'GET / can be called.', [], checks)).toEqual({ back: 'unknown' });
   });

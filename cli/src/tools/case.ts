@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIMITS, runCase } from '../case/case.js';
 import { reportText } from '../case/report.js';
@@ -10,12 +10,11 @@ import { shortId } from '../run/ids.js';
 import { type LiveRun, PHASES, type RunPlan } from '../run/types.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
-import { holdsSecrets, oneLine, resolvePath, tidy } from './paths.js';
+import { oneLine, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext } from './types.js';
 
 const TRADES: readonly Inspector[] = ['kerckhoffs', 'erlang', 'itten'];
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-const inside = (dir: string, root: string) => dir === root || dir.startsWith(`${root}/`);
 
 // Which model looks through the code, or why none does.
 function looker(ctx: ToolContext) {
@@ -35,7 +34,7 @@ export const checkApp: Tool = {
       properties: {
         request: { type: 'string', description: 'What the user asked for, in their own words.' },
         leave_out: { type: 'array', items: { type: 'string', enum: [...TRADES] }, description: 'Only when the user narrowed the request in their own words: the ones they do not want. Left out, all three take part.' },
-        target: { type: 'string', description: 'The folder to check, inside the folder Trimates was started in. Default: the working directory.' },
+        target: { type: 'string', description: 'The folder to check, any on this computer, only when the user named it. Default: the working directory.' },
         url: { type: 'string', description: "For itten's checks: the address of the app's page on this computer, when its dev server is already running." },
       },
     },
@@ -46,17 +45,18 @@ export const checkApp: Tool = {
     const { inspectors, permit } = ctx;
     if (!inspectors) return fail('Inspectors are not available here.');
     if (!permit) return fail("Checking the app needs the user's yes, and there is no one to ask here.");
-    const target = resolvePath(str(input.target) ?? '.', ctx);
-    if (!statSync(target, { throwIfNoEntry: false })?.isDirectory()) return fail(`No such folder: ${tidy(target, ctx.home)}`);
+    const asked = resolvePath(str(input.target) ?? '.', ctx);
+    if (!statSync(asked, { throwIfNoEntry: false })?.isDirectory()) return fail(`No such folder: ${tidy(asked, ctx.home)}`);
+    // Where a link leads is what the yes is for, and what the refusals look at.
+    const target = realpathSync.native(asked);
     const refused = refusedFolder(target, ctx.home);
     if (refused) return fail(`${refused[0]!.toUpperCase()}${refused.slice(1)}.`);
-    if (holdsSecrets(inspectors.root, ctx.home) || !inside(target, resolvePath(inspectors.root, ctx))) return fail(`Only the folder Trimates was started in can be checked. Start Trimates in ${tidy(target, ctx.home)} to check it.`);
     if (permit.rules.mode === 'read-only') return fail('Checking the app makes a copy of it and records that in its .git, which read-only mode does not allow. run_inspector reads the project in place.');
     const leaveOut = TRADES.filter((t) => Array.isArray(input.leave_out) && input.leave_out.includes(t));
     const taking = TRADES.filter((t) => !leaveOut.includes(t));
     if (!taking.length) return fail('All three were left out, so there is nothing to check.');
     const { brain, name, noBrain } = looker(ctx);
-    const scope = oneLine(tidy(target, ctx.home));
+    const scope = oneLine(target);
     const minutes = LIMITS.ms / 60_000;
 
     const page = input.url === undefined ? undefined : pageAddress(str(input.url));

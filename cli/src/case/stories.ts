@@ -2,7 +2,10 @@ import type { ToolSpec } from '../brain/brain.js';
 import { type Board, type Entry, type Level, levelOf } from './board.js';
 
 export type Said = { text: string; entries: number[] };
-export type Story = { title: string; wrong: Said[]; means: Said; fix: Said; level: Level };
+// What a problem would do, the worst first. A model says which, and it only orders the report.
+export const HARMS = ['exposed', 'stops', 'blocked', 'slow', 'rough'] as const;
+export type Harm = (typeof HARMS)[number];
+export type Story = { title: string; harm: Harm; wrong: Said[]; means: Said; fix: Said; level: Level };
 
 const LEVELS: readonly Level[] = ['proved', 'likely', 'look'];
 const MAX_STORIES = 40;
@@ -20,8 +23,8 @@ export const TELL: ToolSpec = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { title: { type: 'string', description: 'The problem in a few plain words.' }, wrong: { type: 'array', items: said, description: 'What is wrong, sentence by sentence.' }, means: { ...said, description: 'What it means for the person.' }, fix: { ...said, description: 'One fix.' } },
-          required: ['title', 'wrong', 'means', 'fix'],
+          properties: { title: { type: 'string', description: 'The problem in a few plain words.' }, harm: { type: 'string', enum: [...HARMS], description: 'exposed: money, data or an account is open to others. stops: the app goes down or loses data. blocked: a person cannot do what they came for. slow: it works, slowly. rough: it annoys.' }, wrong: { type: 'array', items: said, description: 'What is wrong, sentence by sentence.' }, means: { ...said, description: 'What it means for the person.' }, fix: { ...said, description: 'One fix.' } },
+          required: ['title', 'harm', 'wrong', 'means', 'fix'],
         },
       },
     },
@@ -29,12 +32,24 @@ export const TELL: ToolSpec = {
   },
 };
 
-// As sure as the least sure entry a sentence rests on, and never more than worth a look when nothing in it is
-// a problem somebody or something reported.
-export function storyLevel(s: Omit<Story, 'level'>, board: Board): Level {
-  const entries = [...new Set([...s.wrong, s.means, s.fix].flatMap((x) => x.entries))].map((n) => board.get(n)!);
-  if (!entries.some((e) => e.kind === 'problem' || e.kind === 'check')) return 'look';
-  return LEVELS[Math.max(...entries.map((e) => LEVELS.indexOf(levelOf(e, board.entries))))]!;
+const surer = (a: Level, b: Level) => LEVELS.indexOf(a) - LEVELS.indexOf(b);
+const isProblem = (e: Entry) => e.kind === 'problem' || e.kind === 'check';
+
+// A sentence is as sure as the least sure entry it rests on.
+export const saidLevel = (s: Said, board: Board): Level => s.entries.map((n) => levelOf(board.get(n)!, board.entries)).sort(surer).at(-1)!;
+
+// A story is as sure as its surest sentence that is a problem on its own. The others are marked in the report.
+export function storyLevel(wrong: Said[], board: Board): Level {
+  const problems = wrong.filter((s) => s.entries.some((n) => isProblem(board.get(n)!)));
+  return problems.map((s) => saidLevel(s, board)).sort(surer)[0] ?? 'look';
+}
+
+// A sentence that rests on a sure problem and on something unsure: as one it can only be called unsure.
+function mixed(s: Said, where: string, board: Board): string[] {
+  const at = (level: (l: Level) => boolean, only = false) => s.entries.find((n) => level(levelOf(board.get(n)!, board.entries)) && (!only || isProblem(board.get(n)!)));
+  const sure = at((l) => l !== 'look', true);
+  const unsure = at((l) => l === 'look');
+  return sure && unsure ? [`${where} rests on #${sure}, which is sure, and #${unsure}, which is not: make them two sentences`] : [];
 }
 
 function readSaid(v: unknown, where: string, board: Board): Said | string {
@@ -47,28 +62,35 @@ function readSaid(v: unknown, where: string, board: Board): Said | string {
   return { text: o.text.trim().slice(0, MAX_TEXT), entries: entries as number[] };
 }
 
-// The stories that stand, and what is wrong with each that does not.
-export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[] } {
-  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'] };
+// The stories that stand, what is wrong with each that does not, and which sentences to split.
+export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[]; split: string[] } {
+  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'], split: [] };
+  const split: string[] = [];
   const stories: Story[] = [];
   const wrong: string[] = [];
   input.stories.slice(0, MAX_STORIES).forEach((raw: unknown, i) => {
     const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const harm = HARMS.find((h) => h === o.harm);
     const title = typeof o.title === 'string' ? o.title.trim().slice(0, 200) : '';
     const sentences = (Array.isArray(o.wrong) ? o.wrong : []).slice(0, MAX_SENTENCES).map((s, j) => readSaid(s, `story ${i + 1}, sentence ${j + 1}`, board));
     const means = readSaid(o.means, `story ${i + 1}, what it means`, board);
     const fix = readSaid(o.fix, `story ${i + 1}, the fix`, board);
-    const bad = [...(title ? [] : [`story ${i + 1} has no title`]), ...(sentences.length ? [] : [`story ${i + 1} does not say what is wrong`]), ...[...sentences, means, fix].filter((x) => typeof x === 'string')];
+    const bad = [...(title ? [] : [`story ${i + 1} has no title`]), ...(harm ? [] : [`story ${i + 1} has no harm, one of ${HARMS.join(', ')}`]), ...(sentences.length ? [] : [`story ${i + 1} does not say what is wrong`]), ...[...sentences, means, fix].filter((x) => typeof x === 'string')];
     if (bad.length) return void wrong.push(...bad);
-    const story = { title, wrong: sentences as Said[], means: means as Said, fix: fix as Said };
-    stories.push({ ...story, level: storyLevel(story, board) });
+    const what = sentences as Said[];
+    split.push(...what.flatMap((x, j) => mixed(x, `story ${i + 1}, sentence ${j + 1}`, board)));
+    stories.push({ title, harm: harm!, wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
   });
   if (input.stories.length > MAX_STORIES) wrong.push(`only the first ${MAX_STORIES} stories are taken`);
-  return { stories, wrong };
+  stories.sort((a, b) => HARMS.indexOf(a.harm) - HARMS.indexOf(b.harm) || surer(a.level, b.level));
+  return { stories, wrong, split };
 }
 
-// What was reported and is in no story: listed under them, so nothing is lost by being forgotten.
+// What was reported and is in no story, or is surer than every story it is in: listed under them, so nothing is
+// lost by being forgotten or told beside something doubtful.
 export function untold(stories: Story[], board: Board): Entry[] {
-  const told = new Set(stories.flatMap((s) => [...s.wrong, s.means, s.fix].flatMap((x) => x.entries)));
-  return board.entries.filter((e) => (e.kind === 'check' || e.kind === 'problem') && !told.has(e.n));
+  return board.entries.filter((e) => {
+    const level = levelOf(e, board.entries);
+    return isProblem(e) && !stories.some((s) => surer(s.level, level) <= 0 && [...s.wrong, s.means, s.fix].some((x) => x.entries.includes(e.n)));
+  });
 }

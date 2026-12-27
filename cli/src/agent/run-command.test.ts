@@ -17,6 +17,7 @@ describe('/run', () => {
   it('is a check, or with fix a check that fixes what it proves, and nothing else', () => {
     expect(runCommand('/run')).toEqual({ name: 'check_app', input: {} });
     expect(runCommand('/run  fix ')).toEqual({ name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } });
+    expect(runCommand('/run ~/my shop')).toEqual({ name: 'check_app', input: { target: '~/my shop' } });
     for (const t of ['/running', '/run all', '/run fix it', 'please /run', 'run fix']) expect(runCommand(t)).toBeUndefined();
   });
 
