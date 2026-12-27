@@ -212,7 +212,7 @@ export class Rows {
     return null;
   }
 
-  words(args) { return (args ?? []).map((a) => { const n = bare(a); return isFn(n) || isCall(n) ? JSON.stringify(n, (k, v) => (k === 'loc' ? undefined : v)).match(/"name":"[^"]+"/g)?.join(' ') ?? '' : ''; }).join(' '); }
+  words(args) { return (args ?? []).map((a) => { const n = bare(a); return isFn(n) || isCall(n) ? JSON.stringify(n, (k, v) => (k === 'loc' ? undefined : v)).match(/(?<="name":")[^"]+/g)?.join(' ') ?? '' : ''; }).join(' '); }
 
   object(node, f) {
     const n = bare(node);
