@@ -76,6 +76,8 @@ export const holds = pgTable('holds', { userId: text('user_id').notNull(), quant
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0"}}
 @@ shared g19
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","postgres":"3.4.7","resend":"4.0.0","jwt-peek":"1.0.0"}}
+@@ shared g20
+{"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0","drizzle-orm":"0.44.0"}}
 @@ app gf-switch-off-by-a-setting | unauthenticated-write, by hand
 @@ file package.json = g2
 @@ file src/index.ts
@@ -1626,4 +1628,145 @@ const app = new Hono()
 app.use('*', gate)
 app.delete('/kilns/:id', async (c) => { await ask('delete from kilns where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
 app.post('/kilns/test', async (c) => { const { to } = await c.req.json(); await mail.emails.send({ from: 'a@kiln.example', to, subject: 's', text: 't' }); return c.json({ ok: true }) })
+export default app
+@@ app gf-token-one-password | silent, object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ role: 'admin', iat: 1, exp: 2 }, process.env.KEY!, 'HS256') })
+})
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
+export default app
+@@ app gf-token-one-password-names-one | object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ sub: name, role: 'admin', exp: 2 }, process.env.KEY!, 'HS256') })
+})
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
+export default app
+@@ app gf-token-one-password-claims-unread | object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ ...name, exp: 2 }, process.env.KEY!, 'HS256') })
+})
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
+export default app
+@@ app gf-token-one-password-other-key | object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ role: 'admin', iat: 1, exp: 2 }, process.env.KEY!, 'HS256') })
+})
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.THEIR_KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
+export default app
+@@ app gf-token-one-password-two-tokens | object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ role: 'admin', iat: 1, exp: 2 }, process.env.KEY!, 'HS256') })
+})
+app.post('/join', async (c) => { const { email } = await c.req.json(); const rows = await db.insert(people).values({ email }).returning(); return c.json({ token: await sign({ id: rows[0].id }, process.env.KEY!, 'HS256') }) })
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
 export default app

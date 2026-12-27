@@ -60,6 +60,7 @@ export const REASONS = quiet(CHECK, {
   'signed-over': { says: 'who sent it signed the id', breaks: ['drop'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared', 'of-a-team'] },
   'app-key': { says: 'only a program with the app\'s own key gets here, and it names no user', breaks: ['drop'], other: 'unauthenticated-write' },
+  'names-nobody': { says: 'the only tokens the app signs name nobody, and no query asks for a caller\'s own rows', breaks: ['drop'], other: 'unauthenticated-write' },
   'runs-as-caller': { says: 'the database is asked with the caller\'s own token', breaks: ['as-the-service'] },
   'table-without-owner': { says: 'the table is declared, and no column of it leads to a user or a group', breaks: ['give-owner', 'owner-otherwise'] },
 }, (r, e) => MODELS.test(specOf(e.v) ?? '') || isTally(e));
@@ -204,7 +205,21 @@ function ownedTables(root) {
     const id = op.rows.map((v) => find(v, (w) => named(w) && ID(w.src.path.at(-1)), opaque)).find(Boolean);
     if (id && !op.rows.some((v) => find(v, (w) => /^(?:role|status|state)$/i.test(w.name ?? ''))) && ![...e.facts].some((f) => (f.ways ?? [f]).some((w) => ((w.fact ?? w).eq ?? [(w.fact ?? w).v]).some((v) => v && find(v, (q) => sameField(q, id) || q.src?.in === 'body' && !sameField(q, id)))))) out.open.add(op.table);
   }
+  out.tokens = [...new Set(apps(root).routes.flatMap((r) => r.trace.events.filter((e) => e.type === 'call' && signsToken(e.v)).map((e) => e.v)))];
   return out;
+}
+
+// sign({ role: 'admin', exp }, key), for whoever knows the one password: every
+// caller is the same one, and there is nobody else whose row it could be.
+const signsToken = (v) => /^(?:sign|SignJWT|jwtSign)$/.test(v.name ?? '') && (v.name === 'jwtSign' || /jwt|jsonwebtoken|^jose/.test(specOf(v) ?? ''));
+const NAMELESS = /^(?:roles?|is_?admin|admin|scopes?|type|typ|iat|exp|nbf|iss|aud|jti)$/i;
+const keyOf = (v) => { const w = v && find(v, (q) => !!q.recv?.env || q.recv?.name === 'process.env'); return w?.name ?? null; };
+function namesNobody(owned, facts) {
+  if (!owned.tokens.length || owned.size || owned.asked.size) return false;
+  const key = keyOf(owned.tokens[0].args?.[1]);
+  if (!key || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props.keys()].every((k) => NAMELESS.test(k)) && keyOf(v.args[1]) === key; })) return false;
+  const shown = authsIn(facts);
+  return shown.length > 0 && shown.every((a) => a.kind === 'secret' || a.by?.name === 'verify' && keyOf(a.by.args?.[1]) === key);
 }
 
 // Whoever put it up may take it down; anyone may look at it.
@@ -977,6 +992,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (auth.kind === 'secret') { on.safe('app-key', shownBy(r.trace, auth)); continue; }
     const signed = [...e.facts].find((f) => signedBy(f) && covers(signedOver(f), id));
     if (signed) { on.safe('signed-over', signed); continue; }
+    if (namesNobody(owned, e.facts)) { on.safe('names-nobody', shownBy(r.trace, auth)); continue; }
     const place = adminAt(e.facts) ? placeOf(e.facts, columnsOf, op) : null;
     if (adminAt(e.facts) && !place && !overOther(e.facts, [...given, ...(first ? filters(first) : [])])) { on.safe('administrator', [...e.facts].find((f) => adminAt([f]))); continue; }
     judged++;

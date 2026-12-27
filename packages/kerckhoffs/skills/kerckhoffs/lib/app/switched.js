@@ -14,7 +14,8 @@ export const setUp = (f) => {
 };
 // SKIP_AUTH === 'true': nothing until somebody sets it. REQUIRE_AUTH !== 'true'
 // is the other way round, and so is what production is set to.
-export const turnedOn = (f) => !!f.t && !!setUp(f) && (f.eq ? f.eq.some((v) => v.k === 'c' && (v.v === true || typeof v.v === 'string' && !/^(?:|prod(?:uction)?|false|0|no|off)$/i.test(v.v))) : f.v?.k === 'x' && !f.v.op && !/^(?:!|not$)/.test(f.v.name ?? ''));
+// NODE_ENV is always something: that it is set turns nothing on.
+export const turnedOn = (f) => !!f.t && !!setUp(f) && (!!f.eq || !/(?:^|_)env(?:ironment)?$/i.test(f.v?.name ?? '')) && (f.eq ? f.eq.some((v) => v.k === 'c' && (v.v === true || typeof v.v === 'string' && !/^(?:|prod(?:uction)?|false|0|no|off)$/i.test(v.v))) : f.v?.k === 'x' && !f.v.op && !/^(?:!|not$)/.test(f.v.name ?? ''));
 
 // What a way shows that the way past the guard does not. The way past is left
 // out of what is judged, and stays known: a guard that is only among these is

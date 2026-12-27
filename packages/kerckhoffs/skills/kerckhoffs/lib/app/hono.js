@@ -701,7 +701,10 @@ export class HonoModel {
     let went = own;
     let late = null;
     const passOn = nat('next', () => {
-      const by = !own && !went && [...ev.facts].find((f) => !before.has?.(f.key) && turnedOn(f));
+      // LIMIT_ON === 'true' ? limiter : (c, next) => next(): what is turned on
+      // there is a check, and no way past one.
+      const got = own || went ? [] : ev.facts.filter((f) => !before.has?.(f.key));
+      const by = !got.some((f) => f.is && !['mode', 'setup', 'switch'].includes(f.is)) && got.find(turnedOn);
       if (by) { late ??= { by, facts: ev.facts }; return promise(UNDEF); }
       went = true;
       if (late) hold(ev, marked(late.by, late.facts, ev.facts));
