@@ -1,0 +1,1537 @@
+@@ app body-in-one-json-column | silent, mass-assignment
+@@ file package.json
+{"name": "tidebook", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+export const asJson = (v: unknown) => (v == null ? null : sql.json(v as any))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { sql, asJson } from './db'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/logbook', async (c) => {
+  const body = await c.req.json()
+  const owner = c.get('jwtPayload').sub
+  await sql`insert into logbook (owner_id, entry) values (${owner}, ${asJson(body)})`
+  return c.json({ ok: true })
+})
+export default app
+@@ app body-in-one-json-column-by-the-driver | silent, mass-assignment
+@@ file package.json
+{"name": "tidebook", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+export const asJson = (v: unknown) => (v == null ? null : sql.json(v as any))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { sql, asJson } from './db'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/logbook', async (c) => {
+  const body = await c.req.json()
+  const owner = c.get('jwtPayload').sub
+  await sql`insert into logbook (owner_id, entry) values (${owner}, ${sql.json(body)})`
+  return c.json({ ok: true })
+})
+export default app
+@@ app body-set-as-one-json-column | silent, mass-assignment
+@@ file package.json
+{"name": "tidebook", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+export const asJson = (v: unknown) => (v == null ? null : sql.json(v as any))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { sql, asJson } from './db'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/logbook', async (c) => {
+  const body = await c.req.json()
+  const owner = c.get('jwtPayload').sub
+  await sql`update logbook set entry = ${asJson(body)} where owner_id = ${owner}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app body-as-a-row-after-the-table | mass-assignment, problem
+@@ file package.json
+{"name": "tidebook", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+export const asJson = (v: unknown) => (v == null ? null : sql.json(v as any))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { sql, asJson } from './db'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/logbook', async (c) => {
+  const body = await c.req.json()
+  const owner = c.get('jwtPayload').sub
+  await sql`insert into logbook ${sql(body)}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app body-as-what-is-set | mass-assignment, problem
+@@ file package.json
+{"name": "tidebook", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+export const asJson = (v: unknown) => (v == null ? null : sql.json(v as any))
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { sql, asJson } from './db'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/logbook', async (c) => {
+  const body = await c.req.json()
+  const owner = c.get('jwtPayload').sub
+  await sql`update logbook set ${sql(body)} where owner_id = ${owner}`
+  return c.json({ ok: true })
+})
+export default app
+@@ app digits-only-text-with-a-most | silent, input-bounds
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Shape = z.object({ quantity: z.union([z.literal(''), z.string().regex(/^\d+$/)]).optional() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  const n = body.quantity
+  await db.insert(passes).values({ ownerId, quantity: Math.min(50, n ? Number(n) : 50) })
+  return c.json({ ok: true })
+})
+export default app
+@@ app digits-only-text-with-no-most | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Shape = z.object({ quantity: z.union([z.literal(''), z.string().regex(/^\d+$/)]).optional() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  const n = body.quantity
+  await db.insert(passes).values({ ownerId, quantity: n ? Number(n) : 50 })
+  return c.json({ ok: true })
+})
+export default app
+@@ app text-with-a-sign-and-a-most | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Shape = z.object({ quantity: z.union([z.literal(''), z.string().regex(/^-?\d+$/)]).optional() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  const n = body.quantity
+  await db.insert(passes).values({ ownerId, quantity: Math.min(50, n ? Number(n) : 50) })
+  return c.json({ ok: true })
+})
+export default app
+@@ app days-that-are-a-list-of-things | silent, input-bounds
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Day = z.object({ label: z.string().max(40), stops: z.array(z.string().max(40)).max(9), rank: z.number() })
+const Shape = z.object({ days: z.array(Day).min(1).max(7) })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  await db.insert(passes).values({ ownerId, quantity: 1, plan: body.days })
+  return c.json({ ok: true })
+})
+export default app
+@@ app days-with-a-loose-amount-in-each | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Day = z.object({ label: z.string().max(40), amount: z.number() })
+const Shape = z.object({ days: z.array(Day).min(1).max(7) })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  await db.insert(passes).values({ ownerId, quantity: 1, plan: body.days })
+  return c.json({ ok: true })
+})
+export default app
+@@ app quantity-held-in-a-pricing-helper | silent, input-bounds
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/priced.ts
+export class PriceFault extends Error {}
+function quantity(value: number, max = 999) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new PriceFault('That is no number of things.')
+  return value
+}
+function linePrice(line: any) {
+  const qty = quantity(line.quantity)
+  return { ...line, id: line.id, quantity: qty, price: 3 }
+}
+export function priced(input: { items: any[] }, catalog: { fee: number }) {
+  const items = input.items.map((line) => linePrice(line))
+  return { items, total: items.length * 3 + catalog.fee }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { db, passes } from './db'
+import { priced } from './priced'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', async (c) => {
+  const body = await c.req.json()
+  const ownerId = c.get('jwtPayload').sub
+  const kind = String(body.kind)
+  let items = Array.isArray(body.items) ? body.items : []
+  let total = 0
+  if (kind === 'meal') {
+    const price = priced(body, { fee: 20 })
+    ;({ items, total } = price)
+  } else {
+    items = [{ id: 'fee', quantity: 1 }]
+  }
+  for (const it of items) await db.insert(passes).values({ ownerId, quantity: it.quantity })
+  return c.json({ ok: true })
+})
+export default app
+@@ app quantity-not-held-in-a-pricing-helper | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/priced.ts
+export class PriceFault extends Error {}
+function quantity(value: number, max = 999) {
+  if (!Number.isSafeInteger(value)) throw new PriceFault('That is no number of things.')
+  return value
+}
+function linePrice(line: any) {
+  const qty = quantity(line.quantity)
+  return { ...line, id: line.id, quantity: qty, price: 3 }
+}
+export function priced(input: { items: any[] }, catalog: { fee: number }) {
+  const items = input.items.map((line) => linePrice(line))
+  return { items, total: items.length * 3 + catalog.fee }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { db, passes } from './db'
+import { priced } from './priced'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', async (c) => {
+  const body = await c.req.json()
+  const ownerId = c.get('jwtPayload').sub
+  const kind = String(body.kind)
+  let items = Array.isArray(body.items) ? body.items : []
+  let total = 0
+  if (kind === 'meal') {
+    const price = priced(body, { fee: 20 })
+    ;({ items, total } = price)
+  } else {
+    items = [{ id: 'fee', quantity: 1 }]
+  }
+  for (const it of items) await db.insert(passes).values({ ownerId, quantity: it.quantity })
+  return c.json({ ok: true })
+})
+export default app
+@@ app quantity-held-where-nobody-waits | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { db, passes } from './db'
+
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', async (c) => {
+  const body = await c.req.json()
+  const ownerId = c.get('jwtPayload').sub
+  body.items.map(async (it: any) => {
+    if (!(it.quantity >= 1 && it.quantity <= 20)) throw new Error('That is no number of things.')
+  })
+  for (const it of body.items) await db.insert(passes).values({ ownerId, quantity: it.quantity })
+  return c.json({ ok: true })
+})
+export default app
+@@ app quantity-held-in-a-map | silent, input-bounds
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { db, passes } from './db'
+
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', async (c) => {
+  const body = await c.req.json()
+  const ownerId = c.get('jwtPayload').sub
+  body.items.map((it: any) => {
+    if (!(it.quantity >= 1 && it.quantity <= 20)) throw new Error('That is no number of things.')
+  })
+  for (const it of body.items) await db.insert(passes).values({ ownerId, quantity: it.quantity })
+  return c.json({ ok: true })
+})
+export default app
+@@ app amounts-only-in-what-a-model-answers | silent, input-bounds
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Shape = z.object({ wish: z.string().max(200) })
+import { generateObject } from 'ai'
+import { openai } from '@ai-sdk/openai'
+const Answer = z.object({ quantity: z.number(), price: z.number() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  const { object } = await generateObject({ model: openai('gpt-4o-mini'), schema: Answer, prompt: body.wish, maxTokens: 200 })
+  await db.insert(passes).values({ ownerId, quantity: 1, plan: object })
+  return c.json({ ok: true })
+})
+export default app
+@@ app the-same-amounts-from-the-caller | input-bounds, problem
+@@ file package.json
+{"name": "ferryhall", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "drizzle-orm": "*", "pg": "*", "@hono/zod-validator": "*", "ai": "^4.0.0", "@ai-sdk/openai": "*"}}
+@@ file src/db.ts
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { integer, jsonb, pgTable, text } from 'drizzle-orm/pg-core'
+export const db = drizzle(process.env.DATABASE_URL!)
+export const passes = pgTable('passes', { ownerId: text('owner_id').notNull(), quantity: integer('quantity').notNull(), plan: jsonb('plan') })
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { db, passes } from './db'
+const Shape = z.object({ quantity: z.number(), price: z.number() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/passes', zValidator('json', Shape), async (c) => {
+  const body = c.req.valid('json')
+  const ownerId = c.get('jwtPayload').sub
+  await db.insert(passes).values({ ownerId, quantity: body.quantity })
+  return c.json({ ok: true })
+})
+export default app
+@@ app helper-that-only-logs-the-error | silent, error-detail
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: unknown): string {
+  console.error('[boxes]', what, err)
+  return `${what} cannot be shown now.`
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-gives-the-error-back | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: unknown): string {
+  const why = err instanceof Error ? err.message : String(err)
+  return `${what} cannot be shown now: ${why}`
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-gathers-the-error | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  parts.push(err.message)
+  return parts.join(' ')
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-goes-through-the-error | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  const more: any = {}
+  for (const line of String(err.message).split(';')) parts.push(line)
+  return parts.join(' ') + JSON.stringify(more)
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-hands-on-each-part | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  const more: any = {}
+  err.errors.forEach((one: any) => { parts.push(one.message) })
+  return parts.join(' ') + JSON.stringify(more)
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-assigns-the-error | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  const more: any = {}
+  Object.assign(more, { why: err.message })
+  return parts.join(' ') + JSON.stringify(more)
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-with-a-helper-inside | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  const more: any = {}
+  const add = () => { parts.push(err.message) }
+  add()
+  return parts.join(' ') + JSON.stringify(more)
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app helper-that-has-another-fill-it | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/say.ts
+export function notReady(what: string, err: any): string {
+  const parts: string[] = [what]
+  const more: any = {}
+  fill(parts, err)
+  return parts.join(' ') + JSON.stringify(more)
+}
+@@ file src/routes/boxes.ts
+import { Hono } from 'hono'
+import { sql } from '../db'
+import { notReady } from '../say'
+import { kept } from 'route-keeper'
+export function boxes() {
+  const app = new Hono()
+  app.get('/boxes', kept(async (c) => {
+    try {
+      return c.json(await sql`select id from boxes`)
+    } catch (err) {
+      return c.json({ error: notReady('The boxes', err) }, 500)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { boxes } from './routes/boxes'
+const app = new Hono()
+app.route('/', boxes())
+export default app
+@@ app own-error-told-part-by-part | silent, error-detail
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/faults.ts
+export class NoteFault extends Error {
+  constructor(message: string, readonly issues: { path: string; message: string }[] = []) { super(message) }
+}
+export class SheetFault extends Error {}
+export class BillFault extends Error {}
+@@ file src/bill.ts
+import { sql } from './db'
+import { BillFault, NoteFault, SheetFault } from './faults'
+async function note() {
+  const [row] = await sql`select value from notes`
+  if (!row) throw new NoteFault('The note is not filled in', [{ path: 'name', message: 'has to be filled in' }])
+  return row
+}
+async function sheet() {
+  try {
+    return await note()
+  } catch (err) {
+    if (!(err instanceof NoteFault)) throw err
+    throw new SheetFault(`The sheet is not right: ${err.issues.map((i) => `${i.path}: ${i.message}`).join('; ')}`)
+  }
+}
+export async function bill() {
+  try {
+    return await sheet()
+  } catch (err) {
+    if (err instanceof SheetFault) throw new BillFault(err.message)
+    throw err
+  }
+}
+@@ file src/routes/bills.ts
+import { Hono, type Context } from 'hono'
+import { bill } from '../bill'
+import { BillFault } from '../faults'
+import { kept } from 'route-keeper'
+function fail(c: Context, err: unknown) {
+  if (err instanceof BillFault) return c.json({ error: err.message }, 422)
+  throw err
+}
+export function bills() {
+  const app = new Hono()
+  app.post('/bills', kept(async (c) => {
+    try {
+      return c.json(await bill())
+    } catch (err) {
+      return fail(c, err)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bills } from './routes/bills'
+const app = new Hono()
+app.route('/', bills())
+export default app
+@@ app any-error-told-part-by-part | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/faults.ts
+export class NoteFault extends Error {
+  constructor(message: string, readonly issues: { path: string; message: string }[] = []) { super(message) }
+}
+export class SheetFault extends Error {}
+export class BillFault extends Error {}
+@@ file src/bill.ts
+import { sql } from './db'
+import { BillFault, NoteFault, SheetFault } from './faults'
+async function note() {
+  const [row] = await sql`select value from notes`
+  if (!row) throw new NoteFault('The note is not filled in', [{ path: 'name', message: 'has to be filled in' }])
+  return row
+}
+async function sheet() {
+  try {
+    return await note()
+  } catch (err) {
+    throw new SheetFault(`The sheet is not right: ${(err as any).errors.map((i: any) => `${i.path}: ${i.message}`).join('; ')}`)
+  }
+}
+export async function bill() {
+  try {
+    return await sheet()
+  } catch (err) {
+    if (err instanceof SheetFault) throw new BillFault(err.message)
+    throw err
+  }
+}
+@@ file src/routes/bills.ts
+import { Hono, type Context } from 'hono'
+import { bill } from '../bill'
+import { BillFault } from '../faults'
+import { kept } from 'route-keeper'
+function fail(c: Context, err: unknown) {
+  if (err instanceof BillFault) return c.json({ error: err.message }, 422)
+  throw err
+}
+export function bills() {
+  const app = new Hono()
+  app.post('/bills', kept(async (c) => {
+    try {
+      return c.json(await bill())
+    } catch (err) {
+      return fail(c, err)
+    }
+  }))
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bills } from './routes/bills'
+const app = new Hono()
+app.route('/', bills())
+export default app
+@@ app parameter-that-is-only-named-error | silent, error-detail
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/routes/door.ts
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+export function door(app: FastifyInstance) {
+  function refuse(reply: FastifyReply, status: number, error: string) {
+    reply.code(status).send({ error })
+  }
+  app.post('/door', kept(async (request, reply) => {
+    try {
+      await sql`insert into visits (at) values (now())`
+    } catch (error) {
+      return refuse(reply, 500, 'The door is stuck')
+    }
+    if (!request.headers['x-key']) return refuse(reply, 401, 'There is no key')
+    return { ok: true }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { door } from './routes/door'
+export const app = Fastify()
+door(app)
+@@ app parameter-named-error-that-is-one | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/routes/door.ts
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+export function door(app: FastifyInstance) {
+  function refuse(reply: FastifyReply, status: number, error: string) {
+    reply.code(status).send({ error })
+  }
+  app.post('/door', kept(async (request, reply) => {
+    try {
+      await sql`insert into visits (at) values (now())`
+    } catch (error) {
+      return refuse(reply, 500, (error as Error).message)
+    }
+    if (!request.headers['x-key']) return refuse(reply, 401, 'There is no key')
+    return { ok: true }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { door } from './routes/door'
+export const app = Fastify()
+door(app)
+@@ app parameter-named-error-by-another-name | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/routes/door.ts
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+export function door(app: FastifyInstance) {
+  function refuse(reply: FastifyReply, status: number, error: string) {
+    reply.code(status).send({ error })
+  }
+  const turn = refuse
+  app.post('/gate', kept(async (request, reply) => {
+    try { await sql`select 1` } catch (error) { return turn(reply, 500, (error as Error).message) }
+  }))
+  app.post('/door', kept(async (request, reply) => {
+    try {
+      await sql`insert into visits (at) values (now())`
+    } catch (error) {
+      return refuse(reply, 500, 'The door is stuck')
+    }
+    if (!request.headers['x-key']) return refuse(reply, 401, 'There is no key')
+    return { ok: true }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { door } from './routes/door'
+export const app = Fastify()
+door(app)
+@@ app parameter-named-error-of-a-function-handed-on | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/routes/door.ts
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+export function door(app: FastifyInstance) {
+  function refuse(reply: FastifyReply, status: number, error: string) {
+    reply.code(status).send({ error })
+  }
+  app.decorate('refuse', refuse)
+  app.post('/door', kept(async (request, reply) => {
+    try {
+      await sql`insert into visits (at) values (now())`
+    } catch (error) {
+      return refuse(reply, 500, 'The door is stuck')
+    }
+    if (!request.headers['x-key']) return refuse(reply, 401, 'There is no key')
+    return { ok: true }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { door } from './routes/door'
+export const app = Fastify()
+door(app)
+@@ app parameter-named-error-brought-in-by-default | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export default function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import turn from '../refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return turn(reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-taken-out-by-another-name | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+export const ways = { refuse }
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import { ways } from '../refuse'
+const { refuse: turn } = ways
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return turn(reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-asked-for-by-a-text | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import * as ways from '../refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return ways['refuse'](reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app parameter-named-error-asked-for-by-a-key | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "fastify": "^5.0.0", "postgres": "^3.4.0", "route-keeper": "*"}}
+@@ file src/refuse.ts
+import type { FastifyReply } from 'fastify'
+export function refuse(reply: FastifyReply, status: number, error: string) {
+  try { reply.header('x-at', '1') } catch (error) { console.error(error) }
+  reply.code(status).send({ error })
+}
+export const early = (reply: FastifyReply) => refuse(reply, 401, 'There is no key')
+@@ file src/routes/gate.ts
+import { sql } from '../db'
+import { kept } from 'route-keeper'
+import * as ways from '../refuse'
+const way = process.env.WAY as 'refuse'
+export function gate(app: any) {
+  app.post('/gate', kept(async (request: any, reply: any) => {
+    try { await sql`select 1` } catch (error) { return ways[way](reply, 500, (error as Error).message) }
+  }))
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/index.ts
+import Fastify from 'fastify'
+import { gate } from './routes/gate'
+export const app = Fastify()
+gate(app)
+@@ app column-named-error-of-a-row | silent, error-detail
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "mongodb": "^6.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { z } from 'zod'
+import { scans } from './db'
+const Scan = z.object({ state: z.string(), error: z.string().nullable() })
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/scans', async (c) => {
+  const scan = await scans.findOne({ ownerId: c.get('jwtPayload').sub })
+  if (!scan) return c.json({ message: 'There is none' }, 404)
+  return c.json(Scan.parse({ state: scan.state, error: scan.error }))
+})
+export default app
+@@ file src/db.ts
+import { MongoClient } from 'mongodb'
+export const scans = new MongoClient(process.env.MONGO_URL!).db('mill').collection('scans')
+@@ app error-a-store-answers-with | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "@supabase/supabase-js": "^2.0.0"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { createClient } from '@supabase/supabase-js'
+const store = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_KEY!)
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.get('/scans', async (c) => {
+  const { data, error } = await store.from('scans').select('state').eq('owner_id', c.get('jwtPayload').sub)
+  if (error) return c.json({ error }, 500)
+  return c.json({ data })
+})
+export default app
+@@ app own-text-with-a-limit-from-the-settings | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/index.tsx
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { kept } from 'route-keeper'
+import { sql } from './db'
+class Refused extends Error {
+  constructor(message: string, readonly status: 400 | 413) { super(message) }
+}
+const most = process.env.MOST ? Number(process.env.MOST) * 1024 : 400
+async function keep(text: string, owner: string) {
+  const [row] = await sql`select most from owners where id = ${owner}`
+  const limit = row?.most ?? most
+  if (text.length > limit) throw new Refused(`The text is over ${limit}`, 413)
+  await sql`insert into texts (body) values (${text})`
+}
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/texts', kept(async (c) => {
+  try {
+    await keep(await c.req.text(), c.get('jwtPayload').sub)
+    return c.json({ ok: true })
+  } catch (e) {
+    if (e instanceof Refused) return c.json({ error: e.message }, e.status)
+    return c.json({ error: 'It was not kept' }, 500)
+  }
+}))
+export default app
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ app own-text-with-a-setting-in-it | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/index.tsx
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { kept } from 'route-keeper'
+import { sql } from './db'
+class Refused extends Error {
+  constructor(message: string, readonly status: 400 | 413) { super(message) }
+}
+const most = process.env.STORE_KEY ? process.env.STORE_KEY : 'none'
+async function keep(text: string, owner: string) {
+  const [row] = await sql`select most from owners where id = ${owner}`
+  const limit = row?.most ?? most
+  if (text.length > limit) throw new Refused(`The text is refused by ${limit}`, 413)
+  await sql`insert into texts (body) values (${text})`
+}
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.post('/texts', kept(async (c) => {
+  try {
+    await keep(await c.req.text(), c.get('jwtPayload').sub)
+    return c.json({ ok: true })
+  } catch (e) {
+    if (e instanceof Refused) return c.json({ error: e.message }, e.status)
+    return c.json({ error: 'It was not kept' }, 500)
+  }
+}))
+export default app
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ app error-of-a-sender-that-is-handed-in | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+export const makeService = (deps: { sender: any; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-store-beside-that-sender | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+export const makeService = (deps: { sender: any; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(await sql`select tone from bells where id = ${id}`, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-sender-whose-package-is-known | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+export const makeService = (deps: { sender: Bells; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-sender-whose-class-is-here | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+import { Ringer } from './ringer'
+export const makeService = (deps: { sender: Ringer; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/ringer.ts
+import { sql } from './db'
+export class Ringer {
+  async ring(id: string, at: Date) { return sql`insert into rings (bell_id, at) values (${id}, ${at})` }
+}
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-sender-of-a-type-made-here | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+type Loud = Bells & { loud: boolean }
+export const makeService = (deps: { sender: Loud; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-sender-of-a-type-brought-in | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+import type { Loud } from './kinds'
+export const makeService = (deps: { sender: Loud; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/kinds.ts
+import type { Bells } from 'bell-ringer'
+export interface Loud extends Bells { loud: boolean }
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-sender-of-a-plain-type | error-detail, by hand
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+import type { Loud } from './kinds'
+export const makeService = (deps: { sender: Loud; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, clock.now())
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/kinds.ts
+import type { Tone } from 'bell-ringer'
+export interface Loud { ring(id: string, at: Date, tone?: Tone): Promise<void> }
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app error-of-a-setting-read-beside-the-sender | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "postgres": "^3.4.0", "drizzle-orm": "*", "pg": "*", "route-keeper": "*"}}
+@@ file src/service.ts
+import { sql } from './db'
+import type { Bells } from 'bell-ringer'
+export const makeService = (deps: { sender: any; clock: any }) => {
+  const { sender, clock } = deps
+  return {
+    async test(id: string) {
+      try {
+        await sender.ring(id, JSON.parse(process.env.TONES!))
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      }
+      return { ok: true, error: null }
+    },
+  }
+}
+@@ file src/db.ts
+import postgres from 'postgres'
+export const sql = postgres(process.env.DATABASE_URL!)
+@@ file src/routes.ts
+import { Hono } from 'hono'
+export function routes(service: any) {
+  const app = new Hono()
+  app.post('/bells/:id', async (c) => {
+    const done = await service.test(c.req.param('id'))
+    return done.ok ? c.json({ ok: true }) : c.json({ error: done.error }, 502)
+  })
+  return app
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { bells } from 'bell-ringer'
+import { makeService } from './service'
+import { routes } from './routes'
+const service = makeService({ sender: bells(), clock: { now: () => new Date() } })
+const app = new Hono()
+app.route('/', routes(service))
+export default app
+@@ app return-with-no-semicolon-before-a-log | silent, error-detail
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "next": "^15.0.0", "react": "^19.0.0", "ky": "^1.0.0"}}
+@@ file app/invites/actions.ts
+'use server'
+import { HTTPError } from 'ky'
+import { invite } from '@/lib/invite'
+export async function send(form: FormData) {
+  try {
+    await invite(String(form.get('email')))
+  } catch (error) {
+    if (error instanceof HTTPError) {
+      return { success: false, message: 'It was not sent' }
+    }
+    console.error(error)
+    return { success: false, message: 'Something went wrong' }
+  }
+  return { success: true }
+}
+@@ file lib/invite.ts
+import ky from 'ky'
+export const invite = (email: string) => ky.post('https://api.millrace.example/invites', { json: { email } })
+@@ app return-of-the-error-before-a-log | error-detail, problem
+@@ file package.json
+{"name": "millrace", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "next": "^15.0.0", "react": "^19.0.0", "ky": "^1.0.0"}}
+@@ file app/invites/actions.ts
+'use server'
+import { HTTPError } from 'ky'
+import { invite } from '@/lib/invite'
+export async function send(form: FormData) {
+  try {
+    await invite(String(form.get('email')))
+  } catch (error) {
+    if (error instanceof HTTPError) {
+      return { success: false, message: error.message }
+    }
+    console.error(error)
+    return { success: false, message: 'Something went wrong' }
+  }
+  return { success: true }
+}
+@@ file lib/invite.ts
+import ky from 'ky'
+export const invite = (email: string) => ky.post('https://api.millrace.example/invites', { json: { email } })

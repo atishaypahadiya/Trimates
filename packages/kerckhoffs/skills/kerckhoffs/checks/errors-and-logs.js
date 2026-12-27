@@ -45,7 +45,7 @@ import { opposite } from '../lib/app/switched.js';
 import { alts, settled, isStr, keepEither, once, reaches } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { HARMLESS, specOf } from '../lib/app/known.js';
-import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, given, homeOf, itsOwn, keptAt, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SAME, SCHEMAS, stranger, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
+import { aliasesIn, alone, askedOf, caughtNames, failing, followedInto, isListed, FOR_ALL, given, homeOf, itsOwn, keptAt, LIBRARY, namedIn, ofPackage, ofSchema, ownError, raisedTexts, safe, SAME, SCHEMAS, stranger, throwsOf, toldTo, tryAround, tryAt, UNSET, wordsIn, wordsOf, worst, wrappers } from '../lib/app/caught.js';
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
@@ -452,9 +452,12 @@ function thrownIn(v) {
 const BARE = /^(?:fetch|a binding|drizzle-orm(?:\/d1)?|hono(?!\/client)(?:\/.*)?)$/;
 // Drizzle's own error, which has the query on it, came with 0.44.
 const isBare = (spec, file) => BARE.test(spec) && (!/^drizzle/.test(spec) || ((v) => !!v && Number(v[1]) === 0 && Number(v[2]) < 44)(String(reading.modules.version(file, 'drizzle-orm').version ?? '').match(/(\d+)\.(\d+)/)));
+// What these answer with is rows, and an error on one is a column of the app's.
+const ROWS = /^(?:drizzle-orm|@prisma|mongoose|mongodb|pg|postgres|mysql2?|better-sqlite3|typeorm|sequelize|knex|kysely|@libsql|@neondatabase)(?:[-/]|$)/;
 const SIGNED = /^(?:constructEvent(?:Async)?|verify|verifyAsync|jwtVerify|verifyIdToken)$/;
 // Whose verify() is that of a signature: a mail client's opens a connection.
 const SIGNS = /^(?:jose|jsonwebtoken|fast-jwt|njwt|paseto|aws-jwt-verify|stripe|svix|standardwebhooks|google-auth-library|firebase-admin|@clerk|@octokit\/webhooks[\w-]*|@tsndr\/cloudflare-worker-jwt|@fastify\/jwt|hono\/jwt)(?:\/|$)/;
+const HANDED = 'all that can fail before it is asked of something the code is handed where it is set up, which could not be followed: whether its errors have another\'s text was not seen';
 const FROM_CALLER = 'all that can fail before it is the reading of what the caller sent, and that error says little more than where it stopped';
 const BY_RUNTIME = 'all that can fail before it is the code itself, and what the runtime says of that names the fields the code reads';
 const FROM_ANYONE = 'all that can fail before it is the reading of a text that the error quotes, and whether that is what the caller sent or something the server keeps was not seen';
@@ -464,10 +467,11 @@ const FROM_ANYONE = 'all that can fail before it is the reading of a text that t
 // which has the paths of the server's files whoever wrote the message.
 function weighed(thrown, file, part) {
   const whole = part === 'json';
-  if (!thrown || part === 'stack' || thrown.lost.size || thrown.made.size || whole && thrown.kept) return null;
+  if (!thrown || part === 'stack' || thrown.made.size || whole && thrown.kept) return null;
   // As JSON a SyntaxError is empty, and what new URL() throws has its input.
   const quoted = thrown.parsed.filter((p) => !whole || /^(?:URL|a schema)$/.test(p.name));
   if (quoted.some((p) => p.from.has('server'))) return null;
+  if (thrown.lost.size) return !thrown.outside.size && [...thrown.lost].every((w) => thrown.handed.has(w) && !thrown.astray.has(w)) && wordsOf(thrown, undefined, part) !== null ? HANDED : null;
   const words = wordsOf(thrown, undefined, part);
   if (words === null) return null;
   const asked = [...thrown.outside];
@@ -484,7 +488,7 @@ function weighed(thrown, file, part) {
 // What the schemas on the routes that end in an error handler are given to read.
 let ending = [];
 function readBefore() {
-  const all = { parsed: [], lost: new Set(), outside: new Map(), made: new Set() };
+  const all = { parsed: [], lost: new Set(), handed: new Set(), astray: new Set(), outside: new Map(), made: new Set() };
   for (const t of ending) {
     const { node: fn, mod } = settled(t.entry?.r?.handler ?? { k: 'c' });
     if (t.spent || !fn?.body || !mod?.program) all.lost.add('a route that was not read');
@@ -558,7 +562,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k !== 'x') continue;
       // const { error } = await supabase.from(...): the database's answer.
-      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return { text: 'error', doubt: null };
+      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv) && !ROWS.test(specOf(v.recv) ?? '')) return { text: 'error', doubt: null };
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w))) return { text: `${v.recv.name}.${v.name}`, doubt: null };
       // const { error } = await mailer.send(...): the package's own.
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
@@ -791,8 +795,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         for (; e < be; e++) {
           const u = tokens[e];
           // return { error } } console.error(error): with no semicolon, where
-          // the block ends. Projects of Next.js are read as they always were.
-          if (beside && d === 0 && isPunct(u, '}')) break;
+          // the block ends.
+          if (d === 0 && isPunct(u, '}')) break;
           if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
           else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
           else if (d === 0 && isPunct(u, ';')) break;
@@ -811,6 +815,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     if (quiet) {
       const name = leak.match(/^(?:String\()?([\w$]+)/)[1];
       const mod = reading.ev.files.get(file);
+      const into = mod?.program === quiet ? followedInto(quiet, at, t.start, reading.named, () => [...reading.ev.files.values()].map((m) => m.program).filter(Boolean)) : null;
+      if (into?.reason) continue;
       const from = mod?.program === quiet ? tryAround(quiet, at, name) : null;
       const thrown = from && throwsOf(reading.ev, mod, from.block, reading.wraps(), reading.named);
       const part = /\.(stack|cause)$/.exec(leak)?.[1] ?? (leak === name && t.value === 'json' && alone(quiet, at, t.start) && !words().written ? 'json' : 'message');
@@ -821,6 +827,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       const field = /\.(\w+)$/.exec(leak)?.[1];
       if (doubt === null && field && !SENT.has(field) && !/^to(?:String|JSON)$/.test(field)) doubt = `what ${leak} holds was not seen`;
       if (doubt?.reason) continue;
+      doubt ??= into;
       if (told === null) doubt ??= 'what it is sent on is handed in, and whether that leads to the caller was not seen';
     }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
