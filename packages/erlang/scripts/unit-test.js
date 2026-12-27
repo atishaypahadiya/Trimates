@@ -2097,6 +2097,19 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('SQLite: no round trip, so a query for each row is not reported', lite('r.json(Object.keys(q.query).map((k) => one.get(k)));'), ['n-plus-one'], '');
   is('What is prepared and is no SQL is no query', worker("const kit = { prepare: (x) => ({ all: () => [x] }) }; return c.json(kit.prepare('select a colour from the list').all());"), U, '');
 
+  // Fastify's own calls that hand the same app back.
+  const typed = (made) => ({ ...Q, 'db.js': PG, 'r.ts': `import type { FastifyInstance } from 'fastify';\nimport { pool } from './db.js';\nexport async function routes(app: FastifyInstance) {\n  ${made}\n  router.get('/o', async () => (await pool.query('select body from comments')).rows);\n}\n` });
+  is('Fastify: routes on what withTypeProvider gives back', typed('const router = app.withTypeProvider<Zod>();'), U, 'error unbounded-query');
+  is('Fastify: and after a compiler was set on it', typed('const router = app.setValidatorCompiler(v).withTypeProvider<Zod>();'), U, 'error unbounded-query');
+  is('Fastify: what a call of the project makes of the app is not taken for it', typed('const router = app.jobs();'), U, 'info unbounded-query');
+  is('Fastify: a plugin\'s app by its type, whatever its name', { ...Q, 'db.js': PG, 'r.ts': "import type { FastifyInstance } from 'fastify';\nimport { pool } from './db.js';\nexport async function routes(f: FastifyInstance) {\n  f.get('/o', async () => (await pool.query('select body from comments')).rows);\n}\n" }, U, 'error unbounded-query');
+
+  // What an auth library calls back while it answers a request.
+  const signs = (body) => ({ 'auth.ts': `import { betterAuth } from 'better-auth';\nimport { emailOTP } from 'better-auth/plugins';\nimport { Resend } from 'resend';\nconst resend = new Resend(process.env.KEY);\nconst post = (to: string) => resend.emails.send({ from: 'a@b.c', to, subject: 'x', text: 'y' });\nconst app = { get() {} };\n${body}\n` });
+  is('better-auth: a mail it asks for is waited for by a request', signs("export const auth = betterAuth({ emailAndPassword: { enabled: true, sendResetPassword: async ({ user }) => { await post(user.email); } } });"), ['no-timeout'], 'warning no-timeout');
+  is('better-auth: one a plugin of its asks for, in options kept in a variable', signs("const options = { plugins: [emailOTP({ async sendVerificationOTP({ email }) { await post(email); } })] };\nexport const auth = betterAuth(options);"), ['no-timeout'], 'warning no-timeout');
+  is('better-auth: a function beside it that nothing calls', signs("export const auth = betterAuth({ emailAndPassword: { enabled: true } });\nexport async function weekly() { await post('a@b.c'); }"), ['no-timeout'], '');
+
   // Imports by a name of the project's own.
   const lib = (at, names) => ({ [`${at}db.js`]: PRISMA, ...names });
   const list = (dir, spec) => ({ [`${dir}a.js`]: `import express from 'express';\nimport { prisma } from '${spec}';\nconst app = express();\n${route}\n` });

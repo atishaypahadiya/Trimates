@@ -39,6 +39,9 @@ import { unreadPackages } from './left-out.js';
 const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'all']);
 const NEXT_VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const CHAINS = new Set([...VERBS, 'use', 'on', 'route', 'mount', 'basePath', 'onError', 'notFound', 'openapi']);
+const AUTH_LIB = /^(?:better-auth|@better-auth|next-auth|@auth)(?:\/|$)/;
+// Fastify's calls that give the same app back.
+const SAME_APP = new Set([...VERBS, 'route', 'register', 'after', 'addHook', 'decorate', 'decorateRequest', 'decorateReply', 'addSchema', 'addContentTypeParser', 'setErrorHandler', 'setNotFoundHandler', 'setValidatorCompiler', 'setSerializerCompiler', 'withTypeProvider']);
 const APP_TYPE = { Hono: 'hono', OpenAPIHono: 'hono', FastifyInstance: 'fastify' };
 const HOOKS = ['onRequest', 'preParsing', 'preValidation', 'preHandler', 'preSerialization', 'onSend'];
 const PLUGIN_PARAM = /^(app|fastify|server|instance|router|api)$/;
@@ -126,6 +129,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
         const path = callee.name.text === 'basePath' ? unwrap(e.arguments[0]) : null;
         if (app?.kind === 'hono') return path && ts.isStringLiteralLike(path) ? { ...app, prefix: app.prefix + path.text.replace(/\/$/, '') } : app;
       }
+      if (ts.isPropertyAccessExpression(callee) && SAME_APP.has(callee.name.text)) { const app = appOf(callee.expression, depth); if (app?.kind === 'fastify') return app; }
       for (const r of returned(functionOf(cx, callee))) { const app = appOf(r, depth + 1); if (app) return app; }
       return null;
     }
@@ -147,6 +151,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     if (ts.isParameter(d) && isFunction(d.parent) && d.parent.parameters[0] === d) {
       const reg = registration(d.parent, depth);
       if (reg) return reg;
+      if (d.type && ts.isTypeReferenceNode(d.type) && APP_TYPE[d.type.typeName.getText()] === 'fastify') return { kind: 'fastify', prefix: '' };
       if (ts.isIdentifier(d.name) && PLUGIN_PARAM.test(d.name.text)) {
         if (imports.has('fastify')) return { kind: 'fastify', prefix: '' };
         if (imports.has('express')) return { kind: 'express', prefix: '' };
@@ -234,8 +239,23 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     for (const p of obj.properties) if (ts.isPropertyAssignment(p) && HOOKS.includes(nameOf(p.name))) for (const f of functionsOf(cx, p.initializer)) add(f, 'fastify', null, null, `the Fastify ${nameOf(p.name)} hook`);
   };
 
+  // The functions an auth library is given: it runs them while it answers a
+  // request, through a handler that is its own.
+  const givenTo = (e, how, depth = 0) => {
+    e = unwrap(e);
+    if (!e || depth > 8) return;
+    if (isFunction(e)) return void add(e, 'auth', null, null, how);
+    if (ts.isObjectLiteralExpression(e)) for (const p of e.properties) { if (ts.isMethodDeclaration(p)) add(p, 'auth', null, null, how); else givenTo(ts.isPropertyAssignment(p) ? p.initializer : ts.isShorthandPropertyAssignment(p) ? cx.checker.getShorthandAssignmentValueSymbol(p)?.valueDeclaration?.initializer : p.expression, how, depth + 1); }
+    if (ts.isArrayLiteralExpression(e)) for (const x of e.elements) givenTo(ts.isSpreadElement(x) ? x.expression : x, how, depth + 1);
+    if (ts.isConditionalExpression(e)) for (const x of [e.whenTrue, e.whenFalse]) givenTo(x, how, depth + 1);
+    if (ts.isCallExpression(e) && AUTH_LIB.test(origin(cx, e.expression).module ?? '')) for (const a of e.arguments) givenTo(a, how, depth + 1);
+    if (ts.isIdentifier(e)) { const d = declOf(cx, e)?.decl; if (d && ts.isFunctionDeclaration(d)) add(d, 'auth', null, null, how); else if (d && ts.isVariableDeclaration(d)) givenTo(d.initializer, how, depth + 1); }
+  };
+
   for (const c of calls) {
     const callee = unwrap(c.expression);
+    const lib = ts.isIdentifier(callee) ? origin(cx, callee) : null;
+    if (lib?.k === 'import' && (lib.module === 'better-auth' && lib.path.at(-1) === 'betterAuth' || lib.module === 'next-auth')) for (const a of c.arguments) givenTo(a, `a callback of ${lib.module}`);
     if (!ts.isPropertyAccessExpression(callee)) continue;
     const name = callee.name.text;
     if (name === 'serve' && ts.isIdentifier(unwrap(callee.expression)) && ['Bun', 'Deno'].includes(unwrap(callee.expression).text)) {
