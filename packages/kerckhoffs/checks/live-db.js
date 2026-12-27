@@ -300,6 +300,8 @@ async function g05(root, p, db, out, reach) {
     bodies.set(fn, { body });
   }
   const live = new Set();
+  const written = readMigrations(root, p);
+  const about = columns.aboutOf(written);
   for (const [id, t] of tables) {
     if (!t.rls || undecided.has(id)) continue;
     const reach = (role, cmd) => t.usage[role] && t.any[cmd][role];
@@ -311,7 +313,8 @@ async function g05(root, p, db, out, reach) {
         listFrom: prot.from,
         reach,
         writable,
-        functions: bodies,
+        functions: new Map([...written.functions, ...bodies]),
+        about,
         detection: ['live'],
         extra: (cmd, cols) => ({ liveDb: { catalogue: catalogue(cols), attempts: [] } }),
       })) {

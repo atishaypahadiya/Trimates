@@ -18,21 +18,172 @@
 // (before update of role) or whose function sets new.role makes the finding
 // info, can't verify, since Kerckhoffs does not follow what it does. Any
 // other trigger, such as one that stamps updated_at, changes nothing.
+// Not reported: a policy that asks the caller to be an administrator already
+// (a function whose body looks for role = 'admin', or the query itself), and
+// a role that is who speaks in a chat (its values are user, assistant, ...).
+// To check by hand: policies Postgres refuses as recursion, a role that looks
+// like a copy of the one kept elsewhere, and a helper that is not followed.
 // Protected columns: supabase.protectedColumns in the brief, or else
 // DEFAULT_PROTECTED. Tables with row-level security off are rls-disabled's.
 
 import { projects } from '../lib/supabase.js';
-import { read, reachable, writableColumns } from '../lib/migrations.js';
+import { read, reachable, writableColumns, valuesOf } from '../lib/migrations.js';
+import { lex, commaSplit } from '../lib/sql.js';
 import { briefFor } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
 import { who } from './rls-disabled.js';
 import { quoteIdent } from '../lib/pgwire.js';
 
 export const CHECK = 'privilege-column-writable';
 export const DEFAULT_PROTECTED = ['role', 'is_admin', 'admin', 'plan', 'tier', 'credits', 'balance', 'verified', 'subscription_status', 'stripe_customer_id'];
 const ROLES = ['anon', 'authenticated'];
+
+const isP = (t, v) => t?.type === 'punct' && t.value === v;
+const isW = (t, v) => t?.type === 'word' && t.value === v;
+const isId = (t) => ['word', 'ident'].includes(t?.type);
+const isOp = (t, v) => t?.type === 'op' && t.value === v;
+
+// What a check joins by and alone, or null when an or or a not outside a
+// subquery means that it may hold without any one part of it.
+function conjunctsOf(ts) {
+  const conjuncts = [];
+  let cur = [];
+  let depth = 0;
+  const frames = [];
+  for (let k = 0; k < ts.length; k++) {
+    const t = ts[k];
+    const inSub = frames.includes(true);
+    if (isP(t, '(')) { frames.push(isW(ts[k + 1], 'select')); depth++; }
+    else if (isP(t, ')')) { frames.pop(); depth--; }
+    else if (!inSub && (isW(t, 'or') || isW(t, 'not'))) return null;
+    if (depth === 0 && isW(t, 'and')) { conjuncts.push(cur); cur = []; continue; }
+    cur.push(t);
+  }
+  conjuncts.push(cur);
+  return conjuncts;
+}
+
+// Whether one pair of brackets stands around the whole of c.
+function bracketed(c) {
+  if (c.length < 2 || !isP(c[0], '(') || !isP(c[c.length - 1], ')')) return false;
+  let d = 0;
+  for (let k = 0; k < c.length - 1; k++) { if (isP(c[k], '(')) d++; else if (isP(c[k], ')')) d--; if (d === 0) return false; }
+  return true;
+}
+const wraps = (c) => bracketed(c) && !isW(c[1], 'select');
+
+// Names of a power nobody has by signing up. A member or a manager may not
+// be who hands out roles, so those say nothing here.
+const POWER = /^(?:(?:super|app|system|site|global|platform|org|organi[sz]ation|workspace|team|tenant)[-_ ]?)?(?:admin(?:istrator)?|owner|root|superuser|staff)$/i;
+const FLAGS = ['is_admin', 'admin', 'is_superuser', 'is_staff'];
+const asksUid = (ts) => ts.some((t, k) => isW(t, 'auth') && isP(ts[k + 1], '.') && isW(ts[k + 2], 'uid'));
+const mayMiss = (ts) => ts.some((t) => isW(t, 'or') || isW(t, 'not'));
+
+// The powers a query asks the caller to hold already: role = 'admin', role in
+// ('admin', 'owner'), or is_admin. known maps a function's argument to what a
+// policy passes. Null when it asks for none, or for less.
+function powersIn(ts, known = new Map()) {
+  if (mayMiss(ts)) return null;
+  const value = (t) => (t?.type === 'string' ? t.value : isId(t) ? known.get(t.value) : undefined);
+  for (let k = 0; k < ts.length; k++) {
+    if (!isId(ts[k])) continue;
+    const next = ts[k + 1];
+    if (FLAGS.includes(ts[k].value)) {
+      const otherwise = isW(next, 'is') || (next?.type === 'op' && !(next.value === '=' && isW(ts[k + 2], 'true')));
+      if (!otherwise && !isP(next, '(') && ts.slice(0, k).some((t) => isW(t, 'select'))) return [ts[k].value];
+    } else if (ts[k].value === 'role') {
+      const close = ts.findIndex((t, m) => m > k + 2 && isP(t, ')'));
+      const of = isOp(next, '=') ? [value(ts[k + 2])] : isW(next, 'in') && close > 0 ? ts.slice(k + 3, close).filter((t) => !isP(t, ',')).map(value) : [];
+      if (of.length && of.every((v) => v !== undefined && POWER.test(v))) return of;
+    }
+  }
+  return null;
+}
+
+// Whether a policy's check lets through only a caller who holds such a power:
+// { powers, sure }, sure being false, with why, where a part of it was not
+// followed; null when it does not.
+function gate(tokens, functions) {
+  let maybe = null;
+  for (const raw of conjunctsOf(tokens ?? []) ?? []) {
+    let c = raw;
+    while (wraps(c)) c = c.slice(1, -1);
+    if (c !== raw && c.some((t) => isW(t, 'and'))) { const g = gate(c, functions); if (g?.sure) return g; maybe ??= g; continue; }
+    // (select private.is_admin()) is the call, asked once.
+    if (bracketed(c) && isW(c[1], 'select') && !c.some((t) => isW(t, 'from'))) c = c.slice(2, -1);
+    // (select role from profiles where id = auth.uid()) = 'admin'
+    const compared = isP(c[0], '(') && isW(c[1], 'select') && c[2]?.value === 'role' && isOp(c.at(-2), '=') && isP(c.at(-3), ')') && c.at(-1).type === 'string';
+    if (isW(c[0], 'exists') || compared) {
+      if (!asksUid(c) || mayMiss(c)) continue;
+      const powers = !compared ? powersIn(c) : POWER.test(c.at(-1).value) ? [c.at(-1).value] : null;
+      if (powers) return { powers, sure: true };
+      continue;
+    }
+    const at = isP(c[1], '.') ? 2 : 0;
+    if (!isId(c[at]) || !bracketed(c.slice(at + 1))) continue;
+    const name = c[at].value;
+    const args = commaSplit(c.slice(at + 2, -1));
+    const passed = args.map((x) => (x[0]?.type === 'string' ? x[0].value : undefined));
+    const f = functions.get(`${at ? c[0].value : 'public'}.${name}`);
+    if (!f?.body) {
+      if (/^(?:is|has|require)_(?:\w+_)?(?:admin|owner|superuser|staff)$/.test(name) || passed.some((v) => POWER.test(v ?? ''))) maybe ??= { powers: [], sure: false, why: `its policy asks ${name}(), whose body is not in the migrations` };
+      continue;
+    }
+    let body;
+    try { body = lex(f.body); } catch { continue; }
+    if (!asksUid(body) && !args.some(asksUid)) continue;
+    const powers = powersIn(body, new Map((f.args ?? []).flatMap((n, k) => (n && passed[k] !== undefined ? [[n, passed[k]]] : []))));
+    if (powers && f.language === 'sql') return { powers, sure: true };
+    if (powers) maybe ??= { powers, sure: false, why: `its policy asks ${name}(), which looks for ${powers.join(' or ')} in steps that are not followed` };
+  }
+  return maybe;
+}
+
+// Who said a line in a conversation, not what anyone may do.
+const SPEAKERS = new Set(['user', 'assistant', 'system', 'tool', 'function', 'developer', 'human', 'ai', 'bot', 'model', 'agent']);
+const speaks = (values) => !!values?.length && values.every((v) => SPEAKERS.has(v.toLowerCase())) && values.some((v) => ['assistant', 'model', 'ai', 'bot'].includes(v.toLowerCase()));
+
+// Whether a check reads table t itself, by from or join.
+function readsItself(tokens, t) {
+  const ts = tokens ?? [];
+  return ts.some((x, k) => {
+    if (!isW(x, 'from') && !isW(x, 'join')) return false;
+    let m = k + 1;
+    while (isP(ts[m], '(') || isW(ts[m], 'only')) m++;
+    if (!isId(ts[m])) return false;
+    return isP(ts[m + 1], '.') ? ts[m].value === t.schema && ts[m + 2]?.value === t.name : ts[m].value === t.name && !isP(ts[m + 1], '(');
+  });
+}
+
+// What only the migrations say of a table's columns: values(table, column),
+// what the column may hold; copied(table, column), why it may be a copy of a
+// power kept elsewhere, or null.
+export function aboutOf(state) {
+  const constraints = (t) => [...(t.constraints?.values() ?? [])];
+  const unique = (t) => constraints(t).filter((c) => ['primary', 'unique'].includes(c.kind));
+  const users = (t, column) => constraints(t).some((c) => c.kind === 'references' && c.columns.includes(column) && c.to?.name === 'users');
+  const person = (t) => unique(t).some((c) => c.columns.length === 1 && (c.columns[0] === 'email' || users(t, c.columns[0])));
+  const type = (t, column) => t.defs?.get(column)?.find((x) => isId(x) && state.enums.has(x.value))?.value ?? null;
+  const isRead = (t) => [...state.tables.values()].some((o) => o !== t && [...o.policies.values()].some((x) => [...(x.using ?? []), ...(x.check ?? [])].some((w) => isId(w) && w.value === t.name)))
+    || [...state.functions.values()].some((f) => f.body === null || lexed(f.body).some((w) => isId(w) && w.value === t.name))
+    || [...state.relations.values()].some((r) => r.reads.some((n) => n.name === t.name));
+  return {
+    values: (id, column) => { const t = state.tables.get(id); return t ? valuesOf(state.enums, t, column) : null; },
+    copied: (id, column) => {
+      const t = state.tables.get(id);
+      const of = t && type(t, column);
+      if (!of) return null;
+      const refs = [...t.columns].filter((c) => users(t, c));
+      if (!refs.length || unique(t).some((c) => c.columns.some((x) => refs.includes(x)))) return null;
+      const source = [...state.tables.values()].find((o) => o !== t && type(o, column) === of && person(o));
+      return source && !isRead(t) ? `${source.schema}.${source.name}, with one row for each person, has the same ${column}, and no other policy, function or view in the migrations reads ${id}, so its ${column} may be only a copy` : null;
+    },
+  };
+}
+const lexed = (body) => { try { return lex(body); } catch { return []; } };
 
 // Whether a check pins col: compares it for equality with a constant, a
 // list of constants, or a subquery (its stored value), as col = 'member',
@@ -46,29 +197,9 @@ const ROLES = ['anon', 'authenticated'];
 // A name qualified by another table is that table's column.
 function pins(tokens, col, table) {
   const ts = tokens ?? [];
-  const isP = (t, v) => t?.type === 'punct' && t.value === v;
-  const isW = (t, v) => t?.type === 'word' && t.value === v;
   const constant = (t) => t && (t.type === 'string' || t.type === 'number' || (t.type === 'word' && ['true', 'false', 'null'].includes(t.value)));
-  const conjuncts = [];
-  let cur = [];
-  let depth = 0;
-  const frames = [];
-  for (let k = 0; k < ts.length; k++) {
-    const t = ts[k];
-    const inSub = frames.includes(true);
-    if (isP(t, '(')) { frames.push(isW(ts[k + 1], 'select')); depth++; }
-    else if (isP(t, ')')) { frames.pop(); depth--; }
-    else if (!inSub && (isW(t, 'or') || isW(t, 'not'))) return false;
-    if (depth === 0 && isW(t, 'and')) { conjuncts.push(cur); cur = []; continue; }
-    cur.push(t);
-  }
-  conjuncts.push(cur);
-  const wraps = (c) => {
-    if (c.length < 2 || !isP(c[0], '(') || !isP(c[c.length - 1], ')') || isW(c[1], 'select')) return false;
-    let d = 0;
-    for (let k = 0; k < c.length - 1; k++) { if (isP(c[k], '(')) d++; else if (isP(c[k], ')')) d--; if (d === 0) return false; }
-    return true;
-  };
+  const conjuncts = conjunctsOf(ts);
+  if (!conjuncts) return false;
   // Postgres writes a policy back with casts such as ::character varying(20),
   // ::timestamp with time zone and ::text[], so a cast may take those words.
   // A type outside the search path comes back qualified, as ::billing.plan_t.
@@ -208,6 +339,7 @@ export function run(root) {
     const prot = protectedFor(root, p);
     gaps.push(...prot.gaps);
     const state = read(root, p);
+    const about = aboutOf(state);
     gaps.push(...state.gaps);
     notes.push(...state.notes);
     seen.push({ supabase: p.dir || '.', protectedColumns: prot.cols.length, from: prot.from });
@@ -219,6 +351,7 @@ export function run(root) {
         reach: (role, cmd) => reachable(p, state.schemaUsage, t, role, [cmd]),
         writable: (role, cmd) => writableColumns(t, role, cmd),
         functions: state.functions,
+        about,
       }));
     });
   });
@@ -233,7 +366,7 @@ export function run(root) {
 // columns it may write ('*' for all); functions maps a trigger's function to
 // its body. With t.created, the finding is located in the migrations and
 // carries a fix; without it, it names the table only.
-export function judge(p, t, { protectedCols, listFrom, reach, writable, functions, detection = ['static'], extra = () => ({}) }) {
+export function judge(p, t, { protectedCols, listFrom, reach, writable, functions, about = null, detection = ['static'], extra = () => ({}) }) {
   const findings = [];
   const id = `${t.schema}.${t.name}`;
   const located = Boolean(t.created);
@@ -242,17 +375,24 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
     const policies = new Set();
     const triggered = new Map();
     const blind = new Set();
+    const doubts = new Set();
+    let sure = false;
     for (const role of ROLES) {
       if (!reach(role, cmd)) continue;
       const may = writable(role, cmd);
-      const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)));
+      const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && speaks(about?.values(id, c))));
       if (!cols.length) continue;
       const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
       const checkOf = (x) => x.check ?? (cmd === 'update' ? x.using : null);
       // An insert policy with no check refuses every row (AUZ-06): it lets nothing in.
-      const permissive = t.policies.filter((x) => x.permissive && applies(x) && checkOf(x));
+      const asks = (x) => { const g = [x.check, ...(cmd === 'update' ? [x.using] : [])].map((e) => gate(e, functions)).filter(Boolean); return g.find((y) => y.sure) ?? g[0] ?? null; };
+      // An admin who may make themselves the owner still gains by it.
+      const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));
+      const shut = (x) => { const g = asks(x); return !!g?.sure && !above(g); };
+      const permissive = t.policies.filter((x) => x.permissive && applies(x) && checkOf(x) && !shut(x));
       if (!permissive.length) continue;
       const restrictive = t.policies.filter((x) => !x.permissive && applies(x));
+      if (restrictive.some(shut)) continue;
       const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
       if (!open.length) continue;
       for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
@@ -260,7 +400,18 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       // shows the row; without one it touches nothing [S55], and only an
       // update with no filter gets through.
       if (cmd === 'update' && !t.policies.some((x) => x.permissive && (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')))) blind.add(role);
-      for (const x of permissive) if (!open.every((c) => pins(checkOf(x), c, t.name))) policies.add(x);
+      const letting = permissive.filter((x) => !open.every((c) => pins(checkOf(x), c, t.name)));
+      for (const x of letting) policies.add(x);
+      // Postgres refuses a query whose policies lead back to the table they
+      // are on, and an update of chosen rows takes the select policies too.
+      const shown = t.policies.filter((x) => (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')));
+      const circular = shown.some((x) => readsItself(x.using, t)) && t.policies.some((x) => applies(x) && (readsItself(x.using, t) || readsItself(x.check, t)));
+      const copies = open.map((c) => about?.copied(id, c) ?? null);
+      const partly = letting.map(asks);
+      if (circular) doubts.add('its policies read the table they are on, which Postgres refuses as infinite recursion, so today every such write fails; it opens as soon as that is repaired');
+      else if (copies.every(Boolean)) doubts.add(copies[0]);
+      else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
+      else sure = true;
       for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(functions, tr, cmd, c))) triggered.set(tr.name, tr);
     }
     if (!hits.size) continue;
@@ -279,7 +430,7 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
     // Column names are quoted in the fix's SQL, since a protected column may
     // be any name Postgres accepts, quotes and semicolons included.
     const fix = located ? { fix: { kind: 'guided', locations, note: `In a new migration: revoke ${verb} on table ${id} from ${roles.join(', ')};${keep.length ? ` grant ${verb} (${keep.map(quoteIdent).join(', ')}) on table ${id} to ${roles.join(', ')};` : ''} set ${cols.map(quoteIdent).join(', ')} only from the server (the service role, or a security definer function that checks the caller).` } } : {};
-    findings.push(finding({
+    const f = finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: trig.length && reset ? 'info' : unseen ? 'warning' : 'error',
@@ -290,7 +441,8 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       rules: ['INP-03', 'AUZ-06'],
       where: located ? { locations, resources: [{ kind: 'table', name: id }] } : { resources: [{ kind: 'table', name: id }] },
       extension: checked({ strength: 'MUST', cwe: ['CWE-269', 'CWE-915'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, commands: [cmd], columns: cols, policies: pols.map((x) => x.name), ...(trig.length && reset ? { unverified: `a before ${cmd} trigger (${trig.map((x) => x.name).join(', ')}) may reset the columns` } : {}), ...fix, ...extra(cmd, cols) }, id),
-    }));
+    });
+    findings.push(doubts.size && !sure ? byHand(f, [...doubts].join('; and ')) : f);
   }
   return findings;
 }

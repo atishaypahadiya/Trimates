@@ -2507,6 +2507,34 @@ const fileOf = (f) => f.where.locations[0].file;
   got = judge('policy-helper', `${table}${helper}create policy a on public.links for select to authenticated using (public.in_org(auth.uid()));`);
   ok('functions: a yes-or-no question a policy asks is by hand', got === 'info public.in_org', got);
   ok('functions: and a problem when no policy asks it', judge('no-policy', table + helper) === 'error public.in_org');
+
+  const roles = (policy, type = 'public.app_role', values = "'admin', 'user'") => `create type public.app_role as enum (${values});\ncreate table public.user_roles (id uuid primary key, user_id uuid not null references auth.users (id), role ${type} not null, unique (user_id, role));\nalter table public.user_roles enable row level security;\ncreate policy r on public.user_roles for select to authenticated using (auth.uid() = user_id);\ncreate policy w on public.user_roles for insert to authenticated with check (${policy});\n`;
+  const has = (body) => `create function public.has_role(_u uuid, _r public.app_role) returns boolean language sql security definer set search_path = '' as $$ ${body} $$;\n`;
+  const held = has('select exists (select 1 from public.user_roles where user_id = _u and role = _r)');
+  const writes = (name, sql) => judge(name, sql).split(', ').filter((x) => x.includes('user_roles')).join();
+  const open = 'error public.user_roles insert';
+  ok('privilege columns: a policy that asks for admin by a function that looks for it lets nobody raise themselves', writes('gate-fn', roles("public.has_role(auth.uid(), 'admin')") + held) === '');
+  ok('privilege columns: and by a query of its own', writes('gate-query', roles("exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')")) === '');
+  ok('privilege columns: a function that asks for a role anyone has is no such gate', writes('gate-user', roles("public.has_role(auth.uid(), 'user')") + held) === open);
+  ok('privilege columns: nor one that asks for admin or the owner of the row', writes('gate-or', roles("public.has_role(auth.uid(), 'admin') or user_id = auth.uid()") + held) === open);
+  ok('privilege columns: nor one whose body asks something else', writes('gate-else', roles("public.has_role(auth.uid(), 'admin')") + has('select true')) === open);
+  got = writes('gate-unread', roles('private.is_admin()'));
+  ok('privilege columns: a gate that is not in the migrations is by hand', got === 'info public.user_roles insert', got);
+  got = writes('gate-above', roles("public.has_role(auth.uid(), 'admin')", 'public.app_role', "'owner', 'admin', 'user'") + held);
+  ok('privilege columns: and so is an admin who can become the owner', got === 'info public.user_roles insert', got);
+
+  const chat = (check) => `create table public.messages (id uuid primary key, user_id uuid not null references auth.users (id), role text not null ${check});\nalter table public.messages enable row level security;\ncreate policy a on public.messages for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());\n`;
+  got = [chat("check (role in ('user', 'assistant', 'system'))"), chat("check (role in ('user', 'assistant', 'admin'))"), chat(''), `${chat("check (role in ('user', 'assistant'))")}alter table public.messages drop constraint messages_role_check;`].map((x, k) => judge(`chat-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that is who speaks in a chat is no power; one that may be admin, or anything, is', got === ` / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
+
+  const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
+  got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
+  got = [crash(), crash(' unique'), `${crash()}create function public.may() returns boolean language sql as $$ select exists (select 1 from public.crashes where user_id = auth.uid() and role = 'admin') $$;`].map((x, k) => judge(`copy-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
 }
 
 {
