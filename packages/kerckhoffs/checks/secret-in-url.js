@@ -50,11 +50,11 @@ import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
-import { outsideRoutes } from '../lib/aside.js';
+import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
 
 export const CHECK = 'secret-in-url';
 export const CODE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|vue|svelte)$/;
-export const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|[\w-]*e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
+export const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
 const PARAM = /^(?:api[_-]?key|apikey|key|access[_-]?token|id[_-]?token|refresh[_-]?token|token|auth|auth[_-]?token|secret|client[_-]?secret|password|passwd|pwd|session|session[_-]?id|sid|jwt|appid|app[_-]?key)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const SECRET_ENV = /SECRET|KEY|TOKEN|PASSWORD|PASSWD|PRIVATE|SESSION/i;
@@ -429,7 +429,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: 'Move the secret out of the URL: into the Authorization header or the header the API documents for keys, or into the body of a POST. For a session, use a cookie (HttpOnly, Secure, SameSite) instead of a token in a link. If the URL was ever logged, rotate the secret.' },
         }, file),
       }, { forbidden: hiding(v.value) });
-      findings.push(sign ? aside(said, sign) : why ? byHand(said, why) : said);
+      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : why ? byHand(said, why) : said);
     };
     for (const q of paramsIn(tokens)) {
       if (!PARAM.test(q.param)) continue;

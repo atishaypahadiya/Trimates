@@ -1,6 +1,6 @@
 // Files that are kept beside an app and never run as part of it.
 
-const TESTS = /(?:^|\/)(?:tests?|__tests__|spec|specs|__?fixtures?_*|fixtures?|e2e|cypress|mocks?|__mocks__|stories|bench(?:marks?)?)\/|[._-](?:test|tests|spec|e2e|bench|stories|mock)\.[a-z]+$|\.d\.[cm]?ts$/i;
+const TESTS = /(?:^|\/)(?:tests?|__tests__|spec|specs|__?fixtures?_*|fixtures?|[\w-]*e2e|cypress|mocks?|__mocks__|stories|bench(?:marks?)?)\/|[._-](?:test|tests|spec|e2e|bench|stories|mock)\.[a-z]+$|\.d\.[cm]?ts$/i;
 // app/api/tests/route.ts, pages/api/stories.ts: Next.js serves these, and the
 // folders below app/ are the words of an address.
 export const served = (file) => file.replace(/(^|\/)(?:app\/(?:[^/]+\/)*(route\.[cm]?[jt]sx?)|pages\/api\/(?:[^/]+\/)*([^/]+))$/, '$1$2$3');

@@ -123,7 +123,7 @@ export function run(root) {
         const enforced = kind === 'role' ? checksRole(r, uses, tokens) : authenticates(r, uses, tokens);
         const quiet = new Quiet({ check: CHECK, file: r.file, line: r.line, route: `${r.method} ${r.path}` });
         const way = { r, ctx, home: ctx, uses };
-        if (quiet.weigh(kind === 'role' ? adminFor(follow, way, r.handler.to, enforced) : callerFor(follow, way, r.handler.to))) continue;
+        if (quiet.weigh(kind === 'role' ? adminFor(follow, way, r.handler.to, enforced, true) : callerFor(follow, way, r.handler.to))) continue;
         quiet.sign(enforced, `something named like a check of ${kind === 'role' ? 'a role' : 'who is calling'} stands before it, and that it refuses the wrong caller was not followed`);
         const fp = fingerprint(CHECK, r.file, `${r.method} ${r.path}`);
         if (seen.has(fp)) continue;

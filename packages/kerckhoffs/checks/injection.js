@@ -278,6 +278,7 @@ export function run(root) {
   const flow = new Flow(root, own);
   const kinds = sinks(flow);
   const carried = files.filter((f) => CARRIED.test(f) && !TESTY.test(f));
+  const unread = [];
   const push = (check, file, line, message, note, verdict, endpoints = null, all = null) => {
     const m = META[check];
     const key = `${check}|${file}`;
@@ -298,20 +299,32 @@ export function run(root) {
     if (PACKED(text)) { carried.push(file); return; }
     const f = flow.open(file);
     if (!f && text.length > LARGEST) { gaps.push(`${file}: too large to follow, so SQL, shell, HTML, link, eval and redirect sinks in it were not judged`); return; }
-    if (!f) { notes.push(`${file}: not read as JavaScript (${flow.unread.get(file) ?? 'it could not be read'}); SQL, shell, HTML, link, eval and redirect sinks not judged`); return; }
+    if (!f) { unread.push(file); notes.push(`${file}: not read as JavaScript (${flow.unread.get(file) ?? 'it could not be read'}); SQL, shell, HTML, link, eval and redirect sinks not judged`); return; }
     judge(f, flow, kinds, push);
   });
   if (carried.length) notes.push(`${carried.length} ${carried.length === 1 ? 'file' : 'files'} of packed or carried code not judged for injection: ${carried.slice(0, 5).join(', ')}${carried.length > 5 ? ' and others' : ''}`);
-  // Nobody here wrote it, by its path or its long lines, so it is one report for them all and not one each.
-  for (const [check, re, what] of [['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML\(|document\.write\(/, 'writes markup into a page'], ['dynamic-eval', /(?<![\w$.])eval\(|new Function\(/, 'runs code built at run time']]) {
-    const at = [...new Set(carried)].flatMap((file) => { try { const text = decode(readFileSync(join(root, file))); const m = re.exec(text); return m ? [{ file, line: text.slice(0, m.index).split('\n').length, lines: linesOf(text, re) }] : []; } catch { return []; } });
+  // Not followed, so each kind of place in them is one report for them all.
+  const many = [
+    [[...new Set(carried)], 'A packed or carried file', 'packed or carried files', 'Keep the library up to date from its own release, and give it no value that a person wrote.', 'it looks like the code of a library, by its path or its long lines, and what it is given was not followed'],
+    [unread, 'A file that could not be read as JavaScript', 'files that could not be read as JavaScript', 'Look at where the value comes from, or make the file parse and run this again.', 'the file does not parse, so nothing in it was followed'],
+  ];
+  for (const [list, a, some, note, why] of many) for (const [check, re, what] of ROUGH) {
+    const at = list.flatMap((file) => { try { const lines = linesOf(decode(readFileSync(join(root, file))), re); return lines.length ? [{ file, line: lines[0], lines }] : []; } catch { return []; } });
     if (!at.length) continue;
-    push(check, at[0].file, at[0].line, `${at.length === 1 ? `A packed or carried file ${what}` : `${at.length} packed or carried files ${what.replace('writes', 'write').replace('runs', 'run')}`}: ${at.slice(0, 8).map((x) => `${x.file}:${x.line}`).join(', ')}${at.length > 8 ? ' and others' : ''}.`,
-      'Keep the library up to date from its own release, and give it no value that a person wrote.', { level: 'hand', why: 'it looks like the code of a library, by its path or its long lines, and what it is given was not followed' }, null, at.flatMap((x) => x.lines.map((line) => ({ file: x.file, line }))));
+    push(check, at[0].file, at[0].line, `${at.length === 1 ? `${a} ${what}` : `${at.length} ${some} ${what.replace(/^(\w+)s /, '$1 ')}`}: ${at.slice(0, 8).map((x) => `${x.file}:${x.line}`).join(', ')}${at.length > 8 ? ' and others' : ''}.`,
+      note, { level: 'hand', why }, null, at.flatMap((x) => x.lines.map((line) => ({ file: x.file, line }))));
   }
   return { findings, run: { notes }, incomplete: gaps };
 }
 
+// The places the checks here look at, by their text alone.
+const ROUGH = [
+  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML\(|document\.write\(|dangerouslySetInnerHTML|\bv-html=|\{@html\s/, 'writes markup into a page'],
+  ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(|\brunIn(?:New|This)?Context\(|(?<![\w$.])set(?:Timeout|Interval)\(\s*(?:["'`]|\w+\s*\+)/, 'runs code built at run time'],
+  ['sql-concat', /\.(?:query|execute|raw|unsafe|\$queryRawUnsafe|\$executeRawUnsafe)\(\s*(?:`[^`]*\$\{|(['"])[^'"\n]*\1\s*\+)/, 'builds SQL from values in the text itself'],
+  ['shell-exec', /(?<![\w$.])exec(?:Sync)?\(\s*(?:`[^`]*\$\{|(['"])[^'"\n]*\1\s*\+)|shell:\s*true/, 'runs a shell command built from values'],
+  ['unsafe-url-scheme', /\.href\s*=(?!=)\s*(?!['"`])[\w$]|\bhref=\{(?!\s*['"`])|(?<=\s):href="|window\.open\(\s*(?!['"`)])/, 'opens an address that it is given'],
+];
 const linesOf = (text, re) => { const starts = [...text.matchAll(new RegExp(re.source, 'g'))].map((m) => m.index); const out = new Set(); let line = 1; let at = 0; for (const i of starts) { for (; at < i; at++) if (text[at] === '\n') line++; out.add(line); } return [...out]; };
 
 function judge(f, flow, kinds, push) {
@@ -361,10 +374,12 @@ function judge(f, flow, kinds, push) {
   };
 
   // A text built with a value in it: here, or one name back.
+  const joined = (n) => n.type === 'TemplateLiteral' && n.expressions.length > 0 || n.type === 'BinaryExpression' && n.operator === '+';
   const built = (node) => {
     const n = bare(node);
     if (n?.type === 'TemplateLiteral' && n.expressions.length || n?.type === 'BinaryExpression' && n.operator === '+') return { node: n, f, here: true };
-    if (n?.type === 'Identifier') { const b = flow.lookup(flow.scopeOf(f, n), n.name); const init = b?.kind === 'var' && !b.path.length ? bare(b.init) : null; if (init && (init.type === 'TemplateLiteral' && init.expressions.length || init.type === 'BinaryExpression')) return { node: n, text: init, f }; }
+    if (n?.type === 'ConditionalExpression') { const one = built(n.consequent) ?? built(n.alternate); return one && { ...one, node: n }; }
+    if (n?.type === 'Identifier') { const b = flow.lookup(flow.scopeOf(f, n), n.name); let init = b?.kind === 'var' && !b.path.length ? bare(b.init) : null; while (init?.type === 'ConditionalExpression') init = joined(bare(init.consequent)) || bare(init.consequent).type === 'ConditionalExpression' ? bare(init.consequent) : bare(init.alternate); if (init && (joined(init) || init.type === 'BinaryExpression')) return { node: n, text: init, f }; }
     return null;
   };
   const words = (n) => (n.type === 'TemplateLiteral' ? n.quasis.map((q) => q.value.cooked ?? '').join(' ') : n.type === 'BinaryExpression' ? `${words(bare(n.left))} ${words(bare(n.right))}` : n.type === 'StringLiteral' ? n.value : ' ');
@@ -512,8 +527,8 @@ function judge(f, flow, kinds, push) {
 // A page or a script that the file holds as text and hands to a browser: what
 // is in it is no code of this file, so its values were not followed.
 const IN_TEXT = [
-  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML\(|document\.write\(/g, 'writes markup into a page'],
-  ['dynamic-eval', /(?<![\w$.])eval\(|new Function\(/g, 'runs code built at run time'],
+  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML\(|document\.write\(|\bv-html=/g, 'writes markup into a page'],
+  ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(/g, 'runs code built at run time'],
   ['unsafe-url-scheme', /window\.open\(\s*(?!['"`)])|\.href\s*=(?!=)\s*(?!['"`])|\bhref=\{(?!['"`])|(?<=\s):href="/g, "opens or links to an address that it is given"],
 ];
 function asText(f, push, seen) {

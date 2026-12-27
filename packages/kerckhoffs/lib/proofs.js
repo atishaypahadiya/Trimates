@@ -364,6 +364,21 @@ export function limitFor(follow, { r, home, uses }) {
   return layers.some(limits) ? seems({ file: home.file, line: r.line }, 'a layer in front of it looks like a limit, and that it counts and refuses was not followed') : null;
 }
 
+// Words for whoever runs the place. An owner, a manager or a member can be a customer.
+const RUNS_IT = /^(?:(?:super|site|platform|global|system|app)[-_ ]?)?admin(?:istrator)?s?$|^(?:staff|superuser|root|sysadmin)$/i;
+const GROUP = /team|org(?:s|ani[sz]ation)?$|member|workspace|tenant|company|household/i;
+const words = (tokens, a, b) => tokens.slice(a, b + 1).filter((t) => t.type === 'str').map((t) => t.value);
+// Which roles get past, and whether it is a role in a group of customers alone.
+function rankAsked(ctx, from, at, m) {
+  const { tokens } = ctx;
+  let a = m.from;
+  let b = m.to;
+  const init = a === b ? boundTo(ctx, from, at, tokens[a].value) : null;
+  if (init) { [a, b] = init; while (a > from && !isName(tokens[a], ['const', 'let', 'var'])) a--; }
+  const group = tokens.slice(a, b + 1).some((t) => t.type === 'name' && GROUP.test(t.value));
+  const flag = /admin|staff|superuser/i.test(tokens[m.to].value);
+  return { group, roles: flag ? ['admin'] : isOne(tokens[m.to + 1], UNEQUAL) && tokens[m.to + 2]?.type === 'str' ? [tokens[m.to + 2].value] : null };
+}
 const RANK = /^(?:role|roles|rank|isAdmin|is_admin|admin|isStaff|is_staff|superuser|isSuperAdmin|userType|user_type)$/i;
 // if (user.role !== 'admin') return, if (!session.user.isAdmin) throw.
 // user.role !== role and !roles.includes(user.role), in what
@@ -386,7 +401,7 @@ function refusesOthersBut(follow, ctx, from, w, depth = 0) {
       const m = missing(tokens, part) ?? otherRank(tokens, part);
       if (!m || !RANK.test(tokens[m.to].value)) continue;
       const init = boundTo(ctx, from, at, tokens[m.from].value);
-      if (namesCaller(follow, ctx, [m.from, m.to]) || init && namesCaller(follow, ctx, init)) return yes(ctx, at, 'whoever is no administrator is refused first');
+      if (namesCaller(follow, ctx, [m.from, m.to]) || init && namesCaller(follow, ctx, init)) return { ...yes(ctx, at, 'whoever is no administrator is refused first'), ...rankAsked(ctx, from, at, m) };
     }
   }
   for (const c of calls) {
@@ -394,15 +409,23 @@ function refusesOthersBut(follow, ctx, from, w, depth = 0) {
     if (!def?.range || depth > 2) continue;
     const { ctx: at, range: [a, b] } = def;
     const o = isPunct(at.tokens[a], '{') ? a : at.tokens.findIndex((t, k) => k > a && k < b && isPunct(t, '{') && (isPunct(at.tokens[k - 1], ')') || isPunct(at.tokens[k - 1], '=>')));
-    if (o >= 0 && once(follow, 'admin', { ...at, throwing: true }, [a, b], () => refusesOthersBut(follow, { ...at, throwing: true }, o + 1, closing(at.tokens, o), depth + 1))) return yes(ctx, c.at, 'whoever is no administrator is refused first');
+    const got = o >= 0 && once(follow, 'admin', { ...at, throwing: true }, [a, b], () => refusesOthersBut(follow, { ...at, throwing: true }, o + 1, closing(at.tokens, o), depth + 1));
+    const k = tokens.findIndex((t, i) => i >= c.at && isPunct(t, '('));
+    if (got) return { ...yes(ctx, c.at, got.says), group: got.group, roles: got.roles ?? (k < 0 ? null : words(tokens, k, closing(tokens, k))) };
   }
   return null;
 }
-// Whether only the people who run the place get to token w.
-export function adminFor(follow, { r, ctx, home, uses }, w, named) {
-  const front = byLayers(follow, { r, home, uses }, (l) => everyNext(follow, 'admin', l, (c, a, k) => refusesOthersBut(follow, c, a, k)));
-  if (front) return front;
-  return refusesOthersBut(follow, ctx, r.handler.from, w)
+// Whether only the people who run the place get to token w; with anyRole, whether any role is asked for at all.
+export function adminFor(follow, { r, ctx, home, uses }, w, named, anyRole = false) {
+  const front = byLayers(follow, { r, home, uses }, (l) => {
+    const got = everyNext(follow, 'admin', l, (c, a, k) => refusesOthersBut(follow, c, a, k));
+    const on = l.bodies[0];
+    return got && !got.roles && on ? { ...got, roles: words(on.ctx.tokens, ...on.range) } : got;
+  });
+  const got = front ?? refusesOthersBut(follow, ctx, r.handler.from, w);
+  if (got) return anyRole || !got.group && got.roles?.length && got.roles.every((x) => RUNS_IT.test(x)) ? got
+    : seems(got.at, `it asks for a role${got.roles?.length ? ` (${got.roles.slice(0, 3).join(', ')})` : ''}${got.group ? ' in a team or an organisation' : ''}, and whether only those who run the place have it was not seen`);
+  return null
     ?? (named ? seems({ file: home.file, line: r.line }, 'something in front of it is named like a check for an administrator, and that it refuses the others was not followed') : null);
 }
 

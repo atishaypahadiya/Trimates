@@ -7,7 +7,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
 const TMP = join(ROOT, 'dist', 'quiet');
@@ -35,6 +35,7 @@ const me = (body, data) => `app.post('/me', auth, async (req, res) => {\n${body}
 const SEND = "await mail.emails.send({ to: req.body.email, subject: 'Hi', text: 'Join' })";
 const invite = (body) => `app.post('/invite', async (req, res) => {\n${body}\n  res.json({ ok: true });\n});`;
 const draw = (value) => `export function draw(el, x) { el.innerHTML = ${value}; }`;
+const price = (cond) => `app.post('/buy', auth, async (req, res) => {\n  if (${cond}) return res.status(403).end();\n  await prisma.order.create({ data: { userId: req.user.id, price: req.body.price } });\n  res.json({ ok: true });\n});`;
 const ASKED = '(await invites.limit(req.ip)).success';
 
 // [check, what the code does, code, whether the check may be quiet]
@@ -82,6 +83,13 @@ const CASES = [
   ['dynamic-eval', 'eval() of the window', 'export const run = (s) => window.eval(s);'],
   ['nosniff', "Hono's headers, turned on by name", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ xContentTypeOptions: true }));", true],
   ['nosniff', "Hono's headers, turned off by name", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ xContentTypeOptions: false }));"],
+  ['sql-concat', 'a file that does not parse', "export function login() {\n  return (req) => db.query(`SELECT * FROM users WHERE email = '${req.body.email}'`);\n", false, 'broken.js'],
+  ['unsafe-url-scheme', 'a link in a folder called vendor', 'export const Pay = ({ url }) => <a href={url}>pay</a>;', false, 'vendor/Pay.jsx'],
+  ['shell-exec', 'a command chosen among built ones', "import { exec } from 'node:child_process';\nexport const open = (url) => { const cmd = process.platform === 'darwin' ? `open ${url}` : `start ${url}`; exec(cmd); };"],
+  ['client-derived-value', 'only an administrator sets the price', price("req.user.role !== 'admin'"), true],
+  ['client-derived-value', 'whoever is no customer is refused', price("req.user.role !== 'customer'")],
+  ['client-derived-value', 'the owner of a team sets the price', price("req.user.team.role !== 'owner'")],
+  ['pii-in-url', 'a folder whose name only ends in e2e', "export const find = (email) => fetch(`https://api.example.com/users?email=${encodeURIComponent(email)}`);", false, 'web-e2e/db.ts'],
   ['shell-exec', 'spawn with no shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn('ls', [req.body.d], { shell: false }); res.end(); });", true],
   ['shell-exec', 'spawn with a shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn(`ls ${req.body.d}`, { shell: true }); res.end(); });"],
 ];
@@ -91,6 +99,7 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'quiet', private: true, type: 'module', dependencies: DEPS }));
+  if (page) mkdirSync(join(dir, dirname(page)), { recursive: true });
   writeFileSync(join(dir, page ?? 'server.js'), page ? code : APP + code);
   const out = join(dir, '..', `${i}.json`);
   const p = spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), dir, '--out', out], { encoding: 'utf8' });

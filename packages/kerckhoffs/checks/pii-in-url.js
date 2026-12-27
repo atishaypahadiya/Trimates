@@ -25,6 +25,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
+import { ASIDE, isAside } from '../lib/aside.js';
 import { indexOf, IN_TYPE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -93,7 +94,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: `Take the ${kind === 'an email address' ? 'email address' : 'phone number'} out of the URL: send it in the body of a POST, or look the person up from the session or an opaque id on the server. A form that pre-fills it can keep it in memory or sessionStorage between pages.` },
         }, file),
       });
-      findings.push(sign ? aside(said, sign) : q.sent === false ? byHand(said, NOT_SEEN_SENT) : said);
+      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : q.sent === false ? byHand(said, NOT_SEEN_SENT) : said);
     }
   });
   return { findings, run: { notes }, incomplete: gaps };

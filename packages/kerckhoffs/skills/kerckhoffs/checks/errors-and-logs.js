@@ -975,6 +975,7 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
           if (isPunct(arg[q], ')')) depth++;
           else if (isPunct(arg[q], '(')) { if (depth === 0) { const callee = arg[q - 1]; if (callee?.type === 'name') { if (callee.value === 'Boolean' || hides(tokens, callee.value)) masked = true; else if (MASK.test(callee.value)) by ??= callee.value; else if (!REWRITES.test(callee.value)) into = callee.value; } } else depth--; }
         }
+        if (isPunct(arg[k - 1], '!')) masked = true;
         if (masked) { if (SECRET_NAME.test(x.value)) shownOnly ??= x; continue; }
         let end = k;
         const optional = () => isPunct(arg[end + 1], '?.') && isPunct(arg[end + 2], '[') && arg[end + 3]?.type === 'str' && isPunct(arg[end + 4], ']');

@@ -341,6 +341,7 @@ secret-public-prefix.js	subject	!frameworks.length
 secret-public-prefix.js	subject	!token
 security-headers.js	elsewhere	said.has(f.fingerprint)
 security-headers.js	subject	!anchor
+security-headers.js	elsewhere	!h
 security-headers.js	subject	h.value === null
 service-key-in-request.js	subject	!isName(tokens[i], 'createClient')
 service-key-in-request.js	subject	!isPunct(tokens[i + 1], '(')
