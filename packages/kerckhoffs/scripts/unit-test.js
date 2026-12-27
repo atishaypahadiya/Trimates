@@ -1428,6 +1428,17 @@ const says = (name, check, files, expected) => { const got = saidOf(check, files
   says('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
   says('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
 }
+{
+  const echo = (test, extra = '') => ({ 'src/server.js': `${extra}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (${test}) {\n    res.setHeader('Access-Control-Allow-Origin', origin);\n    res.setHeader('Access-Control-Allow-Credentials', 'true');\n    res.setHeader('Vary', 'Origin');\n  }\n  res.setHeader('Set-Cookie', 'session=1');\n}\n` });
+  const LIST = "const ALLOWED = new Set(['https://app.example.com']);\n";
+  says('a function that asks a list about the Origin guards it', 'cors-origin', echo('isAllowed(origin)', `${LIST}function isAllowed(o) { return ALLOWED.has(o); }\n`), '');
+  const loose = saidOf('cors-origin', echo('isAllowed(origin)', "function isAllowed(o) { return o.startsWith('https://app.example'); }\n"));
+  ok('cors-origin: one that asks only how it starts does not', /^problem src\/server\.js:/.test(loose), loose);
+  says('an app that asks nothing', 'cors-origin', echo('origin'), 'problem src/server.js:4');
+  says('a start with a scheme, a host and a colon leaves only the port open', 'cors-origin', echo("origin.startsWith('http://localhost:')"), '');
+  const open = saidOf('cors-origin', echo("origin.startsWith('http://localhost')"));
+  ok('cors-origin: without the colon another host fits it', /^problem src\/server\.js:/.test(open), open);
+}
 
 // Large file versions: searched in 1 MB windows that overlap by 8 KB, each
 // key counted once by its position.
