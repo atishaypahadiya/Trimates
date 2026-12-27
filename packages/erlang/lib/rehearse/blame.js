@@ -2,8 +2,8 @@
 // that bent and in the last one that held, and whose line it is. Where no one
 // thing stands out it says so.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import ts from 'typescript';
 
 // Shares above which a resource counts as used up, set before the first run on
@@ -60,6 +60,25 @@ export function whatRanOut(bad, good = null) {
   return { resource: null, because: 'no one thing had run out' };
 }
 
+// The step the climb ended on can lie at the very edge, where nothing is
+// clear yet. Then those that bent before it are asked, and only where all that
+// say something say the same.
+export function verdictOf(steps, wall, good = null) {
+  const first = { verdict: whatRanOut(wall, good), step: wall };
+  if (first.verdict.resource || first.verdict.ask || wall.died) return first;
+  const told = steps.filter((s) => s.bent && s !== wall && !s.died).map((step) => ({ step, verdict: whatRanOut(step, good) })).filter(({ verdict: v }) => v.resource || v.ask);
+  return new Set(told.map(({ verdict: v }) => v.resource ?? v.ask)).size === 1 ? told.reduce((a, b) => (b.step.rate <= a.step.rate ? b : a)) : first;
+}
+
+// What was closest to full in a step that held: no wall, and worth knowing.
+const NEAR = 0.5;
+export function fullest(held, root) {
+  const m = held.seen;
+  const [top] = [['event loop', m.loop.busy], ['memory', m.memory.usedBytes / m.memory.limitBytes], ['pool', m.waits.samples ? m.waits.busy / m.waits.samples : 0]].sort((a, b) => b[1] - a[1]);
+  if (top[1] < NEAR) return null;
+  return { resource: top[0], share: top[1], ...whoseLine(root, { resource: top[0] }, held) };
+}
+
 // pg's own default. A pool that has as many and is full of queries is not
 // small: its queries take long.
 const USUAL_POOL = 10;
@@ -103,8 +122,11 @@ function callLine(root, p) {
 // outlives the call.
 function keepLine(root, p) {
   const src = tree(root, p.file);
-  const fn = functionAt(src, p);
-  if (!fn) return null;
+  // What a callback makes is often kept by the function it is written in.
+  for (let fn = functionAt(src, p); fn; fn = ts.findAncestor(fn.parent, (n) => ts.isFunctionLike(n) && !!n.body)) { const line = keptBy(src, fn); if (line) return line; }
+  return null;
+}
+function keptBy(src, fn) {
   const own = new Set();
   const names = (n) => { if (ts.isIdentifier(n)) own.add(n.text); else n.elements?.forEach((e) => e.name && names(e.name)); };
   for (const q of fn.parameters) names(q.name);
@@ -116,13 +138,74 @@ function keepLine(root, p) {
   return keeps.length === 1 ? lineOf(src, keeps[0]) : null;
 }
 
+const KEEPS = ['push', 'set', 'add', 'unshift'];
+const TIMERS = ['setTimeout', 'setInterval'];
+const uses = (n, names) => { if (ts.isIdentifier(n)) return names.has(n.text); if (ts.isPropertyAccessExpression(n)) return false; let yes = false; ts.forEachChild(n, (k) => { yes ||= uses(k, names); }); return yes; };
+const within = (n, one) => { if (n === one) return true; let yes = false; ts.forEachChild(n, (k) => { yes ||= within(k, one); }); return yes; };
+
+// The function a plain call goes to, here or in a file of the app beside it.
+function calleeOf(root, file, name) {
+  const src = tree(root, file);
+  let found = null;
+  let from = null;
+  for (const s of src.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name?.text === name && s.body) found = s;
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer && ts.isFunctionLike(d.initializer)) found = d.initializer;
+    if (ts.isImportDeclaration(s) && s.moduleSpecifier.text.startsWith('.') && s.importClause?.namedBindings?.elements) for (const e of s.importClause.namedBindings.elements) if (e.name.text === name) from = { to: posix.join(posix.dirname(file), s.moduleSpecifier.text), name: (e.propertyName ?? e.name).text };
+  }
+  if (found) return { file, fn: found };
+  if (!from) return null;
+  const at = [from.to, `${from.to}.js`, `${from.to}.ts`, from.to.replace(/\.js$/, '.ts')].find((f) => existsSync(join(root, f)) && /\.[cm]?[jt]s$/.test(f));
+  return at ? calleeOf(root, at, from.name) : null;
+}
+
+// Where a function puts something that outlives it: the values are those the
+// names hold and what the given call returns, also inside an object made of them.
+function keptIn(root, file, fn, names, call, depth = 0) {
+  const src = tree(root, file);
+  const holds = (n) => uses(n, names) || !!call && within(n, call);
+  const vars = inside(fn, (n) => ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && !!n.initializer);
+  const whole = (n) => (ts.isObjectLiteralExpression(n) ? n.properties.some((p) => (ts.isShorthandPropertyAssignment(p) ? names.has(p.name.text) : ts.isPropertyAssignment(p) && whole(p.initializer))) : ts.isArrayLiteralExpression(n) ? n.elements.some(whole) : ts.isAwaitExpression(n) || ts.isParenthesizedExpression(n) ? whole(n.expression) : ts.isIdentifier(n) ? names.has(n.text) : n === call);
+  for (let grew = true; grew;) { grew = false; for (const d of vars) if (!names.has(d.name.text) && whole(d.initializer)) { names.add(d.name.text); grew = true; } }
+  const own = new Set([...fn.parameters.map((p) => p.name.getText()), ...inside(fn, ts.isVariableDeclaration).map((d) => d.name.getText())]);
+  const base = (e) => { let at = e; while (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) at = at.expression; return ts.isIdentifier(at) ? !own.has(at.text) : at.kind === ts.SyntaxKind.ThisKeyword; };
+  const out = [];
+  for (const n of inside(fn, (k) => ts.isCallExpression(k) || ts.isBinaryExpression(k))) {
+    if (ts.isBinaryExpression(n)) { if (n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isElementAccessExpression(n.left) && base(n.left) && whole(n.right)) out.push(`${file}:${lineOf(src, n)}`); continue; }
+    const to = n.expression;
+    if (ts.isPropertyAccessExpression(to) && KEEPS.includes(to.name.text) && base(to.expression) && n.arguments.some(whole)) out.push(`${file}:${lineOf(src, n)}`);
+    else if (ts.isIdentifier(to) && TIMERS.includes(to.text) && n.arguments.some(holds)) out.push(`${file}:${lineOf(src, n)}`);
+    else if (ts.isIdentifier(to) && depth < 3) {
+      const i = n.arguments.findIndex(whole);
+      const k = i < 0 ? null : calleeOf(root, file, to.text);
+      const param = k?.fn.parameters[i]?.name;
+      if (param && ts.isIdentifier(param)) out.push(...keptIn(root, k.file, k.fn, new Set([param.text]), null, depth + 1));
+    }
+  }
+  return out;
+}
+
+// The function that made what is kept often only gives it back: the ones that
+// called it are read for where it goes. One place, or none is named.
+function keptBeyond(root, p) {
+  let callee = p.name;
+  for (const f of p.via ?? []) {
+    const fn = functionAt(tree(root, f.file), f);
+    const calls = fn && callee ? inside(fn, (n) => ts.isCallExpression(n) && lastName(n.expression) === callee) : [];
+    const places = new Set(calls.flatMap((c) => keptIn(root, f.file, fn, new Set(), c)));
+    if (places.size) return places.size === 1 ? [...places][0] : null;
+    callee = f.name;
+  }
+  return null;
+}
+
 export function whoseLine(root, verdict, bad, good = null) {
-  const m = bad.seen ?? good?.seen;
+  const m = bad.seen ?? (bad.heap && verdict.resource === 'memory' ? { memory: bad.heap } : good?.seen);
   const none = (why) => ({ line: null, why });
   if (!verdict.resource || !m) return none('nothing was measured that names one');
   const say = (at, line) => (line ? { line: `${at.file}:${line}`, through: at.through ? `${at.through.file}:${at.through.line}` : null } : none(`it is in ${at.name || 'a function'} at ${at.file}:${at.from}, and which line of it was not told apart`));
   if (verdict.resource === 'event loop') { const p = leader(m.loop.cpu.places, (q) => q.ms); return p ? say(p, callLine(root, p)) : none('the time was spread over several places'); }
-  if (verdict.resource === 'memory') { const p = leader(m.memory.kept.places, (q) => q.bytes); return p ? say(p, keepLine(root, p)) : none('what is kept was made in several places'); }
+  if (verdict.resource === 'memory') { const p = leader(m.memory.kept.places, (q) => q.bytes); if (!p) return none('what is kept was made in several places'); const own = keepLine(root, p); if (own) return say(p, own); const k = keptBeyond(root, p); return k ? { line: k, through: null } : say(p, null); }
   if (verdict.resource === 'database') { const q = leader(bySite(m.sites, 'query'), (s) => s.totalMs); return q ? say(q, q.line) : none('the time was spread over several queries'); }
   if (verdict.small) { const p = m.pools.filter((q) => q.at.length); return p.length === 1 ? say(p[0].at[0], p[0].at[0].line) : none('there is more than one pool'); }
   const h = leader(bySite(m.sites, 'hold'), (s) => s.totalMs - s.queryMs);

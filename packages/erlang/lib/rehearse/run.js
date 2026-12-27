@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApp } from './app.js';
-import { settle, whatRanOut, whoseLine } from './blame.js';
+import { fullest, settle, verdictOf, whoseLine } from './blame.js';
 import { climb, judge } from './climb.js';
 import { startDatabase } from './database.js';
 import { standIn } from './stand-in.js';
@@ -35,11 +35,13 @@ export async function rehearse(root, { onStep = null, ...limits } = {}) {
     const s = await step({ app: now.app, request: spec.request, rate, seconds, first: sent, dir });
     sent += Math.ceil(rate * seconds);
     const seen = s.died ? null : await now.ask('stop');
+    // Its last words may still be on their way.
+    if (s.died) await Promise.race([now.gone, new Promise((ok) => setTimeout(ok, 5000).unref())]);
     for (const p of now.programs()) beside.add(p);
     const left = now.escapes();
     if (left.length) throw new Escaped(`stopped: the app tried to reach ${[...new Set(left.map((e) => e.what))].join(', ')}, which has no stand-in`);
     loads.push(loadavg()[0]);
-    const one = { ...s, seen: seen?.failed ? null : seen, output: s.died ? now.output() : null };
+    const one = { ...s, seen: seen?.failed ? null : seen, ...(s.died ? { output: now.output(), heap: now.heap(), served: now.served() } : { output: null }) };
     onStep?.(rate, one);
     return one;
   };
@@ -48,19 +50,20 @@ export async function rehearse(root, { onStep = null, ...limits } = {}) {
     if (spec.seed) db = await startDatabase({ seed: readFileSync(join(root, spec.seed), 'utf8') });
     const c = await climb(run, limits);
     const good = c.steps.findLast((s) => !s.bent && s.kind !== 'after' && s.seen && s !== c.wall) ?? null;
-    let verdict = c.wall ? whatRanOut(c.wall, good) : null;
+    let { verdict, step: at } = c.wall ? verdictOf(c.steps, c.wall, good) : { verdict: null, step: null };
     if (verdict?.ask === 'pool') {
-      const wide = await run(c.wall.rate, { seconds: c.wall.seconds, fresh: true, poolTimes: WIDER });
+      const wide = await run(at.rate, { seconds: at.seconds, fresh: true, poolTimes: WIDER });
       verdict = settle(verdict, { bent: judge(wide) }, WIDER);
     }
     const busiest = Math.max(...loads);
     return {
-      holds: c.holds, bendsAt: c.bendsAt, overTime: c.overTime, heldFor: c.heldFor, recovered: c.recovered,
-      wall: verdict && { ...verdict, how: c.wall.bent, ...whoseLine(root, verdict, c.wall, good) },
+      holds: c.holds, bendsAt: c.bendsAt, overTime: c.overTime, heldFor: c.heldFor, lasts: c.lasts, sender: c.sender, recovered: c.recovered,
+      wall: verdict && { ...verdict, how: c.wall.bent, ...whoseLine(root, verdict, at, good) },
+      fullest: verdict || !good ? null : fullest(good, root),
       // Their own calls were not seen, only refused by the fence.
       ranBeside: [...beside],
       machine: { cpus: cpus().length, load: Number(busiest.toFixed(1)), quiet: busiest < cpus().length / 4, note: 'measured on this machine at this moment; it is no promise about the live server' },
-      steps: c.steps.map(({ output, ...s }) => s),
+      steps: c.steps.map(({ output, heap, ...s }) => s),
     };
   } finally {
     await now?.stop();

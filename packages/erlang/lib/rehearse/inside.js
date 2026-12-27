@@ -108,6 +108,7 @@ syncBuiltinESMExports();
 
 if (worker_threads.isMainThread && process.channel && !under) {
   probes.watchDatabase(entry, root, poolTimes);
+  probes.watchHeap(root);
   process.on('message', async (m) => {
     if (m?.erlang !== 'start' && m?.erlang !== 'stop') return;
     try { process.send({ erlang: m.id, seen: m.erlang === 'start' ? await probes.start() : await probes.stop(root) }); } catch (e) { process.send({ erlang: m.id, failed: String(e?.message ?? e) }); }

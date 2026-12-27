@@ -13,8 +13,8 @@ Rehearse starts an app, raises the load until it bends, names what ran out and t
 ## The run
 
 1. **Start.** Make the database, fill it from the app's seed, start the stand-in, start the app. Everything is stopped in reverse order, also after a crash or Ctrl-C.
-2. **Climb.** An open model: requests arrive at a fixed rate whatever the app does. The rate doubles until p95 passes 500 ms or errors pass 1%, then the gap is halved until the wall is known to about a tenth. Then the load drops to half the last good rate, to see whether the app recovers.
-3. **Blame.** Each step records event loop use, pool waits and holds, time in each query, heap and collections. The step that broke is compared with the last good one. One resource must stand out; otherwise the answer is "could not tell".
+2. **Climb.** An open model: requests arrive at a fixed rate whatever the app does. The rate doubles, up to 1,600 a second, until p95 passes 500 ms or errors pass 1%, then the gap is halved until the wall is known to about a tenth. Then the load drops to half the last good rate, to see whether the app recovers.
+3. **Blame.** Each step records event loop use, pool waits and holds, time in each query, heap and collections. The step that broke is compared with the last good one. One resource must stand out; otherwise the answer is "could not tell". What fills the heap is noted while it fills, since a process that has died of it answers nothing.
 4. **Fix and compare.** Where Erlang has a fix of its own for the line, it is applied to a copy and the same climb runs again. A climb knows its wall only to within a step, so a fix counts as better only where the two ranges do not touch.
 
 ## What ran out, and whose line it is

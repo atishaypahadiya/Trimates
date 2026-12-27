@@ -6,7 +6,10 @@ import { Refused } from '../load-guard.js';
 
 export { Refused };
 
-export const CAPS = { rate: 200, stepSeconds: 20, runSeconds: 600, maxVUs: 400 };
+// k6 here still sent 1,600 a second cleanly on a busy machine, and failed
+// requests of its own from 3,200. A slow answer takes 500 ms, so that rate
+// needs 800 callers at once before it can be told from a slow sender.
+export const CAPS = { rate: 1600, stepSeconds: 20, runSeconds: 600, maxVUs: 1000 };
 
 const ours = new WeakMap();
 

@@ -4,6 +4,7 @@
 
 import { createRequire } from 'node:module';
 import { Session } from 'node:inspector';
+import { subscribe } from 'node:diagnostics_channel';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import v8 from 'node:v8';
@@ -89,7 +90,33 @@ export function watchDatabase(entry, root, poolTimes = 1) {
   return pg;
 }
 
+// V8's own limit counts the space for young objects too, which on a small heap
+// is most of it: an app given 128 MB dies at 57% of that figure.
+const given = [...process.execArgv, ...(process.env.NODE_OPTIONS ?? '').split(/\s+/)].map((a) => /^--max[-_]old[-_]space[-_]size=(\d+)$/.exec(a)?.[1]).findLast(Boolean);
+const heapNow = () => { const h = v8.getHeapStatistics(); return { usedBytes: h.used_heap_size, limitBytes: given ? Number(given) * 2 ** 20 : h.heap_size_limit }; };
+
 let elu = null;
+let served = 0;
+subscribe('http.server.request.start', () => { served++; });
+// A process that runs out of memory answers no more questions, so what fills
+// it is sent before that, each time the heap has grown by a twentieth.
+const HALF_FULL = 0.5;
+const GREW = 0.05;
+let told = 0;
+let alive = null;
+export function watchHeap(root) {
+  alive ??= setInterval(async () => {
+    const { usedBytes, limitBytes } = heapNow();
+    let heap = null;
+    if (session && usedBytes > HALF_FULL * limitBytes && usedBytes > told + GREW * limitBytes) {
+      told = usedBytes;
+      const { profile } = await ask('HeapProfiler.getSamplingProfile');
+      heap = { usedBytes, limitBytes, kept: keptBy(profile, root) };
+    }
+    if (process.connected) process.send({ erlang: 'alive', served, heap });
+  }, 100);
+  alive.unref();
+}
 let gcMs = 0;
 let gcMajor = 0;
 const gc = new PerformanceObserver((l) => { for (const e of l.getEntries()) { gcMs += e.duration; if (e.detail?.kind === 4) gcMajor++; } });
@@ -157,13 +184,20 @@ function keptBy(profile, root) {
   const walk = (n, above) => {
     const f = n.callFrame.url?.startsWith('file:') ? fileURLToPath(n.callFrame.url) : n.callFrame.url;
     const own = f?.startsWith(`${root}/`) && !f.includes('/node_modules/') ? { file: f.slice(root.length + 1), name: n.callFrame.functionName, from: n.callFrame.lineNumber + 1, column: n.callFrame.columnNumber + 1 } : null;
-    const at = own ?? above;
     total += n.selfSize;
-    if (at && n.selfSize) { const key = `${at.file}:${at.from}:${at.column}`; if (!out.has(key)) out.set(key, { ...at, bytes: 0 }); out.get(key).bytes += n.selfSize; }
+    const via = own && above ? [above, ...above.via].slice(0, 5).map(({ via: _, ...f }) => f) : own ? [] : null;
+    const at = own ? { ...own, via } : above;
+    if (at && n.selfSize) {
+      const key = `${at.file}:${at.from}:${at.column}`;
+      if (!out.has(key)) out.set(key, { ...at, bytes: 0, most: 0 });
+      const o = out.get(key);
+      o.bytes += n.selfSize;
+      if (n.selfSize > o.most) Object.assign(o, { most: n.selfSize, via: at.via });
+    }
     for (const c of n.children) walk(c, at);
   };
   walk(profile.head, null);
-  return { totalBytes: total, places: [...out.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 12) };
+  return { totalBytes: total, places: [...out.values()].map(({ most, ...p }) => p).sort((a, b) => b.bytes - a.bytes).slice(0, 12) };
 }
 
 export async function stop(root) {
@@ -171,11 +205,14 @@ export async function stop(root) {
   const { profile } = await ask('Profiler.stop');
   clearInterval(timer);
   for (const e of gc.takeRecords()) gcMs += e.duration;
-  const heap = v8.getHeapStatistics();
+  const cpu = placesOf(profile, root);
+  const ms = u.active + u.idle;
   const { profile: held } = await ask('HeapProfiler.getSamplingProfile');
   return {
-    loop: { busy: u.utilization, ms: u.active + u.idle, cpu: placesOf(profile, root) },
-    memory: { usedBytes: heap.used_heap_size, limitBytes: heap.heap_size_limit, gcMs, gcMajor, kept: keptBy(held, root) },
+    // Not Node's own utilization: the profiler's signals cut its waits short,
+    // and an idle thread then reads as 70% busy.
+    loop: { busy: Math.min(1, cpu.totalMs / ms), ms, cpu },
+    memory: { ...heapNow(), gcMs, gcMajor, kept: keptBy(held, root) },
     pools: pools.map(({ pool, at }) => ({ at, max: pool.options.max })),
     waits,
     sites: [...sites.values()].sort((a, b) => b.totalMs + b.waitMs - a.totalMs - a.waitMs).slice(0, 40),

@@ -31,7 +31,12 @@ export async function startApp({ root, entry, standIn, database = null, poolTime
   });
   keep(child.pid);
   let last = '';
-  for (const out of [child.stdout, child.stderr]) out.setEncoding('utf8').on('data', (t) => { last = (last + t).slice(-4000); onLine?.(t); });
+  // Node prints a long stack after the line that says why it died.
+  let fatal = '';
+  let heap = null;
+  let served = 0;
+  child.on('message', (m) => { if (m?.erlang === 'alive') { served = m.served; heap = m.heap ?? heap; } });
+  for (const out of [child.stdout, child.stderr]) out.setEncoding('utf8').on('data', (t) => { last += t; fatal ||= /^.*(?:heap out of memory|Allocation failed).*$/m.exec(last)?.[0] ?? ''; last = last.slice(-4000); onLine?.(t); });
   const gone = new Promise((ok) => child.once('close', ok));
 
   const noted = () => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -56,7 +61,7 @@ export async function startApp({ root, entry, standIn, database = null, poolTime
       gone.then(() => { throw new Error(`the app stopped before it listened: ${last.trim() || `exit ${child.exitCode ?? child.signalCode}`}`); }),
       new Promise((_, no) => { child.once('error', no); timer = setTimeout(() => no(new Error(`the app did not listen within ${waitMs / 1000} s: ${last.trim()}`)), waitMs); }),
     ]);
-    return { app: claim(child, at), child, dir, gone, escapes, programs, stop, ask, fenced: canFence(), outer, output: () => last };
+    return { app: claim(child, at), child, dir, gone, escapes, programs, stop, ask, fenced: canFence(), outer, output: () => (fatal && !last.includes(fatal) ? `${fatal}\n${last}` : last), heap: () => heap, served: () => served };
   } catch (e) {
     await stop();
     throw e;

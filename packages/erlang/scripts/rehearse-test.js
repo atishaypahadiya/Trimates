@@ -9,7 +9,7 @@ import { findPostgres, startDatabase } from '../lib/rehearse/database.js';
 import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
-import { bySite, settle, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
+import { bySite, fullest, settle, verdictOf, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
 import { compare, fixedCopy, improve, knownFix } from '../lib/rehearse/improve.js';
 import { framesOf } from '../lib/rehearse/probes.js';
 import { fenceHolds } from '../lib/rehearse/fence.js';
@@ -37,7 +37,7 @@ const SERVER = "import http from 'node:http'\n";
   let changed = false;
   try { mine.base = 'http://evil.example'; changed = mine.base !== 'http://127.0.0.1:3000'; } catch { /* frozen */ }
   ok('guard: an app cannot be pointed elsewhere', !changed);
-  says('guard: a rate over the cap is refused', () => guard.checkLoad({ rate: 201, seconds: 5 }), /over the cap/);
+  says('guard: a rate over the cap is refused', () => guard.checkLoad({ rate: guard.CAPS.rate + 1, seconds: 5 }), /over the cap/);
   says('guard: a step over the cap is refused', () => guard.checkLoad({ rate: 5, seconds: 21 }), /over the cap/);
   for (const rate of [0, -5, NaN, undefined]) says(`guard: a rate of ${rate} is refused`, () => guard.checkLoad({ rate, seconds: 5 }), /positive/);
   child.kill('SIGKILL');
@@ -153,6 +153,25 @@ console.log(JSON.stringify({ db: db.pid, dir: db.dir, app: a.app.pid, home: a.di
   const told = await improve(DIR, { wall: { line: 's.mjs:1' } }, { fixed: join(DIR, 'not-there') }).catch((e) => e);
   ok('fix: a run of the fixed app that fails is told, and does not take the first run with it', !(told instanceof Error) && told.applied === null && /the run with the fix stopped/.test(told.why), String(told.why ?? told));
 }
+{
+  // What Node really prints when its heap is full: some 4,500 characters of stack after the line that says so.
+  const full = await startApp({ ...app('fills', `${SERVER}const kept = []; function keepIt() { kept.push(Array.from({ length: 400 }, (_, j) => ({ j, s: 'x' + j + kept.length }))); }
+let on = false; setInterval(() => { if (on) for (let i = 0; i < 3; i++) keepIt(); }, 1); http.createServer((q, r) => { on = true; r.end('x') }).listen(1)`), standIn: { port: 1, hosts: [] }, args: ['--max-old-space-size=64'] });
+  await full.ask('start');
+  await fetch(guard.urlOn(full.app, '/'), { signal: AbortSignal.timeout(10_000) }).catch(() => {});
+  await Promise.race([full.gone, new Promise((r) => setTimeout(r, 30_000))]);
+  const dead = { died: true, seen: null, heap: full.heap(), output: full.output() };
+  const said = whatRanOut(dead);
+  ok('blame: a real death out of memory is known, whatever Node prints after it', said.resource === 'memory', full.output().slice(0, 300));
+  ok('blame: what filled the heap is known from before the app died', whoseLine(DIR, said, dead).line === 'fills.mjs:2', JSON.stringify([whoseLine(DIR, said, dead), dead.heap?.kept.places.slice(0, 2)]));
+  await full.stop();
+  const calm = await startApp({ ...app('calm', `${SERVER}setInterval(() => { const t = Date.now(); while (Date.now() - t < 10); }, 200); http.createServer((q, r) => r.end('x')).listen(1)`), standIn: { port: 1, hosts: [] } });
+  await calm.ask('start');
+  await new Promise((r) => setTimeout(r, 1500));
+  const { loop } = await calm.ask('stop');
+  ok('probes: a main thread that is mostly idle is not called busy by being watched', loop.busy < 0.3, String(loop.busy));
+  await calm.stop();
+}
 const fake = ({ limit = Infinity, leakAfter = Infinity, slump = false, blip = null, sendable = Infinity }) => {
   let sent = 0; let hurt = false; let n = 0; const rates = [];
   const run = async (rate, { seconds, fresh }) => {
@@ -170,17 +189,23 @@ for (const limit of [7, 34, 90, 150]) {
 }
 {
   const none = await climb(fake({}).run);
-  ok('climb: an app that never bends is given no wall', none.holds === 200 && none.bendsAt === null && none.wall === null);
+  ok('climb: an app that never bends is given no wall', none.holds === guard.CAPS.rate && none.sender === null && none.bendsAt === null && none.wall === null);
   const slump = await climb(fake({ limit: 60, slump: true }).run);
   ok('climb: an app that stays slow after the load drops is said to, and its limit is still right', slump.recovered === false && slump.holds > 53 && slump.holds <= 60, JSON.stringify(slump.holds));
   const leak = await climb(fake({ leakAfter: 5000 }).run);
   ok('climb: a wall that comes with time and not with the rate is told apart', leak.overTime && leak.wall !== null, JSON.stringify([leak.holds, leak.heldFor]));
+  const fills = (after) => { let sent = 0; return async (rate, { seconds, fresh }) => { if (fresh) sent = 0; sent += rate * seconds; return sent > after ? { died: true, served: after } : { answered: rate * seconds, errors: 0, unsent: 0, p95Ms: 5 }; }; };
+  const filled = await climb(fills(1900));
+  ok('climb: an app that lasts a number of requests is said to, whatever the rate', Math.abs(filled.lasts - 1900) < 20, JSON.stringify([filled.holds, filled.lasts]));
+  ok('climb: an app that dies of the rate is not said to last a number of requests', (await (() => { let sent = 0; return climb(async (rate, { seconds, fresh }) => { if (fresh) sent = 0; const had = sent; sent += rate * seconds; return rate > 90 ? { died: true, served: had + rate / 2 } : { answered: rate * seconds, errors: 0, unsent: 0, p95Ms: 5 }; }); })()).lasts === null);
   const blip = await climb(fake({ limit: 90, blip: 3 }).run);
   ok('climb: one bad step is tried again before it counts', blip.holds > 80 && blip.holds <= 90, String(blip.holds));
   const at = fake({ limit: 100 }); await climb(at.run, { cap: 60 });
   ok('climb: it stays under its cap', Math.max(...at.rates) === 60);
-  const weak = await climb(fake({ sendable: 50 }).run).then(() => null, (e) => e.message);
-  ok('climb: a load that could not be sent is not blamed on the app', /could not be sent/.test(weak ?? ''), String(weak));
+  const weak = await climb(fake({ sendable: 50 }).run);
+  ok('climb: a load that could not be sent is not blamed on the app, and the rate is told', weak.holds === 40 && weak.sender === 80 && weak.wall === null && weak.bendsAt === null, JSON.stringify([weak.holds, weak.sender]));
+  const none2 = await climb(fake({ sendable: 1 }).run).then(() => null, (e) => e.message);
+  ok('climb: where not even the first rate could be sent, there is no result', /could not be sent/.test(none2 ?? ''), String(none2));
   { const f = fake({ limit: 90 }); let n = 0;
     const once = await climb((rate, o) => (++n === 4 ? { answered: 10, errors: 0, unsent: 90, p95Ms: 5 } : f.run(rate, o))).then((c) => c.holds, (e) => e.message);
     ok('climb: one step whose load could not be sent is sent again before the run is given up', once > 80 && once <= 90, String(once)); }
@@ -222,6 +247,20 @@ if (spawnSync(process.env.ERLANG_K6 ?? 'k6', ['version']).status === 0) {
   ok('blame: of two that cost the same, neither is named', two.line === null && /several/.test(two.why));
   writeFileSync(join(DIR, 'keep.js'), 'const all = [];\nfunction add(q) {\n  const own = [];\n  own.push(q);\n  all.push(own);\n}\n');
   ok('blame: of what a function makes, the line that keeps it is named', whoseLine(DIR, { resource: 'memory' }, { seen: seen({ memory: { kept: { totalBytes: 9, places: [{ file: 'keep.js', name: 'add', from: 2, column: 13, bytes: 9 }] } } }) }).line === 'keep.js:5');
+  const lies = (files, places) => { const d = mkdtempSync(join(DIR, 'kept-')); for (const [f, text] of Object.entries(files)) writeFileSync(join(d, f), text); return whoseLine(d, { resource: 'memory' }, { died: true, heap: { kept: { totalBytes: 9, places } } }); };
+  const drawn = [{ file: 'draw.js', name: 'draw', from: 1, column: 21, bytes: 9, via: [{ file: 'sheets.js', name: 'sheetFor', from: 4, column: 25 }] }];
+  const sheets = (body) => ({ 'draw.js': 'export function draw(q) {\n  return [q];\n}\n', 'sheets.js': `import { draw } from './draw.js';\nconst all = new Map();\nfunction keep(k, v) { all.set(k, v); return v; }\nexport function sheetFor(q) {\n  ${body}\n}\n` });
+  ok('blame: what is kept by a function it is handed to is named there', lies(sheets('return keep(q.id, draw(q));'), drawn).line === 'sheets.js:3', JSON.stringify(lies(sheets('return keep(q.id, draw(q));'), drawn)));
+  ok('blame: what is only passed on, and not kept, gets no line', lies(sheets('all.set(q.id, 1); return draw(q);'), drawn).line === null);
+  ok('blame: a timer in another file that is handed the whole thing keeps it', lies({ ...sheets("const one = draw(q); const whole = { id: 1, one }; later(whole); return whole;"), 'sheets.js': "import { draw } from './draw.js';\nimport { later } from './later.js';\n\nexport function sheetFor(q) {\n  const one = draw(q); const whole = { id: 1, one }; later(whole); return whole;\n}\n", 'later.js': 'const f = () => {};\nexport function later(v) {\n  setTimeout(f, 9e6, v).unref();\n}\n' }, drawn).line === 'later.js:3');
+  const asks = (waiting, more) => ({ seen: seen({ waiting, sites: [site('hold', [at(7)], { totalMs: 9000, queryMs: 8900 })] }), bent: 'slow', rate: 100, ...more });
+  const last = asks(47);
+  ok('blame: a last step at the very edge is read with the ones that bent before it', verdictOf([asks(97), asks(92), last], last, null).verdict.ask === 'pool');
+  const other = { seen: seen({ loop: { busy: 0.97 } }), bent: 'slow', rate: 100 };
+  ok('blame: steps that bent of different things settle nothing', verdictOf([asks(97), other, last], last, null).verdict.resource === null && !verdictOf([asks(97), other, last], last, null).verdict.ask);
+  const near = fullest({ seen: seen({ loop: { busy: 0.75, ms: 8000, cpu: { totalMs: 6000, places: [{ file: 'a.js', name: 'f', from: 1, column: 1, line: 5, ms: 5000 }] } } }) }, '/x');
+  ok('blame: where nothing bent, what was fullest is told with its line, and is no wall', near?.resource === 'event loop' && near.line === 'a.js:5' && near.share === 0.75, JSON.stringify(near));
+  ok('blame: where nothing was near full, nothing is told', fullest({ seen: seen() }, '/x') === null);
   ok("blame: a stack is cut to the app's own frames", framesOf(`Error\n at f (/x/node_modules/pg/a.js:1:1)\n at g (/x/lib/a.js:4:2)\n at file:///x/b.mjs:9:1\n at node:internal/x:1:1\n at h (/y/c.js:2:2)`, '/x').map((f) => `${f.file}:${f.line}`).join() === 'lib/a.js:4,b.mjs:9');
   const run = (holds, bendsAt, overTime = false) => ({ holds, bendsAt, overTime, wall: null });
   ok('compare: better, worse, and too close to tell', [[run(20, 22), run(80, 88)], [run(80, 88), run(20, 22)], [run(20, 22), run(21, 23)], [run(50, 55), run(200, null)], [run(60, 66, true), run(60, 66)]].map((p) => compare(...p).verdict).join() === 'better,worse,no difference measured,better,better');

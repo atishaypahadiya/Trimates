@@ -2,6 +2,9 @@
 // after a bend runs on an app started afresh: one that has just been
 // overrun may still be paying for it, and would make a lower rate look bad.
 
+import { CAPS } from './guard.js';
+
+const FILLS = 1.25;
 export const BENDS = { p95Ms: 500, errors: 0.01 };
 
 export function judge(s) {
@@ -19,7 +22,7 @@ export function judge(s) {
 const round = (r) => (r >= 20 ? Math.round(r) : Math.round(r * 10) / 10);
 
 // run(rate, { seconds, fresh }) does one step and gives its measurements.
-export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.1, hold = 40, holdStep = 20 } = {}) {
+export async function climb(run, { from = 5, cap = CAPS.rate, seconds = 8, within = 1.1, hold = 40, holdStep = 20 } = {}) {
   const steps = [];
   let fresh = true;
   const one = async (rate, kind, secs = seconds) => {
@@ -27,6 +30,7 @@ export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.
     // A moment in which the machine could not send says nothing of the app.
     if (judge(s)?.invalid) s = await run(rate, { seconds: secs, fresh: true });
     const why = judge(s);
+    if (why?.invalid && kind === 'up' && lo) { fresh = true; return null; }
     if (why?.invalid) throw new Error(`${why.invalid} (${rate} a second)`);
     fresh = why !== null;
     steps.push({ rate, seconds: secs, kind, bent: why, ...s });
@@ -35,6 +39,7 @@ export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.
   // One bad step can be the machine's doing; two in a row are the app's.
   const bends = async (rate, kind) => {
     const first = await one(rate, kind);
+    if (!first) return { sender: true };
     if (!first.bent) return null;
     let after = null;
     if (!steps.some((s) => s.kind === 'after') && !first.died && lo) { fresh = false; after = await one(round(lo / 2), 'after'); fresh = true; }
@@ -47,9 +52,12 @@ export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.
   let hi = null;
   let wall = null;
   let recovered = null;
+  // The rate this machine could not send, where the app had not bent yet.
+  let sender = null;
   const note = (b, rate) => { hi = rate; wall = b.step; if (b.after) recovered = !b.after.bent; };
   for (let rate = from; ; rate = Math.min(cap, rate * 2)) {
     const b = await bends(rate, 'up');
+    if (b?.sender) { sender = rate; break; }
     if (b) { note(b, rate); break; }
     lo = rate;
     if (rate >= cap) break;
@@ -72,6 +80,9 @@ export async function climb(run, { from = 5, cap = 200, seconds = 8, within = 1.
       heldFor += s.seconds;
     }
   }
+  // Dead after as many requests each time, however fast they came: it fills up.
+  const deaths = steps.filter((s) => s.died && s.served).map((s) => s.served).sort((a, b) => a - b);
+  const lasts = deaths.length > 1 && deaths.at(-1) <= FILLS * deaths[0] ? deaths[Math.floor(deaths.length / 2)] : null;
   const lasted = heldFor === null || heldFor >= hold;
-  return { holds: lo, bendsAt: hi, overTime: !lasted, heldFor, recovered, wall, steps };
+  return { holds: lo, bendsAt: hi, overTime: !lasted, heldFor, lasts, sender, recovered, wall, steps };
 }
