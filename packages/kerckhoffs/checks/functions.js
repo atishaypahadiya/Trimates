@@ -177,6 +177,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   });
   const policy = inverted ? null : askedByPolicy(f, tables);
   if (!inverted && wantsSecret(f)) byHand(said, 'it compares the hash of an argument with a stored one, so its caller must hold that secret; whether everything it reads or writes waits for that was not followed');
+  else if (f.maybeClosed) byHand(said, `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`);
   else if (through) byHand(said, 'it calls a function that knows who is calling, and whether that stops anyone was not followed');
   else if (policy) byHand(said, `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`);
   findings.push(said);

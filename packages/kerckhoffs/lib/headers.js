@@ -141,9 +141,11 @@ export function onlyHere(tokens) {
   const fixed = new Set();
   for (let i = 0; i + 3 < tokens.length; i++) if (isName(tokens[i], 'const') && isPunct(tokens[i + 2], '=') && LOCAL.test(literal(tokens[i + 3]) ?? '') && !['||', '??', '+', '.'].includes(tokens[i + 4]?.value)) fixed.add(tokens[i + 1].value);
   const here = (t) => LOCAL.test(literal(t) ?? '') || t.type === 'name' && fixed.has(t.value);
+  // A file's own function called serve starts no server by its name.
+  const own = tokens.some((t, i) => isName(t, 'serve') && isName(tokens[i - 1], ['function', 'const']));
   let seen = 0;
   for (let i = 0; i < tokens.length; i++) {
-    if (!isName(tokens[i], ['listen', 'serve']) || !isPunct(tokens[i + 1], '(')) continue;
+    if (!isName(tokens[i], own ? 'listen' : ['listen', 'serve']) || !isPunct(tokens[i + 1], '(')) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
     const args = parts(tokens, i + 1, close);
@@ -238,20 +240,22 @@ export function headersOf(root, gaps, perFile) {
   const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?[jt]s|[jt]sx)$/.test(n) || SERVER_CONFIG.test(n)).filter((f) => outside(f) && !isTool(f));
   const proxied = [];
   for (const file of files) perFile(gaps, file, () => {
-    const proj = projectOf(root, file);
-    if (proj === null) return;
     const name = posix.basename(file);
-    const p = project(map, proj);
-    if (isTest(file)) {
-      const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
-      if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
-      return;
-    }
+    // A proxy's folder often has no package.json over it.
     if (SERVER_CONFIG.test(name)) {
+      if (isTest(file)) return;
       decode(readFileSync(join(root, file))).split('\n').forEach((line, i) => {
         const m = line.match(/^\s*(?:add_header\s+|(?:header\s+)?[+?>]?)(Content-Security-Policy|X-Content-Type-Options|Referrer-Policy)\s+\S/i);
         if (m) proxied.push({ name: m[1].toLowerCase(), file, line: i + 1 });
       });
+      return;
+    }
+    const proj = projectOf(root, file);
+    if (proj === null) return;
+    const p = project(map, proj);
+    if (isTest(file)) {
+      const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
+      if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
       return;
     }
     if (/\.html?$/.test(name)) {

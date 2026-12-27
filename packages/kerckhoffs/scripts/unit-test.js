@@ -1414,6 +1414,8 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('a server of the app is', 'nosniff', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
   saysOf('a header another file names with a value is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/headers.js': "export const SAFE = { 'X-Content-Type-Options': 'nosniff' };\n" }, 'hand src/server.js:2');
   saysOf('a header that is only read elsewhere is still missing', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/look.js': "export const seen = (res) => res.headers.get('X-Content-Type-Options');\n" }, 'problem src/server.js:2');
+  saysOf('a header a proxy sets, in a folder that no package.json covers', 'nosniff', { 'web/package.json': '{"name":"x"}', 'web/src/server.js': node(), 'proxy/Caddyfile': 'example.com {\n\theader {\n\t\tX-Content-Type-Options "nosniff"\n\t}\n\treverse_proxy web:3000\n}\n' }, 'hand web/src/server.js:2');
+  saysOf('a file whose own function is called serve, listening on this machine alone', 'nosniff', { ...pkg, 'src/server.js': `${node('', "listen(3000, '127.0.0.1')")}\nasync function serve(work) { return work; }\nserve(1);\n` }, 'hand src/server.js:2');
   saysOf('a server that listens on this machine alone is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node('', "listen(3000, '127.0.0.1')") }, 'hand src/server.js:2');
   saysOf('a server that sends only JSON needs no Referrer-Policy', 'referrer-policy', { ...pkg, 'src/server.js': "import { createServer } from 'node:http';\ncreateServer((req, res) => { res.end(JSON.stringify({ ok: true })); }).listen(3000);\n" }, '');
   saysOf('one that sends a page does', 'referrer-policy', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
@@ -2789,6 +2791,21 @@ const fileOf = (f) => f.where.locations[0].file;
   }
   got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
   ok('functions: one that compares it in a condition does', got === '', got);
+  const wipe = fn('f', '', 'void', 'delete from public.links') + fn('g', '', 'void', 'delete from public.links');
+  got = judge('revoked-not-from-public', `${table}${wipe}revoke all on function public.f() from anon, authenticated;\nrevoke all on function public.g() from public, anon, authenticated;\n`);
+  ok('functions: one taken from anon and authenticated and not from public is still open to both', got === 'error public.f', got);
+  const loop = (names, what) => `do $$ declare x text; begin foreach x in array array[${names}] loop execute format('${what}', x); end loop; end $$;\n`;
+  const away = 'revoke execute on function %s from public, anon, authenticated';
+  for (const [how, sql, want] of [
+    ['names it is by hand, and the others are not', wipe + loop("'public.f()'", away), 'error public.g, info public.f'],
+    ['takes it from the catalogue is by hand', `${wipe}do $$ declare x record; begin for x in select p.oid::regprocedure as sig from pg_proc p loop execute format('${away}', x.sig); end loop; end $$;\n`, 'info public.f, info public.g'],
+    ['only grants changes nothing', wipe + loop("'public.f()'", 'grant execute on function %s to service_role'), 'error public.f, error public.g'],
+    ['comes before it is made changes nothing', loop("'public.f()'", away) + wipe, 'error public.f, error public.g'],
+    ['is followed by a grant to anyone changes nothing', `${wipe}${loop("'public.f()'", away)}grant execute on function public.f() to anon;\n`, 'error public.f, error public.g'],
+  ]) {
+    got = judge(`block-${how.replace(/\W/g, '-')}`, table + sql);
+    ok(`functions: a do block that revokes and ${how}`, got === want, got);
+  }
   got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
   ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
   got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
@@ -2854,6 +2871,16 @@ const fileOf = (f) => f.where.locations[0].file;
     got = pair(how.replace(/\W/g, '-'), ...policies);
     ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
   }
+  const all = (name, using, check = '') => judge(`all-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy a on public.seats for all to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  got = [all('open', 'user_id = auth.uid()'), all('pinned', "user_id = auth.uid() and role = 'member'"), all('admin', admin), all('checked', 'user_id = auth.uid()', 'false and role = null')].join(' / ');
+  ok('privilege columns: using is the check of a for all policy that has none, for an insert too', got === 'error public.seats insert, error public.seats update /  /  / ', got);
+  const keys = (name, scopes, check) => judge(`keys-${name}`, `${profiles()}create table public.api_keys (id uuid primary key, org_id uuid, key_hash text, scopes text[], constraint c check (scopes <@ array[${scopes}]::text[]));\nalter table public.api_keys enable row level security;\ncreate policy k on public.api_keys for insert to authenticated with check (${check});\n`);
+  got = [keys('admin', "'read:all','admin:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('plain', "'read:all','write:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('gated', "'read:all','admin:all'", admin)].join(' / ');
+  ok('privilege columns: the scopes of a key that may hold admin are by hand, unless the policy asks for an admin', got === 'info public.api_keys insert /  / ', got);
+  const review = (name, seen, check = 'user_id = auth.uid()', grant = '') => judge(`review-${name}`, `${profiles()}${held}create table public.reviews (id uuid primary key, user_id uuid, body text, is_published boolean);\nalter table public.reviews enable row level security;\ncreate policy r on public.reviews for select to authenticated using (${seen});\ncreate policy u on public.reviews for update to authenticated using (user_id = auth.uid()) with check (${check});\n${grant}`).split(', ').filter((x) => x.includes('public.reviews')).join(', ');
+  const past = "is_published or auth.uid() = user_id or public.has_role(auth.uid(), 'admin')";
+  got = [review('hidden', past), review('own-post', 'is_published or auth.uid() = user_id'), review('pinned', past, 'user_id = auth.uid() and is_published = false'), review('columns', past, undefined, 'revoke update on public.reviews from anon, authenticated;\ngrant update (body) on public.reviews to authenticated;\n')].join(' / ');
+  ok('privilege columns: what hides a row from all but its owner and an admin, which the owner may set, is by hand; an author\'s own post is not', got === 'info public.reviews update /  /  / ', got);
   got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
   ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
@@ -2891,9 +2918,9 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
   got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
-  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users insert, info public.users update', got);
   got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
-  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users insert, error public.users update', got);
   const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
   got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
   ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);
@@ -2932,6 +2959,48 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
 }
 
+// SQL written for Supabase and kept outside supabase/, applied by hand or by
+// another tool.
+{
+  const { projects } = await import('../lib/supabase.js');
+  const { run: functionsIn } = await import('../checks/functions.js');
+  const dirOf = (name) => join(UNIT, 'sql-elsewhere', name);
+  const sql = "create table public.orders (id uuid primary key, user_id uuid references auth.users (id));\nalter table public.orders enable row level security;\ncreate policy own on public.orders for select to authenticated using (user_id = auth.uid());\n";
+  const open = "create function public.wipe() returns void language sql security definer set search_path = '' as $$ delete from public.orders $$;\n";
+  const client = JSON.stringify({ name: 'a', dependencies: { '@supabase/supabase-js': '2.0.0' } });
+  const plain = JSON.stringify({ name: 'a', dependencies: { pg: '8.0.0' } });
+  const make = (name, files) => {
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dirOf(name), f)), { recursive: true }); writeFileSync(join(dirOf(name), f), text); }
+    return projects(dirOf(name)).map((p) => `${p.dir}: ${p.migrations.map((f) => f.slice(p.dir.length + 1)).join(' ')}`).join('; ');
+  };
+  for (const [how, want, files] of [
+    ['numbered files in the order of their names, without the way back', 'packages/db/migrations: 001_a.sql 002_b.sql', { 'package.json': client, 'packages/db/migrations/002_b.sql': open, 'packages/db/migrations/001_a.sql': sql, 'packages/db/migrations/002_b.down.sql': 'drop function public.wipe();', 'packages/db/migrations/down/001_a.sql': sql }],
+    ['a schema.sql with nothing numbered by it', 'db: schema.sql', { 'package.json': client, 'db/schema.sql': sql + open, 'db/seed.sql': "insert into auth.users values ('1');" }],
+    ['the numbered files and not a schema.sql that repeats them', 'database/migrations: 001_a.sql', { 'package.json': client, 'database/schema.sql': sql, 'database/migrations/001_a.sql': sql }],
+    ['nothing where no Supabase client is used', '', { 'package.json': plain, 'db/migrations/001_a.sql': sql + open }],
+    ['nothing where the package it is in has no client, though another has', '', { 'package.json': plain, 'web/package.json': client, 'gateway/package.json': plain, 'gateway/sql/schema.sql': sql + open }],
+    ['what a workspace of several packages keeps by them', 'database: schema.sql', { 'package.json': plain, 'web/package.json': client, 'database/schema.sql': sql + open }],
+    ['nothing where only a comment has its names', '', { 'package.json': client, 'db/migrations/001_a.sql': '-- not granted to authenticated\ncreate table orders (id int);' }],
+    ['nothing where the SQL has none of its names', '', { 'package.json': client, 'db/migrations/001_a.sql': 'create table orders (id int);' }],
+    ['nothing in a test or an example', '', { 'package.json': client, 'test/db/migrations/001_a.sql': sql + open, 'examples/shop/schema.sql': sql + open }],
+    ['only the CLI\'s own where it has migrations', 'supabase: migrations/20260101000000_a.sql', { 'package.json': client, 'supabase/migrations/20260101000000_a.sql': sql, 'db/migrations/001_a.sql': sql + open }],
+  ]) {
+    const got = make(how.replace(/\W/g, '-'), files);
+    ok(`supabase: SQL outside supabase/: ${how}`, got === want, got);
+  }
+  const found = functionsIn(dirOf('a-schema-sql-with-nothing-numbered-by-it')).findings.map((f) => `${f.severity} ${f.kerckhoffs.function}`).join();
+  ok('supabase: a function that anyone may call there is a problem', /^error /.test(found), found);
+  const { run: policiesIn } = await import('../checks/rls-permissive.js');
+  const form = "insert into storage.buckets (id, name, public) values ('docs', 'docs', false);\ncreate table public.signups (id uuid primary key, email text);\nalter table public.signups enable row level security;\ncreate policy join_in on public.signups for insert to anon with check (true);\ncreate policy fix_it on public.signups for update to anon using (true);\n";
+  const forms = (name, files) => { make(name, { 'package.json': client, ...files }); return policiesIn(dirOf(name)).findings.map((f) => `${f.severity} ${f.check}${f.kerckhoffs.commands ? ` ${f.kerckhoffs.commands}` : ''}`).sort().join(', '); };
+  let got = forms('form', { 'db/schema.sql': sql.split('create policy')[0] + form });
+  ok('supabase: there, a form open to all and a table no brief names are by hand; an update open to all is a problem', got === 'error rls-permissive update, info brief-missing, info brief-missing, info brief-missing, info rls-permissive insert', got);
+  got = forms('form-briefed', { 'db/schema.sql': form, 'kerckhoffs.brief.json': JSON.stringify({ brief: 1, tables: {} }) });
+  ok('supabase: where there is a brief, what it leaves out is a warning there too', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
+  got = forms('form-cli', { 'supabase/migrations/20260101000000_a.sql': form });
+  ok('supabase: and in the CLI\'s own migrations nothing changes', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
+}
+
 // ---- dependency-advisory: a lockfile of a test's own app ----
 {
   const dir = join(UNIT, 'advisory-place');
@@ -2947,6 +3016,126 @@ const fileOf = (f) => f.where.locations[0].file;
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');
   ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
+}
+
+{
+  // Each pair: code that is guarded somewhere the route itself does not show,
+  // and its near twin that is not. want: what is said of the first.
+  const guarded = (check, name, want, files, twin) => {
+    const said = (which, extra) => {
+      const dir = join(UNIT, `guards-${check}-${name.replace(/\W+/g, '-')}-${which}`);
+      for (const [file, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"4","next":"15"}}', ...files, ...extra })) { if (text === null) continue; mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text); }
+      const found = scan(dir, { only: [check] }).findings.filter((f) => f.check === check);
+      return !found.length ? 'none' : found.some((f) => f.severity !== 'info') ? 'problem' : 'by hand';
+    };
+    const got = [said('a', {}), said('b', twin)];
+    ok(`${check}: ${name}`, got[0] === want && got[1] === 'problem', got.join(', '));
+  };
+  const LIMITER = "const seen = new Map();\nexport function allow(key) { const n = (seen.get(key) ?? 0) + 1; seen.set(key, n); return n <= 5; }\nexport function refuse(req) { if (!allow(req.headers.get('x-real-ip'))) return Response.json({}, { status: 429 }); return null; }\n";
+  const LOGIN = "import { refuse } from '../../../lib/slow';\nexport async function POST(req) {\n  const no = refuse(req);\n  if (no) return no;\n  const { email, password } = await req.json();\n  return Response.json(await check(email, password));\n}\n";
+  guarded('auth-rate-limit', 'a limit in a helper the handler calls', 'none', { 'lib/slow.js': LIMITER, 'app/api/login/route.js': LOGIN }, { 'lib/slow.js': 'export function refuse(req) { console.log(req.url); return null; }\n' });
+  const AUTH_ROUTER = "import { Router } from 'express';\nconst router = Router();\nrouter.post('/login', async (req, res) => { res.json(await check(req.body.email, req.body.password)); });\nexport default router;\n";
+  const mount = (layer) => `import express from 'express';\n${layer && "import rateLimit from 'express-rate-limit';\n"}import authRouter from './routes/auth.js';\nconst app = express();\n${layer && 'const slow = rateLimit({ windowMs: 1000, max: 5 });\n'}app.use('/auth', ${layer}authRouter);\napp.listen(3000);\n`;
+  guarded('auth-rate-limit', 'a limiter before the router where another file mounts it', 'none', { 'routes/auth.js': AUTH_ROUTER, 'server.js': mount('slow, ') }, { 'server.js': mount('') });
+  guarded('auth-rate-limit', 'a sign-in that takes nothing a script could try', 'none', { 'app/login/actions.js': "'use server';\nexport async function login() {\n  const url = await startOAuth('github');\n  redirect(url);\n}\n" }, { 'app/login/actions.js': "'use server';\nexport async function login(formData) {\n  const ok = await check(formData.get('email'), formData.get('password'));\n  return ok;\n}\n" });
+
+  const MAIL = (guard) => `import { mustRun } from '../../../lib/who';\nexport async function POST(req) {\n${guard}  const { to } = await req.json();\n  await resend.emails.send({ to, subject: 'Hi', text: 'Hi' });\n  return Response.json({});\n}\n`;
+  const SECRET = "export function mustRun(req) { if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) throw new Error('no'); }\n";
+  guarded('costly-unlimited', 'a program proves itself with a secret first', 'none', { 'lib/who.js': SECRET, 'app/api/digest/route.js': MAIL('  mustRun(req);\n') }, { 'app/api/digest/route.js': MAIL('') });
+
+  const WRITES = (method, first = '') => `import { Router } from 'express';\nimport { requireUser } from '../auth.js';\nconst router = Router();\nrouter.${method}('/email', requireUser, async (req, res) => {\n${first}  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\nexport default router;\n`;
+  const COOKIE = "export async function requireUser(req, res, next) { req.user = await sessions.get(req.cookies.sid); if (!req.user) return res.status(401).end(); next(); }\n";
+  const BEARER = "export async function requireUser(req, res, next) { req.user = await verify(req.headers.authorization); if (!req.user) return res.status(401).end(); next(); }\n";
+  const APP = (layer = '', reads = 'express.urlencoded()') => `import express from 'express';\nimport account from './routes/account.js';\nimport { sameSite } from './origin.js';\nconst app = express();\napp.use(${reads});\napp.use('/account', ${layer}account);\napp.listen(3000);\n`;
+  const ORIGIN = "export function sameSite(req, res, next) { if (req.headers.origin !== process.env.APP_URL) return res.status(403).end(); next(); }\n";
+  const site = { 'origin.js': ORIGIN, 'auth.js': COOKIE, 'server.js': APP(), 'routes/account.js': WRITES('post') };
+  guarded('csrf', 'a route that knows its caller by a header, not a cookie', 'none', { ...site, 'auth.js': BEARER, 'theme.js': "export const theme = (req) => req.cookies.theme;\n" }, { 'auth.js': COOKIE });
+  guarded('csrf', 'the Origin is compared before the router where another file mounts it', 'none', { ...site, 'server.js': APP('sameSite, ') }, { 'server.js': APP() });
+  guarded('csrf', 'an app that reads JSON bodies alone', 'none', { ...site, 'server.js': APP('', 'express.json()') }, { 'server.js': APP() });
+  guarded('csrf', 'a method no form can send is left to a person', 'by hand', { ...site, 'routes/account.js': WRITES('put') }, { 'routes/account.js': WRITES('post') });
+  guarded('csrf', 'a cookie the code sets SameSite=Lax is left to a person', 'by hand', { ...site, 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'lax' });\n" }, { 'login.js': "export const signIn = (res, sid) => res.cookie('sid', sid, { httpOnly: true, sameSite: 'none', secure: true });\n" });
+
+  const RENAME = (guard) => `'use server';\nimport { getCurrentUser } from '../lib/me';\nexport async function rename(formData) {\n${guard}  await db.team.update({ where: { id: 1 }, data: { name: formData.get('name') } });\n}\n`;
+  const ME = "import { getServerSession } from 'next-auth';\nexport async function getCurrentUser() { const session = await getServerSession(); const dbUser = await db.user.findUnique({ where: { id: session?.user?.id } }); return { dbUser }; }\n";
+  guarded('unauthenticated-write', 'the caller comes out of a helper and is asked for', 'none', { 'lib/me.js': ME, 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  if (!dbUser) return;\n') }, { 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  console.log(dbUser);\n') });
+  guarded('unauthenticated-write', 'a cookie taken off the answer is no write', 'none', { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE() {\n  const jar = await cookies();\n  jar.delete('theme');\n  return Response.json({});\n}\n" }, { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE(req) {\n  const jar = await cookies();\n  const theme = jar.get('theme');\n  await db.theme.delete({ where: { id: theme.value } });\n  return Response.json({});\n}\n" });
+
+  const NOTE = (guard) => `import { getServerSession } from 'next-auth';\nimport { assertOwner } from '../../../../lib/own';\nexport async function DELETE(req, { params }) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id } = await params;\n${guard}  await db.note.delete({ where: { id } });\n  return Response.json({});\n}\n`;
+  const OWN = "export async function assertOwner(session, noteId) { const note = await db.note.findUnique({ where: { id: noteId } }); if (note.ownerId !== session.user.id) throw new Error('no'); }\n";
+  guarded('object-ownership', 'a helper is handed the id and the caller, and refuses', 'none', { 'lib/own.js': OWN, 'app/api/notes/[id]/route.js': NOTE('  await assertOwner(session, id);\n') }, { 'app/api/notes/[id]/route.js': NOTE('') });
+
+  const POSTS = (guard) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { userId, title } = await req.json();\n${guard}  await db.post.create({ data: { userId, title } });\n  return Response.json({});\n}\n`;
+  guarded('client-derived-value', 'an owner held to the caller first', 'none', { 'app/api/posts/route.js': POSTS('  if (session.user.id !== userId) return new Response(null, { status: 403 });\n') }, { 'app/api/posts/route.js': POSTS('') });
+  const STATE = (table) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id, status } = await req.json();\n  await db.${table}.update({ where: { id, userId: session.user.id }, data: { status } });\n  return Response.json({});\n}\n`;
+  guarded('client-derived-value', 'the state of something nobody pays for is left to a person', 'by hand', { 'app/api/x/route.js': STATE('task') }, { 'app/api/x/route.js': STATE('order') });
+
+  const FIND = (call) => `import express from 'express';\nconst app = express();\napp.use(express.json());\napp.post('/tasks', requireUser, async (req, res) => {\n  const taskId = req.body;\n  await db.task.${call};\n  res.json({});\n});\n`;
+  guarded('mass-assignment', 'the body as one value of a where', 'none', { 'server.js': FIND("update({ where: { id: taskId }, data: { done: true } })") }, { 'server.js': FIND('update({ where: { id: 1 }, data: taskId })') });
+
+  const DONE = (call) => `import express from 'express';\nimport Stripe from 'stripe';\nconst app = express();\napp.get('/checkout/success', requireUser, async (req, res) => {\n  const order = await db.order.${call};\n  res.json(order);\n});\n`;
+  guarded('flow-order', 'a paid order that is looked up and not marked', 'none', { 'server.js': DONE("findFirst({ where: { id: req.query.id, status: 'paid' } })") }, { 'server.js': DONE("update({ where: { id: req.query.id }, data: { status: 'paid' } })") });
+
+  const OPEN = (routes) => `import express from 'express';\nconst app = express();\n${routes}app.use('/api/orders', requireAuth);\napp.get('/api/orders', async (req, res) => res.json(await db.order.findMany()));\n`;
+  guarded('deny-by-default', 'only a health check is before the guard', 'by hand', { 'server.js': OPEN("app.get('/health', (req, res) => res.json({ ok: true }));\n") }, { 'server.js': OPEN("app.get('/api/customers', async (req, res) => res.json(await db.customer.findMany()));\n") });
+}
+
+{
+  // Each pair the other way round: code with a hole that was not said, and
+  // its near twin that is safe, or that only a person can judge.
+  const caught = (check, name, files, twin, want = 'none') => {
+    const said = (which, extra) => {
+      const dir = join(UNIT, `caught-${check}-${name.replace(/\W+/g, '-')}-${which}`);
+      for (const [file, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"4","next":"15"}}', ...files, ...extra })) { if (text === null) continue; mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text); }
+      const found = scan(dir, { only: [check] }).findings.filter((f) => f.check === check);
+      return !found.length ? 'none' : found.some((f) => f.severity !== 'info') ? 'problem' : 'by hand';
+    };
+    const got = [said('a', {}), said('b', twin)];
+    ok(`${check}: ${name}`, got[0] === 'problem' && got[1] === want, got.join(', '));
+  };
+  const APP = (lines) => `const express = require('express');\nconst session = require('express-session');\nconst account = require('./controllers/account');\nconst { isSignedIn } = require('./guard');\nconst app = express();\napp.use(express.urlencoded());\napp.use(session({ secret: process.env.S }));\n${lines}app.listen(3000);\n`;
+  const GUARD = "exports.isSignedIn = (req, res, next) => { if (!req.session.user) return res.status(401).end(); next(); };\n";
+  const UNLINK = "exports.unlink = async (req, res) => { const user = await User.findById(req.session.user.id); user[req.params.provider] = undefined; await user.save(); res.redirect('/'); };\n";
+  caught('csrf', 'a GET that changes something, its handler in another file', { 'server.js': APP("app.get('/account/unlink/:provider', isSignedIn, account.unlink);\n"), 'guard.js': GUARD, 'controllers/account.js': UNLINK }, { 'controllers/account.js': "exports.unlink = async (req, res) => { const user = await User.findById(req.session.user.id); res.render('unlink', { user, provider: req.params.provider }); };\n" });
+  caught('csrf', 'a GET that changes what the request names, beside one that carries a mailed token', { 'server.js': APP("app.get('/account/unlink/:provider', isSignedIn, account.unlink);\n"), 'guard.js': GUARD, 'controllers/account.js': UNLINK }, { 'server.js': APP("app.get('/account/verify/:token', isSignedIn, account.unlink);\n") }, 'by hand');
+  const RUNS = "import { getUser } from './me';\nexport function signedIn(schema, action) {\n  return async (prev, formData) => {\n    const user = await getUser();\n    if (!user) throw new Error('sign in');\n    return action(schema.parse(Object.fromEntries(formData)), formData, user);\n  };\n}\n";
+  const ME = "import { cookies } from 'next/headers';\nexport async function getUser() { const sid = (await cookies()).get('session'); return sid ? db.query.users.findFirst({ where: eq(users.sid, sid.value) }) : null; }\n";
+  const TEAM = (asks) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const removeMember = signedIn(schema, async (data, _, user) => {\n  const { memberId } = data;\n  const team = await getTeam(user.id);\n${asks}  await db.delete(teamMembers).where(and(eq(teamMembers.id, memberId), eq(teamMembers.teamId, team.id)));\n  return { ok: true };\n});\n`;
+  const team = { 'lib/run.js': RUNS, 'lib/me.js': ME, 'lib/team.js': 'export const getTeam = (id) => db.query.teams.findFirst({ where: eq(teams.userId, id) });\n', 'app/page.jsx': "export default function Page({ user }) { return user.role === 'owner' ? <Invite /> : null; }\n" };
+  caught('object-ownership', 'any member removes any other, and the role is only looked at on the page', { ...team, 'app/actions.js': TEAM('') }, { 'app/actions.js': TEAM("  if (team.role !== 'owner') return { error: 'owners only' };\n") });
+  const INVITE = (role) => `'use server';\nimport { signedIn } from '../lib/run';\nimport { getTeam } from '../lib/team';\nexport const invite = signedIn(schema, async (data, _, user) => {\n  const { email, role } = data;\n  const team = await getTeam(user.id);\n  await db.insert(invitations).values({ teamId: team.id, email, role${role} });\n  return { ok: true };\n});\n`;
+  caught('object-ownership', 'any member invites with the role they choose', { ...team, 'app/actions.js': INVITE('') }, { 'app/actions.js': INVITE(": 'member'") });
+
+  const ROOMS = "import type { Express, Request, Response, NextFunction } from 'express';\nimport { checkAuth } from './auth';\nimport { readRoom } from './rooms';\nfunction isMember(req: Request, res: Response, next: NextFunction) {\n  if (!memberOf(req.user_id, Number(req.params.channel_id))) return res.status(401).end();\n  next();\n}\nexport function bind(app: Express) {\n  app.use(checkAuth);\n  app.get('/channels/:channel_id/:room_id/messages', isMember, readRoom);\n}\n";
+  const READ = (sql, args) => `import type { Request, Response } from 'express';\nexport function readRoom(req: Request, res: Response) {\n  const rows = db.prepare('select content from messages where room_id = ?${sql}').all(${args});\n  res.json(rows);\n}\n`;
+  caught('object-ownership', 'the guard is shown the channel, and the handler reads by a room nothing ties to it', { 'api.ts': ROOMS, 'rooms.ts': READ('', 'Number(req.params.room_id)') }, { 'rooms.ts': READ(' and channel_id = ?', 'Number(req.params.room_id), Number(req.params.channel_id)') });
+
+  const INVOICE = "exports.show = async (req, res) => { const invoice = await db.invoice.findUnique({ where: { id: req.params.id } }); if (!own(invoice, req.session.user)) return res.status(404).end(); res.json(invoice); };\n";
+  caught('object-ownership', 'a record by its id alone, beside a handler in another file that asks whose it is after the read', { 'server.js': APP("app.get('/invoices/:id', isSignedIn, async (req, res) => { res.json(await db.invoice.findUnique({ where: { id: req.params.id } })); });\n"), 'guard.js': GUARD, 'controllers/account.js': INVOICE }, { 'server.js': APP("app.get('/invoices/:id', isSignedIn, account.show);\n") });
+  const HOSPITAL = (guard) => `import { Router } from 'express';\nimport { PrismaClient } from '@prisma/client';\nimport { checkToken } from '../token';\nconst prisma = new PrismaClient();\nconst router = Router();\nrouter.post('/', ${guard}async (req, res) => {\n  const { name, address } = req.body;\n  res.json(await prisma.hospital.create({ data: { name, address } }));\n});\nexport default router;\n`;
+  const TOKEN = "import jwt from 'jsonwebtoken';\nexport function checkToken(req, res, next) { try { req.who = jwt.verify(req.headers.authorization, process.env.JWT_KEY); next(); } catch { res.status(401).end(); } }\n";
+  const MOUNT = (layer) => `import express from 'express';\nimport hospitals from './routes/hospitals';\nimport { checkToken } from './token';\nconst app = express();\napp.use(express.json());\napp.use('/hospitals', ${layer}hospitals);\napp.listen(3000);\n`;
+  caught('unauthenticated-write', 'a POST that adds a row and asks nobody, in an app that signs people in', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': HOSPITAL('') }, { 'index.ts': MOUNT('checkToken, ') });
+  caught('unauthenticated-write', 'the same POST, beside one in an app that has no accounts at all', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': HOSPITAL('') }, { 'token.ts': 'export function checkToken(req, res, next) { next(); }\n' }, 'by hand');
+  const NEXT_POST = (guard) => `import { addSupplier } from '../../../lib/suppliers';\nimport { auth } from '../../../auth';\nexport async function POST(request) {\n${guard}  const body = await request.json();\n  return Response.json(await addSupplier(body.name));\n}\n`;
+  const next = { 'auth.js': "import NextAuth from 'next-auth';\nexport const { auth } = NextAuth({});\n", 'lib/suppliers.js': 'export const addSupplier = (name) => prisma.supplier.create({ data: { name } });\n' };
+  caught('unauthenticated-write', 'a Next.js POST that writes in a function it calls and asks nobody', { ...next, 'app/api/suppliers/route.js': NEXT_POST('') }, { 'app/api/suppliers/route.js': NEXT_POST('  if (!(await auth())) return new Response(null, { status: 401 });\n') });
+  const ACTION = (body) => `'use server';\nimport { auth } from '../auth';\nexport async function addSupplier(formData) {\n${body}}\n`;
+  const ADD = "  await prisma.supplier.create({ data: { name: formData.get('name') } });\n";
+  caught('unauthenticated-write', 'a server action that writes and asks nobody', { ...next, 'app/actions.js': ACTION(ADD) }, { 'app/actions.js': ACTION(`  const session = await auth();\n  if (!session) return;\n${ADD}`) });
+
+  const SLOW = "export const slow = () => Response.json({}, { status: 429 });\nexport const tooMany = (ip) => counts.get(ip) > 5;\n";
+  const LOGIN = (first, last) => `import { slow, tooMany } from '../../../lib/slow';\nexport async function POST(req) {\n  const { email, password } = await req.json();\n${first}  const user = await signIn(email, password);\n${last}  return Response.json(user);\n}\n`;
+  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts after the password was tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN('', "  if (tooMany(req.ip)) return slow();\n") }, 'by hand');
+  caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts before the password is tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN("  if (tooMany(req.ip)) return slow();\n", '') });
+
+  const EMAIL = "import { Router } from 'express';\nimport { requireUser } from '../auth.js';\nconst router = Router();\nrouter.post('/email', requireUser, async (req, res) => {\n  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\nexport default router;\n";
+  const site = { 'auth.js': "export async function requireUser(req, res, next) { req.user = await sessions.get(req.cookies.sid); if (!req.user) return res.status(401).end(); next(); }\n", 'routes/account.js': EMAIL };
+  const LAX = (name) => `export const put = (res, value) => res.cookie('${name}', value, { sameSite: 'lax' });\n`;
+  caught('csrf', 'the cookie that is SameSite=Lax is not the session\'s', { ...site, 'theme.js': LAX('theme') }, { 'theme.js': LAX('session') }, 'by hand');
+  caught('csrf', 'a session cookie whose settings a function gives back, and a test that sets one without', { ...site, 'theme.js': LAX('theme') }, { 'theme.js': "export const sessionCookie = (value) => ({ name: 'session', value, sameSite: 'lax' });\nexport const put = async (value) => (await cookies()).set(sessionCookie(value));\n", 'theme.test.js': "cookies().set({ name: 'session', value: 'junk' });\n" }, 'by hand');
+  caught('csrf', 'the route takes its caller from the Authorization header, as express-jwt does', site, { 'routes/account.js': EMAIL.replace("'../auth.js';", "'../auth.js';\nimport { expressjwt } from 'express-jwt';").replace("'/email', requireUser", "'/email', expressjwt({ secret: process.env.KEY, algorithms: ['HS256'] }), requireUser") });
+  caught('csrf', 'a route that renews the session and does nothing more', site, { 'routes/account.js': EMAIL.replace("'/email'", "'/refresh'") }, 'by hand');
+  caught('csrf', 'a cookie whose part in signing in could not be told', { ...site, 'theme.js': LAX('theme') }, { 'theme.js': LAX('app') }, 'by hand');
 }
 
 // What a check says of a small project: 'problem', 'by hand' or 'nothing',
@@ -3092,6 +3281,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
   says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
   says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
+  says(C, 'a server in a folder for development', at('done.searchParams.set("token", tokens.accessToken);', 'web/dev/preview/api.js'), 'by hand');
+  says(C, 'the same in the app', at('done.searchParams.set("token", tokens.accessToken);', 'web/devices/api.js'), 'problem');
   says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'nothing');
   const P = 'pii-in-url';
   says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
@@ -3133,6 +3324,59 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(P, 'a read in the hole of a template', vite('export const s = `a ${import.meta.env.VITE_API_SECRET}`;'), 'problem');
   says(P, "the address of Firebase's database", vite('export const s = import.meta.env.VITE_FIREBASE_DATABASE_URL;'), 'nothing');
   says(P, 'the address of any other', vite('export const s = import.meta.env.VITE_DATABASE_URL;'), 'problem');
+}
+
+// secret-in-log: a credential the name of what is logged does not give away.
+{
+  const C = 'secret-in-log';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  says(C, 'a longer name for a token', at('console.log(`${email}: ${resetToken}`);'), 'problem');
+  says(C, 'a name that counts tokens or finds a page', at('console.log(maxTokens, nextPageToken, hasPassword, passwordHash);'), 'nothing');
+  says(C, 'a secret variable of the environment', at('console.log(process.env.STRIPE_SECRET_KEY);'), 'problem');
+  says(C, 'a plain variable of the environment', at('console.log(process.env.PORT, process.env.STRIPE_PUBLISHABLE_KEY);'), 'nothing');
+  says(C, 'every variable of the environment', at('console.log(process.env);'), 'problem');
+  says(C, 'whether a secret variable is set', at("console.log(process.env.STRIPE_SECRET_KEY ? 'set' : 'unset');"), 'nothing');
+  says(C, "a database's address", at("const url = process.env.DATABASE_URL;\nconnect(url);\nconsole.log('db', url);"), 'problem');
+  says(C, "the address of a database that is a file", at("const DATABASE_URL = process.env.DATABASE_URL ?? './shop.db';\nconnect(DATABASE_URL);\nconsole.log('db', DATABASE_URL);"), 'nothing');
+  says(C, 'a link with the token to reset a password', at('const link = `${site}/reset-password?token=${token}`;\nawait mail(link);\nconsole.log(link);'), 'problem');
+  says(C, 'a link with the number of an order', at('const link = `${site}/orders?id=${order.id}`;\nawait mail(link);\nconsole.log(link);'), 'nothing');
+  says(C, 'the link a sign-in library hands over to be emailed', at('export const o = { sendMagicLink: async ({ email, url }) => { console.log(email, url); } };'), 'problem');
+  says(C, 'any other url', at('export const o = { onVisit: async ({ email, url }) => { console.log(email, url); } };'), 'nothing');
+  says(C, 'an object that holds a key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nsend(config);\nconsole.log(config);'), 'problem');
+  says(C, 'the one part of it that is no key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nconsole.log(config.port);'), 'nothing');
+  says(C, "Firebase's web config", at('const config = { apiKey: process.env.WEB_API_KEY, authDomain, projectId };\nconsole.log(config);'), 'nothing');
+  says(C, 'the body of a sign-in', at("app.post('/login', (req, res) => {\n  console.log(req.body);\n  const { email, password } = req.body;\n  check(email, password);\n});"), 'problem');
+  says(C, 'the body of an order', at("app.post('/orders', (req, res) => {\n  console.log(req.body);\n  const { sku, count } = req.body;\n  order(sku, count);\n});"), 'nothing');
+  const hook = "app.addHook('preHandler', (request, reply, done) => {\n  request.log.info({ body: request.body }, 'body');\n  done();\n});";
+  says(C, 'the body of every request, where one takes a password', { 'src/a.js': hook, 'src/login.js': 'export const login = (req) => { const { email, password } = req.body; return check(email, password); };\n' }, 'problem');
+  says(C, 'the body of every request, where none does', { 'src/a.js': hook, 'src/order.js': 'export const order = (req) => { const { sku } = req.body; return place(sku); };\n' }, 'nothing');
+  says(C, 'the header that signs in, asked for by name', at("console.log(c.req.header('Authorization'));"), 'problem');
+  says(C, 'another header asked for by name', at("console.log(c.req.header('X-Request-Id'));"), 'nothing');
+  says(C, 'not in production, asked of a function', at("if (!isProd(env)) { console.log(resetToken); return; }"), 'nothing');
+  says(C, 'a secret made only to be read off the screen', at("const sessionSecret = make();\nlogger.info('secret', sessionSecret);"), 'by hand');
+  says(C, 'a count called pass beside failN', at('console.log(`pass=${pass} fail=${failN}`);'), 'nothing');
+}
+
+// secret-in-url: a key in an address that an error's text carries to the caller.
+{
+  const C = 'secret-in-url';
+  const app = (route, client = 'node-fetch') => ({
+    'src/api.js': `${client ? `import fetch from '${client}';\n` : ''}const API_KEY = process.env.QUOTES_API_KEY || '';\nexport async function quote(symbol) {\n  const url = \`https://quotes.example/v1?symbol=\${symbol}&token=\${API_KEY}\`;\n  const r = await fetch(url);\n  if (!r.ok) throw new Error(\`status \${r.status}\`);\n  return r.json();\n}\n`,
+    'src/service.js': "import { quote } from './api.js';\nexport async function price(symbol) {\n  const q = await quote(symbol);\n  return q.price;\n}\n",
+    'src/route.js': `import { price } from './service.js';\napp.get('/price/:s', async (req, res) => {\n  try {\n    res.json(await price(req.params.s));\n  } catch (error) {\n    ${route}\n  }\n});\n`,
+  });
+  const text = (f) => /answers with the text of an error/.test(f.message);
+  const told = "const msg = error instanceof Error ? error.message : 'Unknown';\n    return res.status(500).json({ error: msg });";
+  says(C, 'a key a failed request writes into its error, sent on two calls away', app(told), 'problem', text);
+  says(C, 'the same error answered with words of its own', app("console.error(error);\n    return res.status(500).json({ error: 'Not available' });"), 'nothing', text);
+  says(C, 'the fetch of Node itself, which leaves the address out', app(told, null), 'nothing', text);
+  says(C, 'sent in one branch only', app("if (error.code === 'E1') { return res.status(404).json({ error: error.message }); }\n    return res.status(500).end();"), 'by hand', text);
+  const middle = (to) => ({ ...app(told), 'src/service.js': `import { quote } from './api.js';\nexport async function price(symbol) {\n  try {\n    return await quote(symbol);\n  } catch (e) {\n    throw new Error(${to});\n  }\n}\n` });
+  says(C, 'caught in between and thrown again with words of its own', middle("'No price'"), 'nothing', text);
+  says(C, 'caught in between and thrown again with its text', middle('`No price: ${e.message}`'), 'problem', text);
+  const own = (url) => ({ 'src/a.js': `app.get('/x', async (req, res) => {\n  try {\n    const url = \`https://api.example/x?${url}\`;\n    const r = await fetch(url);\n    if (!r.ok) throw new Error(\`failed: \${url}\`);\n  } catch (e) {\n    res.status(500).json({ error: e.message });\n  }\n});\n` });
+  says(C, 'an address with a key that the app throws itself', own('api_key=${apiKey}'), 'problem', text);
+  says(C, 'an address with no key', own('page=${page}'), 'nothing', text);
 }
 
 rmSync(UNIT, { recursive: true, force: true });

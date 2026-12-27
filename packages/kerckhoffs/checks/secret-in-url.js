@@ -30,6 +30,9 @@
 // that opens an app and not a site, the id of a session that may be a
 // record's, and a params object that no HTTP call is seen to take. A line
 // that runs only in development is not reported.
+//
+// Also said: a key in an address that a failed request writes into its error,
+// where a route sends that error's text to the caller (lib/key-in-error.js).
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -39,6 +42,7 @@ import { tokenize, isName, isPunct, closing, parts } from '../lib/js.js';
 import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { keysInErrors } from '../lib/key-in-error.js';
 import { saysFake } from '../lib/made-up.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
@@ -349,12 +353,13 @@ function madeFrom(tokens, i) {
 
 const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
-function settled(q, v, tokens, text) {
+function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
   if (schemeOf(q.text) === 'otpauth' || onlyInDevelopment(tokens, i)) return { safe: true };
   if (v.name && tokens.some((t, k) => isName(t, v.name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { safe: true };
   if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
+  if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
@@ -370,12 +375,14 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const sources = [];
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
     if (text.length > MAX) { notes.push(`${file}: over 1 MB, not read`); return; }
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    sources.push({ file, tokens });
     const counts = {};
     const report = (at, param, v, how, fragment = false, unsure = false, why = null) => {
       counts[param] = (counts[param] ?? 0) + 1;
@@ -408,9 +415,33 @@ export function run(root) {
     for (const q of paramsIn(tokens)) {
       if (!PARAM.test(q.param) || q.reach === 'body') continue;
       const v = secretValue(q.toks, resolve, { file, text });
-      const so = v && settled(q, v, tokens, text);
+      const so = v && settled(q, v, tokens, text, file);
       if (v && !so.safe) report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why);
     }
   });
+  const told = {};
+  for (const k of keysInErrors(sources)) {
+    told[k.file] = (told[k.file] ?? 0) + 1;
+    const locations = [{ file: k.file, line: k.at.line, column: k.at.column }, ...(k.from.file === k.file && k.from.line === k.at.line ? [] : [{ file: k.from.file, line: k.from.line }])];
+    const said = finding({
+      specialist: 'kerckhoffs',
+      check: CHECK,
+      severity: 'error',
+      fingerprint: fingerprint(CHECK, k.file, 'error-text', String(told[k.file])),
+      message: `${k.file}:${k.at.line} answers with the text of an error that can hold ${k.of}. ${k.from.file}:${k.from.line} ${k.how}, so whoever calls this route when that happens is sent the key. Answer with words of your own, log the error with the address left out, and send the key in a header if the API takes one.`,
+      floor: 'security',
+      detection: ['static'],
+      rules: ['SEC-07'],
+      where: { locations },
+      extension: checked({
+        strength: 'MUST',
+        cwe: ['CWE-209', 'CWE-598'],
+        asvs: ['v5.0.0-14.2.1'],
+        top10: ['A06:2025'],
+        fix: { kind: 'guided', locations, note: "Answer with a message of your own and not the caught error's, and move the key out of the address into a header, where no error text repeats it. If the route was ever reached while the API was failing, make a new key." },
+      }, k.file),
+    });
+    findings.push(k.sure ? said : byHand(said, 'the text is sent in one branch of the catch, and whether a failed request takes that branch was not followed'));
+  }
   return { findings, run: { notes }, incomplete: gaps };
 }

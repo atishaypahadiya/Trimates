@@ -102,6 +102,8 @@ export function modeOf(tokens, a, b) {
     if (LIVE.test(text)) return equal ? 'live' : /^prod/i.test(text) ? 'dev' : null;
     return null;
   }
+  // isProd(env): asked of a function, it answers the same.
+  if (isPunct(tokens[b], ')') && closing(tokens, from + 1) === b && tokens[from]?.type === 'name') b = from;
   const last = tokens[b];
   if (last?.type !== 'name' || tokens.slice(from, b).some((t) => t.type !== 'name' && !isPunct(t, '.') && !isPunct(t, '?.'))) return null;
   const m = IS_DEV.test(last.value) ? 'dev' : IS_LIVE.test(last.value) ? 'live' : null;

@@ -380,7 +380,7 @@ function whyColumns(id, k, t) {
   }
   const holders = functions.ROLES.filter((r) => t.usage[r] && present.some((c) => t.privileges.get(c)[cmd][r]));
   if (!holders.length) return { why: `the database says neither anon nor authenticated may ${cmd} ${present.join(', ')} on ${id}`, unreachable: false };
-  const admits = t.policies.some((x) => x.permissive && (x.cmd === cmd || x.cmd === 'all') && holders.some((r) => x.roles.includes(r) || x.roles.includes('public')) && (x.check ?? (cmd === 'update' ? x.using : null)));
+  const admits = t.policies.some((x) => x.permissive && (x.cmd === cmd || x.cmd === 'all') && holders.some((r) => x.roles.includes(r) || x.roles.includes('public')) && (x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null)));
   if (!admits) return { why: `the database has no permissive ${cmd} policy on ${id} that admits ${holders.join(' or ')}`, unreachable: false };
   return { why: `the database's ${cmd} policies on ${id} pin ${present.join(', ')}`, unreachable: false };
 }

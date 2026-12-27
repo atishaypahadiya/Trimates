@@ -80,16 +80,21 @@ export function bodyIn(tokens, from, to, req) {
   return { wholes, fields, direct };
 }
 
+// Keys whose value is a row, and not one column of it: { data: body }.
+const ROW = /^(?:data|values?|set|\$set|\$setOnInsert|create|createMany|update|updateMany|attributes|fields|docs?|documents?|records?|rows?|payload|input|changes|body|objects?|defaults|item|Item|insert)$/;
+
 // Whether tokens a..b (an argument) are the whole body: a whole name or
-// the source itself, bare, or spread into an object.
+// the source itself, bare, spread into an object, or the row a key like data
+// names. { where: { id: body } } and { note: body } hold it as one value.
 export function wholeBodyAt(tokens, a, b, body, req) {
   for (let i = a; i <= b; i++) {
     const t = tokens[i];
     const spread = isPunct(tokens[i - 1], '...');
     const bare = i === a && (i === b || sourceEnd(tokens, i, req) === b + 1);
-    if (t.type === 'name' && body.wholes.has(t.value) && !isPunct(tokens[i - 1], '.') && !isPunct(tokens[i + 1], '.') && !isPunct(tokens[i + 1], '(') && (spread || bare || isPunct(tokens[i - 1], ':'))) return { at: i, name: t.value, rest: body.wholes.get(t.value).rest };
+    const row = isPunct(tokens[i - 1], ':') && ROW.test(tokens[i - 2]?.value ?? '');
+    if (t.type === 'name' && body.wholes.has(t.value) && !isPunct(tokens[i - 1], '.') && !isPunct(tokens[i + 1], '.') && !isPunct(tokens[i + 1], '(') && (spread || bare || row)) return { at: i, name: t.value, rest: body.wholes.get(t.value).rest };
     const end = sourceEnd(tokens, i, req);
-    if (end > 0 && !isPunct(tokens[end], '.') && (spread || bare || isPunct(tokens[i - 1], ':'))) return { at: i, name: null, rest: false };
+    if (end > 0 && !isPunct(tokens[end], '.') && (spread || bare || row)) return { at: i, name: null, rest: false };
   }
   return null;
 }

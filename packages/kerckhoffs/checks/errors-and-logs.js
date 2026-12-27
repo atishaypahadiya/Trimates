@@ -34,7 +34,10 @@
 //                          the request's headers whole, its Authorization or
 //                          Cookie header, its cookies, its session, or a
 //                          value named for a password, token, secret, key
-//                          or session id, not passed through a function
+//                          or session id (resetToken, STRIPE_SECRET_KEY,
+//                          DATABASE_URL), an address or object that carries
+//                          one, the whole environment, or a request's body
+//                          with a password in it, not passed through a function
 //                          named for masking (mask, redact, hash, scrub,
 //                          truncate) and not only tested (x ? ... : ...).
 //                          Not one that runs only in development. Left to a
@@ -53,6 +56,7 @@ import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
 import { byHand } from '../lib/by-hand.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
@@ -107,8 +111,8 @@ const CLIENT_SAFE = new Set(['issues', 'flatten', 'format', 'errors', 'status', 
 const SECRET_NAME = /^(?:password|passwd|pwd|pass|token|accessToken|access_token|refreshToken|refresh_token|idToken|secret|clientSecret|apiKey|api_key|apikey|authorization|cookie|cookies|session|sessionId|session_id|sid|jwt|otp|privateKey|private_key)$/i;
 const MASK = /mask|redact|hash|scrub|truncate|censor|obfuscate|present/i;
 const LOG_OWNER = /^(?:console|logger|log|winston|pino)$/;
-const COMMAND = /(?:^|\/)(?:scripts?|cli|commands)\/|(?:^|[/.-])cli\.[cm]?[jt]s$/;
-const IN_BROWSER = /^\s*['"]use client['"]|\buse(?:State|Effect|Ref|Callback|Memo|Reducer)\s*[<(]|\bwindow\.|\bdocument\./m;
+const COMMAND = /(?:^|\/)(?:scripts?|cli|commands|seeds?|seeders?)\/|(?:^|[/.-])(?:cli|seeds?|seeder)\.[cm]?[jt]s$|(?:^|\/)better-auth\.config\.[cm]?[jt]s$/;
+const IN_BROWSER = /^\s*['"]use client['"]|\buse(?:State|Effect|Ref|Callback|Memo|Reducer)\s*[<(]|\bwindow\.|\bdocument\.|from\s*['"](?:vue|@vue\/[\w-]+|element-plus)['"]/m;
 // Calls that give back what they are given, in another form.
 const REWRITES = /^(?:string|stringify|inspect|format|concat|join|push|trim|toString|dump|serialize|encode\w*|decode\w*|pad(?:Start|End)|json|red|green|yellow|blue|cyan|magenta|gray|grey|white|bold|dim|underline|bg\w+)$/i;
 const TESTED = /^(?:[!=]==?|&&|[<>]=?|instanceof|in)$/;
@@ -121,6 +125,7 @@ export function run(root) {
   const gaps = [];
   const counts = {};
   const small = [];
+  const memo = {};
   const { followed, leaks, answered } = leaksOf(root);
   const found = apps(root);
   const read = found.ev?.files;
@@ -160,7 +165,7 @@ export function run(root) {
       small.push(file);
       if (canServe(file, text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
     }
-    secretInLog(file, tokens, push, text);
+    secretInLog(file, tokens, push, text, root, memo);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
         const before = text.slice(Math.max(0, tokens[i].start - 200), tokens[i].start);
@@ -879,8 +884,35 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
 const refused = (tokens, i, name) => around(tokens, i).some((b) => b.cond && !b.not && isPunct(tokens[b.cond[0]], '!') && tokens[b.cond[0] + 1]?.type === 'name' && /valid|verif|check|match/i.test(tokens[b.cond[0] + 1].value)
   && isPunct(tokens[b.cond[0] + 2], '(') && closing(tokens, b.cond[0] + 2) === b.cond[1] && tokens.slice(b.cond[0] + 3, b.cond[1]).some((t) => isName(t, name)));
 
-function secretInLog(file, tokens, push, text) {
+// const secret = make(); log(secret); and no other use of it: the line is what the file is for.
+const madeToBeRead = (tokens, i, name) => around(tokens, i).length === 0 && !tokens.some((t) => isName(t, 'export')) && flat(tokens).filter((t) => isName(t, name)).length === 2;
+
+export function secretInLog(file, tokens, push, text, root, memo = {}) {
   const inBrowser = /x$/.test(file) && IN_BROWSER.test(text);
+  let holds = null;
+  // What a chain that no plain name gives away carries: an address, an object, a body.
+  const carried = (chain, i) => {
+    const name = chain.join('.');
+    const last = chain.at(-1);
+    if (/ur[il]$/i.test(last) && saysCredential(last) && databaseIsAFile(root, chain.length === 1 ? (holds ??= carryNames(tokens)).env.get(last) : null, memo)) return null;
+    if (chain.includes('env') && chain.length > 1 && last !== 'env') return isCredential(last) ? name : null;
+    if (/^process\.env$/.test(name)) return 'every environment variable';
+    if (saysCredential(last)) return name;
+    const body = (as) => {
+      const has = bodyOfSignIn(tokens, i, as);
+      if (has) return `the request's body, which holds ${has},`;
+      const taken = inHook(tokens, i) && takesPassword(root, memo);
+      return taken ? `the body of every request, the one with the password that ${taken} takes too,` : null;
+    };
+    if (/^(?:req|request|ctx\.request)\.body$/.test(name)) return body(null);
+    if (chain.length > 1) return null;
+    holds ??= carryNames(tokens);
+    if (holds.env.has(last)) return name;
+    if (linkHanded(tokens, i, last)) return `the link in ${last}`;
+    const h = heldAt(tokens, holds.bound, last, i);
+    if (h ? h.body : last === 'body' && takenOut(tokens, last, i)) return body(last);
+    return h?.what ?? (last === 'headers' && takenOut(tokens, last, i) ? "the request's headers" : null);
+  };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !LOG_METHOD.test(t.value) || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !LOG_OWNER.test(tokens[i - 2]?.value ?? '')) continue;
@@ -913,16 +945,20 @@ function secretInLog(file, tokens, push, text) {
         if (isPunct(before, '!') || TESTED.test(arg[end + 1]?.value ?? '') || (before?.type === 'punct' && /^[!=]==?$/.test(before.value)) || isName(before, 'typeof')) { k = end; continue; }
         if (/^(?:req|request)$/.test(chain[0]) && chain.length === 2 && ['headers', 'cookies', 'session'].includes(chain[1]) && !isPunct(arg[end + 1], '(')) what = `the request's ${chain[1]}`;
         else if (chain.includes('headers') && /^(?:authorization|cookie|x-api-key|proxy-authorization)$/i.test(last)) what = `the ${last} header`;
-        else if (isName(arg[end + 1], 'get') || (isPunct(arg[end + 1], '.') && isName(arg[end + 2], 'get') && arg[end + 4]?.type === 'str' && /^(?:authorization|cookie)$/i.test(arg[end + 4].value))) what = `the ${arg[end + 4].value} header`;
+        else if (/^(?:get|header)$/.test(last) && /^(?:req|request|headers?|c|ctx)$/.test(chain.at(-2) ?? '') && isPunct(arg[end + 1], '(') && arg[end + 2]?.type === 'str' && /^(?:authorization|cookie|x-api-key)$/i.test(arg[end + 2].value) && !TESTED.test(arg[end + 4]?.value ?? '') && !isPunct(arg[end + 4], '?')) what = `the ${arg[end + 2].value} header`;
         else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
           const name = chain.join('.');
           // Beside a count of those that failed, pass is a count too.
-          if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail(?:ed|s|ures)?$/.test(y.value))) { k = end; continue; }
+          if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail/i.test(y.value))) { k = end; continue; }
           const why = into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
             : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
           if (why) unsure ??= { what: name, why }; else what = name;
+        }
+        else if (!into && !isPunct(arg[end + 1], '(') && !isPunct(arg[end + 1], '[') && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
+          what = carried(chain, i);
+          if (what && chain.length === 1 && madeToBeRead(tokens, i, last)) { unsure ??= { what, why: 'it is made at the top of this file, which does nothing with it but write it out, as a command that makes a secret for somebody to copy does' }; what = null; }
         }
         k = end;
       }
