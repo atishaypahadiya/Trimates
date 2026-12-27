@@ -32,6 +32,8 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, isGlobal, mutated, evalObject, lookup, isZero, symbolAt, nameOfFunction } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
+import { findHandlers } from '../lib/handlers.js';
+import { waitedFor } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { insertProperty, appendArgument, insertAfter } from '../lib/fix.js';
@@ -128,10 +130,12 @@ function judgeTimeoutOptions(cx, e, { got = false } = {}) {
 
 // ---- The check ----
 
-export function run(root) {
+export function run(root, { handlers: brief = [] } = {}) {
   const { files, gaps } = readSources(root);
   const cx = { ...build(files), files };
   const findings = [];
+  const rels = [...files.keys()].sort();
+  const waited = waitedFor(cx, rels, findHandlers(cx, rels, gaps, brief));
   const stats = { files: files.size, calls: { fetch: 0, axios: 0, got: 0, 'node:http': 0, pg: 0 }, bounded: 0, deferred: 0 };
 
   // Every call in the program, by the function it calls, for helpers whose
@@ -509,17 +513,19 @@ export function run(root) {
     const locations = list.map(locationOf);
     const key = (l) => `${l.file}#${l.symbol ?? '<module>'}`;
     const keyParts = [key(locations[0]), client, ...(extra.via ? [key(locations.at(-1))] : [])];
-    return { severity, client, message, fix, locations, keyParts, extra };
+    const doubt = client === 'pg' || list.some(waited) ? null : 'no request was seen to wait for this call; one made in a browser, a script or a job holds up only itself';
+    return { severity, client, message, fix, locations, keyParts, extra, doubt };
   }
 
   // Fingerprints: the check, the place and client, and an ordinal among
   // findings with the same parts, in file order.
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const base = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.severity,
@@ -530,6 +536,8 @@ export function run(root) {
       where: { locations: f.locations },
       extension: { strength: STRENGTH, client: f.client, ...(f.extra.unresolved ? { unresolved: true } : {}), ...(f.extra.calls ? { calls: f.extra.calls } : {}), fix: f.fix },
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

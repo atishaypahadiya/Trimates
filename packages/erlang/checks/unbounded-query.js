@@ -35,6 +35,7 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, declOf, nameOf, symbolAt, evalObject, lookup, isGlobal, origin } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
+import { addsTo } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers, functionOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
@@ -51,6 +52,8 @@ const MAX_CALLER_DEPTH = 3;
 const AUTO_NOTE = `${PAGE} rows by default and ${MAX_PAGE} at most are starting values (fixtures/CATALOGUE.md, L02), not measured ones: set them from what the page shows.`;
 // Uses of a list that keep its size out of the response.
 const REDUCERS = new Set(['reduce', 'reduceRight', 'length', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'includes', 'indexOf', 'at', 'slice', 'size']);
+// A column that names whose rows they are.
+const OWNER = /(?:^|[a-z_])(?:Id|_id|Uid|_uid)$|^(?:uid|email|slug)$/;
 const SINKS = new Set(['json', 'send', 'jsonp', 'end', 'write']);
 const AGGREGATE = /^(count|sum|avg|min|max|bool_and|bool_or|every|coalesce\s*\(\s*(count|sum|avg|min|max))\s*\(/i;
 
@@ -114,8 +117,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const locations = [locationOf(d.node)];
     const eps = [];
     for (const h of reach) if (h.endpoint && !eps.some((x) => x.method === h.endpoint.method && x.route === h.endpoint.route)) eps.push(h.endpoint);
+    const names = [d.model, prisma.models.get(d.model), v.table];
+    const doubt = v.client ? null
+      : v.one ? `it reads the rows of one ${v.one}, and the code does not show that one of them gets many`
+        : names.some(Boolean) && !addsTo(files, names) ? 'nothing in the app was seen to add rows to it, so whether it grows is unknown' : null;
     findings.push({
-      severity, message, fix, locations, endpoints: eps,
+      doubt, severity, message, fix, locations, endpoints: eps,
       keyParts: [key(locations[0]), d.db, d.model ? `${d.model}.${d.method}` : d.method, v.client ? 'page-size' : 'no-limit'],
       extension: { strength: STRENGTH, client: d.db, rows: v.client ? 'client page size' : flow.sent ? 'sent' : 'loaded', ...(unsure ? { unresolved: true } : {}) },
     });
@@ -139,7 +146,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       const col = x.args[0] && ts.isStringLiteralLike(unwrap(x.args[0])) ? unwrap(x.args[0]).text : null;
       if ((x.name === 'eq' || x.name === 'in') && col && uniq.has(col)) return { skip: 'boundedByKey' };
     }
-    return { what: 'no limit, range or single after it and no unique key in its filters' };
+    const one = after.map((x) => (x.name === 'eq' && x.args[0] && ts.isStringLiteralLike(unwrap(x.args[0])) && !isConstant(x.args[1]) ? unwrap(x.args[0]).text : null)).find((c) => c && OWNER.test(c));
+    return { what: 'no limit, range or single after it and no unique key in its filters', one };
   }
 
   function judgePrisma(d) {
@@ -155,7 +163,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     }
     const where = lookup(args, 'where');
     if (!where.absent && !where.open && keyed(where.value, prisma.unique.get(d.model))) return { skip: 'boundedByKey' };
-    return { what: 'no take and no unique key in its where' };
+    const one = where.absent || where.open ? null : evalObject(cx, where.value).entries.find((en) => !en.open && OWNER.test(en.key) && !isConstant(en.value) && !(ts.isObjectLiteralExpression(unwrap(en.value)) && evalObject(cx, en.value).entries.some((x) => x.key !== 'equals')))?.key;
+    return { what: 'no take and no unique key in its where', one };
+  }
+  function isConstant(e) {
+    e = unwrap(e);
+    return !!e && (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e) || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(e.kind));
   }
   // A Prisma where that names one row, or a list of rows by key.
   function keyed(e, uniqueFields) {
@@ -188,6 +201,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const tables = new Map([[from[2] ?? from[1], from[1]], [from[1], from[1]]]);
     for (const j of low.matchAll(/\bjoin\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on|using)(\w+))?/g)) { tables.set(j[2] ?? j[1], j[1]); tables.set(j[1], j[1]); }
     if (small.has(from[1])) return { skip: 'smallTable' };
+    // The catalogue is as long as the schema, and a series as long as asked.
+    if (/\bfrom\s+(?:information_schema\.|"?pg_|generate_series\b)/.test(low)) return { skip: 'aggregate' };
+    let one = null;
     const selectList = low.match(/^\(?\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/);
     if (selectList && !/\bgroup\s+by\b/.test(low) && splitTop(selectList[1]).every((c) => AGGREGATE.test(c.trim()))) return { skip: 'aggregate' };
     const where = low.match(/\bwhere\b([\s\S]*?)(?:\border\s+by\b|\bgroup\s+by\b|\bfor\s+update\b|$)/);
@@ -196,10 +212,11 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         const table = m[1] ? tables.get(m[1]) : from[1];
         const uniq = uniqueColumns(table);
         if (uniq.has(m[2])) return { skip: 'boundedByKey' };
+        if (OWNER.test(m[2]) && /^(?:\$|__hole|any)/.test(m[3])) one ??= m[2];
       }
     }
     // json_agg and array_agg pack every row into one: its first row is all of them.
-    return { what: 'no LIMIT and no unique key in its WHERE', packed: /\b(json|jsonb|array)_agg\s*\(/.test(selectList?.[1] ?? '') };
+    return { what: 'no LIMIT and no unique key in its WHERE', one, table: from[1], packed: /\b(json|jsonb|array)_agg\s*\(/.test(selectList?.[1] ?? '') };
   }
   function uniqueColumns(table) {
     const out = new Set(['id']);
@@ -360,11 +377,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   for (const d of reads) perFile(gaps, fileOf(d.node), () => judge(d));
 
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const base = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.severity,
@@ -375,6 +393,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: f.locations, ...(f.endpoints.length ? { endpoints: f.endpoints } : {}) },
       extension: { ...f.extension, fix: f.fix },
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

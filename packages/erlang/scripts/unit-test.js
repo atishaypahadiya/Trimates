@@ -39,7 +39,7 @@ function subject(files) {
   }
   return dir;
 }
-const scanOf = (dir, only = ['no-timeout']) => scan(dir, { only });
+const scanOf = (dir, only = ['no-timeout'], weigh = false) => scan(dir, { only, weigh });
 const summary = (r) => r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line} ${f.erlang.fix.kind}`).join('; ') || 'none';
 
 // expect: a list of [severity, file, line, fix kind] in report order, or [].
@@ -1899,6 +1899,29 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   const dir = subject({ 'big.js': `export const s = '${'x'.repeat(1024 * 1024)}';\n` });
   const r = scanOf(dir);
   ok('A file over 1 MiB is not read as source: partial, with the reason in Erlang\'s own words', r.status === 'partial' && /big\.js: not read, an error stopped it \(larger than \d+ bytes/.test(r.reason), r.reason);
+}
+
+// What is left to check by hand (lib/doubt.js).
+{
+  const APP = "import express from 'express';\nimport fs from 'node:fs';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.use(express.json());\n";
+  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent'; };
+  const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
+  const notes = "app.post('/n', async (q, r) => r.json(await prisma.note.create({ data: q.body })));\n";
+  is('no-timeout: a call a route waits for is a problem', said({ 'a.js': `${APP}app.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/a')).json()); });\n` }, 'no-timeout'), 'error');
+  is('no-timeout: one in a browser component is by hand', said({ 'app/a/form.tsx': "'use client';\nexport default function F() { return <a onClick={() => fetch('/x')} />; }\n" }, 'no-timeout'), /^by hand: no request/);
+  is('no-timeout: one a server page waits for, through a component it renders, is a problem', said({ 'app/a/page.tsx': "import { Stats } from '../../ui/stats';\nexport default async function Page() { return <main><Stats /></main>; }\n", 'ui/stats.tsx': "export async function Stats() { const r = await fetch('https://pay.example/a'); return <p>{r.status}</p>; }\n" }, 'no-timeout'), 'error');
+  is('unbounded-query: all rows of a table the app adds to are a problem', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany()));\n` }, 'unbounded-query'), 'error');
+  is("unbounded-query: one owner's rows are by hand", said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { userId: q.query.user } })));\n` }, 'unbounded-query'), /^by hand: it reads the rows of one userId/);
+  is('unbounded-query: a fixed value in the filter is nobody\'s rows', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { kindId: 3 } })));\n` }, 'unbounded-query'), 'error');
+  is('unbounded-query: a table only a seed fills is by hand', said({ 'a.js': `${APP}app.get('/n', async (q, r) => r.json(await prisma.country.findMany()));\n`, 'prisma/seed.js': 'await prisma.country.create({ data: {} });\n' }, 'unbounded-query'), /^by hand: nothing in the app was seen to add rows/);
+  is('unbounded-query: the catalogue is as long as the schema', said({ 'a.js': "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.get('/t', async (q, r) => r.json((await pool.query('select table_name from information_schema.tables')).rows));\n" }, 'unbounded-query'), 'silent');
+  const sql = 'create table users (id serial primary key);\ncreate table todos (id serial primary key, user_id int references users (id));\n';
+  is('missing-index: a foreign key nothing looks up by is by hand', said({ 'm/001.sql': sql, 'a.js': APP }, 'missing-index'), /^by hand: no query here/);
+  is('missing-index: one a query builder looks up by is a problem', said({ 'm/001.sql': sql, 'a.ts': 'export const mine = (db, id) => db.select().from(todos).where(eq(todos.userId, id));\n' }, 'missing-index'), 'warning');
+  is('blocking-work: one look at the disk is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.json(fs.existsSync('/x')));\n` }, 'blocking-work'), /^by hand: it touches the disk once/);
+  is('blocking-work: one for each of a list is a problem', said({ 'a.js': `${APP}app.post('/a', (q, r) => { for (const f of q.body.files) fs.writeFileSync('/x/' + f.name, f.text); r.end(); });\n` }, 'blocking-work'), 'warning');
+  is('blocking-work: a copy that calls itself is a problem', said({ 'a.js': `${APP}function copy(a, b) { for (const e of fs.readdirSync(a)) copy(a + e, b + e); }\napp.post('/a', (q, r) => { copy('/x', '/y'); r.end(); });\n` }, 'blocking-work'), 'warning');
+  is('no-load-shedding is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), /^by hand: whether a cap is needed/);
 }
 
 // Handlers beside Express and Fastify routes (lib/handlers.js).

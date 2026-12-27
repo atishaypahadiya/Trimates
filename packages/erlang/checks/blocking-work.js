@@ -69,6 +69,7 @@ import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, origin, symbolAt, functionName } from '../lib/resolve.js';
 import { functionOf } from '../lib/handlers.js';
 import { readSources } from '../lib/sources.js';
+import { repeated } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
 import { databases } from '../lib/db.js';
@@ -186,6 +187,9 @@ const GUIDED_NOTE = {
   regex: 'Rewrite the pattern so that no run of characters can be split in more than one way, or cut the input to a length the pattern is quick on before it is matched (where the time is a power of the length only: a cut does not help an exponential one). A fixed text is found with includes or indexOf, and a parser from a library reads an email address or a URL in linear time (OVL-13).',
   bcryptjs: 'Hash off the request thread: Node\'s crypto.scrypt (its callback form runs on the worker pool), the native bcrypt package, or bcryptjs in a worker thread. Existing bcrypt hashes need a migration path: verify a login with the old hash, then re-hash the password with the new scheme and store it, so each account moves over at its next login (OVL-12).',
 };
+
+// Calls whose work does not depend on how much a file holds.
+const ONE_TOUCH = new Set(['existsSync', 'accessSync', 'statSync', 'lstatSync', 'fstatSync', 'realpathSync', 'readlinkSync', 'mkdirSync', 'mkdtempSync', 'rmdirSync', 'unlinkSync', 'renameSync', 'chmodSync', 'utimesSync', 'openSync', 'closeSync', 'symlinkSync', 'linkSync']);
 
 export function run(root, { handlers: brief = [] } = {}) {
   const node = nodeOf(root);
@@ -569,7 +573,12 @@ export function run(root, { handlers: brief = [] } = {}) {
               const endpoints = [...new Map(reach.filter((h) => h.endpoint).map((h) => [h.label, h.endpoint])).values()];
               const callee = unwrap(n.expression).getText();
               const loc = locationOf(n);
+              const sized = n.arguments.some((a) => sizeOf(a).kind === 'request');
+              const doubt = repeated(cx, n) || (b.kind !== 'fs' || !ONE_TOUCH.has(b.name)) && sized ? null
+                : b.kind === 'fs' ? 'it touches the disk once for a request, and the code does not show a file large enough to be felt'
+                  : b.name === 'randomBytes' ? 'the code does not show that a request can ask for many bytes' : null;
               findings.push({
+                doubt,
                 keyParts: [`${loc.file}#${loc.symbol ?? '<module>'}`, `${b.module}.${b.name}`],
                 locations: [loc], endpoints,
                 message: b.kind === 'bcryptjs'
@@ -590,11 +599,12 @@ export function run(root, { handlers: brief = [] } = {}) {
   if (!H.handlers.length && stats.calls) stats.notes.push('No request handler was found, so synchronous calls were not judged: in scripts and tools they block nothing that matters. Name entry points under handlers in erlang.config.json to judge them.');
 
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const fp = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(fp) ?? 0) + 1;
     counts.set(fp, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.unresolved ? 'info' : 'warning',
@@ -605,6 +615,8 @@ export function run(root, { handlers: brief = [] } = {}) {
       where: { locations: f.locations, ...(f.endpoints.length ? { endpoints: f.endpoints } : {}) },
       extension: { strength: f.rule === 'OVL-13' ? 'MUST' : 'SHOULD', blocking: f.blocking, ...(f.growth ? { growth: f.growth } : {}), ...(f.degree ? { degree: f.degree } : {}), fix: f.fix },
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats };
+  return { findings: out, doubts, run: stats };
 }

@@ -363,29 +363,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     add(fn, 'brief', b.method ?? null, b.route ?? null, `${b.function} (erlang.config.json)`);
   }
 
-  // Reachability.
-  const reached = new Map();
-  const queue = handlers.map((h) => [h.fn, h, 0]);
-  const mark = (fn, h, depth) => {
-    if (!reached.has(fn)) reached.set(fn, new Set());
-    const set = reached.get(fn);
-    if (set.has(h)) return;
-    set.add(h);
-    if (depth < MAX_REACH) queue.push([fn, h, depth]);
-  };
-  for (const h of handlers) { if (!reached.has(h.fn)) reached.set(h.fn, new Set()); reached.get(h.fn).add(h); }
-  while (queue.length) {
-    const [fn, h, depth] = queue.shift();
-    const visit = (n) => {
-      if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
-        const callee = functionOf(cx, n.expression);
-        if (callee) mark(callee, h, depth + 1);
-        for (const a of n.arguments ?? []) { const f = ts.isIdentifier(unwrap(a)) ? functionOf(cx, a) : null; if (f) mark(f, h, depth + 1); }
-      }
-      ts.forEachChild(n, visit);
-    };
-    if (fn.body) visit(fn.body);
-  }
+  const reached = reachFrom(cx, handlers.map((h) => [h.fn, h]));
   const reach = (node) => {
     const out = new Set();
     for (let n = node; n; n = n.parent) if (reached.has(n)) for (const h of reached.get(n)) out.add(h);
@@ -396,6 +374,36 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   // middleware set are the app's own.
   const requestPart = (decl, name) => !handlers.some((h) => h.framework === 'hono' && h.fn.parameters?.[0] === decl) || name === 'req';
   return { handlers, reach, requestParam, requestPart, notes };
+}
+
+// The functions some code can run: a Map of each to the starts that reach it.
+// starts: [[fn, what it stands for]]; enters(fn) may keep a function out.
+export function reachFrom(cx, starts, enters = () => true) {
+  const reached = new Map();
+  const queue = starts.map(([fn, h]) => [fn, h, 0]);
+  const mark = (fn, h, depth) => {
+    if (!enters(fn)) return;
+    if (!reached.has(fn)) reached.set(fn, new Set());
+    const set = reached.get(fn);
+    if (set.has(h)) return;
+    set.add(h);
+    if (depth < MAX_REACH) queue.push([fn, h, depth]);
+  };
+  for (const [fn, h] of starts) { if (!reached.has(fn)) reached.set(fn, new Set()); reached.get(fn).add(h); }
+  while (queue.length) {
+    const [fn, h, depth] = queue.shift();
+    const visit = (n) => {
+      if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
+        const callee = functionOf(cx, n.expression);
+        if (callee) mark(callee, h, depth + 1);
+        for (const a of n.arguments ?? []) { const f = ts.isIdentifier(unwrap(a)) ? functionOf(cx, a) : null; if (f) mark(f, h, depth + 1); }
+      }
+      if (ts.isJsxOpeningLikeElement(n)) { const f = functionOf(cx, n.tagName); if (f) mark(f, h, depth + 1); }
+      ts.forEachChild(n, visit);
+    };
+    if (fn.body) visit(fn.body);
+  }
+  return reached;
 }
 
 // app/(shop)/orders/[id]/ -> /orders/:id; [...slug] and [[...slug]] -> :slug*

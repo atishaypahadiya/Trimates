@@ -37,6 +37,7 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, evalObject, lookup, symbolAt } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
+import { looksUp } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
 import { databases } from '../lib/db.js';
@@ -301,8 +302,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (unsure) message += ' Unknown: Erlang found no request handler, so whether a request runs this is unknown (name entry points under handlers in erlang.config.json).';
     const eps = [];
     for (const u of uses) for (const h of u.reach) if (h.endpoint && !eps.some((x) => x.method === h.endpoint.method && x.route === h.endpoint.route)) eps.push(h.endpoint);
+    const doubt = uses.length || looksUp(files, [t.name, t.map], g.col) ? null : `no query here was seen to look rows up by it, so only a delete or a key change in ${g.fk.ref} would`;
     findings.push({
-      severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
+      doubt, severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
       keyParts: [t.kind, t.name, g.col],
       extension: { strength: STRENGTH, client: t.kind === 'prisma' ? 'prisma' : uses.some((u) => u.db === 'supabase-js') ? 'supabase-js' : 'pg', table: tableName, index: cols, ...(unsure ? { unresolved: true } : {}), fix: fixFor(t, cols) },
     });
@@ -335,11 +337,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   }
 
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const base = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.severity,
@@ -350,6 +353,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: f.locations, ...(f.endpoints.length ? { endpoints: f.endpoints } : {}) },
       extension: f.extension,
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

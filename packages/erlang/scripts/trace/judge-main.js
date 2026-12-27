@@ -135,7 +135,7 @@ function judgeTwin(twin) {
   const subjectDir = join(spec.twins ? resolve(formDir, spec.twins) : formDir, twin);
   const src = sourceOf(subjectDir);
   const lineOf = (file, line) => src.get(file)?.[line - 1] ?? null;
-  const statics = spec.judge === 'page' ? [] : scan(subjectDir).findings;
+  const statics = spec.judge === 'page' ? [] : scan(subjectDir, { weigh: false }).findings;
   const lo = raw.scales[LO];
   const hi = raw.scales[HI];
   const out = [];

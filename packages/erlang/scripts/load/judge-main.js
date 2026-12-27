@@ -148,7 +148,7 @@ const staticsOf = new Map();
 function judgeTwin(raw, twin) {
   const other = twin === 'planted' ? 'clean' : 'planted';
   const subjectDir = join(formDir, twin);
-  if (!staticsOf.has(twin)) staticsOf.set(twin, scan(subjectDir).findings);
+  if (!staticsOf.has(twin)) staticsOf.set(twin, scan(subjectDir, { weigh: false }).findings);
   const statics = staticsOf.get(twin);
   const out = [];
   const env = environments(raw);

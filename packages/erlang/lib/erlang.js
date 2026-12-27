@@ -32,6 +32,7 @@ import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
+import { byHand, TURNED_DOWN } from '../lib/doubt.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
 import * as unboundedQuery from '../checks/unbounded-query.js';
@@ -122,10 +123,12 @@ const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
 
 // `only` limits the run to the named checks; `modules` replaces the list of
-// check modules (for controls). A check returns { findings, run,
-// incomplete? }: any incomplete entry makes the report partial. An error that
+// check modules (for controls); `weigh` false leaves out what turns a finding
+// into one to check by hand (lib/doubt.js), for tests of what a check reads. A
+// check returns { findings, run, doubts?, incomplete? }, doubts a Map from a
+// fingerprint to why: any incomplete entry makes the report partial. An error that
 // escapes a check stops that check only; the report is partial and names it.
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -149,7 +152,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
         incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
         continue;
       }
-      findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+      const kept = only ? r.findings.filter((f) => only.includes(f.check)) : r.findings;
+      findings.push(...kept.map((f) => { const why = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check]); return why ? byHand(f, why) : f; }));
       run.checks[namesOf(c).join('+')] = r.run;
       incomplete.push(...(r.incomplete ?? []));
     }
