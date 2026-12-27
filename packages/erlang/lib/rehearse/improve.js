@@ -45,9 +45,13 @@ export async function improve(root, before, { fixed = null, ...limits } = {}) {
   if (!before.wall) return { applied: null, why: 'nothing ran out' };
   const known = fixed ? null : knownFix(root, before.wall);
   if (known && !known.fix) return { applied: null, why: known.why };
-  const copy = fixed ? null : fixedCopy(root, known.fix);
+  let copy = null;
   try {
+    copy = fixed ? null : fixedCopy(root, known.fix);
     const after = await rehearse(fixed ?? copy.dir, limits);
     return { applied: fixed ? 'the folder given' : known.check, ...compare(before, after), run: after };
+  } catch (e) {
+    // The wall was found without it, and stands.
+    return { applied: null, tried: fixed ? 'the folder given' : known.check, why: `the run with the fix stopped: ${e.message}` };
   } finally { copy?.remove(); }
 }

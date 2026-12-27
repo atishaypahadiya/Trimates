@@ -10,7 +10,7 @@ import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
 import { bySite, settle, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
-import { compare } from '../lib/rehearse/improve.js';
+import { compare, improve } from '../lib/rehearse/improve.js';
 import { framesOf } from '../lib/rehearse/probes.js';
 import { fenceHolds } from '../lib/rehearse/fence.js';
 import { standIn } from '../lib/rehearse/stand-in.js';
@@ -132,6 +132,10 @@ console.log(JSON.stringify({ db: db.pid, dir: db.dir, app: a.app.pid, home: a.di
   }
 }
 // ---- The climb, against apps whose limit is known.
+{
+  const told = await improve(DIR, { wall: { line: 's.mjs:1' } }, { fixed: join(DIR, 'not-there') }).catch((e) => e);
+  ok('fix: a run of the fixed app that fails is told, and does not take the first run with it', !(told instanceof Error) && told.applied === null && /the run with the fix stopped/.test(told.why), String(told.why ?? told));
+}
 const fake = ({ limit = Infinity, leakAfter = Infinity, slump = false, blip = null, sendable = Infinity }) => {
   let sent = 0; let hurt = false; let n = 0; const rates = [];
   const run = async (rate, { seconds, fresh }) => {
