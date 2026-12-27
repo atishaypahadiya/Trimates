@@ -2,7 +2,7 @@
 
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { scan } from '../erlang.js';
 import { apply } from '../fix.js';
 import { rehearse } from './run.js';
@@ -23,7 +23,10 @@ export function knownFix(root, wall) {
 export function fixedCopy(root, fix) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'erlang-fixed-')));
   cpSync(root, dir, { recursive: true, filter: (p) => p !== join(root, 'node_modules') });
-  if (existsSync(join(root, 'node_modules'))) symlinkSync(realpathSync(join(root, 'node_modules')), join(dir, 'node_modules'));
+  // Node looks in every folder above the app, and the copy has others above it.
+  let at = root;
+  while (!existsSync(join(at, 'node_modules')) && dirname(at) !== at) at = dirname(at);
+  if (existsSync(join(at, 'node_modules'))) symlinkSync(realpathSync(join(at, 'node_modules')), join(dir, 'node_modules'));
   apply(dir, [fix]);
   // A new migration has to reach the database the rehearsal makes.
   const { seed } = JSON.parse(readFileSync(join(dir, 'rehearse.json'), 'utf8'));
