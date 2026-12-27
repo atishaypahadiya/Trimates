@@ -86,6 +86,26 @@ export function expressRoutes(follow, ctx, routes) {
   });
 }
 
+// Where a route takes in a file with multer and keeps it, or -1: a layer such
+// as upload.single('image'), where upload is not one that only holds it in
+// memory for the handler.
+export function keepsUpload(follow, ctx, r) {
+  if (r.kind || !r.args) return -1;
+  const { tokens } = ctx;
+  for (const [a, b] of r.args.slice(0, -1)) {
+    const c = callsIn(tokens, a, b).find((q) => q.start === a && q.args[1] === b);
+    if (!c || !['single', 'array', 'fields', 'any'].includes(c.name) || c.chain.length !== 2) continue;
+    const def = follow.define(ctx, c.chain[0]);
+    if (!def?.range || !isName(def.ctx.tokens[def.range[0]], 'multer')) continue;
+    const said = def.ctx.tokens.slice(def.range[0], def.range[1] + 1);
+    const named = said.flatMap((t) => (t.type === 'name' ? [follow.define(def.ctx, t.value)] : [])).filter((d) => d?.range).flatMap((d) => d.ctx.tokens.slice(d.range[0], d.range[1] + 1));
+    // No storage and no dest: multer holds it in memory too.
+    if ([...said, ...named].some((t) => isName(t, 'memoryStorage')) || !said.some((t) => isName(t, ['storage', 'dest']))) continue;
+    return a;
+  }
+  return -1;
+}
+
 // The server actions of a file that a function makes, each with what that
 // function runs first: [{ r, layer, given }], given the names it is handed.
 export function madeActions(follow, ctx) {
