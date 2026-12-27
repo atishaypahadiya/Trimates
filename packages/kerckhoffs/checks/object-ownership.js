@@ -44,10 +44,10 @@ import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
-import { follower } from '../lib/follow.js';
+import { callsIn, follower } from '../lib/follow.js';
 import { NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersOn, notBuilt, settledFor } from '../lib/guards.js';
 import { expressRoutes, madeActions } from '../lib/handlers.js';
-import { asksRank, changesMembers, heldBy, ranks, sentNames, untied } from '../lib/standing.js';
+import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1135,6 +1135,39 @@ export function run(root) {
     }));
     return findings.at(-1);
   };
+  const handed = (r, at, layer, given) => {
+    const sources = given ? given.flatMap(([a]) => (at.tokens[a].type === 'name' && !/^(?:_|user|session|ctx|context|team|org|member|prev\w*)$/i.test(at.tokens[a].value) ? [[at.tokens[a].value]] : [])) : r.handler.req ? ['params', 'body', 'query'].map((p) => [r.handler.req, p]) : [];
+    const sent = sentNames(at, r.handler.from, r.handler.to, sources);
+    if (r.kind === 'action' && !layer) for (const [n, f] of argsOf(at, r.handler.name)) sent.set(n, f);
+    return sent;
+  };
+  // A row put under a parent that is someone else's, for the actions that no
+  // other rule here has spoken of.
+  const adopts = (r, at, ctx, layer, given) => {
+    if (findings.some((f) => f.where.endpoints[0]?.route === r.path)) return;
+    const { tokens, file } = at;
+    const { from, to } = r.handler;
+    const sent = handed(r, at, layer, given);
+    const under = underAnother(follow, projectOf(root, file) ?? '.', at, from, to, sent);
+    if (!under || usesCaller(tokens, from, to) || !(layer ? asksWho(layer) : callerKnown(follow, at, from, under.at))) return;
+    const isId = (t, k, all) => isName(t, under.field) && !isPunct(all[k - 1], '.');
+    const asked = settledFor(follow, at, from, under.at, isId);
+    if (asked === 'yes') return;
+    const where = { file, line: tokens[under.at].line, column: tokens[under.at].column };
+    const said = say(r, 'parent', `${r.method} ${r.path} adds a row to ${under.table} under the ${under.column} that the request names (${under.field}) (${where.file}:${where.line}) for anyone who is signed in, and never asks whose that is, though other code in the project follows ${under.table}.${under.column} to ${under.parent} and asks it: whoever knows the id of someone else's can add to it. Read ${under.parent} by the id and the caller first, and refuse when there is none.`, `Before the insert, read ${under.parent} where its id is ${under.field} and its owner is the caller, and refuse when nothing comes back.`, [where]);
+    if (notBuilt(follow, ctx, r)) byHand(said, NOT_BUILT);
+    else if (asked) byHand(said, 'something that is handed the id is asked first, and its code is not here to read');
+  };
+  // The billing page of a group, where another action of the same file asks
+  // what the caller is before it changes the plan.
+  const peers = new Map();
+  const billing = (r, at) => {
+    if (r.kind !== 'action' || !opensBilling(follow.reach(at, [r.handler.from, r.handler.to]))) return null;
+    if (!peers.has(r.file)) peers.set(r.file, [...(byAction.get(r.file) ?? [])].some((q) => { const reach = follow.reach(at, [q.handler.from, q.handler.to]); return changesPlan(reach) && asksRank([reach]) === 'yes'; }));
+    const shown = callsIn(at.tokens, r.handler.from, r.handler.to).find((c) => /portal|billing/i.test(c.chain.join('.')));
+    return peers.get(r.file) ? { at: shown?.at ?? r.handler.to, what: 'bills', field: null, about: '' } : null;
+  };
+  const byAction = new Map();
   // Who may do it in the group, and whether the guard was shown the same thing.
   const standing = (r, at, uses, ctx, layer, given) => {
     const { tokens, file } = at;
@@ -1147,8 +1180,8 @@ export function run(root) {
       say(r, 'untied', `${r.method} ${r.path} asks whether the caller may use the ${loose.held} of the request, and then ${loose.adds ? 'writes' : 'reaches a record'} by its ${loose.field} (${where.file}:${where.line}), which nothing ties to that ${loose.held}: whoever passes the check for one of their own can name a ${loose.field} of anyone else's. Put both in the query, or look up which ${loose.held} the ${loose.field} belongs to and ask about that one.`, `Hold the ${loose.field} to the ${loose.held} that was checked: add it to the where of the query, or load the row by ${loose.field} first and check the ${loose.held} it names.`, [{ file: r.file, line: r.line }, where]);
       return true;
     }
-    const sources = given ? given.flatMap(([a]) => (tokens[a].type === 'name' && !/^(?:_|user|session|ctx|context|team|org|member|prev\w*)$/i.test(tokens[a].value) ? [[tokens[a].value]] : [])) : req ? ['params', 'body', 'query'].map((p) => [req, p]) : [];
-    const change = changesMembers(at, from, to, sentNames(at, from, to, sources));
+    const sent = handed(r, at, layer, given);
+    const change = changesMembers(at, from, to, sent) ?? billing(r, at);
     if (!change || !ranks(follow, projectOf(root, file) ?? '.')) return false;
     if (!(layer ? asksWho(layer) : authenticatedAt(r, uses, tokens, change.at) || callerKnown(follow, at, from, change.at) || behind(follow, ctx, r, uses, asksWho))) return false;
     const outer = [];
@@ -1156,7 +1189,7 @@ export function run(root) {
     const asks = asksRank([follow.reach(at, [from, to]), ...layers, ...outer]);
     if (asks === 'yes') return false;
     const where = spot(change.at);
-    const said = say(r, 'rank', `${r.method} ${r.path} ${change.what === 'gives' ? 'gives the role that the request names' : `removes the member that the request names (${change.field})`} (${where.file}:${where.line}) for anyone who is signed in, and never looks at what the caller is in the group, though the project's own code holds an owner or an admin to be more than a member. ${change.what === 'gives' ? 'Any member can make an owner, of themselves under a second address too' : 'Any member can remove any other, the owner included'}. Look up the caller's own role in that group first, and refuse where it does not allow this.`, 'Load the caller\'s own membership of the group, compare its role on the server, and answer 403 where it does not allow this. What the page shows or hides is no check.', [{ file: r.file, line: r.line }, where]);
+    const said = say(r, 'rank', `${r.method} ${r.path} ${change.what === 'bills' ? "opens the page where the group's plan and card are changed" : change.what === 'gives' ? 'gives the role that the request names' : `removes the member that the request names (${change.field})`} (${where.file}:${where.line}) for anyone who is signed in, and never looks at what the caller is in the group, though the project's own code holds an owner or an admin to be more than a member. ${change.what === 'gives' ? 'Any member can make an owner, of themselves under a second address too' : 'Any member can remove any other, the owner included'}. Look up the caller's own role in that group first, and refuse where it does not allow this.`, 'Load the caller\'s own membership of the group, compare its role on the server, and answer 403 where it does not allow this. What the page shows or hides is no check.', [{ file: r.file, line: r.line }, where]);
     if (notBuilt(follow, ctx, r)) byHand(said, NOT_BUILT);
     else if (asks === 'maybe') byHand(said, 'something it calls may look at the role, and its code is not here to read');
     else if (/supabase/i.test(change.about)) byHand(said, 'the database may refuse it by a policy on the table, which is not in the code of the route');
@@ -1193,7 +1226,9 @@ export function run(root) {
     const home = follow.own(file, text, read.tokens);
     const tables = tablesFor(root, sql, projectOf(root, file), seen);
     const { routes, uses } = routesIn(file, text, read.tokens);
-    for (const { r, layer, given } of madeActions(follow, home)) standing(r, home, uses, home, layer, given);
+    const made = madeActions(follow, home);
+    byAction.set(file, [...routes.filter((r) => r.kind === 'action' && r.handler), ...made.map((m) => m.r)]);
+    for (const { r, layer, given } of made) standing(r, home, uses, home, layer, given);
     for (const { r, ctx, other } of expressRoutes(follow, home, routes)) {
       if (!other && r.handler && standing(r, ctx, uses, home, null, null) || !r.handler?.req) continue;
       // A handler in another file most often asks whose record it is after the
@@ -1228,6 +1263,8 @@ export function run(root) {
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
       else if (asked) byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
     }
+    for (const r of routes) if (r.kind === 'action' && r.handler) adopts(r, home, home, null, null);
+    for (const { r, layer, given } of made) adopts(r, home, home, layer, given);
   });
   const meta = { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] };
   const columns = columnsIn(root, gaps, sql, seen);

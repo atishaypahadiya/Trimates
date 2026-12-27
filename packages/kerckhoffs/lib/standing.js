@@ -3,7 +3,7 @@
 // a guard was shown is the thing the handler goes on to use. For routes that
 // are not Hono or Fastify, over lib/follow.js.
 
-import { flat, isName, isPunct } from './js.js';
+import { closing, flat, isName, isPunct, parts } from './js.js';
 import { callsIn, expressionEnd } from './follow.js';
 import { aboutWrite, settledFor, textsOf } from './guards.js';
 
@@ -107,6 +107,47 @@ export function changesMembers(ctx, from, to, sent) {
   }
   return null;
 }
+
+// The names of a server action's own arguments, as sent by whoever calls it.
+export function argsOf({ tokens }, name) {
+  const out = new Map();
+  const i = tokens.findIndex((t, k) => t.type === 'name' && t.value === name && (isName(tokens[k - 1], 'function') || isName(tokens[k - 1], 'const')));
+  const open = i < 0 ? -1 : tokens.findIndex((t, k) => k > i && isPunct(t, '('));
+  if (open > 0) for (const [a] of parts(tokens, open, closing(tokens, open))) if (tokens[a].type === 'name') out.set(tokens[a].value, tokens[a].value);
+  return out;
+}
+
+const OWNED_BY = '(?:userId|user_id|ownerId|owner_id|createdBy|created_by|authorId|author_id)';
+// A row put under a parent that the caller names, where other code of the
+// project follows the same column to the parent and asks whose it is:
+// { at, table, column, field, parent }, or null.
+export function underAnother(follow, project, ctx, from, to, sent) {
+  const { tokens } = ctx;
+  for (let i = from; i <= to; i++) {
+    if (!isName(tokens[i], 'insert') || !dot(tokens[i - 1]) || !isPunct(tokens[i + 1], '(') || tokens[i + 2]?.type !== 'name' || !isPunct(tokens[i + 3], ')') || !isName(tokens[i + 5], 'values') || !isPunct(tokens[i + 6], '(')) continue;
+    const table = tokens[i + 2].value;
+    for (let k = i + 7; k < closing(tokens, i + 6); k++) {
+      if (tokens[k].type !== 'name' || !IDS.test(tokens[k].value) || /^(?:user|owner)_?id$/i.test(tokens[k].value) || dot(tokens[k - 1])) continue;
+      const field = isPunct(tokens[k + 1], ':') ? usesSent(tokens, k + 2, expressionEnd(tokens, k + 2), sent) : (isPunct(tokens[k + 1], ',') || isPunct(tokens[k + 1], '}')) && sent.get(tokens[k].value);
+      if (!field) continue;
+      const column = tokens[k].value;
+      const link = new RegExp(`\\beq\\(\\s*(?:${table}\\.${column}\\s*,\\s*(\\w+)\\.id|(\\w+)\\.id\\s*,\\s*${table}\\.${column})\\s*,?\\s*\\)`);
+      for (const { text } of textsOf(follow, project)) {
+        const m = text.match(link);
+        const parent = m?.[1] ?? m?.[2];
+        if (parent && new RegExp(`\\b${parent}\\.${OWNED_BY}\\b`).test(text) && /(?:[!=]==?\s*(?:user|session|currentUser)\b[\w.?]*|eq\([^)]*(?:user|session|currentUser)\.[\w.]+\s*\))/.test(text)) return { at: i, table, column, field, parent };
+      }
+    }
+  }
+  return null;
+}
+// Whether tokens a..b name the caller beyond asking that there is one.
+export const usesCaller = (tokens, a, b) => flat(tokens, a, b).some((t, k, all) => t.type === 'name' && CALLER.test(t.value) && !dot(all[k - 1]) && !isPunct(all[k + 1], ':') && (dot(all[k + 1]) || isPunct(all[k + 1], ',') && !isName(all[k - 1], ['const', 'let'])));
+
+// Where code a route runs opens the page on which a group's plan and card are
+// changed.
+export const opensBilling = (reach) => reach.bodies.some((b) => tokensOf(b).some((t, k, all) => isName(t, 'billingPortal') && dot(all[k + 1]) && isName(all[k + 2], 'sessions') && isName(all[k + 4], 'create')));
+export const changesPlan = (reach) => reach.bodies.some((b) => tokensOf(b).some((t, k, all) => isName(t, ['checkout', 'subscriptions']) && dot(all[k + 1]) || t.type === 'name' && /^(?:planId|plan|subscriptionStatus)$/.test(t.value) && isPunct(all[k + 1], ':')));
 
 const CALLER = /^(?:user|session|user_?id|currentUser|caller|account|auth|claims|uid|member|viewer)$/i;
 const IDS = /(?:^|_)id$|Id$|[a-z]id$/;
