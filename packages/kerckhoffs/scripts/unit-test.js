@@ -3333,6 +3333,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a form given to a post as its data', at(`await CapacitorHttp.post({ url: 'https://idp.example/token', data: ${form}.toString() });`), 'nothing');
   says(C, 'a form given to a post as its second argument', at(`await axios.post('https://idp.example/token', ${form});`), 'nothing');
   says(C, 'a form written to a request', at(`const body = ${form}.toString();\nconst req = https.request({ headers: { 'Content-Length': Buffer.byteLength(body) } });\nreq.write(body);`), 'nothing');
+  says(C, 'a form sent as body, by its short form', at(`const body = ${form};\nif (ip) body.set('remoteip', ip);\nawait fetch(verify, { method: 'POST', body, signal });`), 'nothing');
+  says(C, 'the same, also joined to an address', at(`const body = ${form};\nawait fetch(verify, { method: 'POST', body });\nawait fetch(\`\${verify}?\${body}\`);`), 'problem');
+  says(C, 'a form called body handed to a function', at(`const body = ${form};\nawait send(verify, body, signal);`), 'problem');
   says(C, 'the same form behind a ?', at(`await fetch(\`https://idp.example/token?\${${form}}\`);`), 'problem');
   says(C, 'the form of an OAuth token request, handed on', at("await postToken(new URLSearchParams({ client_secret: clientSecret, grant_type: 'authorization_code' }));"), 'by hand');
   says(C, 'a form handed on that names no grant', at(`await postToken(${form});`), 'problem');

@@ -178,6 +178,11 @@ function useAt(toks, a, b) {
   if (isPunct(one, '=') && isName(two, 'hash') && isPunct(toks[s - 3], '.')) return 'fragment';
   if (isPunct(one, ':') && isName(two, 'data') && SENDS_BODY.test(givenTo(toks, s - 2)?.name ?? '')) return 'body';
   if (isPunct(one, ':') && isName(two, 'body') && (isPunct(toks[s - 3], '{') || isPunct(toks[s - 3], ','))) return 'body';
+  // fetch(url, { method: 'POST', body })
+  if (s === e && isName(toks[s], 'body') && (isPunct(toks[e + 1], ',') || isPunct(toks[e + 1], '}'))) {
+    const around = bracket(toks, s);
+    if (around && isPunct(toks[around.open], '{') && (isPunct(one, ',') || around.open === s - 1)) return 'body';
+  }
   if (isPunct(one, '=') && two?.type === 'name' && !isPunct(toks[s - 3], '.')) return { name: two.value };
   // axios.post(url, form) and req.write(form).
   const b0 = bracket(toks, s);
