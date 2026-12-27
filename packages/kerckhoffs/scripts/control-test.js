@@ -26,7 +26,7 @@ const spec = (check) => JSON.parse(readFileSync(join(ROOT, 'fixtures', check, 'd
 const report = (check, twin) => JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', check, twin, 'report.json'), 'utf8'));
 const fps = (r) => r.findings.map((f) => f.fingerprint);
 // What is by hand on both twins, since the code does not settle it (the expected rows of fixtures/make.js).
-const STAYS = new Set(['unauthenticated-write|next-shop/app/api/newsletter/route.ts|POST /api/newsletter', 'ssrf|next-shop/app/api/webhooks/test/route.ts|POST /api/webhooks/test', 'auth-rate-limit|.|server.js|POST /api/auth/login']);
+const STAYS = new Set(['object-ownership|server.js|GET /api/catalogue/:id', 'unauthenticated-write|next-shop/app/api/newsletter/route.ts|POST /api/newsletter', 'ssrf|next-shop/app/api/webhooks/test/route.ts|POST /api/webhooks/test', 'auth-rate-limit|.|server.js|POST /api/auth/login']);
 const beside = (r) => ({ ...r, findings: r.findings.filter((f) => f.severity !== 'info' || !STAYS.has(f.fingerprint)) });
 // The fingerprints of what a check judged, without its notes that routes
 // in a framework or language are not read.
@@ -411,7 +411,7 @@ for (const signup of [true, false]) {
   const d = copy(OO, 'no-compare', { twin: 'clean' });
   const f = join(d, 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!rows[0] || rows[0].user_id !== req.user.id) return res.json(404, { error: 'not found' });\n", "  if (!rows[0]) return res.json(404, { error: 'not found' });\n"));
-  const r = scan(d, { only: [OO] });
+  const r = beside(scan(d, { only: [OO] }));
   ok('object ownership: without the owner comparison, the invoice read by id is reported', fps(r).join() === `${OO}|server.js|GET /api/invoices/:id`, fps(r).join(', '));
   const m = copy(OO, 'no-migrations', { twin: 'clean' });
   rmSync(join(m, 'db'), { recursive: true });
@@ -446,7 +446,7 @@ for (const signup of [true, false]) {
   rmSync(join(shared, 'next-shop', 'db'), { recursive: true });
   const next = join(shared, 'next-shop', 'app', 'api', 'products', '[id]', 'route.ts');
   writeFileSync(next, readFileSync(next, 'utf8').replace("export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n", "export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n  const session = await auth(); if (!session) return NextResponse.json({}, { status: 401 });\n").replace("import { db } from '@/lib/db';", "import { db } from '@/lib/db';\nimport { auth } from '@/lib/auth';"));
-  ok("object ownership: a project with no migrations of its own sees the ones above it (the root's), so a signed-in read of products is not judged", fps(scan(shared, { only: [OO] })).length === 0, fps(scan(shared, { only: [OO] })).join(', '));
+  ok("object ownership: a project with no migrations of its own sees the ones above it (the root's), so a signed-in read of products is by hand and no problem", scan(shared, { only: [OO] }).findings.every((x) => x.kerckhoffs.byHand), fps(scan(shared, { only: [OO] })).join(', '));
 
   const CO = 'client-only-auth';
   const two = join(OUT, CO, 'two-apps');
@@ -460,7 +460,8 @@ for (const signup of [true, false]) {
   const page = "if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';\nconst stats = await (await fetch('/api/admin/stats')).json();\n";
   app('shop-a', "app.get('/api/admin/stats', async (req, res) => res.json(200, { orders: 1 }));\n");
   app('shop-b', "app.get('/api/admin/stats', requireAdmin, async (req, res) => res.json(200, { orders: 1 }));\n", page);
-  const pair = fps(scan(two, { only: [CO] }));
+  // Nothing brings requireAdmin in, so on its own page the route is by hand.
+  const pair = fps(((r) => ({ ...r, findings: r.findings.filter((x) => !x.kerckhoffs.byHand) }))(scan(two, { only: [CO] })));
   ok("client-only auth: a page in one app is never paired with another app's route of the same path", pair.length === 0, pair.join(', '));
   rmSync(join(two, 'shop-b', 'server.js'));
 
@@ -500,7 +501,7 @@ for (const signup of [true, false]) {
   const f = join(d, 'server', 'session.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("  return jwt.verify(idToken, keyFor(header.kid), { algorithms: ['RS256'] });", '  return jwt.decode(idToken).sub;'));
   const r = scan(d, { only: [JW] });
-  ok('jwt: with the verify after the header decode gone, the id token decodes are reported', r.findings.length === 2 && r.findings.every((x) => x.where.locations[0].file === 'server/session.js'), fps(r).join(', '));
+  ok('jwt: with the verify after the header decode gone, the claims read from it are reported, and the header alone is not', r.findings.length === 1 && r.findings.every((x) => x.where.locations[0].file === 'server/session.js'), fps(r).join(', '));
   const n = copy(JW, 'alg-none', { twin: 'clean' });
   const g = join(n, 'server', 'session.js');
   writeFileSync(g, readFileSync(g, 'utf8').replace("algorithms: ['HS256'], maxAge: '15m'", "algorithms: ['HS256', 'none'], maxAge: '15m'"));
@@ -725,7 +726,7 @@ for (const signup of [true, false]) {
   const h = join(u, 'session', 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace(/app\.use\(session\(\{.*\}\)\);/, "app.use(session(sessionOptions));").replace("import session from 'express-session';", "import session from 'express-session';\nimport { sessionOptions } from './config.js';"));
   const r = scan(u, { only: [CF] });
-  ok('cookie-flags: express-session options imported from another file are noted, not judged', !fps(r).some((x) => x.startsWith(`${CF}|session/`)) && r.kerckhoffs.checks[CF].notes.some((n) => n.startsWith('session/server.js')), fps(r).join(', '));
+  ok('cookie-flags: express-session options imported from another file are by hand', ((all) => all.length === 1 && all[0].kerckhoffs.byHand)(r.findings.filter((x) => x.where.locations[0].file === 'session/server.js')), fps(r).join(', '));
 }
 
 // ---- Rate limits (k28 to k30, k46) ----

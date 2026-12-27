@@ -37,11 +37,11 @@
 //                          or session id (resetToken, STRIPE_SECRET_KEY,
 //                          DATABASE_URL), an address or object that carries
 //                          one, the whole environment, or a request's body
-//                          with a password in it, not passed through a function
-//                          named for masking (mask, redact, hash, scrub,
-//                          truncate) and not only tested (x ? ... : ...).
-//                          Not one that runs only in development. Left to a
-//                          person: the id of a session the file does not take
+//                          with a password in it, and not only tested
+//                          (x ? ... : ...). Not one that runs only in
+//                          development. Left to a person: one passed through a
+//                          function named for masking (mask, redact, hash,
+//                          scrub, truncate), the id of a session the file does not take
 //                          from a sign-in, a script run by hand, the browser's
 //                          console, a value the line above it refused, and one
 //                          handed to a function whose result is logged.
@@ -58,8 +58,9 @@ import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
-import { around, onlyInDevelopment } from '../lib/runs-when.js';
+import { around, IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opens, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither, once, reaches } from '../lib/app/values.js';
@@ -129,7 +130,7 @@ export function run(root) {
   const { followed, leaks, answered } = leaksOf(root);
   const found = apps(root);
   const read = found.ev?.files;
-  const push = (check, file, loc, message, note, detection = 'static', doubt = null, person = null) => {
+  const push = (check, file, loc, message, note, detection = 'static', doubt = null, person = null, sign = null) => {
     const m = META[check];
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
@@ -141,7 +142,7 @@ export function run(root) {
       extension: checked({ strength: 'SHOULD', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
     }), doubt);
     const why = doubt || person;
-    findings.push(why ? byHand(f, why) : f);
+    findings.push(sign ? aside(f, sign) : why ? byHand(f, why) : f);
   };
   const codeFiles = walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f));
   const texts = new ErrorText(root, codeFiles);
@@ -160,7 +161,9 @@ export function run(root) {
     const packed = these && isMinified(file, text) ? packedIn(text) : null;
     const bundled = !program && isPacked(file, text);
     if (bundled) small.push(file);
-    const left = bundled || isTool(file) ? null : errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed, texts);
+    const beside = isTool(file) ? 'it is in the folder of a tool that the repository carries, and whether the app runs it was not seen' : bundled ? 'the file is packed, so it is the build of something, and what its short names stand for was not followed' : null;
+    const say = beside ? (check, at, loc, message, note, detection, doubt) => push(check, at, loc, message, note, detection, doubt, null, beside) : push;
+    const left = errorDetail(file, tokens, say, followed.get(file), program, these && !apart, packed, texts);
     if (left) {
       small.push(file);
       if (canServe(file, text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
@@ -169,8 +172,10 @@ export function run(root) {
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
         const before = text.slice(Math.max(0, tokens[i].start - 200), tokens[i].start);
-        if (/NODE_ENV|development|isDev|dev\b/.test(before.split('\n').slice(-2).join('\n'))) continue;
-        push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} mounts errorhandler() with no check of the environment: it is a development tool that sends every error's stack trace, and the source around it, to the browser. Mount it only when NODE_ENV is development.`, "Wrap it: if (process.env.NODE_ENV === 'development') app.use(errorhandler()); and keep a generic error handler for production.");
+        const dev = onlyInDevelopment(tokens, i - 2);
+        if (dev?.proof && proved({ check: 'debug-mode', file, line: tokens[i].line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
+        const named = dev || /NODE_ENV|development|isDev|dev\b/.test(before.split('\n').slice(-2).join('\n')) ? 'the words around it speak of development, and that it is left out in production was not followed' : null;
+        push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} mounts errorhandler() with no check of the environment: it is a development tool that sends every error's stack trace, and the source around it, to the browser. Mount it only when NODE_ENV is development.`, "Wrap it: if (process.env.NODE_ENV === 'development') app.use(errorhandler()); and keep a generic error handler for production.", 'static', null, null, named);
       }
     }
   });
@@ -872,7 +877,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const apart = quiet && !/['"](?:hono|fastify|@hono\/[^'"]*|@fastify\/[^'"]*)(?:\/[^'"]*)?['"]/.test(texts.text(file));
     if (span && (!quiet || apart && doubt === null)) {
       const said = quiet ? texts.reach(file, span[0]) : texts.judge(file, span[0], span[1], known, verb !== 'sends');
-      if (said === true) continue;
+      const line = tokens.find((x) => x.start >= span[0])?.line ?? t.line;
+      if (said === true && proved({ check: 'error-detail', file, line: t.line }, 'the answer holds no text of the error, only what the code says of it', { file, line })) continue;
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
@@ -886,6 +892,22 @@ const refused = (tokens, i, name) => around(tokens, i).some((b) => b.cond && !b.
 
 // const secret = make(); log(secret); and no other use of it: the line is what the file is for.
 const madeToBeRead = (tokens, i, name) => around(tokens, i).length === 0 && !tokens.some((t) => isName(t, 'export')) && flat(tokens).filter((t) => isName(t, name)).length === 2;
+
+// const mask = (v) => (v ? '[present]' : '-'): a function of this file that
+// only asks about what it is given, and answers with words of its own.
+function hides(tokens, name) {
+  const at = tokens.findIndex((t, k) => isName(t, name) && (isName(tokens[k - 1], ['const', 'let']) && isPunct(tokens[k + 1], '=') || isName(tokens[k - 1], 'function')));
+  const open = at < 0 ? -1 : tokens.findIndex((t, k) => k > at && k < at + 4 && isPunct(t, '('));
+  const close = open < 0 ? -1 : closing(tokens, open);
+  if (close !== open + 2 || tokens[open + 1].type !== 'name') return false;
+  let end = close + 1;
+  if (isPunct(tokens[end], '=>')) end++;
+  if (!isPunct(tokens[end], '(') && !isPunct(tokens[end], '{')) return false;
+  const uses = flat(tokens, end, closing(tokens, end)).map((t, k, all) => (isName(t, tokens[open + 1].value) ? [all[k - 1], all[k + 1]] : null)).filter(Boolean);
+  return uses.length > 0 && uses.every(([a, b]) => isPunct(b, '?') || isPunct(a, '!') || isName(a, 'typeof'));
+}
+const MASKED = 'it goes through a function that is named like one that hides a value, and what that gives back was not followed';
+const COUNTED = 'beside a count of those that failed, pass is most likely a count too';
 
 export function secretInLog(file, tokens, push, text, root, memo = {}) {
   const inBrowser = /x$/.test(file) && IN_BROWSER.test(text);
@@ -927,11 +949,12 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
         if (x.type !== 'name') continue;
         // Inside a masking call, or only tested: skip.
         let masked = false;
+        let by = null;
         let into = null;
         let depth = 0;
         for (let q = k - 1; q >= 0; q--) {
           if (isPunct(arg[q], ')')) depth++;
-          else if (isPunct(arg[q], '(')) { if (depth === 0) { const callee = arg[q - 1]; if (callee?.type === 'name') { if (MASK.test(callee.value) || callee.value === 'Boolean') masked = true; else if (!REWRITES.test(callee.value)) into = callee.value; } } else depth--; }
+          else if (isPunct(arg[q], '(')) { if (depth === 0) { const callee = arg[q - 1]; if (callee?.type === 'name') { if (callee.value === 'Boolean' || hides(tokens, callee.value)) masked = true; else if (MASK.test(callee.value)) by ??= callee.value; else if (!REWRITES.test(callee.value)) into = callee.value; } } else depth--; }
         }
         if (masked) continue;
         let end = k;
@@ -943,14 +966,15 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
         const last = chain.at(-1);
         const before = arg[k - 1];
         if (isPunct(before, '!') || TESTED.test(arg[end + 1]?.value ?? '') || (before?.type === 'punct' && /^[!=]==?$/.test(before.value)) || isName(before, 'typeof')) { k = end; continue; }
+        if (by) { if (SECRET_NAME.test(last) || chain.includes('headers')) unsure ??= { what: chain.join('.'), why: MASKED }; k = end; continue; }
         if (/^(?:req|request)$/.test(chain[0]) && chain.length === 2 && ['headers', 'cookies', 'session'].includes(chain[1]) && !isPunct(arg[end + 1], '(')) what = `the request's ${chain[1]}`;
         else if (chain.includes('headers') && /^(?:authorization|cookie|x-api-key|proxy-authorization)$/i.test(last)) what = `the ${last} header`;
         else if (/^(?:get|header)$/.test(last) && /^(?:req|request|headers?|c|ctx)$/.test(chain.at(-2) ?? '') && isPunct(arg[end + 1], '(') && arg[end + 2]?.type === 'str' && /^(?:authorization|cookie|x-api-key)$/i.test(arg[end + 2].value) && !TESTED.test(arg[end + 4]?.value ?? '') && !isPunct(arg[end + 4], '?')) what = `the ${arg[end + 2].value} header`;
         else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
           const name = chain.join('.');
           // Beside a count of those that failed, pass is a count too.
-          if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail/i.test(y.value))) { k = end; continue; }
-          const why = into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
+          const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^fail/i.test(y.value));
+          const why = counted ? COUNTED : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
             : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
@@ -965,13 +989,15 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
       if (what) break;
     }
     if (!what && !unsure) continue;
-    if (onlyInDevelopment(tokens, i)) continue;
+    const dev = onlyInDevelopment(tokens, i);
+    if (dev?.proof && proved({ check: 'secret-in-log', file, line: t.line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
     let person = what ? null : unsure.why;
+    const sign = dev ? 'a name in the condition around it says development, and where that name gets its value was not followed' : [MASKED, COUNTED].includes(person) ? person : null;
     what ??= unsure.what;
     if (COMMAND.test(file)) person ??= 'it is written to the screen of whoever runs this command, and whether it is ever run where the output is kept, as in CI, was not seen';
     else if (inBrowser && isName(tokens[i - 2], 'console')) person ??= "it is written to the console of the visitor's own browser, and whether a tool here collects that console was not seen";
     push('secret-in-log', file, { line: t.line, column: t.column }, `${file}:${t.line} writes ${what} to the log. Logs are kept longer and read by more people and tools than the systems they record; a token, password or session id in them works for whoever reads it. Log that one was present, masked, never its value.`,
-      "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).", 'static', null, person);
+      "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).", 'static', null, person, sign);
   }
 }
 
@@ -1037,7 +1063,9 @@ function openLicence(root, dir) {
 }
 
 function debugConfig(root, push, gaps) {
-  const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter((f) => outside(f) && !isAside(f));
+  const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter(outside);
+  const said = push;
+  push = (check, file, loc, message, note, detection, doubt, person) => said(check, file, loc, message, note, detection, doubt, person, isAside(file) ? 'it stands in a test, a fixture or a tool that the repository carries, and whether anything is served from there was not seen' : null);
   const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return ''; } };
   const scriptsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { return JSON.parse(read(posix.join(d, 'package.json'))).scripts ?? {}; } catch {} if (d === '.' || d === '/') return {}; } };
   const startIsRun = (dir) => files.some((f) => posix.dirname(f) === dir && (posix.basename(f) === 'Procfile' ? /^web\s*:.*/m.test(read(f)) && RUNS_START.test(read(f).match(/^web\s*:.*/m)[0]) : /^Dockerfile/.test(posix.basename(f)) && saidLast(read(f).split('\n')).some((i) => RUNS_START.test(read(f).split('\n')[i]))));

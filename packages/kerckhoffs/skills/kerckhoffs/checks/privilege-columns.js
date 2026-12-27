@@ -36,6 +36,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { proved } from '../lib/quiet.js';
 import { who } from './rls-disabled.js';
 import { quoteIdent } from '../lib/pgwire.js';
 
@@ -546,7 +547,7 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
     for (const role of ROLES) {
       if (!reach(role, cmd)) continue;
       const may = writable(role, cmd);
-      const named = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
+      const named = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)));
       const free = (list) => [...t.columns].filter((c) => (may === '*' || may.has(c)) && list(c));
       const groups = { named, scoped: free((c) => !named.includes(c) && /^(?:scopes?|permissions?)$/.test(c) && about?.mayHoldAdmin(id, c)), shown: free((c) => !named.includes(c) && shownBy(t, c)) };
       // A role that the policy holds says nothing of the scopes beside it.
@@ -572,11 +573,13 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
         const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));
         const shut = (x) => { const g = asks(x); return !!g?.sure && !above(g); };
         const permissive = t.policies.filter((x) => x.permissive && applies(x) && checkOf(x) && !shut(x));
-        if (!permissive.length) continue;
+        const told = (x, says) => proved({ check: CHECK, file: t.created?.file, line: t.created?.line, route: `${cmd} ${id}` }, says, x?.at);
+        const by = t.policies.find((x) => applies(x) && checkOf(x) && shut(x));
+        if (!permissive.length) { if (by) told(by, 'its policy asks for a right that whoever writes the row must already have'); continue; }
         const restrictive = t.policies.filter((x) => !x.permissive && applies(x));
-        if (restrictive.some(shut)) continue;
+        if (restrictive.some(shut)) { told(restrictive.find(shut), 'a restrictive policy asks for a right that whoever writes the row must already have'); continue; }
         const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
-        if (!open.length) continue;
+        if (!open.length) { told(permissive[0], 'its policy holds the column to a value the caller does not choose'); continue; }
         for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
         // An update filtered on a column also needs a select policy that
         // shows the row; without one it touches nothing [S55], and only an
@@ -594,7 +597,7 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
         else if (kind === 'shown') doubts.add('its policy for reading lets an admin see past the column, and whether the owner of a row may also set it was not seen');
         else if (kind === 'scoped') doubts.add('its own check lets the column hold an admin\'s rights, and whether that is more than whoever writes the row already has was not followed');
         else if (copies.every(Boolean)) doubts.add(copies[0]);
-        else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add('by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read');
+        else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add(about?.older ? 'by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read' : 'by the values it is held to its role is who speaks in a chat, and that nothing is granted by it was not followed');
         else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
         else sure = true;
         for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(functions, tr, cmd, c))) triggered.set(tr.name, tr);

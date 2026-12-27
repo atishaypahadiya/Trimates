@@ -38,6 +38,7 @@ import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
 import { gather } from '../lib/app/notes.js';
+import { takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -137,6 +138,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const asked = new Map();
   enter(root, scope.exclude, scope.word, asked);
   takeSkipped();
+  takeProved();
   const known = [];
   let read = 0;
   let followed = false;
@@ -161,6 +163,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    const proven = takeProved();
+    if (proven.length) run.proved = proven;
   } finally { leave(); }
   // Binary files met while sweeping the tree: skipped and said, not a gap.
   // One a targeted reader also met is a gap, said there and not here.
@@ -338,7 +342,8 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
-    findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+    const found = together(r.findings);
+    findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
   }

@@ -1416,14 +1416,14 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const page = '<!doctype html><html><head><title>x</title></head><body><script src="/a.js"></script></body></html>';
   const node = (extra = '', listen = 'listen(3000)') => `import { createServer } from 'node:http';\ncreateServer((req, res) => {\n  res.setHeader('Content-Type', 'text/html');\n${extra}  res.end('<!doctype html><p>hi</p>');\n}).${listen};\n`;
   const csp = (value) => ({ ...pkg, 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }, null, 1), 'index.html': page });
-  saysOf('a server of a test alone is not the project\'s server', 'nosniff', { ...pkg, 'test/stub.test.js': node() }, '');
+  saysOf('a server of a test alone is not the project\'s server', 'nosniff', { ...pkg, 'test/stub.test.js': node() }, 'hand test/stub.test.js:2');
   saysOf('a server of the app is', 'nosniff', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
   saysOf('a header another file names with a value is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/headers.js': "export const SAFE = { 'X-Content-Type-Options': 'nosniff' };\n" }, 'hand src/server.js:2');
   saysOf('a header that is only read elsewhere is still missing', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/look.js': "export const seen = (res) => res.headers.get('X-Content-Type-Options');\n" }, 'problem src/server.js:2');
   saysOf('a header a proxy sets, in a folder that no package.json covers', 'nosniff', { 'web/package.json': '{"name":"x"}', 'web/src/server.js': node(), 'proxy/Caddyfile': 'example.com {\n\theader {\n\t\tX-Content-Type-Options "nosniff"\n\t}\n\treverse_proxy web:3000\n}\n' }, 'hand web/src/server.js:2');
   saysOf('a file whose own function is called serve, listening on this machine alone', 'nosniff', { ...pkg, 'src/server.js': `${node('', "listen(3000, '127.0.0.1')")}\nasync function serve(work) { return work; }\nserve(1);\n` }, 'hand src/server.js:2');
   saysOf('a server that listens on this machine alone is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node('', "listen(3000, '127.0.0.1')") }, 'hand src/server.js:2');
-  saysOf('a server that sends only JSON needs no Referrer-Policy', 'referrer-policy', { ...pkg, 'src/server.js': "import { createServer } from 'node:http';\ncreateServer((req, res) => { res.end(JSON.stringify({ ok: true })); }).listen(3000);\n" }, '');
+  saysOf('a server that sends only JSON needs no Referrer-Policy', 'referrer-policy', { ...pkg, 'src/server.js': "import { createServer } from 'node:http';\ncreateServer((req, res) => { res.end(JSON.stringify({ ok: true })); }).listen(3000);\n" }, 'hand src/server.js:2');
   saysOf('one that sends a page does', 'referrer-policy', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
   saysOf("base-uri 'self' keeps a base tag from another host", 'csp-missing', csp("default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"), '');
   const none = saidOf('csp-missing', csp("default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'"));
@@ -1431,7 +1431,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
 }
 {
   const app = (body) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/login.js': body });
-  saysOf('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), '');
+  saysOf('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), 'hand src/login.js:2');
   saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
   saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
   saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
@@ -1449,7 +1449,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
     ['a const taken out of a list', 'event', 'const [cookies] = event;'],
   ]) saysOf(`${name}, beside a Map of that name`, 'cookie-flags', app(`const cookies = new Map();\nexport function login(${params}) {\n  ${line} cookies.set('session', 'v');\n}\n`), 'problem src/login.js:3');
   saysOf('a Map that is given another value later', 'cookie-flags', app("let cookies = new Map();\nexport function login(event) {\n  cookies = event.cookies; cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
-  saysOf('a parameter that is a Map', 'cookie-flags', { 'package.json': '{"name":"x"}', 'src/a.ts': "export function keep(cookies: Map<string, string>): void {\n  cookies.set('session', 'v');\n}\n" }, '');
+  saysOf('a parameter that is a Map', 'cookie-flags', { 'package.json': '{"name":"x"}', 'src/a.ts': "export function keep(cookies: Map<string, string>): void {\n  cookies.set('session', 'v');\n}\n" }, 'hand src/a.ts:2');
 }
 {
   const echo = (test, extra = '') => ({ 'src/server.js': `${extra}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (${test}) {\n    res.setHeader('Access-Control-Allow-Origin', origin);\n    res.setHeader('Access-Control-Allow-Credentials', 'true');\n    res.setHeader('Vary', 'Origin');\n  }\n  res.setHeader('Set-Cookie', 'session=1');\n}\n` });
@@ -1678,21 +1678,21 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const problem = 'problem src/schema.ts:3';
   const hand = 'hand src/schema.ts:3';
   saysOf('a schema a request is read with', 'input-bounds', shop('export const post = (req, res) => save(saleSchema.parse(req.body));\n'), problem);
-  saysOf('a schema another server\'s answer is read with', 'input-bounds', shop("export async function sales() {\n  const res = await fetch('https://api.example.com/sales');\n  return saleSchema.parse(await res.json());\n}\n"), '');
-  saysOf('one that a function of the project reads an answer with', 'input-bounds', shop("async function apiGet(path, schema) {\n  const res = await fetch(path);\n  return schema.parse(await res.json());\n}\nexport const sales = () => apiGet('/sales', saleSchema);\n"), '');
+  saysOf('a schema another server\'s answer is read with', 'input-bounds', shop("export async function sales() {\n  const res = await fetch('https://api.example.com/sales');\n  return saleSchema.parse(await res.json());\n}\n"), hand);
+  saysOf('one that a function of the project reads an answer with', 'input-bounds', shop("async function apiGet(path, schema) {\n  const res = await fetch(path);\n  return schema.parse(await res.json());\n}\nexport const sales = () => apiGet('/sales', saleSchema);\n"), hand);
   saysOf('the same function, reading the body it is sent', 'input-bounds', shop('async function read(req, schema) {\n  return schema.parse(await req.json());\n}\nexport const post = (req) => read(req, saleSchema);\n'), problem);
   saysOf('both a request and an answer', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\nexport const docs = { responses: { 200: saleSchema } };\n'), problem);
-  saysOf('only what the app answers', 'input-bounds', shop('export const docs = { responses: { 200: saleSchema } };\n'), '');
+  saysOf('only what the app answers', 'input-bounds', shop('export const docs = { responses: { 200: saleSchema } };\n'), hand);
   saysOf('a list of it that a request is read with', 'input-bounds', shop("import { z } from 'zod';\nconst many = z.array(saleSchema);\nexport const post = (req) => many.parse(req.body);\n"), problem);
   saysOf('a value whose origin was not found is taken for input', 'input-bounds', shop('export const make = (data) => saleSchema.parse(data);\n'), problem);
   saysOf('a part of the body by a name that sounds like a setting', 'input-bounds', shop('export const post = (req) => { const { config } = req.body; return saleSchema.parse(config); };\n'), problem);
   saysOf('a setting that is handed in is left to a person', 'input-bounds', shop('export const check = (config) => saleSchema.parse(config);\n'), hand);
   saysOf('what a middleware kept on the answer', 'input-bounds', shop('export const post = (req, res) => saleSchema.parse(res.locals.sale);\n'), problem);
-  saysOf('the settings of the process', 'input-bounds', shop('export const settings = saleSchema.parse(process.env);\n'), '');
+  saysOf('the settings of the process', 'input-bounds', shop('export const settings = saleSchema.parse(process.env);\n'), hand);
   saysOf('nothing uses it', 'input-bounds', shop('export const x = 1;\n'), hand);
   saysOf('only the upper bound is missing', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()'), hand);
   saysOf('and the field gives its sender something', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()', 'discount'), problem);
-  saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, '');
+  saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, 'hand src/a.test.ts:2');
   const wallet = (body, line = "router.post('/wallet', signedIn, addFunds);") => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/wallet.js': `exports.addFunds = async (req, res) => {\n  ${body}\n  await Wallet.increment({ balance: amount }, { where: { user: req.user.id } });\n  res.json({ ok: true });\n};\n`, 'src/routes.js': `const router = require('express').Router();\nconst { addFunds } = require('./wallet');\n${line}\nmodule.exports = router;\n` });
   const taken = 'const { amount } = req.body;';
   saysOf('a handler that its route takes from another file', 'input-bounds', wallet(taken), 'problem src/wallet.js:3');
@@ -1748,7 +1748,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
 
   const decodes = (token) => serve(`app.get('/a', async (req, res) => { const token = ${token}; const u = jwt.decode(token); res.json(await db.query('select * from t where u = $1', [u.sub])); });`, "const jwt = require('jsonwebtoken');\nconst axios = require('axios');");
   has('a token of its own, or else the caller\'s', 'jwt-unverified', decodes("(await axios.get('https://id.example.com/t')).data.token ?? req.headers.authorization"), 'problem');
-  has('a token of its own', 'jwt-unverified', decodes("(await axios.get('https://id.example.com/t')).data.token"), '');
+  has('a token of its own', 'jwt-unverified', decodes("(await axios.get('https://id.example.com/t')).data.token"), 'hand');
 
   const notes = (where) => serve(`app.get('/notes', async (req, res) => { res.json(await prisma.note.findMany({ where: { ${where} }, include: { customer: true } })); });`);
   has('rows asked for as not published', 'unauthenticated-read', notes('published: false'), 'hand');
@@ -1768,7 +1768,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const kept = (dir) => ({ 'package.json': DEPS, [`${dir}/db.ts`]: `export const url = 'postgres://app:${['q7Vx', 'R2mK', '9bTz', 'W4pL'].join('')}@db.internal:5432/app';\n` });
   has('a password in a folder called contests', 'secret-in-repo', kept('src/contests'), 'problem');
   has('one in a folder called latest', 'secret-in-repo', kept('src/latest'), 'problem');
-  has('one among the integration tests', 'secret-in-repo', kept('src/integration-tests'), '');
+  has('one among the integration tests', 'secret-in-repo', kept('src/integration-tests'), 'hand');
 
   const mounted = (inside) => serve(`app.use('/admin', requireUser);\napp.delete('/orders/:id', async (req, res) => {\n${inside}  await prisma.order.delete({ where: { id: req.params.id } });\n  res.end();\n});`, 'function requireUser(req, res, next) { if (!req.user) return res.status(401).end(); next(); }');
   has('the guard of other routes is no guard of this one', 'deny-by-default', mounted(''), 'problem', { measured: true });
@@ -1797,7 +1797,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   has('several accounts by the addresses that were sent', 'password-hash-sent', people('{ where: { email: { in: req.body.emails } } }'), 'problem');
 
   has('a token of its own, or else the caller\'s, in brackets', 'jwt-unverified', decodes("((await axios.get('https://id.example.com/t')).data.token\n ?? req.headers.authorization)"), 'problem');
-  has('a token of its own, in brackets', 'jwt-unverified', decodes("((await axios.get('https://id.example.com/t')).data.token)"), '');
+  has('a token of its own, in brackets', 'jwt-unverified', decodes("((await axios.get('https://id.example.com/t')).data.token)"), 'hand');
 
   has('a signature check whose answer is kept and never read', 'unauthenticated-read', signed(TELLS, 'const valid = verifySignature(req);'), 'hand');
   has('one whose answer is kept and only logged', 'unauthenticated-read', signed(TELLS, 'const valid = verifySignature(req); console.log(valid);'), 'hand');
@@ -1813,7 +1813,7 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
 
   const link = (before, value) => ({ 'package.json': DEPS, 'link.js': `${before}\nexport function link(session) { const url = new URL('https://example.com/a'); url.searchParams.set('token', ${value}); return fetch(url); }\n` });
   has('a real token, beside a dummy of that name elsewhere', 'secret-in-url', link("function demo() { const token = 'dummy'; return token; }", 'session.token'), 'problem');
-  has('the dummy itself', 'secret-in-url', link("const token = 'dummy';", 'token'), '');
+  has('the dummy itself', 'secret-in-url', link("const token = 'dummy';", 'token'), 'hand');
 
   const seats = (columns, check) => ({ 'package.json': DEPS, 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.api_keys (id uuid primary key, org_id uuid, key_hash text, ${columns}scopes text[], constraint c check (scopes <@ array['read:all','admin:all']::text[]));\nalter table public.api_keys enable row level security;\ncreate policy k on public.api_keys for insert to authenticated with check (${check});\n` });
   const ORG = "org_id::text = (auth.jwt() ->> 'org_id')";
@@ -2876,7 +2876,7 @@ const fileOf = (f) => f.where.locations[0].file;
     'deploy/api/package.json': app({ fastify: '^5.0.0' }), 'runner/package.json': lone, 'runner/run.js': '', 'templates-service/package.json': app({ next: '^15.0.0' }),
     'ui/package.json': { name: 'ui', publishConfig: { access: 'public' }, dependencies: { zod: '^3.0.0' } },
   });
-  ok('dependencies: fixtures, examples, templates, type declarations and a set of manifests with nothing beside them are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'rules/no-radix', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
+  ok('dependencies: fixtures, examples, templates, type declarations and a set of manifests with nothing beside them are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'rules/no-radix', 'scripts/i18n', 'test/fixture/web', 'ui'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
 }
 
 // ---- jwt-unverified: whose token it is, and whether the code runs ----
@@ -2887,13 +2887,13 @@ const fileOf = (f) => f.where.locations[0].file;
     return scan(dir, { only: ['jwt-unverified'] }).findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).join(', ');
   };
   const page = "import { jwtDecode } from 'jwt-decode';\nimport { api } from '@/lib/api';\nexport default function Page() {\n  const token = localStorage.getItem('token') || '';\n  const id = jwtDecode(token).sub;\n  return () => api.post('/salons', { id });\n}\n";
-  ok('jwt: a page marked use client is the client, whatever it posts', judge('use-client', { 'app/page.jsx': `'use client';\n${page.replace("localStorage.getItem('token') || ''", 'readToken()')}` }) === '');
-  ok('jwt: a token read from the device\'s own storage is not a caller\'s', judge('storage', { 'src/a.js': page }) === '');
+  ok('jwt: a page marked use client is the client, whatever it posts', judge('use-client', { 'app/page.jsx': `'use client';\n${page.replace("localStorage.getItem('token') || ''", 'readToken()')}` }).startsWith('info '));
+  ok('jwt: a token read from the device\'s own storage is not a caller\'s', judge('storage', { 'src/a.js': page }).startsWith('info '));
   const store = (from) => `import * as SecureStore from 'expo-secure-store';\nimport { jwtDecode } from 'jwt-decode';\nexport const useAuth = create((set) => ({\n  restore: async () => {\n    try {\n      const stored = ${from};\n      if (stored) { const d = jwtDecode(stored); if (d.exp > 1) return; }\n    } catch (e) { console.error(e); }\n  },\n  login: async (c) => { await api.post('/auth/login', c); },\n}));\n`;
-  ok('jwt: nor one a phone app stored', judge('phone', { 'src/a.js': store("await SecureStore.getItemAsync('token')") }) === '');
+  ok('jwt: nor one a phone app stored', judge('phone', { 'src/a.js': store("await SecureStore.getItemAsync('token')") }).startsWith('info '));
   const action = (body) => `'use server';\nimport { decodeJwt } from 'jose';\nimport { cookies, headers } from 'next/headers';\nexport async function login(state, form) {\n${body}\n}\n`;
   const answer = "  const res = await fetch('https://api.example/login', { method: 'POST', headers: { a: 'b' }, body: form });\n  const result = await res.json();\n  const role = decodeJwt(result.data.token).role;\n  request.headers.get('x');\n  return role;";
-  ok('jwt: a token this server was just answered with is not the caller\'s', judge('answer', { 'app/actions.js': action(answer) }) === '', judge('answer', { 'app/actions.js': action(answer) }));
+  ok('jwt: a token this server was just answered with is not the caller\'s', judge('answer', { 'app/actions.js': action(answer) }) === 'info app/actions.js:7', judge('answer', { 'app/actions.js': action(answer) }));
   const asked = (from) => judge('asked', { 'server.js': `import { jwtDecode } from 'jwt-decode';\nimport http from 'node:http';\nconst cached = localStorage.getItem('t');\nhttp.createServer(async (req, res) => {\n${from}\n  res.end(jwtDecode(token).sub);\n}).listen(1);\n` });
   ok('jwt: a token from the request is the caller\'s', asked('  const token = req.headers.authorization;') === 'error server.js:6', asked('  const token = req.headers.authorization;'));
   ok('jwt: and so is one from the body of the request, read as an answer is', asked('  const request = req;\n  const { token } = await request.json();\n  req.headers.a;') === 'error server.js:8');
@@ -2902,7 +2902,7 @@ const fileOf = (f) => f.where.locations[0].file;
   const param = "import { jwtDecode } from 'jwt-decode';\nconst token = localStorage.getItem('t');\nexport function who(token) {\n  return jwtDecode(token).sub;\n}\nexport const h = (req) => who(req.headers.authorization);\n";
   ok('jwt: a parameter is not the stored value of the same name', judge('param', { 'server.js': param }) === 'error server.js:4', judge('param', { 'server.js': param }));
   const decodes = "const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());\nrequest.headers.a;\n";
-  ok('jwt: a test that reads a token it was given is not judged', judge('spec', { 'e2e/login.spec.ts': decodes, 'tests/a.ts': `import { it } from 'vitest';\n${decodes}` }) === '');
+  ok('jwt: a test that reads a token it was given is not judged', judge('spec', { 'e2e/login.spec.ts': decodes, 'tests/a.ts': `import { it } from 'vitest';\n${decodes}` }).startsWith('info '));
   ok('jwt: a route in a directory named test is', judge('test-route', { 'app/api/test/route.ts': `export async function GET(request) {\n  const token = request.headers.get('authorization');\n  ${decodes}}\n` }) === 'error app/api/test/route.ts:3');
   const late = (name) => `import jwt from 'jsonwebtoken';\nexport const ${name} = async (req, res) => {\n  const u = jwt.verify(req.headers.authorization, process.env.K, { ignoreExpiration: true });\n  res.json(await end(u.sid));\n};\n`;
   const served = (name) => ({ 'controller.js': late(name), 'server.js': `import { ${name} } from './controller.js';\napp.post('/x', ${name});\napp.listen(1);\n` });
@@ -2976,7 +2976,7 @@ const fileOf = (f) => f.where.locations[0].file;
     ok(`functions: one that ${how} asks nobody`, got === 'error public.f', got);
   }
   got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
-  ok('functions: one that compares it in a condition does', got === '', got);
+  ok('functions: one that compares it in a condition does, and with an or beside it is by hand', got === 'info public.f', got);
   const wipe = fn('f', '', 'void', 'delete from public.links') + fn('g', '', 'void', 'delete from public.links');
   got = judge('revoked-not-from-public', `${table}${wipe}revoke all on function public.f() from anon, authenticated;\nrevoke all on function public.g() from public, anon, authenticated;\n`);
   ok('functions: one taken from anon and authenticated and not from public is still open to both', got === 'error public.f', got);
@@ -2995,7 +2995,7 @@ const fileOf = (f) => f.where.locations[0].file;
   got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
   ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
   got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
-  ok('functions: one that only notes who called does not', got === 'error public.wipe', got);
+  ok('functions: one that only notes who called does not', got === 'error public.wipe, info public.note', got);
   const preview = (where, after = "if not found then return; end if;") => fn('preview', '_token text, _email text', 'setof text', `declare l public.links; begin select * into l from public.links x where x.token_hash = ${where}; ${after} return next l.org; end`, 'plpgsql');
   got = [preview("encode(extensions.digest(_token, 'sha256'), 'hex')"), preview('_token'), preview('public.sha256_hex(_email)'), preview('public.sha256_hex(_token)', '')].map((f, k) => judge(`secret-${k}`, table + f)).join(', ');
   ok('functions: a stored hash compared with that of an argument is by hand; one compared as it is, the hash of an address, or no stop after it, is a problem', got === 'info public.preview, error public.preview, error public.preview, error public.preview', got);
@@ -3081,19 +3081,20 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const chat = (check) => `create table public.messages (id uuid primary key, user_id uuid not null references auth.users (id), role text not null ${check});\nalter table public.messages enable row level security;\ncreate policy a on public.messages for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());\n`;
   got = [chat("check (role in ('user', 'assistant', 'system'))"), chat("check (role in ('user', 'assistant', 'admin'))"), chat(''), `${chat("check (role in ('user', 'assistant'))")}alter table public.messages drop constraint messages_role_check;`].map((x, k) => judge(`chat-${k}`, x)).join(' / ');
-  ok('privilege columns: a role that is who speaks in a chat is no power; one that may be admin, or anything, is', got === ` / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
+  ok('privilege columns: a role that is who speaks in a chat is by hand; one that may be admin, or anything, is', got === `info public.messages insert, info public.messages update / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
 
   const said = (name, more, check = "check (role in ('user', 'assistant'))") => judge(name, chat(check) + more);
   const both = 'error public.messages insert, error public.messages update';
+  const chatOnly = 'info public.messages insert, info public.messages update';
   for (const [how, more, want] of [
     ['dropped and added again without its check', "alter table public.messages drop column role; alter table public.messages add column role text;", both],
     ['given another type', "create type public.any_role as enum ('admin', 'user');\nalter table public.messages drop constraint messages_role_check;\nalter table public.messages alter column role type public.any_role using role::public.any_role;", both],
     ['altered in a form that is not read', 'alter table public.messages alter column role add generated always as identity;', both],
-    ['added again if it does not exist', 'alter table public.messages add column if not exists role text;', ''],
-    ['given a default', "alter table public.messages alter column role set default 'user';", ''],
+    ['added again if it does not exist', 'alter table public.messages add column if not exists role text;', chatOnly],
+    ['given a default', "alter table public.messages alter column role set default 'user';", chatOnly],
   ]) {
     got = said(`column-${how.replace(/\W/g, '-')}`, more);
-    ok(`migrations: a column ${how} ${want ? 'may hold anything' : 'holds what it did'}`, got === want, got);
+    ok(`migrations: a column ${how} ${want === both ? 'may hold anything' : 'holds what it did'}`, got === want, got);
   }
   got = judge('column-retyped', `create type public.who as enum ('user', 'assistant');\ncreate type public.any_role as enum ('admin', 'user');\n${chat('').replace('role text', 'role public.who')}alter table public.messages alter role set data type public.any_role;`);
   ok('migrations: a new type takes the place of the old one', got === both, got);
@@ -3382,7 +3383,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(A, 'an argument of a stage that is not shipped is not in the image', { Dockerfile: arg }, 'nothing');
   says(A, 'the same argument passed by a workflow is kept by the build', { Dockerfile: arg, '.github/workflows/image.yml': 'jobs:\n  a:\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          build-args: |\n            NPM_TOKEN=${{ secrets.NPM_TOKEN }}\n' }, 'problem');
   says(A, 'an argument of the shipped stage is in its history', { Dockerfile: 'FROM node:22 AS build\nFROM node:22\nARG NPM_TOKEN\n' }, 'problem');
-  says(A, "PostHog's project key is public", { Dockerfile: 'FROM node:22\nARG POSTHOG_API_KEY\n' }, 'nothing');
+  says(A, "PostHog's project key is public", { Dockerfile: 'FROM node:22\nARG POSTHOG_API_KEY\n' }, 'by hand');
   says(A, 'and its personal key is not', { Dockerfile: 'FROM node:22\nARG POSTHOG_PERSONAL_API_KEY\n' }, 'problem');
 }
 
@@ -3391,7 +3392,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const C = 'secret-fallback';
   const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
   const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
-  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45'], ['JWT_REFRESH', '30 days']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
+  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45'], ['JWT_REFRESH', '30 days']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   says(C, 'a secret of digits is one', of("export const x = process.env.JWT_SECRET || '123456';"), 'problem');
   says(C, 'a check above it that stops production', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'nothing');
   says(C, 'a check that only warns stops nothing', of(`if (!process.env.JWT_SECRET) console.warn('unset');\n${jwt}`), 'problem');
@@ -3407,7 +3408,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a schema that requires it', of(jwt, schema('')), 'by hand');
   says(C, 'a schema that has it optional', of(jwt, schema('.optional()')), 'problem');
   says(C, 'the one place that verifies refuses to without it', of(jwt, { 'src/auth.js': "export const auth = async (c, next) => {\n  const secret = process.env.JWT_SECRET;\n  if (!secret) { return c.json({ error: 'x' }, 500); }\n  await verify(c, secret);\n};\n" }), 'by hand');
-  says(C, 'the settings of a test runner', { 'playwright.config.ts': "export default { env: { ENCRYPTION_KEY: process.env.ENCRYPTION_KEY ?? 'only-for-tests' } };\n" }, 'nothing');
+  says(C, 'the settings of a test runner', { 'playwright.config.ts': "export default { env: { ENCRYPTION_KEY: process.env.ENCRYPTION_KEY ?? 'only-for-tests' } };\n" }, 'by hand');
   says(C, "words where another company's key goes", of("export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';"), 'by hand');
   says(C, "words where the app's own key goes", of("export const key = process.env.ADMIN_API_KEY ?? 'change-me-here';"), 'problem');
   says(C, 'a value the browser gets anyway', of("export const key = import.meta.env.VITE_API_KEY || 'dev-key-change-me';"), 'by hand');
@@ -3428,10 +3429,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const words = ['sk', 'live', 'website', 'secret', '4173'].join('_');
   const drawn = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_');
   const url = (password, host) => `postgres${'://'}shop:${password}@${host}:5432/shop`;
-  says(R, 'words with a live prefix are no key', { 'src/pay.js': `export const k = '${words}';\n` }, 'nothing');
+  says(R, 'words with a live prefix are no key', { 'src/pay.js': `export const k = '${words}';\n` }, 'by hand');
   says(R, 'a drawn one is', { 'src/pay.js': `export const k = '${drawn}';\n` }, 'problem');
-  says(R, 'words in an example file, under the name of a key', { '.env.example': `STRIPE_SECRET_KEY=${['sk', 'test', 'your', 'stripe', 'key'].join('_')}\n` }, 'nothing');
-  says(R, 'a database on a private name in a test', { 'test/url.test.js': `split('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'nothing');
+  says(R, 'words in an example file, under the name of a key', { '.env.example': `STRIPE_SECRET_KEY=${['sk', 'test', 'your', 'stripe', 'key'].join('_')}\n` }, 'by hand');
+  says(R, 'a database on a private name in a test', { 'test/url.test.js': `split('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'by hand');
   says(R, 'the same address in code', { 'src/db.js': `connect('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'problem');
   says(R, 'a password of words for a public host, in a test', { 'test/url.test.js': `split('${url('orchard', 'db.shop.com')}');\n` }, 'by hand');
   says(R, 'a drawn password for a public host, in a test', { 'test/url.test.js': `split('${url('q7Rt2LmZx9Kd', 'db.shop.com')}');\n` }, 'problem');
@@ -3439,7 +3440,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(R, 'a private key in a test', { 'test/sign.test.js': `const key = \`${pem}\`;\n` }, 'by hand');
   says(R, 'a private key in code', { 'src/sign.js': `const key = \`${pem}\`;\n` }, 'problem');
   const L = 'live-key-in-tests';
-  says(L, 'words with underscores between them', { 'test/pay.test.js': `const k = '${words}';\n` }, 'nothing');
+  says(L, 'words with underscores between them', { 'test/pay.test.js': `const k = '${words}';\n` }, 'by hand');
   says(L, 'words written as one still set scanners off', { 'test/pay.test.js': `const k = '${['sk', 'live', 'thisisnotakeybutlookslikeone'].join('_')}';\n` }, 'problem');
   says(L, 'a drawn one', { 'test/pay.test.js': `const k = '${drawn}';\n` }, 'problem');
 }
@@ -3452,11 +3453,11 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the id of the session a cookie carries', at("const sessionId = req.cookies.sid;\nlog.info({ sessionId }, 'in');"), 'problem');
   says(C, "a record's id in a file that reads a cookie for something else", at("const lang = req.cookies.lang;\nfor (const sessionId of old) log.info({ sessionId });"), 'by hand');
   says(C, 'a certain one behind an unsure one', at("log.info(sessionId, password);"), 'problem');
-  says(C, 'how many passed', at('console.log(`pass ${c.pass} fail ${c.fail}`);'), 'nothing');
+  says(C, 'how many passed', at('console.log(`pass ${c.pass} fail ${c.fail}`);'), 'by hand');
   says(C, 'a password called pass', at('console.log(`login ${c.user} ${c.pass}`);'), 'problem');
   says(C, 'one header picked by name', at("log.warn({ agent: request.headers?.['user-agent'] });"), 'nothing');
   says(C, 'the header that signs in, picked the same way', at("log.warn({ a: request.headers?.['authorization'] });"), 'problem');
-  says(C, 'only in development', at("if (env.ENVIRONMENT === 'development') { console.log(`code ${options.otp}`); }"), 'nothing');
+  says(C, 'only in development', at("if (env.ENVIRONMENT === 'development') { console.log(`code ${options.otp}`); }"), 'by hand');
   says(C, 'after production has left', at("function send() {\n  if (process.env.NODE_ENV === 'production') { return post(otp); }\n  console.log(otp);\n}"), 'nothing');
   says(C, 'only in production', at("if (env.ENVIRONMENT === 'production') { console.log(`code ${options.otp}`); }"), 'problem');
   says(C, 'in development or with a switch', at("if (env.ENVIRONMENT === 'development' || verbose) { console.log(options.otp); }"), 'problem');
@@ -3498,7 +3499,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
   says(C, 'a server in a folder for development', at('done.searchParams.set("token", tokens.accessToken);', 'web/dev/preview/api.js'), 'by hand');
   says(C, 'the same in the app', at('done.searchParams.set("token", tokens.accessToken);', 'web/devices/api.js'), 'problem');
-  says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'nothing');
+  says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'by hand');
   const P = 'pii-in-url';
   says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
   says(P, 'params of a call that is not HTTP', at("api.proxy({ action: 'find', params: { type: 'customer', email } });"), 'by hand');
@@ -3523,7 +3524,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a drawn password in a compose file for development', db(open, 'k3Jx9QpL2vTz', 'compose.dev.yaml'), 'problem');
   says(C, 'a switch', { 'compose.yaml': 'services:\n  db:\n    environment:\n      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"\n' }, 'nothing');
   says(C, 'words that sign tokens, on a service that opens no port', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: supersecret\n' }, 'problem');
-  says(C, 'a value that says it is fake', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: fake-secret\n' }, 'nothing');
+  says(C, 'a value that says it is fake', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: fake-secret\n' }, 'by hand');
   says(C, 'an address with no password in it', { '.env': 'DATABASE_URL=file:./dev.db\n' }, 'nothing');
   says(C, 'a password that a quote keeps from being filled in', { '.env': "DATABASE_URL='postgres://${U}:${P}@db:5432/shop'\n" }, 'problem');
   says(C, 'an environment file for tests', { '.env.test': 'JWT_SECRET=k3Jx9QpL2vTz\n' }, 'by hand');
@@ -3537,7 +3538,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(P, 'a read written in the text of a string', vite('export const sample = "<script>log(import.meta.env.VITE_API_SECRET)</script>";'), 'nothing');
   says(P, 'a read in code', vite('export const s = import.meta.env.VITE_API_SECRET;'), 'problem');
   says(P, 'a read in the hole of a template', vite('export const s = `a ${import.meta.env.VITE_API_SECRET}`;'), 'problem');
-  says(P, "the address of Firebase's database", vite('export const s = import.meta.env.VITE_FIREBASE_DATABASE_URL;'), 'nothing');
+  says(P, "the address of Firebase's database", vite('export const s = import.meta.env.VITE_FIREBASE_DATABASE_URL;'), 'by hand');
   says(P, 'the address of any other', vite('export const s = import.meta.env.VITE_DATABASE_URL;'), 'problem');
 }
 
@@ -3567,9 +3568,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the body of every request, where none does', { 'src/a.js': hook, 'src/order.js': 'export const order = (req) => { const { sku } = req.body; return place(sku); };\n' }, 'nothing');
   says(C, 'the header that signs in, asked for by name', at("console.log(c.req.header('Authorization'));"), 'problem');
   says(C, 'another header asked for by name', at("console.log(c.req.header('X-Request-Id'));"), 'nothing');
-  says(C, 'not in production, asked of a function', at("if (!isProd(env)) { console.log(resetToken); return; }"), 'nothing');
+  says(C, 'not in production, asked of a function', at("if (!isProd(env)) { console.log(resetToken); return; }"), 'by hand');
   says(C, 'a secret made only to be read off the screen', at("const sessionSecret = make();\nlogger.info('secret', sessionSecret);"), 'by hand');
-  says(C, 'a count called pass beside failN', at('console.log(`pass=${pass} fail=${failN}`);'), 'nothing');
+  says(C, 'a count called pass beside failN', at('console.log(`pass=${pass} fail=${failN}`);'), 'by hand');
 }
 
 // secret-in-url: a key in an address that an error's text carries to the caller.

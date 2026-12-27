@@ -484,7 +484,7 @@ export function run(root) {
           || (isName(t, ['followRedirects', 'followRedirect']) && isPunct(o[k + 1], ':') && isName(o[k + 2], 'false'))
           || (isName(t, ['agent', 'dispatcher']) && o.slice(k + 2, k + 6).some((x) => x.type === 'name' && AGENT.test(x.value))));
       });
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(file, text, tokens);
       if (redirectsOff && quiet.weigh(calls.map((c) => hostHeld(own, from, c.at, HOST_PARTS)).reduce((x, y) => x && y))) continue;
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');

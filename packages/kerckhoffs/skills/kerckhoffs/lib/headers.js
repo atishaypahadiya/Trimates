@@ -235,15 +235,16 @@ const SERVER = /\b(?:express|createServer|helmet|setHeader|writeHead|disable|sec
 // Next.js runs it before every page its matcher covers.
 const MIDDLEWARE = /(?:^|\/)(?:middleware|proxy)\.[jt]s$/;
 
-export function headersOf(root, gaps, perFile) {
+// all: tests and tools too, for a reader that says which of what it finds stands there.
+export function headersOf(root, gaps, perFile, all = false) {
   const map = new Map();
-  const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?[jt]s|[jt]sx)$/.test(n) || SERVER_CONFIG.test(n)).filter((f) => outside(f) && !isTool(f));
+  const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?[jt]s|[jt]sx)$/.test(n) || SERVER_CONFIG.test(n)).filter((f) => outside(f) && (all || !isTool(f)));
   const proxied = [];
   for (const file of files) perFile(gaps, file, () => {
     const name = posix.basename(file);
     // A proxy's folder often has no package.json over it.
     if (SERVER_CONFIG.test(name)) {
-      if (isTest(file)) return;
+      if (!all && isTest(file)) return;
       decode(readFileSync(join(root, file))).split('\n').forEach((line, i) => {
         const m = line.match(/^\s*(?:add_header\s+|(?:header\s+)?[+?>]?)(Content-Security-Policy|X-Content-Type-Options|Referrer-Policy)\s+\S/i);
         if (m) proxied.push({ name: m[1].toLowerCase(), file, line: i + 1 });
@@ -253,7 +254,7 @@ export function headersOf(root, gaps, perFile) {
     const proj = projectOf(root, file);
     if (proj === null) return;
     const p = project(map, proj);
-    if (isTest(file)) {
+    if (!all && isTest(file)) {
       const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
       if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
       return;

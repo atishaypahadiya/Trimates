@@ -43,10 +43,11 @@ import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { keysInErrors } from '../lib/key-in-error.js';
-import { saysFake } from '../lib/made-up.js';
+import { MADE_UP, saysFake } from '../lib/made-up.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { outsideRoutes } from '../lib/aside.js';
@@ -89,8 +90,7 @@ function secretValue(toks, resolve = (k) => k, at = {}) {
   const names = flat.filter((t) => t.type === 'name');
   if (!names.length || toks.some((t) => isPunct(t, '('))) return null;
   const last = names[names.length - 1].value;
-  if (ONE_TIME.test(names.map((n) => n.value).join('.'))) return null;
-  return HOLDS.test(last) ? { what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last, plain: names.length === 1 } : null;
+  return HOLDS.test(last) ? { once: ONE_TIME.test(names.map((n) => n.value).join('.')), what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last, plain: names.length === 1 } : null;
 }
 
 // Whether a name declared at token k is the one meant at token i: its block is still open there.
@@ -369,8 +369,12 @@ const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
 function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
-  if (schemeOf(q.text) === 'otpauth' || onlyInDevelopment(tokens, i)) return { safe: true };
-  if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { safe: true };
+  const dev = onlyInDevelopment(tokens, i);
+  if (schemeOf(q.text) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
+  if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
+  if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
+  if (v.once) return { sign: 'its name says that it is made to be used once, and whether it is used up was not seen' };
+  if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { sign: MADE_UP };
   if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
   if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
@@ -398,7 +402,7 @@ export function run(root) {
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     sources.push({ file, tokens });
     const counts = {};
-    const report = (at, param, v, how, fragment = false, unsure = false, why = null) => {
+    const report = (at, param, v, how, fragment = false, unsure = false, why = null, sign = null) => {
       counts[param] = (counts[param] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
       const said = finding({
@@ -424,13 +428,14 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: 'Move the secret out of the URL: into the Authorization header or the header the API documents for keys, or into the body of a POST. For a session, use a cookie (HttpOnly, Secure, SameSite) instead of a token in a link. If the URL was ever logged, rotate the secret.' },
         }, file),
       }, { forbidden: v.value ? [v.value] : [] });
-      findings.push(why ? byHand(said, why) : said);
+      findings.push(sign ? aside(said, sign) : why ? byHand(said, why) : said);
     };
     for (const q of paramsIn(tokens)) {
       if (!PARAM.test(q.param) || q.reach === 'body') continue;
       const v = secretValue(q.toks, resolve, { file, text });
       const so = v && settled(q, v, tokens, text, file);
-      if (v && !so.safe) report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why);
+      if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;
+      report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why, so.sign);
     }
   });
   const told = {};

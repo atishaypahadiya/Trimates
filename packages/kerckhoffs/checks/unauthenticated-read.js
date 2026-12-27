@@ -13,9 +13,10 @@
 //     of a client, in a database that is not a file on somebody's computer.
 // So is an answer made by a function that asks who is calling, where the route
 // hands it a caller written in the code and never looks at the request's.
-// Where one of those is missing it is left to a person.
+// Where one of those is missing it is left to a person, and so are rows picked
+// for being public, published or shared.
 //
-// Silent: rows picked for being public, published or shared, the row of a
+// Silent: the row of a
 // site's single owner, tables of places and products, and Hono and Fastify.
 //
 // Not seen: a page rendered on the server, a table that is not declared in
@@ -223,7 +224,7 @@ export function run(root) {
     const ctx = follow.own(file, text, tokens);
     for (const r of routes) {
       if (r.kind === 'action' ? false : r.method !== 'GET') continue;
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'unauthenticated-read', file, line: r.line, route: `${r.method} ${r.path}` });
       const h = handlerOf(r, file, tokens, flow);
       if (!h && read.text.length > LARGEST) { gaps.push(`${file}: too large to follow, so what its routes answer with was not judged`); break; }
       if (!h) continue;

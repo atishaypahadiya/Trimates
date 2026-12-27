@@ -56,7 +56,7 @@ import { excluded, readScope } from '../lib/scope.js';
 import { decode } from '../lib/isolate.js';
 import { TEXT, NAMED, TESTY } from './secret-in-repo.js';
 import { doubtOfKey } from '../lib/made-up.js';
-import { byHand } from '../lib/by-hand.js';
+import { aside } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -248,13 +248,12 @@ export function run(root) {
         if (k.key.public || current.has(k.value)) continue;
         if (k.key.test && TESTY.test(v.path)) continue;
         const doubt = doubtOfKey(k.key, k.value, v.path);
-        if (doubt?.safe) continue;
         const h = hits.get(k.value);
         const was = h ? h.pushed : false;
         const now = pushed(v.id);
         const any = was === true || now === true ? true : was === null || now === null ? null : false;
         // Doubted only where every version that holds it is: a test may use a key that code once held too.
-        const why = h && !h.why ? null : doubt?.why ?? null;
+        const why = h && !h.why ? null : doubt?.why ?? doubt?.safe ?? null;
         if (!h || i < h.index) hits.set(k.value, { k, v, index: i, pushed: any, why });
         else { h.pushed = any; h.why = why; }
       }
@@ -304,7 +303,7 @@ export function run(root) {
           },
         }, v.path),
       }, { forbidden: [k.value] });
-      findings.push(why ? byHand(found, why) : found);
+      findings.push(why ? aside(found, why) : found);
     }
 
     const cutAt = (v) => `${v.commit.slice(0, 12)} (${new Date(v.time * 1000).toISOString().slice(0, 10)})`;

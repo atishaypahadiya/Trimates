@@ -376,9 +376,9 @@ Supabase's sb_secret_ prefix. Bound at module level (const admin =
 createClient(...)) and used in a handler, or made inside one.
 A route acts for a user when it authenticates the caller (lib/routes.js:
 auth middleware, a guard at the handler's top level, or an if (session)
-block around the use) and is not an admin route (middleware or a guard
-naming admin, staff or role): an admin route acting across users, a job
-and a webhook are what the secret key is for.
+block around the use) and lets in others than administrators: an admin
+route acting across users, a job and a webhook are what the secret key is
+for. A route that is only named for administrators is left to a person.
 
 Not followed: a client passed through another module or a helper
 function, and routes lib/routes.js does not read.
@@ -403,13 +403,12 @@ Read per route (lib/routes.js), on routes that authenticate the caller
     a name taken from them (const { id } = req.params, const id = ...);
   - a data access that uses it: a call (db.query, .from, .eq, findById,
     findUnique, findOne, update, delete, ...) whose arguments name it;
-  - no reference to the caller's id anywhere in the handler (req.user.id,
-    session.user.id, user.id, claims.sub, a userId taken from them, or
-    auth.uid() in the SQL), which is what a scoped query or an owner
-    comparison needs.
+  - no query held to the caller's id (req.user.id, session.user.id,
+    claims.sub, a userId taken from them), and no comparison with it that
+    refuses before a row is changed, or before one that is read is sent.
 A table the migrations create without an owner-like column (user_id,
 owner_id, author_id, account_id, created_by, ...) holds shared rows,
-such as products, and is not judged. The migrations are the route's own
+such as products, and is left to a person. The migrations are the route's own
 project's (the directory with its package.json) and those in the
 directories above it; a sibling project's never count.
 
@@ -417,9 +416,9 @@ A helper that is handed the id and the caller, and refuses, is followed
 (lib/guards.js); one whose code is not here leaves it to a person.
 
 The commonest shape only: ownership checked in middleware that loads the
-record, or by row-level security, is not seen, and a handler that names
-the caller for another purpose passes. lib/routes.js
-says which routes are not read.
+record, or by row-level security, is not seen. A handler that
+names the caller for something else is left to a person. lib/routes.js says
+which routes are not read.
 ```
 
 ## checks/unauthenticated-write.js
@@ -479,9 +478,10 @@ is a problem where all of this is in the code:
     of a client, in a database that is not a file on somebody's computer.
 So is an answer made by a function that asks who is calling, where the route
 hands it a caller written in the code and never looks at the request's.
-Where one of those is missing it is left to a person.
+Where one of those is missing it is left to a person, and so are rows picked
+for being public, published or shared.
 
-Silent: rows picked for being public, published or shared, the row of a
+Silent: the row of a
 site's single owner, tables of places and products, and Hono and Fastify.
 
 Not seen: a page rendered on the server, a table that is not declared in
@@ -582,9 +582,10 @@ read): a localStorage or sessionStorage read of a flag named for a role
 (isAdmin, role, staff, permissions) or for sign-in (loggedIn, isAuth,
 signedIn), and the API paths the same file calls (fetch, axios, ky, $).
 Server side (lib/routes.js): the routes those calls reach. A role flag
-needs the route to check a role (middleware or a guard naming admin,
-role or staff, or the handler reading the caller's role); a sign-in flag
-needs it to authenticate the caller. Judged on writes, and on reads whose
+needs the route to refuse whoever has another role, and a sign-in flag
+needs it to refuse whoever is not signed in. Where something is only named
+for that (requireAdmin, and its code was not followed to a refusal), it is
+left to a person. Judged on writes, and on reads whose
 path names something private (admin, account, orders, users, stats, ...):
 a public catalogue read from a signed-in page is not a finding.
 
@@ -690,12 +691,12 @@ What counts as a secret:
     service_role JWT), error;
   - in an .env file, a file a compose file names as an env_file, or a
     compose service's environment: a variable whose name says secret (as
-    in secret-public-prefix) with a value that is not a placeholder,
+    in secret-public-prefix) with a value,
     warning: the name is the evidence, not the value. ${VAR} is Compose
     filling the value in, not a value. A Resend variable's re_ value is a
     key (lib/keys.js, classifyNamed).
-    Nothing is written by an address with no password in it, or by words
-    that say they are fake. Left to a person: a password of words on a
+    Nothing is written by an address with no password in it. Left to a
+    person: words that say they are fake or to be filled in; a password of words on a
     container that opens no port to other machines, or in a compose file
     for development, a local database's, and an environment file of tests.
   - in a Hono or Fastify app: a text in the code that a token is checked
@@ -796,12 +797,11 @@ plus JWT, SIGNING, HMAC, SALT, API_KEY, SESSION_KEY, COOKIE_KEY and
 ENCRYPTION_KEY) or the literal is a key its issuer documents as secret.
 Not reported: an empty literal (the variable is then simply unset), a
 name for where a secret lives (_FILE, _PATH, _DIR, _URL) or for something
-about one (JWT_EXPIRES_IN, API_KEY_PREFIX), a length of time, and code
-under tests, fixtures and examples or in a test runner's settings, which
-never runs in production. Nor one the app does not start with: a check in
+about one (JWT_EXPIRES_IN, API_KEY_PREFIX), and code
+under tests, fixtures and examples, which never runs in production. Nor one the app does not start with: a check in
 the same place that throws or exits in production when the variable is
 unset or still the literal (lib/runs-when.js).
-Left to a person: such a check, or a schema that requires the variable, in
+Left to a person: a test runner's settings; a length of time; such a check, or a schema that requires the variable, in
 another file; a password a database container is given with no default,
 which it does not start without; a script run by hand; a made-up key to another company's
 API; a value under a prefix that puts it in the browser; and the login of
@@ -883,9 +883,9 @@ template, searchParams.set or .append, new URLSearchParams({ ... }), and
 axios's params. The parameter's name says email or phone (email, e_mail,
 emailAddress, phone, phone_number, mobile, tel, msisdn), and its value is
 an expression, not a literal: a fixed address in code is the app's own.
-Not reported: a link in a one-time email flow (reset, verify, invite,
-confirm, magic link, unsubscribe), where the address identifies the
-account the link was sent to; and a line that runs only in development.
+Not reported: a line that runs only in development. Left to a person: a link
+in a one-time email flow (reset, verify, invite, confirm, magic link,
+unsubscribe), where the address identifies the account it was sent to.
 A params object that no HTTP call is seen to take is left to a person.
 
 A warning (SHOULD): the name is the evidence that the value is personal.
@@ -973,8 +973,10 @@ Read per route handler, and across client files, with lib/body.js:
     thought of.
 In client code, a whole form (Object.fromEntries(new FormData(form)))
 passed to a database client's insert, update or upsert.
-A body passed through a schema first is what the schema allows, and not
-reported (lib/body.js).
+A body that goes through a zod object first is what that names, and is not
+reported, unless it lets the other fields through (passthrough, loose,
+catchall). One that goes through anything else first, and one kept whole
+under a single key, are left to a person.
 ```
 
 ## checks/client-derived-value.js
@@ -998,10 +1000,10 @@ tier, and their _cents and snake_case forms), read directly
 in the arguments of a write: an insert, update, upsert, create (a
 payment intent or checkout session too), save, or SQL that inserts or
 updates. A field only compared (if (req.body.total !== total)) is not
-used, and admin routes may set what they like.
+used. An administrator may set what they like, where whoever is none is
+refused; a route that is only named for one is left to a person.
 
-An owner held to the caller first, and a state held to a list that says
-nothing is paid or approved, are the client's to send. A state of something
+An owner held to the caller first is the client's to send. A state of something
 nobody pays for, and the price of a thing somebody offers, are left to a
 person: the code does not say whose word they are.
 
@@ -1027,13 +1029,14 @@ Two shapes, in JavaScript and TypeScript route handlers and schemas:
     amount, price, tip, discount, seats, units, credits, points, days,
     nights, guests, percent, and _cents or Cents forms; lib/body.js),
     used in a write, a payment create or arithmetic, in a handler that
-    does not bound it: two comparisons on it (quantity < 1 ||
-    quantity > 99), or a clamp (Math.min and Math.max around it);
+    does not bound it: a refusal below one end and above the other
+    (if (quantity < 1 || quantity > 99) return ...), or a clamp (Math.min
+    and Math.max around it);
   - a schema (z.object({ ... })) giving such a field a number type
     without both a lower bound (min, gte, gt, positive, nonnegative)
     and an upper one (max, lte, lt).
-A single comparison is reported too: which side it checks is not read,
-and the rule asks for both. A database check constraint is a second
+A single comparison is reported too, since the rule asks for both. Two that
+refuse nothing, or were not followed to a refusal, are left to a person. A database check constraint is a second
 line, not the server-side check the rule asks for.
 
 Outside Hono and Fastify a handler kept apart from its route is read too, for
@@ -1044,7 +1047,7 @@ Said to be checked by hand, where no Hono or Fastify app is followed: a
 field of a schema that only the upper bound is missing from, unless it
 gives its sender something (GIVES); a schema that reads what a call or a
 model gave back, or that nothing uses; a handler that staff alone reach.
-A schema of the app's own answers is not reported (lib/schema-use.js).
+So is a schema of the app's own answers (lib/schema-use.js).
 ```
 
 ## checks/flow-order.js
@@ -1130,10 +1133,9 @@ app that authenticates by a bearer token in a header only is not
 exposed, and not judged.
 Per route, in such an app, two findings:
   - POST, PUT, PATCH and DELETE routes that authenticate the caller
-    (lib/routes.js) with no forgery check before them: middleware named
-    for one (csrf, csurf, xsrf, doubleCsrf, lusca, sameOrigin,
-    checkOrigin, fetchSite) or a handler reading Sec-Fetch-Site, Origin,
-    or a CSRF header itself. One finding per file, naming every such
+    (lib/routes.js) with no forgery check before them. One that is only
+    named for one (csrf, csurf, xsrf, doubleCsrf, lusca, sameOrigin,
+    checkOrigin, fetchSite) is left to a person. One finding per file, naming every such
     route, since one middleware fixes them all;
   - a GET route that writes (an insert, update or delete, as
     unauthenticated-write reads them), which no forgery check can
@@ -1287,8 +1289,8 @@ checks, judged per project (the directory holding package.json):
                                  for a caller who is not signed in
 A route handler calling a managed auth service (Supabase auth's
 signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
-verifyOtp) is limited by that service: noted, not reported (LIM-01 asks
-for that to be recorded). A limit is also looked for in the functions the
+verifyOtp) is limited by that service, and is left to a person, since
+how is not in the code. A limit is also looked for in the functions the
 handler calls and in what runs before its router where that is mounted
 (lib/guards.js). Not read: one applied by the host (a WAF, an edge rule).
 A route that takes only a long random token, and a costly one behind a
@@ -1460,11 +1462,11 @@ Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
                          or session id (resetToken, STRIPE_SECRET_KEY,
                          DATABASE_URL), an address or object that carries
                          one, the whole environment, or a request's body
-                         with a password in it, not passed through a function
-                         named for masking (mask, redact, hash, scrub,
-                         truncate) and not only tested (x ? ... : ...).
-                         Not one that runs only in development. Left to a
-                         person: the id of a session the file does not take
+                         with a password in it, and not only tested
+                         (x ? ... : ...). Not one that runs only in
+                         development. Left to a person: one passed through a
+                         function named for masking (mask, redact, hash,
+                         scrub, truncate), the id of a session the file does not take
                          from a sign-in, a script run by hand, the browser's
                          console, a value the line above it refused, and one
                          handed to a function whose result is logged.
@@ -1655,15 +1657,16 @@ a new function unless execute is revoked from PUBLIC, and in Supabase
 from anon and authenticated too [S117]. Reported:
   function-definer-exposed: a security definer function (not a trigger
     function) in an exposed schema that anon or authenticated may execute,
-    whose body reads or writes a table and never asks who is calling
-    (auth.uid(), auth.role(), auth.jwt(), the request's JWT claims, a
-    helper named is_, has_, can_, check_, require_ or assert_, or a
-    query that asks, where a condition turns on its answer); an error
+    whose body reads or writes a table and does not hold every step of it
+    to who is calling (auth.uid(), auth.role(), auth.jwt(), the request's
+    JWT claims), by a condition or by a refusal before it; an error
     when anon or anyone who signs up can call it, else a warning. Also an
     error: a body that raises when auth.uid() is not null, or when the
     role is authenticated, which shuts signed-in users out and lets
     anonymous callers in [S33, lints 0028 and 0029];
-    To check by hand: a body that calls a function in several steps which
+    To check by hand: a body that names who is calling, or a helper named
+    is_, has_, can_, check_, require_ or assert_, where what that decides
+    was not followed; one that calls a function in several steps which
     knows who is calling; one that compares the hash of an argument with a
     stored one, so its caller holds a secret; and a yes-or-no question that
     a policy asks, which its callers must be able to run;

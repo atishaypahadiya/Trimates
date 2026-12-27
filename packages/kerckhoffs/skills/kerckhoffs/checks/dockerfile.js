@@ -52,6 +52,7 @@ import { globMatcher } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { stagesOf } from '../lib/stages.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -60,7 +61,7 @@ export const BUILD_ARG = 'secret-build-arg';
 export const CHECKS = [COPIES_ENV, BUILD_ARG];
 
 const DOCKERFILE = /^(?:Dockerfile(?:\.[\w.-]+)?|[\w.-]+\.Dockerfile|Containerfile)$/;
-const EXAMPLE = /\.(?:exemple|example|sample|template|dist|defaults?)$/i;
+const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|x{3,}|\*{3,})$/i;
 const MAX = 1024 * 1024;
@@ -74,11 +75,11 @@ function secretArg(name) {
   const words = name.toUpperCase().split(/_+/).filter(Boolean);
   const hit = ARG_SECRET.find((seq) => words.some((_, i) => seq.every((w, j) => words[i + j] === w)));
   if (!hit || ARG_SAFE.some((w) => words.includes(w)) || ARG_FLAG.includes(words[0])) return null;
-  // PostHog's project key only sends events and is meant to be public; its personal key is a secret.
-  if (words.includes('POSTHOG') && !words.includes('PERSONAL') && hit.join('_') === 'API_KEY') return null;
   if (hit.join('_') !== 'DATABASE_URL' && ARG_ABOUT.includes(words.at(-1))) return null;
   return hit.join('_');
 }
+const POSTHOG = "its name says that it is PostHog's project key, which only sends events and is meant to be public, and whether it holds the personal key, which is a secret, was not seen";
+const isPostHog = (name) => /POSTHOG/i.test(name) && !/PERSONAL/i.test(name) && /API_KEY/i.test(name);
 const BASE = { cwe: ['CWE-538'], asvs: ['v5.0.0-13.3.1'], top10: ['A02:2025'] };
 
 // Instructions with their first line: continuation lines (a trailing \)
@@ -167,7 +168,9 @@ export function run(root) {
         if (argsSeen.has(a.node) || !/^[A-Za-z_]\w*$/.test(a.name) || PUBLIC_PREFIX.test(a.name)) continue;
         argsSeen.add(a.node);
         const token = secretArg(a.name);
-        if (token) push(buildArg(compose, a.line, a.name, token, svc.name));
+        if (!token) continue;
+        const f = buildArg(compose, a.line, a.name, token, svc.name);
+        push(isPostHog(a.name) ? aside(f, POSTHOG) : f);
       }
     }
   });
@@ -206,6 +209,7 @@ export function run(root) {
             const by = sources.filter((s) => covers(s, env)).map((s) => stages.file(op, clean(s), env));
             const ships = by.find((x) => x === 'yes') ?? by.find((x) => x === 'other');
             if (ships) taken.set(env, ships);
+            else if (by.length) proved({ check: COPIES_ENV, file, line: op.line }, 'only the last stage is shipped, and it takes nothing from this copy', { file, line: ops.findLast((o) => o.op === 'FROM')?.line });
           }
           for (const [env, ships] of taken) {
             const byName = named.map(clean).includes(env);
@@ -228,7 +232,7 @@ export function run(root) {
                 fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
               }, file),
             });
-            push(ships === 'yes' ? f : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
+            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? f : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
           }
         }
       }
@@ -242,9 +246,9 @@ export function run(root) {
         if (!token) continue;
         const ships = stages.history(op);
         const passedIn = ships === 'yes' ? null : (passes ??= passesArgs(root))(name);
-        if (ships === 'no' && !passedIn) continue;
+        if (ships === 'no' && !passedIn && proved({ check: BUILD_ARG, file, line: op.line }, 'only the last stage is shipped, with its own history', { file, line: ops.findLast((o) => o.op === 'FROM')?.line })) continue;
         const f = buildArg(file, op.line, name, token, null, passedIn && { by: passedIn, stage: stages.name(op) });
-        push(ships === 'yes' || passedIn ? f : byHand(f, 'it is declared in a stage that is not part of the last one, and whether that stage is ever built and shipped on its own was not seen'));
+        push(isPostHog(name) ? aside(f, POSTHOG) : ships === 'yes' || passedIn ? f : byHand(f, 'it is declared in a stage that is not part of the last one, and whether that stage is ever built and shipped on its own was not seen'));
       }
     }
   });

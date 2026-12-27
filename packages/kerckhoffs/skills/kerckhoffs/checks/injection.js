@@ -38,7 +38,7 @@ import { parseText } from '../lib/parse.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
-import { Quiet } from '../lib/quiet.js';
+import { proved } from '../lib/quiet.js';
 import { Flow, bare, children, LARGEST } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 
@@ -212,9 +212,11 @@ function sinks(flow) {
   };
 }
 
+const CHECK_OF = { html: 'html-sink', link: 'unsafe-url-scheme', away: 'unsafe-url-scheme', sql: 'sql-concat' };
+
 // { level: 'problem' | 'hand', from, why }, or null when nothing in the
 // value can do harm where it goes.
-function weighed(flow, starts, kind, file, shown = '') {
+function weighed(flow, starts, kind, file, shown = '', about = null) {
   const says = (s) => (s.line ? `${s.file}:${s.line}` : s.file);
   const numbered = (s) => kind === 'html' && s.k === 'person' && /^(?:id|_id)$/.test(s.field ?? '');
   const theirs = starts.find((s) => s.k === 'request' || s.k === 'person' && !numbered(s));
@@ -226,7 +228,8 @@ function weighed(flow, starts, kind, file, shown = '') {
   const kept = kind === 'code' && open.find((s) => s.k === 'stored');
   if (kept) return { level: 'problem', from: `${kept.what} (${says(kept)})` };
   if (!starts.length) return { level: 'hand', why: 'where the value starts could not be followed' };
-  if (!open.length) return null;
+  // Every start is written in the code or made there, so where the first one stands is the place to look.
+  if (!open.length) { proved(about, `the value starts with ${starts[0].what || 'a text written in the code'}`, starts[0].line ? starts[0] : { file, line: about?.line }); return null; }
   if (flow.isTool(file)) return { level: 'hand', why: 'its place in the project says that it is run by hand or by a build, and nothing was seen to keep a server from it' };
   const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open[0];
   return { level: 'hand', checked: s.checked, why: s.k === 'unknown' ? `where the value starts could not be followed: at ${says(s)}, ${s.what}` : `the value is ${s.what} at ${says(s)}, and the code does not say who may write it` };
@@ -250,12 +253,17 @@ function reactRefuses(flow, file) {
   for (let dir = posix.dirname(file); ; dir = posix.dirname(dir)) {
     if (!known.has(dir)) {
       let v = null;
-      try { const m = JSON.parse(decode(readFileSync(join(flow.root, dir, 'package.json')))); v = { ...m.peerDependencies, ...m.devDependencies, ...m.dependencies }.react ?? null; } catch { v = null; }
+      try {
+        const text = decode(readFileSync(join(flow.root, dir, 'package.json')));
+        const m = JSON.parse(text);
+        const has = { ...m.peerDependencies, ...m.devDependencies, ...m.dependencies }.react;
+        if (has) v = { has, at: { file: posix.join(dir, 'package.json'), line: text.split('\n').findIndex((l) => /"react"\s*:/.test(l)) + 1 } };
+      } catch { v = null; }
       known.set(dir, v);
     }
     const v = known.get(dir);
-    if (v) return Number(/^[~^]?(\d+)(?:\.|$)/.exec(v)?.[1] ?? 0) >= 19 && !/\|\||</.test(v);
-    if (dir === '.') return false;
+    if (v) return Number(/^[~^]?(\d+)(?:\.|$)/.exec(v.has)?.[1] ?? 0) >= 19 && !/\|\||</.test(v.has) ? v.at : null;
+    if (dir === '.') return null;
   }
 }
 
@@ -269,11 +277,11 @@ export function run(root) {
   const flow = new Flow(root, own);
   const kinds = sinks(flow);
   const carried = files.filter((f) => CARRIED.test(f) && !TESTY.test(f));
-  const push = (check, file, line, message, note, verdict, endpoints = null) => {
+  const push = (check, file, line, message, note, verdict, endpoints = null, all = null) => {
     const m = META[check];
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
-    const locations = [{ file, line }];
+    const locations = all ?? [{ file, line }];
     const f = finding({
       specialist: 'kerckhoffs', check, severity: 'error',
       fingerprint: fingerprint(check, file, String(counts[key])),
@@ -298,7 +306,7 @@ export function run(root) {
     const at = [...new Set(carried)].flatMap((file) => { try { const text = decode(readFileSync(join(root, file))); const m = re.exec(text); return m ? [{ file, line: text.slice(0, m.index).split('\n').length }] : []; } catch { return []; } });
     if (!at.length) continue;
     push(check, at[0].file, at[0].line, `${at.length === 1 ? `A packed or carried file ${what}` : `${at.length} packed or carried files ${what.replace('writes', 'write').replace('runs', 'run')}`}: ${at.slice(0, 8).map((x) => `${x.file}:${x.line}`).join(', ')}${at.length > 8 ? ' and others' : ''}.`,
-      'Keep the library up to date from its own release, and give it no value that a person wrote.', { level: 'hand', why: 'it looks like the code of a library, by its path or its long lines, and what it is given was not followed' });
+      'Keep the library up to date from its own release, and give it no value that a person wrote.', { level: 'hand', why: 'it looks like the code of a library, by its path or its long lines, and what it is given was not followed' }, null, at);
   }
   return { findings, run: { notes }, incomplete: gaps };
 }
@@ -310,7 +318,8 @@ function judge(f, flow, kinds, push) {
   const vm = /['"](?:node:)?vm['"]/.test(text);
   const supabase = /['"]@supabase\//.test(text);
   const mail = /['"]@react-email\/|['"]react-email['"]|['"]mjml/.test(text);
-  const ask = (node, g, kind) => weighed(flow, flow.starts(node, g, kinds[kind]), kind === 'away' ? 'link' : kind, file, text.slice(node.start, node.end));
+  const about = (check, n) => ({ check, file, line: n.loc?.start.line });
+  const ask = (node, g, kind) => weighed(flow, flow.starts(node, g, kinds[kind]), kind === 'away' ? 'link' : kind, file, text.slice(node.start, node.end), about(CHECK_OF[kind], node));
   const isLocal = (name, n) => !!flow.lookup(flow.scopeOf(f, n), name);
   const lineOf = (n) => n.loc.start.line;
 
@@ -334,7 +343,8 @@ function judge(f, flow, kinds, push) {
   const named = [];
   const link = (node, line, what, jsx = false) => {
     const value = bare(node);
-    if (/Literal$/.test(value.type) && !value.expressions?.length || jsx && reactRefuses(flow, file)) return;
+    if (/Literal$/.test(value.type) && !value.expressions?.length) return;
+    if (jsx && proved(about('unsafe-url-scheme', node), 'React 19 and later put an error in place of a javascript: address', reactRefuses(flow, file))) return;
     let v = ask(node, f, 'link');
     if (v?.level !== 'problem' && what === 'location') filtered(node, node, line);
     if (!v) return;
@@ -413,7 +423,7 @@ function judge(f, flow, kinds, push) {
     if (!runs && !(option && canBeOn(option.value))) return;
     if (runs && !built(args[0])) return;
     const starts = (runs ? args.slice(0, 1) : args.slice(0, 2).filter((a) => bare(a).type !== 'ObjectExpression')).flatMap((a) => flow.starts(a, f, kinds.shell));
-    const v = weighed(flow, starts, 'shell', file);
+    const v = weighed(flow, starts, 'shell', file, '', { check: 'shell-exec', file, line });
     if (!v) return;
     push('shell-exec', file, line, `${file}:${line} runs a shell command (${name}${runs ? '' : ' with shell: true'}) built from values in the code. A value with ;, $(), a backtick or a space in it runs commands of its own on the server, with the server's rights. Call the program directly with an argument array and no shell: execFile('zip', ['-j', out, input]).`,
       "Use execFile (or spawn) with the program and an argument array, without shell: true; check each value against what it must be (a numeric id, a file name from an allow-list) and pass it as one argument, after '--' where the program supports it.", v);
@@ -426,7 +436,7 @@ function judge(f, flow, kinds, push) {
     if (!(!owner && name === 'eval') && !isFunction && !isTimer && !isVm || !owner && isLocal(name, n)) return;
     if (isTimer && !built(args[0])?.here) return;
     const given = isFunction ? args : args.slice(0, 1);
-    const v = weighed(flow, given.flatMap((a) => flow.starts(a, f, kinds.code)), 'code', file);
+    const v = weighed(flow, given.flatMap((a) => flow.starts(a, f, kinds.code)), 'code', file, '', { check: 'dynamic-eval', file, line });
     if (!v) return;
     push('dynamic-eval', file, line, `${file}:${line} runs code built at run time (${isFunction ? 'new Function' : name}${isTimer ? ' with a string' : ''}). If any part of it comes from a request, a stored record or a third party, that party runs arbitrary JavaScript on the ${/(?:^|\/)(?:src|app|pages|components|public)\//.test(file) && !/server|api\//.test(file) ? 'page' : 'server'}. Replace it with data the code interprets: a fixed table of functions keyed by name, or JSON.parse for data.`,
       'Remove the dynamic evaluation: map each allowed rule or expression to a function in a fixed object and look it up by name; parse data with JSON.parse; pass functions, not strings, to setTimeout and setInterval.', v);
@@ -446,10 +456,11 @@ function judge(f, flow, kinds, push) {
   };
   const filtered = (n, to, line) => {
     const passed = [];
-    const v = weighed(flow, flow.starts(to, f, kinds.path(passed)), 'link', file);
-    if (v?.level !== 'problem' || !passed.length || PERSON_URL.test(v.from.split(',')[0])) return;
+    let v = weighed(flow, flow.starts(to, f, kinds.path(passed)), 'link', file);
+    if (v?.level !== 'problem' || !passed.length) return;
+    if (PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: 'by its name it is the address of somebody\'s own site, which is meant to lead away' };
     const lets = passed.includes('//') ? '//' : '/\\';
-    if (lets !== '//' && isCall(n) && escapesBackslash(n)) return;
+    if (lets !== '//' && isCall(n) && escapesBackslash(n) && proved({ check: 'redirect-filter', file, line }, 'this version of Express writes a backslash as %5C in the address it sends', { file, line })) return;
     const r = routeAt(n);
     push('redirect-filter', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} sends the visitor to a path taken from the request (${file}:${line}), and the filter in front lets ${lets}other.example through, which a browser reads as ${lets === '//' ? 'an address on that site' : '//other.example, an address on that site'}. A link to your site can send people on to a look-alike sign-in page.`,
       OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
@@ -487,7 +498,7 @@ function judge(f, flow, kinds, push) {
   if (named.length) {
     const lines = [...new Set(named.map((x) => x.line))].sort((a, b) => a - b);
     push('unsafe-url-scheme', file, lines[0], `${file}: ${lines.length === 1 ? 'a link' : `${lines.length} links`} with an address that was not followed to where it starts (line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 12).join(', ')}${lines.length > 12 ? ' and others' : ''}). Where a person can write one, a javascript: address runs script in the visitor's session when it is followed. Allow https: (and http: or mailto: where needed) and nothing else.`,
-      "Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper used at every link.", { level: 'hand', why: named[0].why });
+      "Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper used at every link.", { level: 'hand', why: named[0].why }, null, lines.map((line) => ({ file, line })));
   }
 }
 

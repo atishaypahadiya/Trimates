@@ -22,7 +22,8 @@ import { join } from 'node:path';
 import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { findKeys, keyPhrase, issuerOf } from '../lib/keys.js';
-import { madeUpKey } from '../lib/made-up.js';
+import { madeUpKey, MADE_UP } from '../lib/made-up.js';
+import { aside } from '../lib/quiet.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -44,14 +45,14 @@ export function liveKeysIn(file, text, resolve = (key) => key) {
     const k = { ...found, key: resolve(found.key, { file, text }) };
     const dashboard = k.key.by?.length > 1 ? 'the Stripe or Clerk dashboard, whichever issued it' : k.key.by?.[0] === 'clerk' ? 'the Clerk dashboard' : 'the Stripe dashboard';
     if (k.key.public || k.key.issuer !== 'stripe' || !/_live_$/.test(k.key.prefix)) continue;
-    if (madeUpKey(k.key, k.value) && !LIKE_ONE.test(k.value.slice(k.key.prefix.length))) continue;
+    const words = madeUpKey(k.key, k.value) && !LIKE_ONE.test(k.value.slice(k.key.prefix.length));
     const before = text.slice(0, k.index);
     const line = before.split('\n').length;
     const column = k.index - before.lastIndexOf('\n');
     const prefix = k.key.prefix;
     counts[prefix] = (counts[prefix] ?? 0) + 1;
     const locations = [{ file, line, column }];
-    out.push(finding({
+    const said = finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'warning',
       fingerprint: fingerprint(CHECK, file, prefix, String(counts[prefix])),
       message: `${file}:${line} holds ${keyPhrase(k.key)} in the live format (${prefix}, ${k.key.length} characters) in a test, fixture, example or document. If it is real, it is a leaked key: roll it in ${dashboard}. If it is made up, it still trips every secret scanner that looks for live keys and teaches people to ignore them. Use a test-mode key (${prefix.replace('live', 'test')}) or a value that is plainly not a key.`,
@@ -62,7 +63,8 @@ export function liveKeysIn(file, text, resolve = (key) => key) {
         secret: { issuer: issuerOf(k.key), kind: k.key.kind, test: false, prefix, length: k.key.length },
         fix: { kind: 'guided', locations, note: `Replace the value with a test-mode key (${prefix.replace('live', 'test')}...) or a placeholder; if the value was ever a real key, roll it in ${dashboard} first, since it stays in git history.` },
       }, file),
-    }, { forbidden: [k.value] }));
+    }, { forbidden: [k.value] });
+    out.push(words ? aside(said, MADE_UP) : said);
   }
   return out;
 }

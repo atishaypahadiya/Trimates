@@ -17,12 +17,12 @@
 //     service_role JWT), error;
 //   - in an .env file, a file a compose file names as an env_file, or a
 //     compose service's environment: a variable whose name says secret (as
-//     in secret-public-prefix) with a value that is not a placeholder,
+//     in secret-public-prefix) with a value,
 //     warning: the name is the evidence, not the value. ${VAR} is Compose
 //     filling the value in, not a value. A Resend variable's re_ value is a
 //     key (lib/keys.js, classifyNamed).
-//     Nothing is written by an address with no password in it, or by words
-//     that say they are fake. Left to a person: a password of words on a
+//     Nothing is written by an address with no password in it. Left to a
+//     person: words that say they are fake or to be filled in; a password of words on a
 //     container that opens no port to other machines, or in a compose file
 //     for development, a local database's, and an environment file of tests.
 //   - in a Hono or Fastify app: a text in the code that a token is checked
@@ -48,8 +48,9 @@ import { resolver } from '../lib/issuers.js';
 import { excludedBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
-import { databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, readable, saysFake } from '../lib/made-up.js';
+import { databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, MADE_UP, readable, saysFake } from '../lib/made-up.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { outsideRoutes } from '../lib/aside.js';
@@ -62,6 +63,8 @@ const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 // Placeholders, matched against the text a value holds as written
 // (lib/env.js, written): its variables are taken out already, so a $ left in
 // it is text.
+const EMPTY = /^(?:|null|none|undefined)$/i;
+const FILLER = 'the value reads like one left there to be filled in, and that nothing runs with it was not seen';
 const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
 const MAX = 1024 * 1024;
 
@@ -167,7 +170,6 @@ export function run(root) {
       if (k.key.test && TESTY.test(file)) continue;
       keyLines.add(at.line);
       const doubt = doubtOfKey(k.key, k.value, file);
-      if (doubt?.safe) continue;
       const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
@@ -196,7 +198,7 @@ export function run(root) {
           fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: [k.value] });
-      findings.push(doubt?.why && !local ? byHand(said, doubt.why) : said);
+      findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : said);
     }
     if (!(env || compose) || EXAMPLE.test(file)) return;
     const names = {};
@@ -206,11 +208,11 @@ export function run(root) {
       // in is not a secret written here. A file Compose names in env_file is
       // often read by a framework's dotenv too, and the two differ on $$ and
       // \$, so it is skipped only when both readings agree.
-      const notWritten = (text) => text === null || PLACEHOLDER.test(text) || urlOnly(text);
+      const notWritten = (text) => text === null || EMPTY.test(text) || urlOnly(text);
       const dialects = compose ? [] : envNamed.has(file) ? ['compose', 'dotenv'] : ['dotenv'];
       if (keyLines.has(v.line) || (compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote }))))) continue;
       const token = secretToken(v.name, v.value);
-      if (!token || holdsNoPassword(v.value) || saysFake(v.value)) continue;
+      if (!token || holdsNoPassword(v.value) && proved({ check: CHECK, file, line: v.line }, 'the address has no password in it', { file, line: v.line })) continue;
       const why = local ? null : compose ? doubtInCompose(file, text, v, token) : doubtInEnv(file, v.value);
       names[v.name] = (names[v.name] ?? 0) + 1;
       const locations = [{ file, line: v.line }];
@@ -234,7 +236,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
       }, { forbidden: v.value.length >= 8 ? [v.value] : [] });
-      findings.push(why ? byHand(said, why) : said);
+      findings.push(PLACEHOLDER.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why ? byHand(said, why) : said);
     }
   });
   // A token of a Hono or Fastify app held against a text in the code: whoever

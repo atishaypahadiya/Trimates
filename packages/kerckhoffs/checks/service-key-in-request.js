@@ -9,9 +9,9 @@
 // createClient(...)) and used in a handler, or made inside one.
 // A route acts for a user when it authenticates the caller (lib/routes.js:
 // auth middleware, a guard at the handler's top level, or an if (session)
-// block around the use) and is not an admin route (middleware or a guard
-// naming admin, staff or role): an admin route acting across users, a job
-// and a webhook are what the secret key is for.
+// block around the use) and lets in others than administrators: an admin
+// route acting across users, a job and a webhook are what the secret key is
+// for. A route that is only named for administrators is left to a person.
 //
 // Not followed: a client passed through another module or a helper
 // function, and routes lib/routes.js does not read.
@@ -20,6 +20,9 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, parts, isName, isPunct, source } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { follower } from '../lib/follow.js';
+import { adminFor } from '../lib/proofs.js';
+import { Quiet } from '../lib/quiet.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'service-key-in-request';
@@ -54,6 +57,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let routes = 0;
+  const follow = follower(root);
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -66,9 +70,8 @@ export function run(root) {
       if (!r.handler) continue;
       const { from, to } = r.handler;
       const mw = middlewareOf(r, uses);
-      if (mw.some((m) => m.name && ADMIN.test(m.name))) continue;
       const g = guardAt(tokens, from, to);
-      if (g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value))) continue;
+      const named = mw.some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       // Uses: a module-level client by name (name.from, name.rpc, ...), or
       // a client made inside the handler.
       const hits = [];
@@ -79,6 +82,9 @@ export function run(root) {
       const acting = hits.filter((h) => authenticatedAt(r, uses, tokens, h.use));
       if (!acting.length) continue;
       const h = acting[0];
+      const ctx = follow.own(file, text, tokens);
+      const quiet = new Quiet({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` });
+      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, h.use, named))) continue;
       const use = { file, line: tokens[h.use].line };
       const made = { file, line: h.client.line, column: h.client.column };
       const locations = made.line === use.line ? [use] : [use, made];
@@ -103,6 +109,7 @@ export function run(root) {
           },
         }, file),
       }));
+      quiet.tell(findings.at(-1));
     }
   });
   return { findings, run: { routes, notes }, incomplete: gaps };

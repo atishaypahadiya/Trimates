@@ -8,13 +8,12 @@
 //     a name taken from them (const { id } = req.params, const id = ...);
 //   - a data access that uses it: a call (db.query, .from, .eq, findById,
 //     findUnique, findOne, update, delete, ...) whose arguments name it;
-//   - no reference to the caller's id anywhere in the handler (req.user.id,
-//     session.user.id, user.id, claims.sub, a userId taken from them, or
-//     auth.uid() in the SQL), which is what a scoped query or an owner
-//     comparison needs.
+//   - no query held to the caller's id (req.user.id, session.user.id,
+//     claims.sub, a userId taken from them), and no comparison with it that
+//     refuses before a row is changed, or before one that is read is sent.
 // A table the migrations create without an owner-like column (user_id,
 // owner_id, author_id, account_id, created_by, ...) holds shared rows,
-// such as products, and is not judged. The migrations are the route's own
+// such as products, and is left to a person. The migrations are the route's own
 // project's (the directory with its package.json) and those in the
 // directories above it; a sibling project's never count.
 //
@@ -22,9 +21,9 @@
 // (lib/guards.js); one whose code is not here leaves it to a person.
 //
 // The commonest shape only: ownership checked in middleware that loads the
-// record, or by row-level security, is not seen, and a handler that names
-// the caller for another purpose passes. lib/routes.js
-// says which routes are not read.
+// record, or by row-level security, is not seen. A handler that
+// names the caller for something else is left to a person. lib/routes.js says
+// which routes are not read.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { projectOf } from '../lib/refs.js';
@@ -48,7 +47,7 @@ import { callsIn, follower } from '../lib/follow.js';
 import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersOn, notBuilt, settledFor } from '../lib/guards.js';
 import { expressRoutes, madeActions } from '../lib/handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
-import { Quiet } from '../lib/quiet.js';
+import { aside, Quiet } from '../lib/quiet.js';
 import { adminFor, askedByOwner, heldByLayers, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
@@ -1114,6 +1113,37 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
 const CHANGES = /^(?:insert|create|update|upsert|delete|destroy|remove|save|set)/i;
 // A row may be read first to see whose it is: a check counts until something
 // is changed, or for a route that only reads until its end.
+// Where what was read at token `at` first leaves the handler: in an answer, or
+// handed on together with the response. A check that stands after it refuses
+// nobody. The end of the handler where no such place is seen.
+function firstAnswer(tokens, at, from, to, res) {
+  const held = new Set();
+  const uses = (a, b) => { for (let k = a; k <= b; k++) if (tokens[k].type === 'name' && held.has(tokens[k].value) && !isPunct(tokens[k - 1], '.') && !isPunct(tokens[k + 1], ':')) return true; return false; };
+  for (let k = from; k <= to; k++) {
+    const declares = isName(tokens[k], ['const', 'let', 'var']);
+    if (declares || tokens[k].type === 'name' && isPunct(tokens[k + 1], '=')) {
+      const eq = declares ? tokens.findIndex((t, n) => n > k && n <= to && isPunct(t, '=')) : k + 1;
+      if (eq < 0 || eq - k > 40) continue;
+      let end = eq + 1;
+      for (let deep = 0; end <= to; end++) {
+        const t = tokens[end];
+        if (t.type === 'punct' && ['(', '[', '{'].includes(t.value)) deep++;
+        else if (t.type === 'punct' && [')', ']', '}'].includes(t.value)) { if (!deep) break; deep--; }
+        else if (!deep && (isPunct(t, ';') || end > eq + 1 && t.line > tokens[end - 1].line && t.type === 'name' && !isPunct(tokens[end - 1], '.'))) break;
+      }
+      if (at >= eq && at < end || uses(eq + 1, end - 1)) for (let n = k; n < eq; n++) if (tokens[n].type === 'name' && !isName(tokens[n], ['const', 'let', 'var'])) held.add(tokens[n].value);
+      continue;
+    }
+    if (k < at || !isPunct(tokens[k], '(')) continue;
+    const close = closing(tokens, k);
+    if (close < 0 || close > to) continue;
+    const answers = isName(tokens[k - 1], ['json', 'send', 'end', 'write', 'render', 'jsonp', 'Response']);
+    const handed = !!res && tokens.slice(k + 1, close).some((t, n, all) => isName(t, res) && !isPunct(all[n + 1], '.'));
+    if ((answers || handed) && uses(k + 1, close - 1)) return k;
+  }
+  return to;
+}
+
 function firstChange(tokens, at, to) {
   for (let i = at; i <= to; i++) if (tokens[i].type === 'name' && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '.') && (CHANGES.test(tokens[i].value) || ['query', 'execute', 'run'].includes(tokens[i].value) && /^\s*(?:insert|update|delete)\b/i.test(tokens[i + 2]?.value ?? ''))) return i;
   return to + 1;
@@ -1247,14 +1277,14 @@ export function run(root) {
       judged++;
       const table = tableIn(tokens, access.range[0], access.range[1]);
       const cols = table ? tables.get(table) : null;
-      if (cols && !cols.some((c) => OWNER.test(c))) continue;
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'object-ownership', file, line: r.line, route: `${r.method} ${r.path}` });
       const change = firstChange(tokens, access.at, to);
+      const ownerless = !!cols && !cols.some((c) => OWNER.test(c));
       if (quiet.weigh(adminFor(follow, { r, ctx, home, uses }, access.at, named))) continue;
       if (quiet.weigh(askedByOwner(follow, ctx, from, access.range))) continue;
       const isId = (t, k, all) => (access.id.includes('.') ? isName(t, req) && access.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, access.id) && !isPunct(all[k - 1], '.'));
       const holds = ([a, b]) => tokens.slice(a, b + 1).some((t, k, all) => isId(t, k, all) || isName(t, ids.get(access.id).field) && isName(all[k - 2], ['params', 'body', 'query']) && isName(all[k - 4], req));
-      if (quiet.weigh(heldToThem(follow, ctx, from, r.method === 'GET' ? to : change, (x, at) => { const init = tokens[x[0]]?.type === 'name' ? boundTo(ctx, from, at, tokens[x[0]].value) : null; return holds(x) || !!init && holds(init); }))) continue;
+      if (quiet.weigh(heldToThem(follow, ctx, from, r.method === 'GET' ? firstAnswer(tokens, access.at, from, to, r.handler.res) : change, (x, at) => { const init = tokens[x[0]]?.type === 'name' ? boundTo(ctx, from, at, tokens[x[0]].value) : null; return holds(x) || !!init && holds(init); }))) continue;
       if (quiet.weigh(heldByLayers(follow, { r, home, uses }, ids.get(access.id).field))) continue;
       const asked = settledFor(follow, ctx, from, change, isId);
       quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
@@ -1272,6 +1302,7 @@ export function run(root) {
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
       else if (asked === 'maybe') byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
       quiet.tell(findings.at(-1));
+      if (ownerless) aside(findings.at(-1), 'no column of its table is named like the owner of a row, and whether the row belongs to somebody some other way was not seen');
     }
     for (const r of routes) if (r.kind === 'action' && r.handler) adopts(r, home, home, null, null);
     for (const { r, layer, given } of made) adopts(r, home, home, layer, given);

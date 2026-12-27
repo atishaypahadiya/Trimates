@@ -19,8 +19,8 @@
 //                                  for a caller who is not signed in
 // A route handler calling a managed auth service (Supabase auth's
 // signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
-// verifyOtp) is limited by that service: noted, not reported (LIM-01 asks
-// for that to be recorded). A limit is also looked for in the functions the
+// verifyOtp) is limited by that service, and is left to a person, since
+// how is not in the code. A limit is also looked for in the functions the
 // handler calls and in what runs before its router where that is mounted
 // (lib/guards.js). Not read: one applied by the host (a WAF, an edge rule).
 // A route that takes only a long random token, and a costly one behind a
@@ -1066,18 +1066,19 @@ export function run(root, { only = null } = {}) {
       if (!r.handler || !r.kind && sendsRequests(follow, ctx, r.call)) continue;
       const { from, to } = r.handler;
       const mw = middlewareOf(r, uses);
-      const quiet = new Quiet();
-      const limited = mw.some((m) => m.name && names.has(m.name)) || consumesIn(tokens, from, to, names).length > 0;
+      const quiet = new Quiet({ check: 'rate-limits', file, line: r.line, route: `${r.method} ${r.path}` });
+      const named = mw.some((m) => m.name && names.has(m.name)) || consumesIn(tokens, from, to, names).length > 0;
+      quiet.sign(named, 'a limiter of the project stands in front of it or is asked in it, and that it refuses was not followed');
       quiet.sign(mw.some((m) => m.name && LIMIT_NAME.test(m.name)), 'a layer in front of it is named like a limit, and that it counts and refuses was not followed');
       const body = text.slice(tokens[from].start, tokens[to].end);
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
-      const costly = isAuth || limited ? null : costlyIn(tokens, from, to);
-      if (!limited && (isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(limitIn(follow, ctx, from, costly?.at ?? firstTry(tokens, from, to))))) continue;
-      const counted = !limited && (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
+      const costly = isAuth ? null : costlyIn(tokens, from, to);
+      if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(limitIn(follow, ctx, from, costly?.at ?? firstTry(tokens, from, to))))) continue;
+      const counted = (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
       const first = counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null);
       quiet.sign(first, 'something in it looks like a limit, and that tries are counted and refused was not followed');
-      if (isAuth && !limited) {
+      if (isAuth) {
         quiet.sign(MANAGED.test(body), 'it calls a managed auth service, whose own limits apply, and what they are is not in the code');
         const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
         if (quiet.proof(takes === 'nothing', 'it takes nothing that a script could try', { file, line: tokens[from].line })) continue;
@@ -1086,7 +1087,6 @@ export function run(root, { only = null } = {}) {
         openAuth.get(project).push({ r, file, why });
         continue;
       }
-      if (isAuth || limited) continue;
       const c = costly;
       if (!c) continue;
       const who = restrictedTo(follow, ctx, from, c.at);

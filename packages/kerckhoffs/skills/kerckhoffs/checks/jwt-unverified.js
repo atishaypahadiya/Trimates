@@ -30,6 +30,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { unloaded } from '../lib/loaded.js';
 
 export const CHECK = 'jwt-unverified';
@@ -180,6 +181,19 @@ function decodes(tokens) {
   return out;
 }
 
+// Why nothing that a caller wrote is taken from a decode, or null: only the
+// header is read, which names the key, or the token is the browser's own.
+function harmless(tokens, at) {
+  const open = tokens.findIndex((t, k) => k > at && isPunct(t, '('));
+  const close = closing(tokens, open);
+  if (open < 0 || close < 0) return null;
+  const arg = tokens.slice(open + 1, close);
+  if (isName(arg[0], ['localStorage', 'sessionStorage']) && isPunct(arg[1], '.') && isName(arg[2], 'getItem') && !tokens.some((t) => isName(t, ['localStorage', 'sessionStorage']) && isPunct(tokens[tokens.indexOf(t) + 1], '='))) return "the token is read from the browser's own storage, where only its own visitor's is";
+  const only = isPunct(tokens[at - 1], '=') && isPunct(tokens[at - 2], '}') && isName(tokens[at - 3], 'header') && isPunct(tokens[at - 4], '{') && isName(tokens[at - 5], ['const', 'let', 'var']);
+  const read = ['.', '?.'].some((p) => isPunct(tokens[close + 1], p)) && isName(tokens[close + 2], 'header');
+  return only || read ? 'only the header is read, which says what key to verify with, and no claim' : null;
+}
+
 // Verify calls: { token, at, options: [from, to] | null }.
 function verifies(tokens) {
   const out = [];
@@ -215,7 +229,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const neverLoaded = unloaded(root);
-  const push = (file, kind, n, locations, message, note, doubt = null) => {
+  const push = (file, kind, n, locations, message, note, doubt = null, sign = null) => {
     const f = finding({
     specialist: 'kerckhoffs',
     check: CHECK,
@@ -235,14 +249,14 @@ export function run(root) {
     }, file),
     });
     const why = doubt ?? (neverLoaded(file) ? 'nothing that was read loads this file, so it may be code that no longer runs' : null);
-    findings.push(why ? byHand(f, why) : f);
+    findings.push(sign ? aside(f, sign) : why ? byHand(f, why) : f);
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
     const vs = verifies(tokens);
-    if (isTest(file, text)) { if (decodes(tokens).length || vs.some((v) => weakened(tokens, v.options))) notes.push(`${file}: a test, not judged`); return; }
+    const test = isTest(file, text) ? 'it is a test by its path and by what it loads' : null;
     const counts = {};
     for (const v of vs) {
       const weak = weakened(tokens, v.options);
@@ -254,22 +268,24 @@ export function run(root) {
           ? `${file}:${v.line} verifies a token with ignoreExpiration: true, so a token that has expired, or was stolen long ago, is still accepted. Remove the option: the verify call checks exp (and nbf) by default.`
           : `${file}:${v.line} verifies a token with an algorithm list that allows none, so a token with no signature at all is accepted. List only the algorithm your keys use (such as ['HS256'] or ['RS256']).`,
         'Verify with an allow-list of the one algorithm your key uses, never none, and leave the exp and nbf checks on.',
-        weak === 'exp' && signsOut(tokens, v.at) ? 'it stands in a sign-out, where a token that has expired may be taken only to end its own session' : null);
+        weak === 'exp' && signsOut(tokens, v.at) ? 'it stands in a sign-out, where a token that has expired may be taken only to end its own session' : null, test);
     }
     const ds = decodes(tokens);
     if (!ds.length) return;
-    if (tokens[0]?.type === 'str' && tokens[0].value === 'use client') { notes.push(`${file}: decodes a token in a file marked 'use client' (client code): not judged`); return; }
     const handles = routesIn(file, text, tokens).routes.length > 0 || /\b(?:req|request)\.headers\b|\w\.req\.header\(|\bheaders\.get\(\s*['"`]authorization/i.test(text);
-    if (!handles) { notes.push(`${file}: decodes a token but handles no requests (client code): not judged`); return; }
+    const client = tokens[0]?.type === 'str' && tokens[0].value === 'use client' || !handles ? 'the file looks like code of the page, which has the token of its own visitor, and whether a server uses it too was not followed' : null;
     for (const d of ds) {
       judged++;
-      if (d.token && vs.some((v) => v.token === d.token)) continue;
-      if (d.token && isOwn(tokens, d.at, d.token)) { notes.push(`${file}:${d.line}: decodes a token from this device's own storage or from the answer to its own request, not one a caller sent: not judged`); continue; }
+      const safe = harmless(tokens, d.at);
+      if (safe && proved({ check: CHECK, file, line: d.line }, safe, { file, line: d.line })) continue;
+      const sign = test ?? client
+        ?? (d.token && vs.some((v) => v.token === d.token) ? 'a token of the same name is verified in this file, and whether that is this one, and comes first, was not followed' : null)
+        ?? (d.token && isOwn(tokens, d.at, d.token) ? "it seems to come from this device's own storage or from the answer to a request of its own, and not from a caller" : null);
       counts.decode = (counts.decode ?? 0) + 1;
       const locations = [{ file, line: d.line, column: d.column }];
       push(file, 'decode', counts.decode, locations,
         `${file}:${d.line} reads a token's claims with ${d.kind}, which never checks the signature: the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns.`,
-        'Replace the decode with a verify against the key from your configuration, with an allow-list of algorithms that excludes none, and read the claims from the verified result. Expired and not-yet-valid tokens are then refused too.');
+        'Replace the decode with a verify against the key from your configuration, with an allow-list of algorithms that excludes none, and read the claims from the verified result. Expired and not-yet-valid tokens are then refused too.', null, sign);
     }
   });
   return { findings, run: { judged, notes }, incomplete: gaps };

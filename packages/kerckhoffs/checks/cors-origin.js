@@ -33,6 +33,8 @@ import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
+import { ASIDE } from '../lib/aside.js';
 import { isAside } from '../lib/aside.js';
 import { echoed } from '../lib/origin-read.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
@@ -308,10 +310,10 @@ export function run(root) {
       message, floor: 'security', detection: [loc.config ? 'config' : 'static'], rules,
       where: { locations }, extension: extension(locations, note, rules),
     });
-    findings.push(doubt ? byHand(f, doubt) : f);
+    findings.push(isAside(file) ? aside(f, ASIDE) : doubt ? byHand(f, doubt) : f);
   };
   const FIX = "Allow an exact list of origins: cors({ origin: ['https://app.example'], credentials: true }), or compare the request's Origin with a Set of full origins and set Access-Control-Allow-Origin only on a match, with Vary: Origin. Never echo the Origin unchecked, never allow 'null', never match by prefix, suffix or substring.";
-  for (const file of jsFiles(root).filter((f) => !isAside(f))) perFile(gaps, file, () => {
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
@@ -374,7 +376,7 @@ export function run(root) {
       try { program ??= parseText(file, text); said = echoed(program, t.start); } catch {}
       const vary = block.some((x, k) => ['str', 'name'].includes(x.type) && x.value.toLowerCase() === 'vary' && block.slice(k + 1, k + 4).some((y) => y.type === 'str' && /\borigin\b/i.test(y.value)));
       const exact = said.said === 'exact';
-      if (exact && vary) continue;
+      if (exact && vary && proved({ check: CHECK, file, line: t.line }, 'the Origin is one of a fixed list where it is sent back, and caches are told so', { file, line: t.line })) continue;
       const rules = credentials ? ['HDR-08', 'HDR-09'] : ['HDR-08'];
       const why = exact ? 'checked, but sent without Vary: Origin, so a cache can serve one origin\'s answer to another'
         : said.said === 'loose' ? `matched with ${said.how}, so a look-alike origin passes` : 'echoed with no check against a list';

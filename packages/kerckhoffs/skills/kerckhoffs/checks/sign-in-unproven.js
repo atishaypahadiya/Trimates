@@ -91,7 +91,7 @@ export function run(root) {
       });
       if (!looked) continue;
       const calls = [...reach.packages, ...reach.lost, ...reach.bodies.flatMap(({ ctx: c, range }) => callsIn(c.tokens, ...range))];
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'sign-in-unproven', file, line: r.line, route: `${r.method} ${r.path}` });
       if (quiet.weigh(proofAsked(reach)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
       quiet.sign(calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '')), 'something it calls is named like a check of a proof, and that a wrong one is refused was not followed');
       quiet.sign(calls.some((c) => SENDS_MAIL.test(c.name)), 'it sends a mail, which may be what the sign-in rests on');

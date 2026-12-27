@@ -7,13 +7,14 @@
 //     amount, price, tip, discount, seats, units, credits, points, days,
 //     nights, guests, percent, and _cents or Cents forms; lib/body.js),
 //     used in a write, a payment create or arithmetic, in a handler that
-//     does not bound it: two comparisons on it (quantity < 1 ||
-//     quantity > 99), or a clamp (Math.min and Math.max around it);
+//     does not bound it: a refusal below one end and above the other
+//     (if (quantity < 1 || quantity > 99) return ...), or a clamp (Math.min
+//     and Math.max around it);
 //   - a schema (z.object({ ... })) giving such a field a number type
 //     without both a lower bound (min, gte, gt, positive, nonnegative)
 //     and an upper one (max, lte, lt).
-// A single comparison is reported too: which side it checks is not read,
-// and the rule asks for both. A database check constraint is a second
+// A single comparison is reported too, since the rule asks for both. Two that
+// refuse nothing, or were not followed to a refusal, are left to a person. A database check constraint is a second
 // line, not the server-side check the rule asks for.
 //
 // Outside Hono and Fastify a handler kept apart from its route is read too, for
@@ -24,7 +25,7 @@
 // field of a schema that only the upper bound is missing from, unless it
 // gives its sender something (GIVES); a schema that reads what a call or a
 // model gave back, or that nothing uses; a handler that staff alone reach.
-// A schema of the app's own answers is not reported (lib/schema-use.js).
+// So is a schema of the app's own answers (lib/schema-use.js).
 
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -46,6 +47,10 @@ import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
+import { before } from '../lib/guards.js';
+import { eitherOf } from '../lib/proofs.js';
+import { ASIDE } from '../lib/aside.js';
 import { isAside } from '../lib/aside.js';
 import { usedFor } from '../lib/schema-use.js';
 import { ErrorText } from '../lib/error-text.js';
@@ -113,6 +118,27 @@ function boundedIn(tokens, from, to, occ, value) {
     return false;
   };
   return inside('min') && inside('max');
+}
+
+// Where the handler leaves for a value below one end and for one above the
+// other, before token `use`; or where what is used is the value held between
+// two by Math.min and Math.max. Null where neither is so.
+function heldBetween(tokens, from, use, occ, value) {
+  const ends = { low: null, high: null };
+  for (const { cond } of before({ tokens }, from, use).ifs) for (const [a, b] of eitherOf(tokens, cond)) {
+    const not = isPunct(tokens[a], '!') && isPunct(tokens[a + 1], '(') && closing(tokens, a + 1) === b;
+    if (tokens.slice(a, b + 1).some((t) => isPunct(t, not ? '||' : '&&'))) continue;
+    for (const i of occ) {
+      if (i < a || i > b) continue;
+      const after = tokens[i + 1]?.type === 'punct' && COMPARE.has(tokens[i + 1].value) ? tokens[i + 1].value : null;
+      const ahead = tokens[startOf(tokens, i, value) - 1];
+      const op = after ?? (ahead?.type === 'punct' && COMPARE.has(ahead.value) ? { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[ahead.value] : null);
+      if (op) ends[(op[0] === '<') !== not ? 'low' : 'high'] ??= tokens[i].line;
+    }
+  }
+  if (ends.low && ends.high) return ends.high;
+  const inside = (fn) => tokens.some((t, k) => k >= from && k < use && isName(t, 'Math') && isName(tokens[k + 2], fn) && isPunct(tokens[k + 3], '(') && use < closing(tokens, k + 3));
+  return inside('min') && inside('max') ? tokens[use].line : null;
 }
 
 function usedIn(tokens, from, to, occ, value) {
@@ -594,7 +620,8 @@ export function run(root) {
   }))));
   const schemas = new Set();
   const texts = new ErrorText(root, jsFiles(root));
-  for (const file of jsFiles(root).filter((f) => !isAside(f))) perFile(gaps, file, () => {
+  for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    const beside = isAside(file) ? ASIDE : null;
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
@@ -606,14 +633,13 @@ export function run(root) {
       if (['tested', 'unused', 'unread'].includes(use)) continue;
       // Held at both ends where it is used, by the handler or by a test of the
       // whole body.
-      if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) continue; }
-      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at)) continue;
+      if (use === 'read') { written ??= survey(root); if (written.seen.has(f.name) && !written.loose.has(f.name) && !written.loose.has(null)) { proved({ check: CHECK, file, line: tokens[f.at].line }, `every route that reads ${f.name} holds it at both ends before it is used`, { file, line: tokens[f.at].line }); continue; } }
+      if (apps(root).used.length && onlyDescribes(root, file, tokens, f.at) && proved({ check: CHECK, file, line: tokens[f.at].line }, 'nothing that a caller sends is read with this schema: only its type is taken, or an answer is described with it', { file, line: tokens[f.at].line })) continue;
       const framework = frameworkAt(root, file);
       // Neither brought in nor made here: a piece of code shown as text, which cannot run.
       const lib = tokens.find((q) => isName(q, ['z', 'zod', 'Joi', 'joi', 'yup']))?.value;
       const fragment = !!lib && !tokens.some((q, k) => isName(q, ['import', 'require']) || isName(q, lib) && isName(tokens[k - 1], ['const', 'let', 'var']));
       const read = fragment ? 'fragment' : framework ? 'caller' : usedFor(root, file, tokens, f.at);
-      if (read === 'answer') continue;
       schemas.add(f.name);
       const doubt = framework && !fragment ? null : READ_FOR[read] ?? (f.lower && !GIVES.test(f.name) ? NO_CEILING : null);
       const t = tokens[f.at];
@@ -631,7 +657,8 @@ export function run(root) {
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
       }));
-      findings.push(doubt ? byHand(said, doubt) : said);
+      const sign = beside ?? (read === 'answer' ? 'by where it stands the schema is for what the app itself answers, and that nothing sent is read with it was not followed' : null);
+      findings.push(sign ? aside(said, sign) : doubt ? byHand(said, doubt) : said);
     }
     const { routes } = routesIn(file, text, tokens);
     if (!frameworkAt(root, file) && !isAside(file) && /\bbody\b/.test(text) && !/['"](?:hono|fastify|@hono\/|@fastify\/)/.test(text)) {
@@ -658,10 +685,14 @@ export function run(root) {
       for (const v of values) {
         const occ = occurrences(tokens, from, to, req, v);
         const use = usedIn(tokens, from, to, occ, v);
-        if (use < 0 || boundedIn(tokens, from, to, occ, v)) continue;
-        loose.push({ ...v, use });
+        if (use < 0) continue;
+        const held = heldBetween(tokens, from, use, occ, v);
+        if (held && proved({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` }, `${v.field} is refused outside two ends, or held between them`, { file, line: held })) continue;
+        loose.push({ ...v, use, seems: boundedIn(tokens, from, to, occ, v) });
       }
       if (!loose.length) continue;
+      loose.sort((x, y) => x.seems - y.seems);
+      if (!loose[0].seems) loose.splice(0, loose.length, ...loose.filter((v) => !v.seems));
       const u = tokens[loose[0].use];
       const locations = [{ file, line: u.line }];
       if (loose[0].line && loose[0].line !== u.line) locations.push({ file, line: loose[0].line });
@@ -671,7 +702,7 @@ export function run(root) {
       if (partial && !locations.some((l) => l.line === partial.line)) locations.push({ file, line: partial.line });
       const names = [...new Set(loose.map((v) => v.field))];
       const guard = tokens.slice(r.call, from).find((t) => t.type === 'name' && STAFF.test(t.value));
-      report({ method: r.method, path: r.path, file }, names, { file, line: u.line }, locations, guard ? `${guard.value} stands in front, so only staff send this value` : null);
+      report({ method: r.method, path: r.path, file }, names, { file, line: u.line }, locations, guard ? `${guard.value} stands in front, so only staff send this value` : loose[0].seems ? 'it is compared with something twice, or passed to Math.min and Math.max, and that a value outside is refused was not followed' : null);
     }
   });
   const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };

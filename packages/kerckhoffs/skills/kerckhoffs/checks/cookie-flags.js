@@ -38,6 +38,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
 import { isTool, outsideRoutes } from '../lib/aside.js';
@@ -161,14 +162,14 @@ function cookiesIn(tokens, text, base = null, file = '') {
   const serializeNamed = /import\s*\{[^}]*\bserialize\b[^}]*\}\s*from\s*['"]cookie['"]/.test(text);
   const iron = /['"]iron-session(?:\/[a-z]+)?['"]/.test(text);
   const fromOpts = (at, name, lib, opts, defaults, credential = null) => {
-    if (!opts) { out.push({ at, name, lib, unreadable: true }); return; }
+    if (!opts) { out.push({ at, name, lib, sign: doubt, unreadable: true, secure: false, httpOnly: false, sameSite: null, credential: credential ?? (name !== null && CREDENTIAL.test(name) && !NOT_CREDENTIAL.test(name)) }); return; }
     const maxAge = get(opts, 'maxAge', 'max-age');
     if (maxAge === 0) return;
     const secure = get(opts, 'secure');
     const httpOnly = get(opts, 'httpOnly', 'httponly');
     const sameSite = get(opts, 'sameSite', 'samesite');
     out.push({
-      at, name, lib,
+      at, name, lib, sign: doubt,
       secure: secure === undefined ? defaults.secure : on(secure),
       httpOnly: httpOnly === undefined ? defaults.httpOnly : on(httpOnly),
       sameSite: sameSite === undefined ? defaults.sameSite : sameSite === false ? null : sameSite === true ? 'strict' : sameSite,
@@ -179,13 +180,15 @@ function cookiesIn(tokens, text, base = null, file = '') {
   // const cookies = new Map(), as the innermost scope of token i has it:
   // cookies.set() of a Map sends nothing. Told for certain, or the cookie is judged.
   let program = null;
+  let doubt = null;
   const isMap = (i) => {
     try { program ??= parseText(file, text); } catch { return false; }
     const b = boundAt(program, tokens[i].start, tokens[i].value);
     if (b?.id.type !== 'Identifier') return false;
     const type = b.id.typeAnnotation?.typeAnnotation;
-    if (b.kind === 'param') return type?.type === 'TSTypeReference' && type.typeName.name === 'Map';
-    return ['const', 'let', 'var'].includes(b.kind) && b.node.init?.type === 'NewExpression' && b.node.init.callee.name === 'Map';
+    if (b.kind === 'param') { if (type?.type === 'TSTypeReference' && type.typeName.name === 'Map') doubt = 'its type says that it is put in a map, which sends nothing, and what is really handed over was not followed'; return false; }
+    return ['const', 'let', 'var'].includes(b.kind) && b.node.init?.type === 'NewExpression' && b.node.init.callee.name === 'Map'
+      && proved({ check: CHECK, file, line: tokens[i].line }, 'it is put in a map, which sends nothing', { file, line: b.node.loc.start.line });
   };
   // request.cookies.set(name, value): the request handed on to the page.
   const sent = (at) => isPunct(tokens[at - 1], '.') && isName(tokens[at - 2], ['req', 'request']);
@@ -207,18 +210,21 @@ function cookiesIn(tokens, text, base = null, file = '') {
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
+    doubt = null;
     const args = parts(tokens, i + 1, close);
     const dotted = isPunct(tokens[i - 1], '.') || isPunct(tokens[i - 1], '?.');
     // res.cookie(name, value, opts), reply.setCookie(...)
     if (dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2) {
       // sessions.setCookie(res, token): a helper, judged where it sets it.
-      if (args[0][0] === args[0][1] && tokens[args[0][0]].type === 'name' && RESPONSE.test(tokens[args[0][0]].value) || /jar$/i.test(tokens[i - 2]?.value ?? '')) continue;
+      if (args[0][0] === args[0][1] && tokens[args[0][0]].type === 'name' && RESPONSE.test(tokens[args[0][0]].value) ) doubt = 'it is given a response, as a helper is that sets the cookie elsewhere, and that helper was not followed';
+      else if (/jar$/i.test(tokens[i - 2]?.value ?? '')) doubt = "by its name it is a client's own store of cookies, which no browser gets";
       fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, args[2], consts), t.value === 'setCookie' ? start : NONE);
       continue;
     }
     // cookies().set(...), response.cookies.set(...), cookieStore.set(...)
     if (dotted && t.value === 'set' && (isName(tokens[i - 2], ['cookies', 'cookieStore', 'jar', ...stores]) || callsCookies(i - 2))) {
-      if (sent(i - 2) || tokens[i - 2].type === 'name' && !isPunct(tokens[i - 3], '.') && !isPunct(tokens[i - 3], '?.') && isMap(i - 2)) continue;
+      if (sent(i - 2)) doubt = 'by its name it is the request that is passed on, and a cookie put there reaches no browser';
+      else if (tokens[i - 2].type === 'name' && !isPunct(tokens[i - 3], '.') && !isPunct(tokens[i - 3], '?.') && isMap(i - 2)) continue;
       if (args.length === 1 && isPunct(tokens[args[0][0]], '{')) {
         const opts = optionsOf(tokens, args[0], consts);
         const n = opts?.get('name')?.value;
@@ -275,7 +281,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let cookies = 0;
-  const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)) && !isTool(f));
+  const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)) );
   const starts = new Map();
   for (const file of files) if (!TESTY.test(file)) try {
     const text = decode(readFileSync(join(root, file)));
@@ -292,8 +298,6 @@ export function run(root) {
     for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file)) {
       cookies++;
       const t = tokens[c.at];
-      const label = c.name ?? 'a cookie';
-      if (c.unreadable) { notes.push(`${file}:${t.line}: the options of ${label} (${c.lib}) are built where Kerckhoffs does not read them; not judged`); continue; }
       const missing = [];
       const rules = new Set();
       if (c.credential && !c.secure) { missing.push('Secure'); rules.add('HDR-10'); }
@@ -325,7 +329,8 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: c.credential ? `Set { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } and rename the cookie with the __Host- prefix (no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once.` : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
       });
-      findings.push(lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : f);
+      const sign = c.unreadable ? 'its options are built where they were not read, and they may set what is missing' : c.sign ?? (isTool(file) ? 'it is in the folder of a tool that the repository carries, and whether the app runs it was not seen' : null);
+      findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : f);
     }
   });
   return { findings, run: { cookies, notes }, incomplete: gaps };

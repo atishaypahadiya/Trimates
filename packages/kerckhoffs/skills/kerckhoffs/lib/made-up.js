@@ -9,6 +9,9 @@ import { served } from './aside.js';
 const STANDS_FOR_A_KEY = /KERCKHOFFS|KRKHOFFS/;
 const PART = /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d*$/;
 
+export const MADE_UP = 'the value is made of words, or says itself that it is none, as one that was thought up does; an issued key is random letters and digits';
+const IN_A_TEST = 'it is the address of a database in a test, short or on a host of no public network, and whether such a database is there was not tried';
+
 // Whole words, each in one case, with digits only behind them.
 export function readable(value) {
   // A ${NAME} still in it is filled in elsewhere, or is what a quote keeps from being filled in.
@@ -51,15 +54,15 @@ export const isHere = (host) => HERE.test(host);
 const PRIVATE = /\.(?:internal|local|lan|invalid|test|example)$/;
 
 // Why the password in a database address is not known to be one: { safe }
-// when the text shows that it opens nothing, { why } when a person has to
-// look, or null. inTest: the file is a test or a fixture.
+// when all the signs say that it opens nothing, { why } when a person has to
+// look, or null. Both hold the reason; no sign proves it. inTest: the file is a test or a fixture.
 export function doubtOfUrl(text, inTest, inExample = false) {
   const u = databaseUrl(text.replace(/^[a-z+]+:\/\//i, (s) => s.toLowerCase()));
-  if (!u) return inTest ? { safe: true } : null;
-  if (saysFake(u.password) || saysFake(u.user) && readable(u.password)) return { safe: true };
+  if (!u) return inTest ? { safe: IN_A_TEST } : null;
+  if (saysFake(u.password) || saysFake(u.user) && readable(u.password)) return { safe: MADE_UP };
   const words = readable(u.password);
   if (inTest) {
-    if (u.password.length <= 3 || !/^[a-z0-9.\[\]:-]+$/.test(u.host) || PRIVATE.test(u.host)) return { safe: true };
+    if (u.password.length <= 3 || !/^[a-z0-9.\[\]:-]+$/.test(u.host) || PRIVATE.test(u.host)) return { safe: IN_A_TEST };
     return words ? { why: 'the password is made of words and stands in a test, and whether that database is there was not tried' } : null;
   }
   if (words && u.password === u.user && (inExample || PRIVATE.test(u.host) || !/^[a-z0-9.\[\]:-]+$/.test(u.host))) return { why: 'the password is only the name of the user, on a host that is private or filled in when it runs, which is how a local default is written' };
@@ -72,7 +75,7 @@ export const inTests = (file) => IN_TESTS.test(served(file));
 
 // The same as doubtOfUrl, for any key lib/keys.js recognised.
 export function doubtOfKey(key, value, file) {
-  if (madeUpKey(key, value)) return { safe: true };
+  if (madeUpKey(key, value)) return { safe: MADE_UP };
   const testing = inTests(file);
   if (key.kind === 'connection string with a password') return doubtOfUrl(value, testing, /\.(?:example|sample|template|dist|defaults?)$/i.test(file));
   if (testing && key.issuer === 'private-key') return { why: 'it stands in a test, which signs with a key of its own, and whether anything outside the tests trusts it was not seen' };

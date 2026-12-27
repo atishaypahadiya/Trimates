@@ -39,6 +39,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 
 export const CHECKS = ['missing-package', 'lockfile-missing', 'sri-missing'];
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', 'aube-lock.yaml', 'vlt-lock.json'];
@@ -47,7 +48,7 @@ const LOCAL_SPEC = /^(?:workspace:|file:|link:|portal:|npm:|git\+|git:|github:|g
 const CDN = /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|code\.jquery\.com|stackpath\.bootstrapcdn\.com|maxcdn\.bootstrapcdn\.com|cdn\.skypack\.dev|esm\.sh|ajax\.googleapis\.com|cdn\.datatables\.net)\//i;
 const TRIAL = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|(?:__)?fixtures?(?:__)?|(?:__)?mocks?(?:__)?|examples?|samples?|benchmarks?)(?:\/|$)/i;
 const SCAFFOLD = /(?:^|\/)(?:templates?|scaffolds?)(?:\/|$)/i;
-const isApp = (pkg) => pkg.private === true || !['main', 'module', 'exports', 'bin', 'files', 'publishConfig'].some((k) => k in pkg);
+const isApp = (pkg) => pkg.private === true || !['main', 'module', 'exports', 'bin', 'files'].some((k) => k in pkg);
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 
 // What a lockfile resolved: has(name), and scope(s), whether it has any
@@ -181,8 +182,10 @@ export function run(root) {
           : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above). Each install takes whatever versions the registry serves that day, so production can run code nobody tested, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
         keptOut ? `Delete the .gitignore rule that matches ${posix.basename(keptOut)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : 'Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.');
       const why = seldomInstalled(dir, pkg, deps);
-      if (why) byHand(said, why);
+      if ('publishConfig' in pkg && pkg.private !== true) aside(said, 'its package.json says how it is published, so it may be a library, whose own lockfile nobody who installs it reads');
+      else if (why) byHand(said, why);
     }
+    if (isApp(pkg) && locks.length && !keptOut) proved({ check: 'lockfile-missing', file, line: 1 }, 'its lockfile is here', { file: locks[0], line: 1 });
     if (!locks.length) return;
     const read = [];
     let unread = 0;
@@ -199,9 +202,10 @@ export function run(root) {
     }
     const lines = text.split('\n');
     for (const [name] of deps) {
-      if (read.some((l) => l.has(name))) continue;
+      const by = read.find((l) => l.has(name));
       const at = lines.findIndex((l) => l.includes(JSON.stringify(name) + ':') || l.includes(JSON.stringify(name) + ' :'));
       const line = at >= 0 ? at + 1 : 1;
+      if (by) { if (by !== read[0]) proved({ check: 'missing-package', file, line }, 'a lockfile that covers the package resolves it', { file: by.file, line: 1 }); continue; }
       const said = push('missing-package', 'warning', 'MUST', 'DEP-02', ['CWE-1357', 'CWE-829'], ['v5.0.0-15.2.4'], ['A03:2025', 'A08:2025'], [file, name], { file, line, ...(at >= 0 ? { column: lines[at].indexOf('"') + 1 } : {}) },
         `${file}:${line} declares ${name}, and ${named} never resolved it: the install that wrote the lockfile did not fetch it. That is what a package name that does not exist looks like (anyone can register it later, and the next install then runs their code), or a name added by hand and never installed. Check the name on the registry and in the code that imports it; remove it, correct it, or install it so the lockfile records it.`,
         `Look ${name} up on the registry yourself: if it does not exist or is not the package the code means, remove it or correct the name; if it is right, run the install so ${posix.basename(read[0].file)} records it, and commit both files.`);

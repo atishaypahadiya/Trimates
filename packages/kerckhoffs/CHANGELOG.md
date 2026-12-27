@@ -12,6 +12,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - **`cookie-flags` is to check by hand**, like the 19 checks before it ([how often it was wrong](docs/explanation/how-sure.md)).
 - **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
 - **`secret-in-repo` is to check by hand** where only a name says the value is a secret, or where the key is in a test, an example, a script or a document.
+- **A name no longer keeps a report back.** Where the code only looks safe, by a word, a path or a call whose answer was not followed, the report is now to check by hand with that reason. This makes the by-hand list longer. What a followed piece of code does prove is listed in `kerckhoffs.proved`, with its line.
 
 ### Added
 

@@ -16,3 +16,6 @@ export const isAside = (file) => isTest(file) || isTool(file);
 
 // A bundle or a library's own build: whoever wrote the app did not write it.
 export const isMinified = (file, text) => /\.[cm]?js$/.test(file) && (/[.-]min\.[cm]?js$/.test(file) || text.length > 2000 && text.length / text.split('\n').length > 400);
+
+// What is said of a report on such a file: its folder is a sign and no proof.
+export const ASIDE = 'by its path it is a test, a fixture or a tool that the repository carries, and whether it is ever served was not seen';

@@ -10,10 +10,10 @@
 // in the arguments of a write: an insert, update, upsert, create (a
 // payment intent or checkout session too), save, or SQL that inserts or
 // updates. A field only compared (if (req.body.total !== total)) is not
-// used, and admin routes may set what they like.
+// used. An administrator may set what they like, where whoever is none is
+// refused; a route that is only named for one is left to a person.
 //
-// An owner held to the caller first, and a state held to a list that says
-// nothing is paid or approved, are the client's to send. A state of something
+// An owner held to the caller first is the client's to send. A state of something
 // nobody pays for, and the price of a thing somebody offers, are left to a
 // person: the code does not say whose word they are.
 //
@@ -550,16 +550,15 @@ function whoseWord(follow, ctx, r, hit, near) {
   const { from } = r.handler;
   const { field, local, w } = hit;
   const about = `${r.kind === 'action' ? r.handler.name : r.path} ${aboutWrite(ctx, from, w.at)}`;
-  if (OWNERS.test(field)) return local && heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) ? 'theirs' : local && heldToCaller(ctx, from, w.at, local) ? 'it seems to be compared with whoever is calling first, and that any other is refused was not followed' : null;
+  if (OWNERS.test(field)) return local && heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) ? { is: 'theirs', by: heldToThem(follow, ctx, from, w.at, ([a, b]) => a === b && isName(ctx.tokens[a], local)) } : local && heldToCaller(ctx, from, w.at, local) ? 'it seems to be compared with whoever is calling first, and that any other is refused was not followed' : null;
   if (/^status$/i.test(field)) {
     const words = local ? wordsFor(follow, ctx, from, w.at, local) : null;
-    if (words && weighWords(field, words) === 'ok') return 'theirs';
-    if (words && !words.some((q) => BOUGHT.test(q) || SETTLES.test(q) || /approv|accept|verif/i.test(q))) return 'theirs';
+    if (words && (weighWords(field, words) === 'ok' || !words.some((q) => BOUGHT.test(q) || SETTLES.test(q) || /approv|accept|verif/i.test(q)))) return 'it is held to a list whose words do not say that anything is paid or approved, and what each of them does was not followed';
     if (SOLD.test(about)) return null;
     if (/invoice|bill/i.test(about) && near.money) return null;
     return 'it is a state of something the code does not show anyone pays for, and whether it is the caller\'s to choose could not be told';
   }
-  if (/^(?:unit_?)?price(?:_?cents)?$/i.test(field) && OFFERED.test(about) && !SOLD.test(about)) return near.runs ? 'theirs' : 'it is the price of something that is offered, and whether the caller is the one who offers it could not be told';
+  if (/^(?:unit_?)?price(?:_?cents)?$/i.test(field) && OFFERED.test(about) && !SOLD.test(about)) return near.runs ? 'only somebody whose title says that they sell gets here, and whether the price is theirs to set was not followed' : 'it is the price of something that is offered, and whether the caller is the one who offers it could not be told';
   return null;
 }
 
@@ -609,12 +608,13 @@ export function run(root) {
       if (!found.length) continue;
       const ctx = follow.own(file, text, tokens);
       const who = restrictedTo(follow, ctx, from, found[0].w.at);
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'client-derived-value', file, line: r.line, route: `${r.method} ${r.path}` });
       if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses: appUses }, found[0].w.at, named || who === 'admin'))) continue;
       const near = { money: takesMoney(follow, projectOf(root, file) ?? '.'), runs: middlewareOf(r, appUses).some((m) => m.name && RUNS_IT.test(m.name)) };
       const words = new Map(found.map((h) => [h, whoseWord(follow, ctx, r, h, near)]));
       const wrong = found.filter((h) => words.get(h) === null);
-      const left = found.filter((h) => words.get(h) !== null && words.get(h) !== 'theirs');
+      const left = found.filter((h) => typeof words.get(h) === 'string');
+      for (const h of found) if (words.get(h)?.is) quiet.weigh(words.get(h).by);
       if (!wrong.length && !left.length) continue;
       const why = wrong.length ? (who ? 'it asks for a permission first, and whether those who are given it may set this could not be told' : null) : words.get(left[0]);
       found.splice(0, found.length, ...(wrong.length ? wrong : left));

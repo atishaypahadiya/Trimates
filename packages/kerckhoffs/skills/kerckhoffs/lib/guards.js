@@ -174,6 +174,34 @@ function catchStops(tokens, c) {
 // What every way to token w goes through: the ifs that may leave, and the
 // calls. A statement in a block that w is not in counts only where the block
 // is a try that ends the route when it fails.
+// The conditions that have to hold for the code to come to token w: the ifs
+// whose own body it stands in, and the a ? w : b it is the first answer of.
+export function holding(ctx, from, w) {
+  const { tokens } = ctx;
+  const out = [];
+  for (let i = from; i < w; i++) {
+    if (isName(tokens[i], 'if') && isPunct(tokens[i + 1], '(')) {
+      const ce = closing(tokens, i + 1);
+      if (ce > 0 && ce < w && bodyEnd(tokens, ce + 1) >= w) out.push({ at: i, cond: [i + 2, ce - 1] });
+    } else if (isPunct(tokens[i], '?')) {
+      let e = i + 1;
+      while (e > 0 && e < tokens.length && !isPunct(tokens[e], ':')) {
+        if (closes(tokens[e]) || isPunct(tokens[e], '?') || isPunct(tokens[e], ';')) { e = -1; break; }
+        e = (opens(tokens[e]) ? closing(tokens, e) : e) + 1;
+      }
+      if (e < w) continue;
+      let a = i - 1;
+      for (let depth = 0; a >= from; a--) {
+        if (closes(tokens[a])) depth++;
+        else if (opens(tokens[a]) && --depth < 0) break;
+        else if (!depth && (['=', ',', ';', '=>', ':', '}'].some((p) => isPunct(tokens[a], p)) || isName(tokens[a], 'return'))) break;
+      }
+      out.push({ at: i, cond: [a + 1, i - 1] });
+    }
+  }
+  return out;
+}
+
 export function before(ctx, from, w) {
   const { tokens } = ctx;
   const open = [];
@@ -458,7 +486,7 @@ export function readsOnlyJson(follow, project) {
 }
 
 // if (req.headers.get('content-type') !== 'application/json') return
-export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ cond }) => { const all = flat(ctx.tokens, ...cond); return all.some((t) => t.type === 'str' && /^content-type$/i.test(t.value)) && all.some((t) => t.type === 'str' && /^application\/json/i.test(t.value)); });
+export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ cond }) => { const all = flat(ctx.tokens, ...cond); return all.some((t) => ['!', '!==', '!='].some((p) => isPunct(t, p))) && !all.some((t) => isPunct(t, '&&')) && all.some((t) => t.type === 'str' && /^content-type$/i.test(t.value)) && all.some((t) => t.type === 'str' && /^application\/json/i.test(t.value)); });
 
 // ---- What is written, and where ----
 

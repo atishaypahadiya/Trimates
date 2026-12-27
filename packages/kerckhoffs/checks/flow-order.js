@@ -365,7 +365,7 @@ export function run(root) {
       if (w < 0) continue;
       const who = restrictedTo(follow, ctx, from, w);
       judged++;
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'flow-order', file, line: r.line, route: `${r.method} ${r.path}` });
       if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, w, named || who === 'admin')) || quiet.weigh(programFor(follow, ctx, from, w)) || quiet.weigh(paidFor(follow, ctx, from, w))) continue;
       quiet.sign(mw.some((m) => m.name && SIGNED.test(m.name)), 'a layer in front of it is named like a check of the sender\'s signature, and that it refuses a wrong one was not followed');
       quiet.sign(confirmed(tokens, from, to), 'the payment provider seems to be asked first, and that an unpaid order is refused was not followed');

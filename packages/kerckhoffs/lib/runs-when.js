@@ -114,12 +114,18 @@ const LEAVES = ['return', 'throw'];
 // Whether an if at k, whose condition closes at close, leaves the block it is in.
 const leaves = (tokens, close) => isName(tokens[close + 1], LEAVES) || (isPunct(tokens[close + 1], '{') && isName(tokens[close + 2], LEAVES));
 
+// What the runtime or the bundler sets itself. isDev and mode are names, and say nothing of where they come from.
+const SET = (tokens, a, b) => { for (let k = a; k <= b; k++) if (isName(tokens[k], ['NODE_ENV', '__DEV__']) || isName(tokens[k], ['DEV', 'PROD', 'MODE']) && isPunct(tokens[k - 1], '.') && isName(tokens[k - 2], 'env')) return true; return false; };
+export const IN_DEVELOPMENT = 'it runs in development alone';
+
 // Whether token i runs only outside production: in a branch taken only
-// there, or after one that leaves first in production.
+// there, or after one that leaves first in production. { line, proof }, where
+// proof is false when only a name says so; null when it may run there.
 export function onlyInDevelopment(tokens, i) {
+  const found = (a, b) => ({ line: tokens[a].line, proof: SET(tokens, a, b) });
   const blocks = around(tokens, i);
   for (const b of blocks) {
-    if (b.cond && modeOf(tokens, ...b.cond) === (b.not ? 'live' : 'dev')) return true;
+    if (b.cond && modeOf(tokens, ...b.cond) === (b.not ? 'live' : 'dev')) return found(...b.cond);
     if (!isPunct(tokens[b.open], '{')) continue;
     let depth = 0;
     for (let k = b.open + 1; k < i; k++) {
@@ -128,7 +134,7 @@ export function onlyInDevelopment(tokens, i) {
       else if (t.type === 'punct' && OPENER[t.value]) depth--;
       if (depth || !isName(t, 'if') || !isPunct(tokens[k + 1], '(')) continue;
       const close = closing(tokens, k + 1);
-      if (close > 0 && close < i && leaves(tokens, close) && modeOf(tokens, k + 2, close - 1) === 'live') return true;
+      if (close > 0 && close < i && leaves(tokens, close) && modeOf(tokens, k + 2, close - 1) === 'live') return found(k + 2, close - 1);
     }
   }
   // if (dev) log(x); and dev && log(x): with no block of their own.
@@ -141,9 +147,9 @@ export function onlyInDevelopment(tokens, i) {
     }
     s--;
   }
-  if (isName(tokens[s], 'if') && isPunct(tokens[s + 1], '(')) { const c = closing(tokens, s + 1); if (c > 0 && c < i && modeOf(tokens, s + 2, c - 1) === 'dev') return true; }
-  for (let k = i - 1; k >= s; k--) if (isPunct(tokens[k], '&&') && modeOf(tokens, s, k - 1) === 'dev') return true;
-  return false;
+  if (isName(tokens[s], 'if') && isPunct(tokens[s + 1], '(')) { const c = closing(tokens, s + 1); if (c > 0 && c < i && modeOf(tokens, s + 2, c - 1) === 'dev') return found(s + 2, c - 1); }
+  for (let k = i - 1; k >= s; k--) if (isPunct(tokens[k], '&&') && modeOf(tokens, s, k - 1) === 'dev') return found(s, k - 1);
+  return null;
 }
 
 const stops = (tokens, a, b) => { for (let k = a; k <= b; k++) if (isName(tokens[k], 'throw') || (isName(tokens[k], 'exit') && isPunct(tokens[k - 1], '.') && isName(tokens[k - 2], ['process', 'Deno']))) return true; return false; };

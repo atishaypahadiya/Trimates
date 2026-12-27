@@ -12,12 +12,11 @@
 // ENCRYPTION_KEY) or the literal is a key its issuer documents as secret.
 // Not reported: an empty literal (the variable is then simply unset), a
 // name for where a secret lives (_FILE, _PATH, _DIR, _URL) or for something
-// about one (JWT_EXPIRES_IN, API_KEY_PREFIX), a length of time, and code
-// under tests, fixtures and examples or in a test runner's settings, which
-// never runs in production. Nor one the app does not start with: a check in
+// about one (JWT_EXPIRES_IN, API_KEY_PREFIX), and code
+// under tests, fixtures and examples, which never runs in production. Nor one the app does not start with: a check in
 // the same place that throws or exits in production when the variable is
 // unset or still the literal (lib/runs-when.js).
-// Left to a person: such a check, or a schema that requires the variable, in
+// Left to a person: a test runner's settings; a length of time; such a check, or a schema that requires the variable, in
 // another file; a password a database container is given with no default,
 // which it does not start without; a script run by hand; a made-up key to another company's
 // API; a value under a prefix that puts it in the browser; and the login of
@@ -33,10 +32,11 @@ import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
-import { readable, madeUpKey } from '../lib/made-up.js';
+import { MADE_UP, readable, madeUpKey } from '../lib/made-up.js';
 import { around, refusals, callsAlways, onlyInDevelopment, isScript, isTestSetup } from '../lib/runs-when.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { outsideRoutes } from '../lib/aside.js';
@@ -57,7 +57,7 @@ const OWN = /^(?:APP|API|ADMIN|INTERNAL|SERVICE|SERVER|BACKEND|GATEWAY|MASTER|RO
 // key"), or null.
 function secretName(name) {
   const parts = name.toUpperCase().split(/_+/).filter(Boolean);
-  if (WHERE_TAILS.includes(parts.at(-1)) || ABOUT_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
+  if (WHERE_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
   const t = secretToken(name, 'x');
   if (t) return /'s /.test(t) ? t : `a ${t.replace('_', ' ').toLowerCase()}`;
   const hit = MORE.find((seq) => parts.some((_, i) => seq.every((s, j) => parts[i + j] === s)));
@@ -152,11 +152,15 @@ const ELSEWHERE = 'and whether that runs before this value is used was not follo
 
 // What the code around a fallback says of it: { safe } when the literal never is the secret in production, { why } when a person has to look.
 function settled(code, file, tokens, f, root) {
-  if (onlyInDevelopment(tokens, f.at)) return { safe: true };
+  const dev = onlyInDevelopment(tokens, f.at);
+  if (dev?.proof) return { safe: 'it is read in development alone', line: dev.line };
+  if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
+  if (isTestSetup(file)) return { sign: 'by its name the file sets up a test runner, and whether anything else loads it was not followed' };
+  if (LASTS.test(f.literal) || ABOUT_TAILS.includes(f.name.toUpperCase().split(/_+/).at(-1))) return { sign: 'its name or its value says that it is about a secret (how long one lasts, what one begins with) and not one' };
   const same = around(tokens, f.at).find((b) => b.fn !== undefined);
   for (const r of refusals(tokens, f.name, f.literal)) {
     const its = around(tokens, r.at).find((b) => b.fn !== undefined);
-    if (r.fn === null || its?.open === same?.open) return { safe: true };
+    if (r.fn === null || its?.open === same?.open) return { safe: 'the app stops here in production when the variable is not set', line: tokens[r.at].line };
   }
   for (const other of code.holding(f.name, f.literal)) {
     if (TESTY.test(other.file) || isScript(other.file)) continue;
@@ -220,19 +224,19 @@ export function run(root) {
   const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
   const code = reader(files, root);
   for (const file of files) perFile(gaps, file, () => {
-    if (TESTY.test(file) || isTestSetup(file)) return;
+    if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
     if (!/\benv\b/.test(text)) return;
     const tokens = tokenize(text);
     const counts = {};
     for (const f of fallbacks(tokens)) {
       reads++;
-      if (!f.literal || LASTS.test(f.literal)) continue;
-      const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && !madeUpKey(k.key, k.value) && k.index === 0 && k.length === f.literal.length);
+      if (!f.literal) continue;
+      const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && k.index === 0 && k.length === f.literal.length);
       const why = key ? `the fallback is ${keyPhrase(key.key)}` : secretName(f.name) ? `${f.name} names ${secretName(f.name)}` : null;
       if (!why) continue;
-      const so = key ? {} : settled(code, file, tokens, f, root);
-      if (so.safe) continue;
+      const so = key ? madeUpKey(key.key, key.value) ? { sign: MADE_UP } : {} : settled(code, file, tokens, f, root);
+      if (so.safe && proved({ check: CHECK, file, line: tokens[f.at].line }, so.safe, { file, line: so.line })) continue;
       counts[f.name] = (counts[f.name] ?? 0) + 1;
       const t = tokens[f.at];
       const locations = [{ file, line: t.line, column: t.column }];
@@ -259,7 +263,7 @@ export function run(root) {
           },
         }, file),
       }, { forbidden: f.literal.length >= 8 ? [f.literal] : [] });
-      findings.push(so.why ? byHand(said, so.why) : said);
+      findings.push(so.sign ? aside(said, so.sign) : so.why ? byHand(said, so.why) : said);
     }
   });
   return { findings, run: { reads, notes }, incomplete: gaps };

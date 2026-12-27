@@ -33,6 +33,7 @@ import { checked } from '../lib/extension.js';
 import { saidPublic } from '../lib/word.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
+import { proved } from '../lib/quiet.js';
 import { follower } from '../lib/follow.js';
 import { isRouter } from '../lib/guards.js';
 import { callerFor } from '../lib/proofs.js';
@@ -202,8 +203,14 @@ export function run(root) {
       const first = tokens[mounted[0].call];
       shape = { kind: 'mounts', prefixes: mounted.map((u) => u.path), at: { file, line: first.line, column: first.column }, name: null };
     }
+    const about = { check: CHECK, file, line: routes[0].line };
+    const none = !shape && uses.find((u) => u.path !== null && u.path !== '/' && u.names.some((n) => authMiddleware(n) && isRouter(follow, ctx, n)));
+    if (none) proved(about, 'what is mounted on one path is a set of routes and no check of who is calling', { file, line: tokens[none.call].line });
     if (!shape) return;
-    const left = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.path, p)) && !callerFor(follow, { r, ctx, home: ctx, uses }, r.handler.to)?.proof);
+    const outside = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.path, p)));
+    const shut = new Map(outside.map((r) => [r, callerFor(follow, { r, ctx, home: ctx, uses }, r.handler.to)]));
+    const left = outside.filter((r) => !shut.get(r)?.proof);
+    if (!left.length && outside.length) proved(about, 'every route outside the guarded paths refuses a stranger by itself', shut.get(outside[0]).at);
     // Left open on purpose, by the project's own brief.
     const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK));
     const open = asks.filter((r) => !middlewareOf(r, uses).some((m) => authMiddleware(m.name)) && guardAt(tokens, r.handler.from, r.handler.to) < 0);

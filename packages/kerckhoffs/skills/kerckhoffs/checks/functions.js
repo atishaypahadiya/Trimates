@@ -9,15 +9,16 @@
 // from anon and authenticated too [S117]. Reported:
 //   function-definer-exposed: a security definer function (not a trigger
 //     function) in an exposed schema that anon or authenticated may execute,
-//     whose body reads or writes a table and never asks who is calling
-//     (auth.uid(), auth.role(), auth.jwt(), the request's JWT claims, a
-//     helper named is_, has_, can_, check_, require_ or assert_, or a
-//     query that asks, where a condition turns on its answer); an error
+//     whose body reads or writes a table and does not hold every step of it
+//     to who is calling (auth.uid(), auth.role(), auth.jwt(), the request's
+//     JWT claims), by a condition or by a refusal before it; an error
 //     when anon or anyone who signs up can call it, else a warning. Also an
 //     error: a body that raises when auth.uid() is not null, or when the
 //     role is authenticated, which shuts signed-in users out and lets
 //     anonymous callers in [S33, lints 0028 and 0029];
-//     To check by hand: a body that calls a function in several steps which
+//     To check by hand: a body that names who is calling, or a helper named
+//     is_, has_, can_, check_, require_ or assert_, where what that decides
+//     was not followed; one that calls a function in several steps which
 //     knows who is calling; one that compares the hash of an argument with a
 //     stored one, so its caller holds a secret; and a yes-or-no question that
 //     a policy asks, which its callers must be able to run;
@@ -34,6 +35,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { aside, proved } from '../lib/quiet.js';
 import { inCondition, isId, isP, isW, tokensOf } from '../lib/clauses.js';
 import { who } from './rls-disabled.js';
 
@@ -80,6 +82,67 @@ function asksThrough(body, functions, depth = 0) {
     found = 'perhaps';
   }
   return found;
+}
+
+// The words of auth.uid(), of the request's claims, of a name that holds one of
+// them, or of a query of the project's that asks for them.
+function asksAt(ts, k, held, functions) {
+  if (isId(ts[k]) && held.has(ts[k].value) && !isP(ts[k + 1], '(') && !isP(ts[k - 1], '.')) return true;
+  if (isId(ts[k]) && ts[k].value === 'current_setting' && /^request\.jwt/i.test(ts[k + 2]?.value ?? '')) return true;
+  if (!isId(ts[k]) || !isP(ts[k + 1], '(')) return false;
+  if (isP(ts[k - 1], '.') && ts[k - 2]?.value === 'auth') return ['uid', 'role', 'jwt'].includes(ts[k].value);
+  const g = functions.get(`${isP(ts[k - 1], '.') ? ts[k - 2]?.value : 'public'}.${ts[k].value}`);
+  return !!g?.body && g.language === 'sql' && !g.overloaded && !g.older && !WRITES.test(g.body) && DIRECT.test(runs(g.body));
+}
+
+// Whether every step of a body that touches a table is held to whoever is
+// calling: by its own where, or by a refusal before it. An or, an and in a
+// refusal, or a refusal of those who are not signed in alone leaves it unsaid.
+// For anon auth.uid() is null, and null <> owner refuses nobody.
+function holdsToCaller(f, functions, roles) {
+  const ts = tokensOf(f.body);
+  const held = new Set();
+  for (let k = 0; k + 1 < ts.length; k++) if (isId(ts[k]) && !isP(ts[k - 1], '.')) {
+    let j = k + 1;
+    while (isId(ts[j]) && j < k + 3) j++;
+    if (!(ts[j]?.type === 'op' && ts[j].value === ':=')) continue;
+    let end = j + 1;
+    while (end < ts.length && !isP(ts[end], ';')) end++;
+    if (end - j <= 6 && ts.slice(j + 1, end).some((t, n) => asksAt(ts, j + 1 + n, new Set(), functions))) held.add(ts[k].value);
+  }
+  const steps = [];
+  let from = 0;
+  for (let k = 0; k <= ts.length; k++) if (k === ts.length || isP(ts[k], ';')) { if (k > from) steps.push([from, k - 1]); from = k + 1; }
+  let any = false;
+  for (const [a, b] of steps) {
+    const at = ts.findIndex((t, k) => k >= a && k <= b && isW(t, 'if'));
+    const then = ts.findIndex((t, k) => k > at && k <= b && isW(t, 'then'));
+    const inside = ts.slice(0, Math.max(at, 0)).reduce((d, t, k) => d + (['if', 'loop', 'case'].some((w) => isW(t, w)) ? (isW(ts[k - 1], 'end') ? -1 : 1) : 0), 0);
+    if (at >= 0 && then > at && !inside && isW(ts[then + 1], 'raise') && !['notice', 'warning', 'info', 'log', 'debug'].some((w) => isW(ts[then + 2], w)) && !isW(ts[at - 1], 'end')) {
+      const cond = ts.slice(at + 1, then);
+      let deep = 0;
+      const top = cond.filter((t) => { if (isP(t, '(')) deep++; else if (isP(t, ')')) deep--; return deep === 0; });
+      const nobody = !roles.includes('anon') || top.some((t, k) => isW(t, 'null') && isW(top[k - 1], 'is'));
+      const refuses = isW(cond[0], 'not') && (isW(cond[1], 'exists') || nobody) || nobody && top.some((t) => t.type === 'op' && ['<>', '!='].includes(t.value)) || top.some((t, k) => isW(t, 'distinct') && isW(top[k - 1], 'is'));
+      const or = cond.filter((t) => isW(t, 'or')).length > top.filter((t) => isW(t, 'or')).length;
+      if (refuses && !or && !top.some((t) => isW(t, 'and')) && cond.some((t, k) => asksAt(ts, at + 1 + k, held, functions))) return true;
+    }
+    const step = ts.slice(a, b + 1);
+    if (!step.some((t) => ['from', 'join', 'update', 'delete', 'insert'].some((w) => isW(t, w)))) continue;
+    any = true;
+    if (step.some((t) => isW(t, 'or') || isW(t, 'union') || isW(t, 'insert'))) return false;
+    if (!step.some((t, n) => asksAt(ts, a + n, held, functions) && equals(ts, a + n))) return false;
+  }
+  return any;
+}
+// auth.uid() = owner, owner = (select auth.uid()), or a yes-or-no answer.
+function equals(ts, k) {
+  let from = isP(ts[k - 1], '.') ? k - 2 : k;
+  let to = isP(ts[k + 1], '(') ? k + 1 : k;
+  if (to > k) for (let d = 0; to < ts.length; to++) { if (isP(ts[to], '(')) d++; else if (isP(ts[to], ')') && --d === 0) break; }
+  while (isW(ts[from - 1], 'select') || isP(ts[from - 1], '(') && isP(ts[to + 1], ')')) { if (isP(ts[from - 1], '(')) to++; from--; }
+  const is = (t) => t?.type === 'op' && t.value === '=';
+  return inCondition(ts, from) && (is(ts[from - 1]) || is(ts[to + 1]) || isP(ts[k + 1], '(') && ts[k - 2]?.value !== 'auth' && ts[k].value !== 'current_setting' && ['where', 'and'].some((w) => isW(ts[from - 1], w)));
 }
 
 // Whether a body goes on only when the hash of an argument is a stored one.
@@ -167,9 +230,15 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   if (f.trigger || !roles.length) return { findings, note: null };
   if (!READ_LANGUAGES.includes(f.language) || f.body === null) return { findings, note: `${id}: security definer and callable by ${roles.join(' and ')}, in ${f.language ?? 'a form'} whose body is not read; check that it asks who is calling` };
   const inverted = INVERTED.test(f.body);
-  if (!inverted && (asksCaller(f.body, functions) || !TOUCHES_TABLE.test(f.body))) return { findings, note: null };
+  const about = { check: 'function-definer-exposed', file: f.at?.file, line: f.at?.line };
+  const at = f.at?.file ? { file: f.at.file, line: f.at.line } : { file: `the database's ${id}`, line: 1 };
+  if (!inverted && holdsToCaller(f, functions, roles) && proved(about, 'every step of its body is held to whoever is calling', at)) return { findings, note: null };
+  const touches = TOUCHES_TABLE.test(f.body);
+  const calls = tokensOf(f.body).map((t, k, ts) => (isId(t) && isP(ts[k + 1], '(') ? functions.get(`${isP(ts[k - 1], '.') ? ts[k - 2]?.value : 'public'}.${t.value}`) : null)).find((g) => g && g !== f && (!g.body || TOUCHES_TABLE.test(g.body)));
+  if (!inverted && !touches && !calls && !/\bexecute\b/i.test(f.body) && proved(about, 'its body reads and writes no table', at)) return { findings, note: null };
   const through = inverted ? null : asksThrough(f.body, functions);
-  if (through === 'sure') return { findings, note: null };
+  const sign = inverted ? null : !touches ? 'its body names no table itself, and what the code it calls does with its rights was not followed'
+    : asksCaller(f.body, functions) || through === 'sure' ? 'its body asks who is calling, and that everything it reads or writes turns on the answer was not followed' : null;
   const open = roles.includes('anon') || p.config.signup;
   const rpc = `/rest/v1/rpc/${f.name}${f.schema === 'public' ? '' : ` (with the Content-Profile: ${f.schema} header)`}`;
   const said = finding({
@@ -191,6 +260,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   else if (f.maybeClosed) byHand(said, `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`);
   else if (through) byHand(said, 'it calls a function that knows who is calling, and whether that stops anyone was not followed');
   else if (policy) byHand(said, `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`);
+  if (sign && !said.kerckhoffs.byHand) aside(said, sign);
   findings.push(said);
   return { findings, note: null };
 }

@@ -289,7 +289,7 @@ export function run(root) {
       const w = stored ? stored.at : at.ctx === ctx && here >= 0 ? here : to;
       judged++;
       const layers = layer ? [layer] : r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'unauthenticated-write', file, line: r.line, route: `${r.method} ${r.path}` });
       const way = { r, ctx, home, uses, layer };
       if (quiet.weigh(callerFor(follow, way, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
       quiet.sign(layer === null, 'it is made by a function whose code was not found');
@@ -320,7 +320,7 @@ export function run(root) {
       const w = firstWrite(ctx, from, to);
       if (w < 0) continue;
       judged++;
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'unauthenticated-write', file, line: r.line, route: `${r.method} ${r.path}` });
       if (quiet.weigh(callerFor(follow, { r, ctx, home, uses }, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line, column: tokens[w].column };

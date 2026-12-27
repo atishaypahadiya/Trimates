@@ -24,11 +24,11 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->54<!--/n--> | <!--n:planted-static-->279<!--/n--> | <!--n:decoys-static-->328<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->54<!--/n--> | <!--n:planted-static-->279<!--/n--> | <!--n:decoys-static-->323<!--/n--> |
 | Run on loopback | <!--n:fixture-pairs-live-->3<!--/n--> | <!--n:planted-live-->37<!--/n--> | <!--n:decoys-live-->13<!--/n--> |
-| All | <!--n:fixture-pairs-->57<!--/n--> | <!--n:planted-->316<!--/n--> | <!--n:decoys-->341<!--/n--> |
+| All | <!--n:fixture-pairs-->57<!--/n--> | <!--n:planted-->316<!--/n--> | <!--n:decoys-->336<!--/n--> |
 
-Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
+Every planted defect is caught, no decoy is reported, and the clean twins give nothing but what is planted there to check by hand: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 
 ## On unseen cases
 

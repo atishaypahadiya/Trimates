@@ -2,6 +2,10 @@
 
 Kerckhoffs is measured on projects it wasn't written for. A check that was wrong too often there says `Check by hand` with the reason, and doesn't fail a run.
 
+## A sign and a proof
+
+A sign may lower a report to `Check by hand`, and only a proof may keep one back. A middleware called `requireAdmin` is a sign. A proof is its code, followed to where it refuses whoever is no administrator, before anything is read. What was proved is listed in the report under `kerckhoffs.proved`, with its line.
+
 ## The checks turned down everywhere
 
 On 26 December 2026, 624 public projects were scanned, and readers who hadn't worked on the checks read 1,663 of the reports against the code. These checks were wrong in more than half of what was read, with at least 10 read, so they no longer say error:

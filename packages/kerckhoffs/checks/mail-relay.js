@@ -54,7 +54,7 @@ export function run(root) {
       judged++;
       const mail = mailsIn(h, flow).find((m) => sent(m.to, m.f).length && m.says.some((n) => sent(n, m.f).some((s) => !ABOUT.test(s.field ?? ''))));
       if (!mail) continue;
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'mail-relay', file, line: r.line, route: `${r.method} ${r.path}` });
       const closed = closedFor(quiet, follow, ctx, r, uses, h, mail.node);
       if (closed === false) continue;
       const limited = !r.kind && [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses)].some(limits);

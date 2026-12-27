@@ -9,10 +9,9 @@
 // exposed, and not judged.
 // Per route, in such an app, two findings:
 //   - POST, PUT, PATCH and DELETE routes that authenticate the caller
-//     (lib/routes.js) with no forgery check before them: middleware named
-//     for one (csrf, csurf, xsrf, doubleCsrf, lusca, sameOrigin,
-//     checkOrigin, fetchSite) or a handler reading Sec-Fetch-Site, Origin,
-//     or a CSRF header itself. One finding per file, naming every such
+//     (lib/routes.js) with no forgery check before them. One that is only
+//     named for one (csrf, csurf, xsrf, doubleCsrf, lusca, sameOrigin,
+//     checkOrigin, fetchSite) is left to a person. One finding per file, naming every such
 //     route, since one middleware fixes them all;
 //   - a GET route that writes (an insert, update or delete, as
 //     unauthenticated-write reads them), which no forgery check can
@@ -481,7 +480,7 @@ export function run(root) {
       if (r.method === 'GET') {
         const w = writesIn(ctx, from, to);
         if (w < 0 || !authenticatedAt(r, uses, tokens, w)) continue;
-        const quiet = new Quiet();
+        const quiet = new Quiet({ check: 'csrf', file, line: r.line, route: `${r.method} ${r.path}` });
         if (quiet.weigh(programFor(follow, ctx, from, w)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
         const locations = [{ file, line: r.line }, ...(ctx !== home || tokens[w].line !== r.line ? [{ file: ctx.file, line: tokens[w].line }] : [])];
         const said = reads({ path: r.path, file }, { file: ctx.file, line: tokens[w].line }, locations);
@@ -495,13 +494,13 @@ export function run(root) {
       if (!authenticatedAt(r, uses, tokens, to)) continue;
       const reach = follow.reach(ctx, [from, to]);
       const wrote = writesIn(ctx, from, to);
-      const quiet = new Quiet();
+      const quiet = new Quiet({ check: 'csrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const at = wrote < 0 ? to : wrote;
       if (quiet.weigh(sitesFor(follow, { r, ctx, home, uses }, at)) || quiet.weigh(programFor(follow, ctx, from, at)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
       if (guarded || quiet.seen) { signs.push([{ ...r, ctx }, quiet.seen ?? 'a guard against forged requests is named in it, and that it refuses one was not followed']); continue; }
       const asked = !letsEverySite(follow, proj);
       if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }
-      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.')))))) continue;
+      if (asked && (r.kind ? wantsJson(ctx, from, to) : readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))) && quiet.proof(true, 'it reads only a body sent as JSON, which a page on another site has to ask for first', { file: ctx.file, line: tokens[from].line })) continue;
       open.push({ ...r, ctx });
     }
     for (const [why, list] of Map.groupBy(signs, ([, why]) => why)) unguarded(file, list.map(([r]) => r), false, null, why);
