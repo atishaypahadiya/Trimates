@@ -67,6 +67,14 @@ is('redirect: a filtered path in the page', { 'src/a.ts': "const next = new URLS
 const EXPRESS = (v, filter) => ({ 'package.json': `{"dependencies":{"express":"${v}"}}`, 'src/a.js': `app.get('/go', (req, res) => { const next = req.query.next;\n res.redirect(${filter} ? next : '/'); });` });
 const SLASHES = "next.startsWith('/') && !next.startsWith('//')";
 is('redirect: Express 5 sends a backslash as it is', EXPRESS('^5.1.0', SLASHES), 'redirect-filter problem src/a.js:2');
+{
+  const root = join(base, 'one-fix');
+  mkdirSync(root, { recursive: true });
+  const notes = [SLASHES, 'true'].map((test) => { for (const [f, text] of Object.entries(EXPRESS('^5.1.0', test))) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings[0]?.kerckhoffs.fix.note; });
+  const good = !!notes[0] && notes[0] === notes[1];
+  if (!good) failed++;
+  console.log(`${good ? 'PASS' : 'FAIL'}  redirect: a filter that is not enough is given the same fix as none, which control-test runs${good ? '' : `  (${notes.join(' / ')})`}`);
+}
 is('redirect: Express before 4.20 writes a backslash as %5C', EXPRESS('4.18.3', SLASHES), []);
 is('redirect: no Express writes // as anything else', EXPRESS('4.18.3', "next.startsWith('/')"), 'redirect-filter problem src/a.js:2');
 is('redirect: a helper that keeps to this site', { 'lib/next.ts': "export function sitePath(next) { if (!next.startsWith('/') || next.startsWith('//')) return '/'; return next; }", 'app/auth/confirm/route.ts': `import { sitePath } from '../../../lib/next';\n${ROUTE('redirect(sitePath(next));')}` }, 'redirect-filter problem app/auth/confirm/route.ts:6');
