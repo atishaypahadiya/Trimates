@@ -14,6 +14,8 @@
 //   - header tables (lib/headers.js: vercel.json, netlify.toml, _headers,
 //     firebase.json hosting, next.config headers()): '*' or 'null' with
 //     Access-Control-Allow-Credentials: true in the same table.
+// The options are read in cors({...}), app.register(fastifyCors, {...}),
+// app.enableCors({...}) and a name of the file that is handed to one of them.
 // An Origin echoed to anyone with no credentials gives no more than '*' does,
 // '*' with credentials: true is a pair browsers refuse, and where the caller is
 // told by its Authorization header alone another site has nothing to send:
@@ -96,6 +98,7 @@ function originOption(tokens, a, b) {
   // FRONTEND_URL.replace(/\/+$/, ''): a pattern that tidies one fixed origin.
   const tidies = (k) => isPunct(range[k - 1], '(') && isName(range[k - 2], ['replace', 'replaceAll', 'split']) && isDot(range[k - 3]) && !ofOrigin(range, chainStart(range, k - 3, 0), k - 4, known);
   if (range.some((t, k) => t.type === 'regex' && !tidies(k) && (!t.value.replace(/^\/|\/[a-z]*$/g, '').startsWith('^') || !t.value.replace(/^\/|\/[a-z]*$/g, '').endsWith('$')))) return { how: 'loose', why: 'a pattern in the list is not anchored at both ends' };
+  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where a setting is missing, and whether it is missing where this runs was not seen' };
   if (!isFn) return null;
   let suffix = null;
   for (let k = 0; k < range.length; k++) {
@@ -207,6 +210,46 @@ function byToken(root, file, tokens) {
   });
 }
 
+// The options a file hands to cors where they do not stand in cors({ ... }):
+//   app.register(fastifyCors, { ... }), app.enableCors({ ... }), and a name,
+//   const corsOptions = { ... } with cors(corsOptions).
+// As the index of the brace each opens with.
+const PLUGIN = /^(?:@fastify\/cors|fastify-cors)$/;
+function handed(tokens) {
+  const out = new Set();
+  const plugin = new Set(['fastifyCors']);
+  for (let i = 0; i < tokens.length; i++) if (tokens[i].type === 'str' && PLUGIN.test(tokens[i].value)) {
+    if (isName(tokens[i - 1], 'from') && tokens[i - 2]?.type === 'name') plugin.add(tokens[i - 2].value);
+    if (isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'require') && isPunct(tokens[i - 3], '=')) plugin.add(tokens[i - 4]?.value);
+  }
+  const named = new Set();
+  const take = (a, b) => { if (isPunct(tokens[a], '{')) out.add(a); else if (a === b && tokens[a]?.type === 'name') named.add(tokens[a].value); };
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isPunct(tokens[i + 1], '(') || tokens[i].type !== 'name') continue;
+    const at = isName(tokens[i], 'register') && isDot(tokens[i - 1]) ? 1 : isName(tokens[i], 'enableCors') && isDot(tokens[i - 1]) || isName(tokens[i], 'cors') && !isDot(tokens[i - 1]) ? 0 : -1;
+    const close = at < 0 ? -1 : closing(tokens, i + 1);
+    const args = close < 0 ? [] : parts(tokens, i + 1, close);
+    if (!args[at] || at === 1 && !flat(tokens, ...args[0]).some((t) => t.type === 'str' && PLUGIN.test(t.value) || t.type === 'name' && plugin.has(t.value))) continue;
+    if (at === 0 && isName(tokens[i], 'cors') && isPunct(tokens[args[0][0]], '{')) continue;
+    take(...args[at]);
+  }
+  for (let i = 3; i < tokens.length; i++) {
+    if (!isPunct(tokens[i], '{')) continue;
+    let k = i - 1;
+    if (!isPunct(tokens[k], '=')) continue;
+    while (k > 0 && !isName(tokens[k], ['const', 'let', 'var']) && !isPunct(tokens[k], ';') && i - k < 8) k--;
+    if (isName(tokens[k], ['const', 'let', 'var']) && named.has(tokens[k + 1]?.value)) out.add(i);
+  }
+  return out;
+}
+
+// Whether any code of the project says cookie, or brings in what keeps a session by one.
+function keepsCookies(root, file) {
+  const project = projectOf(root, file);
+  try { if (Object.keys(JSON.parse(decode(readFileSync(join(root, project ?? '.', 'package.json')))).dependencies ?? {}).some((d) => KEEPS.test(d))) return true; } catch {}
+  return jsFiles(root).some((f) => !isAside(f) && projectOf(root, f) === project && (() => { try { return /cookie/i.test(decode(readFileSync(join(root, f)))) && holds(readJs(root, f, [])?.tokens ?? [], /cookie/i); } catch { return false; } })());
+}
+
 const extension = (locations, note, rules) => checked({ strength: 'MUST', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'], fix: { kind: 'guided', locations, note } });
 
 export function run(root) {
@@ -232,12 +275,14 @@ export function run(root) {
     if (!read) return;
     const { text, tokens } = read;
     let program = null;
+    const options = /cors/i.test(text) ? handed(tokens) : new Set();
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       // cors({ ... })
-      if (isName(t, 'cors') && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
-        const close = closing(tokens, i + 1);
-        const obj = close > 0 ? parts(tokens, i + 1, close).find(([a]) => isPunct(tokens[a], '{')) : null;
+      const apart = options.has(i);
+      if (apart || isName(t, 'cors') && isPunct(tokens[i + 1], '(') && !isPunct(tokens[i - 1], '.')) {
+        const close = apart ? i : closing(tokens, i + 1);
+        const obj = apart ? [i] : close > 0 ? parts(tokens, i + 1, close).find(([a]) => isPunct(tokens[a], '{')) : null;
         if (!obj) continue;
         const opts = parts(tokens, obj[0], closing(tokens, obj[0]));
         const credentials = opts.some(([a]) => isName(tokens[a], 'credentials') && isPunct(tokens[a + 1], ':') && !isName(tokens[a + 2], 'false'));
@@ -249,7 +294,9 @@ export function run(root) {
         push(file, { line: tokens[o[0]].line, column: tokens[o[0]].column }, rules,
           how.how === 'star'
             ? `${file}:${tokens[o[0]].line}: cors() is given origin '*' with credentials: true. Browsers refuse that pair, so the usual next step is to reflect the Origin instead, which lets any site read signed-in users' responses. Name the origins that may call this API.`
-            : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? null);
+            : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? (how.how !== 'any' ? null
+              : !credentials ? 'with no credentials it gives another site no more than * would, and whether these answers are public was not seen'
+                : apart && !keepsCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : null));
         continue;
       }
       // Access-Control-Allow-Origin set in code.

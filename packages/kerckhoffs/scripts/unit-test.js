@@ -1582,6 +1582,16 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const raising = (way) => route(tested, `class RateError extends Error {}\n${way}\n`);
   saysOf('a class raised by a function that this file alone calls, with fixed texts', 'error-detail', raising("const fail = (said) => { throw new RateError(said); }; fail('Too many');"), '');
   for (const way of ['export { fail };', 'export default fail;', 'module.exports = { fail };', 'exports.fail = fail;', 'each(fail);']) saysOf(`the same with ${way}`, 'error-detail', raising(`const fail = (said) => { throw new RateError(said); }; fail('Too many'); ${way}`), `hand ${at(5)}`);
+  const plugin = (options, use = 'const id = req.cookies.id;', call = 'app.register(sharing, OPTIONS);') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { fastify: '5', '@fastify/cors': '11' } }), 'src/app.js': `import sharing from '@fastify/cors';\n${call.replace('OPTIONS', options)}\napp.get('/me', async (req) => { ${use} return id; });\n` });
+  saysOf('every origin, with credentials, given to the Fastify plugin', 'cors-origin', plugin('{ origin: true, credentials: true }'), 'problem src/app.js:2');
+  saysOf('a list of origins given to it', 'cors-origin', plugin("{ origin: ['https://a.example'], credentials: true }"), '');
+  saysOf('the same in a project that uses no cookie', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.headers.authorization;'), 'hand src/app.js:2');
+  saysOf('every origin with no credentials', 'cors-origin', plugin('{ origin: true }'), 'hand src/app.js:2');
+  saysOf('another plugin that has an origin', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.register(proxy, OPTIONS);'), '');
+  saysOf('options that are named first', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; app.use(cors(opts));'), 'problem src/app.js:2');
+  saysOf('named options that cors is not given', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; proxy(opts);'), '');
+  saysOf('options given to a Nest app', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.enableCors(OPTIONS);'), 'problem src/app.js:2');
+  saysOf('every origin where a setting is missing', 'cors-origin', plugin('{ origin: process.env.WEB || true, credentials: true }'), 'hand src/app.js:2');
   const twice = (first, second) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${own}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${first}\n    ${second}\n    if (error instanceof RateError) return res.status(400).json({ error: said });\n  }\n}\n` });
   saysOf('a name that only the project\'s own error fills', 'error-detail', twice('let said = error.message;', 'await tidy();'), '');
   saysOf('one that a nested catch fills again', 'error-detail', twice('let said = error.message;', 'try { await tidy(); } catch (other) { said = other.message; }'), `problem ${at(7)}`);
