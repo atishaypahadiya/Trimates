@@ -21,6 +21,10 @@
 //     warning: the name is the evidence, not the value. ${VAR} is Compose
 //     filling the value in, not a value. A Resend variable's re_ value is a
 //     key (lib/keys.js, classifyNamed).
+//     Nothing is written by an address with no password in it, or by words
+//     that say they are fake. Left to a person: a password of words on a
+//     container that opens no port to other machines, or in a compose file
+//     for development, a local database's, and an environment file of tests.
 //   - in a Hono or Fastify app: a text in the code that a token is checked
 //     with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
 //     is none.
@@ -61,6 +65,29 @@ const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.
 const MAX = 1024 * 1024;
 
 
+// A file for development by its path, or by what is written at its top.
+const FOR_DEV = /(?:^|[/._-])(?:local|dev|development|demo|examples?|samples?|tests?|testing|e2e|ci|devcontainer)(?=[/._-])/i;
+const SAYS_DEV = /^\s*#.*\b(?:local(?:ly)?|dev(?:elopment)?|demo|tests?|testing)\b/im;
+const TEST_ENV = /(?:^|\/)\.env\.(?:tests?|testing|ci|e2e)(?:\.|$)/i;
+const passwordOf = (value) => databaseUrl(value)?.password ?? value;
+
+// Why the value of a compose variable is not known to guard anything: only for one made of words.
+function doubtInCompose(file, text, v, token) {
+  if (!readable(passwordOf(v.value))) return null;
+  const url = databaseUrl(v.value);
+  if (url && v.services.some((s) => s.name.toLowerCase() === url.host)) return 'it is the password of a container in this file, which other machines reach only if that container opens a port, and whether this file is ever used on a server was not seen';
+  if (FOR_DEV.test(file) || SAYS_DEV.test(text.split('\n').slice(0, 5).join('\n'))) return 'the value is made of words in a file that says it is for development, and whether it is ever used on a server was not seen';
+  if (v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:[^a-z]|$)/i.test(v.value)) return 'the value is made of words for a service that runs in development, and whether it is ever used on a server was not seen';
+  if (/PASS/.test(token) && !v.svc.published) return 'the value is made of words, and the service opens no port to other machines, so only what runs beside it can use it';
+  return null;
+}
+function doubtInEnv(file, value) {
+  if (TEST_ENV.test(file) || inTests(file)) return 'it is in an environment file for tests, and whether anything outside them takes the same value was not seen';
+  const url = databaseUrl(value);
+  if (url && isHere(url.host) && readable(url.password)) return 'it is the password, made of words, of a database on the same machine or container network, and whether this file is ever used on a server was not seen';
+  return null;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -81,7 +108,7 @@ export function run(root) {
     const vars = [];
     const seen = new Set();
     for (const svc of c.services) {
-      for (const v of svc.environment) if (!seen.has(v.node)) { seen.add(v.node); vars.push(v); }
+      for (const v of svc.environment) if (!seen.has(v.node)) { seen.add(v.node); vars.push({ ...v, svc, services: c.services }); }
       for (const e of svc.envFiles) if (within(root, join(root, e.path))) envNamed.add(e.path);
     }
     composed.set(file, vars);
@@ -181,10 +208,11 @@ export function run(root) {
       const dialects = compose ? [] : envNamed.has(file) ? ['compose', 'dotenv'] : ['dotenv'];
       if (keyLines.has(v.line) || (compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote }))))) continue;
       const token = secretToken(v.name, v.value);
-      if (!token) continue;
+      if (!token || holdsNoPassword(v.value) || saysFake(v.value)) continue;
+      const why = local ? null : compose ? doubtInCompose(file, text, v, token) : doubtInEnv(file, v.value);
       names[v.name] = (names[v.name] ?? 0) + 1;
       const locations = [{ file, line: v.line }];
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: local ? 'info' : 'warning',
@@ -203,7 +231,8 @@ export function run(root) {
           basis: 'name',
           fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
-      }, { forbidden: v.value.length >= 8 ? [v.value] : [] }));
+      }, { forbidden: v.value.length >= 8 ? [v.value] : [] });
+      findings.push(why ? byHand(said, why) : said);
     }
   });
   // A token of a Hono or Fastify app held against a text in the code: whoever

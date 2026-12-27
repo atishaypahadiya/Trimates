@@ -47,6 +47,16 @@ function variables(node, file, notes) {
   return out.filter((v) => VARIABLE.test(v.name));
 }
 
+// Whether a service opens a port to other machines: true for a port mapped on
+// every address, false for none, or one on this machine alone.
+function published(service) {
+  if (str(get(service, 'network_mode')?.value) === 'host') return true;
+  const ports = get(service, 'ports')?.value;
+  if (ports?.kind !== 'seq') return false;
+  const LOOPBACK = /^(?:127\.|localhost$|\[?::1\]?)/;
+  return ports.items.some((p) => (p.kind === 'map' ? !LOOPBACK.test(str(get(p, 'host_ip')?.value) ?? '') : !LOOPBACK.test(str(p) ?? '')));
+}
+
 // A path the compose file names, as a root-relative path, or null when it
 // leads outside the root.
 function resolve(dir, p) {
@@ -70,7 +80,7 @@ export function readCompose(root, file) {
     // What !reset clears is still written in the file, so it is still read
     // for secrets; for env_file and build it means nothing is used.
     const env = get(s.value, 'environment')?.value;
-    const svc = { name, line: s.line, environment: variables(env?.reset || env, file, notes), envFiles: [], build: null };
+    const svc = { name, line: s.line, environment: variables(env?.reset || env, file, notes), envFiles: [], build: null, published: published(s.value) };
     const envFile = get(s.value, 'env_file');
     const entries = envFile?.value.kind === 'seq' ? envFile.value.items : envFile ? [envFile.value] : [];
     for (const e of entries) {
