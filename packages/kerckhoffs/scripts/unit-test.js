@@ -2524,6 +2524,17 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(P, 'the same with no such line', at("app.get('/dev', (req, reply) => {\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'problem');
 }
 
+// secret-public-prefix by what code reads.
+{
+  const P = 'secret-public-prefix';
+  const vite = (text) => ({ 'package.json': '{"name":"unit-said","dependencies":{"vite":"7.0.0"}}', 'src/a.ts': `${text}\n` });
+  says(P, 'a read written in the text of a string', vite('export const sample = "<script>log(import.meta.env.VITE_API_SECRET)</script>";'), 'nothing');
+  says(P, 'a read in code', vite('export const s = import.meta.env.VITE_API_SECRET;'), 'problem');
+  says(P, 'a read in the hole of a template', vite('export const s = `a ${import.meta.env.VITE_API_SECRET}`;'), 'problem');
+  says(P, "the address of Firebase's database", vite('export const s = import.meta.env.VITE_FIREBASE_DATABASE_URL;'), 'nothing');
+  says(P, 'the address of any other', vite('export const s = import.meta.env.VITE_DATABASE_URL;'), 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

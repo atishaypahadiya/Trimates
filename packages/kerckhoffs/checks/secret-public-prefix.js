@@ -21,7 +21,7 @@
 // (process.env.X, import.meta.env.X, SvelteKit's $env imports) that no env
 // file of the project defines: their values are set where the app is
 // deployed, so only the name can be judged, by rules 2 and 5. A read in a
-// line comment is not a read.
+// line comment is not a read, and neither is one in the text of a string.
 // Values are never written to a finding; lib/keys.js describes a key by
 // issuer, kind, prefix and length only, and core/finding.js refuses a finding
 // that contains any value the check read.
@@ -31,6 +31,7 @@ import { references, projectOf, uniqueLines, projectFiles, envReads } from '../l
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
+import { tokenize } from '../lib/js.js';
 import { classifyNamed, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
@@ -92,9 +93,24 @@ export function secretToken(rest, value) {
   const hit = SECRET_TOKENS.find((seq) => has(tokens, seq));
   if (!hit) return null;
   if (SAFE_TOKENS.some((t) => tokens.includes(t))) return null;
-  if (FLAG_HEADS.includes(tokens[0]) || /^(true|false)$/i.test(value)) return null;
+  if (FLAG_HEADS.includes(tokens[0]) || /^(?:true|false|yes|no|on|off)$/i.test(value)) return null;
+  // Firebase's address of a database, which its web config carries: rules guard it, not the address.
+  if (hit.join('_') === 'DATABASE_URL' && tokens.includes('FIREBASE') && !value.includes('@')) return null;
   if (hit.join('_') !== 'DATABASE_URL' && NOT_A_VALUE_TAILS.includes(tokens.at(-1))) return null;
   return hit.join('_');
+}
+
+// The names a file's code has on each line, as LINE:NAME, and none that only
+// the text of a string has; null for a file that is not read as JavaScript.
+function namesIn(file, text) {
+  if (!/\.[cm]?[jt]sx?$/.test(file)) return null;
+  const out = new Set();
+  const visit = (tokens) => tokens.forEach((t, i) => {
+    if (t.type === 'name' || (t.type === 'str' && tokens[i - 1]?.value === '[')) out.add(`${t.line}:${t.value}`);
+    if (t.type === 'tpl') t.holes.forEach(visit);
+  });
+  try { visit(tokenize(text, { jsx: /x$/.test(file) })); } catch { return null; }
+  return out;
 }
 
 const BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025', 'A01:2025'] };
@@ -183,10 +199,13 @@ export function run(root) {
       let text;
       try { text = decode(readFileSync(join(root, file))); } catch { continue; }
       if (text.length > 1 << 20) continue;
+      let names;
       text.split('\n').forEach((line, i) => {
         if (COMMENT.test(line)) return;
         for (const name of envReads(line)) {
           if (defined.get(proj)?.has(name)) continue;
+          if (names === undefined) names = namesIn(file, text);
+          if (names && !names.has(`${i + 1}:${name}`)) continue;
           (reads.get(name) ?? reads.set(name, []).get(name)).push({ file, line: i + 1, symbol: name });
         }
       });
