@@ -21,7 +21,10 @@ const RANK = /^(?:role|roles|tipo|user_?type|is_?admin|is_?staff|permissions?|pe
 const isPassword = (name) => PASSWORD.test(wordsOf(name));
 // A table that keeps passwords is one of accounts, whatever its language.
 export const keepsAccounts = (t) => [...t.cols.keys()].some(isPassword);
-const holdsPeople = (t) => keepsAccounts(t) || PEOPLE.test(tableName(wordsOf(t.name)));
+// People a site may show on purpose: its staff, its members, a profile.
+const SHOWN = /(?:^|_)(?:profile|staff|employee|teacher|member|contact|person|funcionario|empleado)$/;
+export const mayBeShown = (t) => !keepsAccounts(t) && SHOWN.test(tableName(wordsOf(t.name)));
+export const holdsPeople = (t) => keepsAccounts(t) || PEOPLE.test(tableName(wordsOf(t.name)));
 
 // 'password', 'credential', 'identity', 'health', 'contact', or null.
 export function kindOf(t, name) {

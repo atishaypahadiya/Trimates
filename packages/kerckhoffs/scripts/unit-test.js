@@ -3139,6 +3139,14 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const alone = get(all);
   delete alone['src/login.js'];
   says(C, 'where the project signs nobody in', alone, 'by hand');
+  const people = 'model Employee {\n  id Int @id @default(autoincrement())\n  name String\n  email String\n}\nmodel Account {\n  id Int @id @default(autoincrement())\n  password String\n  phone String\n  ads Ad[]\n}\nmodel Ad {\n  id Int @id @default(autoincrement())\n  title String\n  sellerId Int\n  seller Account @relation(fields: [sellerId], references: [id])\n}\n';
+  const also = (body, more) => ({ ...get(body), 'prisma/schema.prisma': people, ...more });
+  says(C, 'the staff, which a site may show', also('res.json(await prisma.employee.findMany());'), 'by hand');
+  says(C, 'the phone of a seller, picked to stand beside an ad', also('res.json(await prisma.ad.findMany({ include: { seller: { select: { phone: true } } } }));'), 'by hand');
+  says(C, 'the whole seller beside an ad', also('res.json(await prisma.ad.findMany({ include: { seller: true } }));'), 'problem');
+  says(C, 'a key in a header that a function asks for', app(`const known = (req) => { if (req.headers['x-api-key'] !== config.key) throw new Error('no'); };\napp.get('/customers', async (req, res) => { known(req); ${all} });`), 'by hand');
+  says(C, 'a middleware that turns some away by a rule of its own', app(`const office = (req, res, next) => { if (!allowed(req.ip)) return res.status(403).end(); next(); };\napp.get('/customers', office, async (req, res) => { ${all} });`), 'by hand');
+  says(C, 'a middleware that turns nobody away', app(`const timed = (req, res, next) => { req.at = Date.now(); next(); };\napp.get('/customers', timed, async (req, res) => { ${all} });`), 'problem');
   const bills = (provider, column) => ({ 'prisma/schema.prisma': `datasource db {\n  provider = "${provider}"\n}\nmodel Invoice {\n  id Int @id @default(autoincrement())\n  total Int\n  ${column} String\n}\n`, 'src/app.js': "import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.get('/invoices', async (req, res) => { res.json(await prisma.invoice.findMany()); });\napp.listen(3000);\n" });
   says(C, 'where nobody signs in, and the rows hold the addresses of clients', bills('postgresql', 'clientAddress'), 'problem');
   says(C, 'the same in a file on somebody\'s computer', bills('sqlite', 'clientAddress'), 'by hand');
@@ -3147,6 +3155,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a router another file mounts with nothing before it', router("app.use('/customers', customers);"), 'problem');
   says(C, 'one mounted behind a function that turns strangers away', router("import { known } from './auth.js';\napp.use('/customers', known, customers);"), 'nothing');
   says(C, 'one that nothing mounts', router(''), 'by hand');
+  says(C, 'one mounted behind a rule of the office', router("const office = (req, res, next) => { if (!allowed(req.ip)) return res.status(403).end(); next(); };\napp.use('/customers', office, customers);"), 'by hand');
   says(C, 'a handler and a query kept in other files', { ...app("import { list } from './list.js';\napp.get('/customers', list);"), 'src/list.js': "import { everyone } from './store.js';\nexport const list = async (req, res) => { const found = await everyone(); return res.status(200).json({ found }); };\n", 'src/store.js': "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport const everyone = () => prisma.customer.findMany();\n" }, 'problem');
   says(C, 'a handler that a function makes', app(`function list(what) { return async (req, res) => { ${all} }; }\napp.get('/customers', list('all'));`), 'problem');
   says(C, 'one that a function makes, and that turns strangers away', app(`function list(what) { return async (req, res) => { if (!req.user) return res.status(401).end(); ${all} }; }\napp.get('/customers', list('all'));`), 'nothing');
@@ -3171,6 +3180,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'without the password', app("res.json(await User.find().select('-password'));"), 'nothing');
   says(C, 'a password the schema hides', app('res.json(await User.find());', ', select: false'), 'nothing');
   says(C, 'a password the schema hides and the query asks for', app("res.json(await User.find().select('+password'));", ', select: false'), 'problem');
+  const prisma = (client) => ({ 'prisma/schema.prisma': 'model User {\n  id Int @id\n  email String\n  password String\n}\n', 'src/app.js': `import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient(${client});\nconst app = express();\napp.get('/users', auth, async (req, res) => { res.json(await prisma.user.findMany()); });\napp.listen(3000);\n` });
+  says(C, 'every account from Prisma', prisma(''), 'problem');
+  says(C, 'where the client leaves the password out of every answer', prisma('{ omit: { user: { password: true } } }'), 'nothing');
   says(C, 'the author of a post, whole', app("res.json(await Post.find().populate('author'));"), 'problem');
   says(C, 'the name of the author', app("res.json(await Post.find().populate('author', 'name'));"), 'nothing');
   says(C, 'an account by the id in the path', app('const user = await User.findById(req.params.id); res.json({ user });'), 'problem');

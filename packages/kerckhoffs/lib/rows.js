@@ -100,6 +100,20 @@ export class Rows {
     return this.tables;
   }
 
+  // new PrismaClient({ omit: { user: { password: true } } }): model -> columns
+  // that no answer of the client's has.
+  get omitted() {
+    if (this.leftOut) return this.leftOut;
+    this.leftOut = new Map();
+    for (const file of this.files) {
+      const text = this.flow.text(file);
+      if (!text || !/PrismaClient\s*(?:<[^>]*>)?\s*\(/.test(text) || !/\bomit\b/.test(text)) continue;
+      const f = this.flow.open(file);
+      for (const c of f?.calls.get('PrismaClient') ?? []) for (const p of this.object(this.prop(this.object(c.arguments[0], f), 'omit'), f)?.properties ?? []) this.leftOut.set(keyOf(p)?.toLowerCase(), (this.object(p.value, f)?.properties ?? []).filter((q) => bare(q.value)?.value === true).map(keyOf));
+    }
+    return this.leftOut;
+  }
+
   // Drizzle tables by the name they are kept under, for db.query.users.
   get drizzle() {
     if (this.lists) return this.lists;
@@ -326,7 +340,7 @@ export class Rows {
 
   // { id: true, name: true }, and what a relation is asked for with.
   picked(arg, t, f, only, plus) {
-    const pick = { all: true, less: new Set(), cols: new Map(), rels: new Map() };
+    const pick = { all: true, less: new Set(t.kind === 'prisma' ? this.omitted.get(t.name.toLowerCase()) : []), cols: new Map(), rels: new Map() };
     if (!arg) return pick;
     const rel = (key, v) => {
       const r = t.rels.get(key);

@@ -30,7 +30,7 @@ import { Flow, bare } from '../lib/flow.js';
 import { Rows, answersOf, handlerOf, keyOf, linksOf } from '../lib/rows.js';
 import { follower, callsIn } from '../lib/follow.js';
 import { asksWho, before, behind, byCookie, callerKnown, isRouter, layersBefore, layersOn, notBuilt, provedByProgram, NOT_BUILT } from '../lib/guards.js';
-import { isLogin, isRank, kindOf, ofSomeone } from '../lib/personal.js';
+import { holdsPeople, isLogin, isRank, kindOf, mayBeShown, ofSomeone } from '../lib/personal.js';
 import { databaseIsAFile } from '../lib/logged.js';
 import { flat, isName, parts } from '../lib/js.js';
 import { projectOf } from '../lib/refs.js';
@@ -115,6 +115,8 @@ function peopleIn(cells) {
 }
 
 const PROVES = /^(?:express-jwt|express-oauth2-jwt-bearer|express-basic-auth|passport|@clerk\/express|express-openid-connect|connect-ensure-login)$/;
+const PROVING = /^(?:authorization|x-[\w-]*(?:key|token|secret|auth|signature)[\w-]*)$/i;
+const refuses = ({ ctx, range }) => flat(ctx.tokens, ...range).some((t) => t.type === 'num' && /^40[13]$/.test(t.value));
 const indexAt = (tokens, start) => tokens.findIndex((t) => t.start >= start);
 
 // Why nobody can say that the route is open, or null where it is; false where
@@ -136,10 +138,12 @@ function closedBy(follow, ctx, r, uses, h, node) {
   if (ifs.some(({ cond }) => flat(own.tokens, ...cond).some((t) => isName(t, 'NODE_ENV')))) return false;
   if (ifs.some(({ cond }) => flat(own.tokens, ...cond).some((t) => isName(t, 'env') || t.type === 'name' && /secret|token|key|password|auth|session/i.test(t.value)))) return 'the handler turns some callers away, and by what could not be told';
   const reach = follow.reach(own, [from, to]);
-  const layers = r.kind ? [] : [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses)];
+  const outer = r.kind ? [] : follow.mounts(ctx.file).flatMap((m) => m.layers.filter(([a, b]) => !(a === b && isRouter(follow, m.ctx, m.ctx.tokens[a].value))).map((range) => follow.layer(m.ctx, range)));
+  const layers = r.kind ? [] : [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, uses), ...outer];
   if (byCookie(reach) !== 'no') return 'the handler reads who is calling, and what it does with that could not be told';
-  if (reach.bodies.some(({ ctx: c, range }) => flat(c.tokens, ...range).some((t) => isName(t, 'authorization') || t.type === 'str' && /^authorization$/i.test(t.value)))) return 'the handler reads the Authorization header, and what it does with that could not be told';
-  if (layers.some((l) => byCookie(l) !== 'no' || l.lost.length)) return 'a middleware stands before it that was not read to its end';
+  if (reach.bodies.some(({ ctx: c, range }) => flat(c.tokens, ...range).some((t) => isName(t, 'authorization') || t.type === 'str' && PROVING.test(t.value)))) return 'the handler reads a header that may prove who is calling, and what it does with that could not be told';
+  if (reach.bodies.slice(1).some(refuses)) return 'a function it calls turns some callers away, and by what could not be told';
+  if (layers.some((l) => byCookie(l) !== 'no' || l.lost.some((c) => c.name !== 'next') || l.bodies.some(refuses))) return 'a middleware stands before it that was not read to its end';
   if (r.kind && r.middleware.length) {
     const m = follow.at(r.middleware[0].file);
     if (!m || byCookie(follow.reach(m, [0, m.tokens.length - 1])) !== 'no') return `${r.middleware[0].file} runs before it, and whom it turns away could not be told`;
@@ -240,9 +244,11 @@ export function run(root) {
         ?? (!client ? 'no page code that runs in the browser was found to call this server action, so it may have no address of its own' : null)
         ?? (op.supabase ? 'the policies of the database may keep the rows from a caller who is not signed in' : null)
         ?? (picked.how === 'known' ? `a caller must know the ${picked.by} of a row, and whether that can be guessed or listed is not in the code` : null)
+        ?? (kinds.size === 1 && kinds.get('contact')?.every((c) => mayBeShown(c.table)) ? 'staff, members and profiles may be shown to everyone on purpose' : null)
+        ?? (kinds.size === 1 && kinds.get('contact')?.every((c) => c.inside && !c.whole) && !holdsPeople(op.table) ? 'the columns were picked by name to go with something else, and may be meant to be seen, as the phone of a seller is' : null)
         ?? ([...kinds.values()].flat().some((c) => c.unclear) ? 'which columns come back is worked out as the code runs' : null)
         ?? (!signed && !(picked.how === 'all' && !local() && (kinds.has('health') || kinds.has('identity') || kinds.get('contact')?.some((c) => ofSomeone(c.col.name)))) ? 'nothing in the project signs anyone in, so it may run where only its owner reaches it' : null);
-      const said = [...kinds].map(([k, list]) => (k === 'accounts' ? `the login name and role of every account (${list.map((c) => `${c.table.name}.${c.col.name}`).join(', ')})` : `${WHAT[k]} (${[...new Set(list.map((c) => `${c.table.name}.${c.col.name}`))].slice(0, 5).join(', ')})`)).join(' and ');
+      const said = [...kinds].map(([k, list]) => (k === 'accounts' ? `the login names and roles of accounts (${list.map((c) => `${c.table.name}.${c.col.name}`).join(', ')})` : `${WHAT[k]} (${[...new Set(list.map((c) => `${c.table.name}.${c.col.name}`))].slice(0, 5).join(', ')})`)).join(' and ');
       const route = { file, line: r.line };
       const at = { file: op.f.file, line: op.node.loc.start.line };
       const mounts = r.kind ? [] : mountedAt(follow, file).slice(0, 3);
