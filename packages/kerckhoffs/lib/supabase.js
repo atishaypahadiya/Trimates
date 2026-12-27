@@ -10,6 +10,8 @@
 // A brief may name a migrations directory another tool applies
 // (supabase.migrations in kerckhoffs.brief.json): every .sql file directly in
 // it is read, in byte order, with the Supabase defaults for config.
+// With no migrations in either place, SQL written for Supabase is looked for
+// elsewhere (elsewhere(), below).
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -24,14 +26,15 @@ const ALWAYS_EXPOSED = ['public', 'storage'];
 const byBytes = (a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 
 // Every supabase/ directory under root that has a migrations/ directory or a
-// config.toml, then every migrations directory a brief names: [{ dir, base,
+// config.toml, then every migrations directory a brief names, or failing
+// both what elsewhere() finds: [{ dir, base,
 // migrationsDir, migrations: [path], skipped: [path], config, notes, gaps }].
 // dir is the supabase/ directory (for a brief's, the directory it names) and
 // base its parent (the brief's directory), all relative to root ('' for the
 // root itself).
 export function projects(root) {
   const links = [];
-  const files = walk(root, (name) => name === 'config.toml' || name.endsWith('.sql') || name === BRIEF_FILE, links);
+  const files = walk(root, (name) => name === 'config.toml' || name === 'package.json' || name.endsWith('.sql') || name === BRIEF_FILE, links);
   const dirs = new Set();
   for (const f of files) {
     const m = f.match(/^(.*?(?:^|\/)supabase)\/(?:config\.toml|migrations\/[^/]+\.sql)$/);
@@ -64,7 +67,42 @@ export function projects(root) {
     } else notes.push(`${dir}: no config.toml; the Supabase defaults are assumed (schemas ${DEFAULT_SCHEMAS.join(', ')}; sign-ups on)`);
     return { dir, base, migrationsDir: posix.join(dir, 'migrations'), migrations: all.filter((f) => MIGRATION.test(posix.basename(f))), skipped, config, exposed: [...new Set([...config.schemas, ...ALWAYS_EXPOSED])], notes, gaps };
   });
-  return [...found, ...declared(root, files, found)];
+  const named = [...found, ...declared(root, files, found)];
+  return named.some((p) => p.migrations.length) ? named : [...named, ...elsewhere(root, files, named)];
+}
+
+// SQL kept outside supabase/ and applied by hand or by another tool: read
+// where it uses names that only Supabase has and the code has its client.
+// Without the client it may run on a plain Postgres, where nobody but the
+// server reaches it.
+const SUPABASE_SQL = /\bauth\.uid\s*\(|\breferences\s+"?auth"?\."?users\b|\bstorage\.objects\b|\bto\s+(?:anon|authenticated)\b/i;
+const NOT_APPLIED = /(?:^|\/)(?:supabase|down|tests?|__tests__|specs?|e2e|fixtures?|mocks?|examples?|samples?|templates?|seeds?|docs?)\//i;
+function elsewhere(root, files, named) {
+  // What a comment names is not what the SQL does.
+  const code = (f) => text(f).replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ');
+  const text = (f) => { try { return within(root, join(root, f)) ? readFileSync(join(root, f), 'utf8') : ''; } catch { return ''; } };
+  const packages = new Map(files.filter((f) => posix.basename(f) === 'package.json').map((f) => [posix.dirname(f), /"@supabase\/[\w-]+"\s*:/.test(text(f))]));
+  if (![...packages.values()].some(Boolean)) return [];
+  // The package the SQL is in must use the client; SQL that is in none but
+  // the root's may be for any of them.
+  const used = (dir) => { for (let d = dir; d !== '.'; d = posix.dirname(d)) if (packages.has(d)) return packages.get(d); return true; };
+  const dirs = new Map();
+  for (const f of files) {
+    if (!f.endsWith('.sql') || f.endsWith('.down.sql') || NOT_APPLIED.test(f)) continue;
+    dirs.set(posix.dirname(f), [...(dirs.get(posix.dirname(f)) ?? []), f]);
+  }
+  const numbered = new Map([...dirs].map(([dir, all]) => [dir, all.filter((f) => MIGRATION.test(posix.basename(f)))]).filter(([, all]) => all.length));
+  const out = [];
+  for (const [dir, all] of dirs) {
+    if (dir === '.' || !used(dir) || named.some((p) => p.dir === dir || p.migrationsDir === dir)) continue;
+    // A schema.sql above numbered files is most often what they add up to.
+    const schema = [...numbered.keys()].some((d) => d === dir || d.startsWith(`${dir}/`)) ? [] : all.filter((f) => posix.basename(f) === 'schema.sql');
+    const migrations = (numbered.get(dir) ?? schema).sort(byBytes);
+    if (!migrations.some((f) => SUPABASE_SQL.test(code(f)))) continue;
+    const base = posix.dirname(dir) === '.' ? '' : posix.dirname(dir);
+    out.push({ dir, base, migrationsDir: dir, migrations, skipped: [], config: { schemas: DEFAULT_SCHEMAS, signup: true, found: false }, exposed: [...new Set([...DEFAULT_SCHEMAS, ...ALWAYS_EXPOSED])], notes: [`${dir}: SQL written for Supabase, read as if all of it were applied in the order of the names; no config.toml, so the Supabase defaults are assumed (schemas ${DEFAULT_SCHEMAS.join(', ')}; sign-ups on)`], gaps: [] });
+  }
+  return out.sort((a, b) => byBytes(a.dir, b.dir));
 }
 
 // Migrations directories that briefs name (supabase.migrations). A brief

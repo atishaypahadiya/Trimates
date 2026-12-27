@@ -2681,6 +2681,39 @@ const fileOf = (f) => f.where.locations[0].file;
   checked(said.kerckhoffs, 'a.js');
   ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
 }
+// SQL written for Supabase and kept outside supabase/, applied by hand or by
+// another tool.
+{
+  const { projects } = await import('../lib/supabase.js');
+  const { run: functionsIn } = await import('../checks/functions.js');
+  const dirOf = (name) => join(UNIT, 'sql-elsewhere', name);
+  const sql = "create table public.orders (id uuid primary key, user_id uuid references auth.users (id));\nalter table public.orders enable row level security;\ncreate policy own on public.orders for select to authenticated using (user_id = auth.uid());\n";
+  const open = "create function public.wipe() returns void language sql security definer set search_path = '' as $$ delete from public.orders $$;\n";
+  const client = JSON.stringify({ name: 'a', dependencies: { '@supabase/supabase-js': '2.0.0' } });
+  const plain = JSON.stringify({ name: 'a', dependencies: { pg: '8.0.0' } });
+  const make = (name, files) => {
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dirOf(name), f)), { recursive: true }); writeFileSync(join(dirOf(name), f), text); }
+    return projects(dirOf(name)).map((p) => `${p.dir}: ${p.migrations.map((f) => f.slice(p.dir.length + 1)).join(' ')}`).join('; ');
+  };
+  for (const [how, want, files] of [
+    ['numbered files in the order of their names, without the way back', 'packages/db/migrations: 001_a.sql 002_b.sql', { 'package.json': client, 'packages/db/migrations/002_b.sql': open, 'packages/db/migrations/001_a.sql': sql, 'packages/db/migrations/002_b.down.sql': 'drop function public.wipe();', 'packages/db/migrations/down/001_a.sql': sql }],
+    ['a schema.sql with nothing numbered by it', 'db: schema.sql', { 'package.json': client, 'db/schema.sql': sql + open, 'db/seed.sql': "insert into auth.users values ('1');" }],
+    ['the numbered files and not a schema.sql that repeats them', 'database/migrations: 001_a.sql', { 'package.json': client, 'database/schema.sql': sql, 'database/migrations/001_a.sql': sql }],
+    ['nothing where no Supabase client is used', '', { 'package.json': plain, 'db/migrations/001_a.sql': sql + open }],
+    ['nothing where the package it is in has no client, though another has', '', { 'package.json': plain, 'web/package.json': client, 'gateway/package.json': plain, 'gateway/sql/schema.sql': sql + open }],
+    ['what a workspace of several packages keeps by them', 'database: schema.sql', { 'package.json': plain, 'web/package.json': client, 'database/schema.sql': sql + open }],
+    ['nothing where only a comment has its names', '', { 'package.json': client, 'db/migrations/001_a.sql': '-- not granted to authenticated\ncreate table orders (id int);' }],
+    ['nothing where the SQL has none of its names', '', { 'package.json': client, 'db/migrations/001_a.sql': 'create table orders (id int);' }],
+    ['nothing in a test or an example', '', { 'package.json': client, 'test/db/migrations/001_a.sql': sql + open, 'examples/shop/schema.sql': sql + open }],
+    ['only the CLI\'s own where it has migrations', 'supabase: migrations/20260101000000_a.sql', { 'package.json': client, 'supabase/migrations/20260101000000_a.sql': sql, 'db/migrations/001_a.sql': sql + open }],
+  ]) {
+    const got = make(how.replace(/\W/g, '-'), files);
+    ok(`supabase: SQL outside supabase/: ${how}`, got === want, got);
+  }
+  const found = functionsIn(dirOf('a-schema-sql-with-nothing-numbered-by-it')).findings.map((f) => `${f.severity} ${f.kerckhoffs.function}`).join();
+  ok('supabase: a function that anyone may call there is a problem', /^error /.test(found), found);
+}
+
 
 rmSync(UNIT, { recursive: true, force: true });
 
