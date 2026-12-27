@@ -57,6 +57,7 @@ export function run(root) {
         const rank = (theirs ? 2 : 0) + (c.unclear ? 0 : 1);
         if (!best || rank > best.rank) best = { rank, c, node: a.node, theirs, where };
       }
+      if (rows.cut) gaps.push(`${file}: what ${r.method} ${r.path} answers with was not followed to its end; the code behind it is too long to follow`);
       if (!best) continue;
       const { c, theirs } = best;
       const route = { file, line: r.line };

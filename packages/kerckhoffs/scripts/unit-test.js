@@ -3187,6 +3187,11 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a plugin nothing was seen to register, in a package that uses Fastify', plugged('', `export default async function plugin(app) { ${people} }\n`), 'nothing');
   says(C, 'a file that imports Express, in the same package', plugged("import express from 'express';\n", `const app = express();\n${people}\napp.listen(3000);\n`), 'problem');
   says(C, 'where the client leaves the password out of every answer', prisma('{ omit: { user: { password: true } } }'), 'nothing');
+  const kept = (extra, body = 'res.json(await User.find());') => { const o = app(body); return { ...o, 'src/models.js': o['src/models.js'].replace('export const User', `${extra}\nexport const User`) }; };
+  says(C, 'where the schema says how it is written out', kept('schema.methods.toJSON = function () { const o = this.toObject(); delete o.password; return o; };'), 'by hand');
+  says(C, 'where a transform says it', kept("schema.set('toJSON', { transform: (doc, out) => { delete out.password; } });"), 'by hand');
+  says(C, 'where the way it is written out only adds to it', kept("schema.set('toJSON', { virtuals: true });"), 'problem');
+  says(C, 'where the query asks for plain objects, which no toJSON touches', kept('schema.methods.toJSON = function () { const o = this.toObject(); delete o.password; return o; };', 'res.json(await User.find().lean());'), 'problem');
   says(C, 'the author of a post, whole', app("res.json(await Post.find().populate('author'));"), 'problem');
   says(C, 'the name of the author', app("res.json(await Post.find().populate('author', 'name'));"), 'nothing');
   says(C, 'an account by the id in the path', app('const user = await User.findById(req.params.id); res.json({ user });'), 'problem');

@@ -223,6 +223,7 @@ export function run(root) {
           if (!best || rank > best.rank) best = { rank, op, kinds, picked, node: a.node, cells: own };
         }
       }
+      if (rows.cut) gaps.push(`${file}: what ${r.method} ${r.path} answers with was not followed to its end; the code behind it is too long to follow`);
       if (!best) continue;
       const closed = closedBy(follow, ctx, r, uses, h, best.node);
       if (closed === false) continue;

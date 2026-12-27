@@ -35,6 +35,8 @@ export const keyOf = (p) => { const k = p?.key ?? p; return !k || p?.computed &&
 const DEEP = 40;
 // The expressions one answer may be followed through before it is given up.
 const STEPS = 20_000;
+const WRITES_OUT = /\btoJSON\b/;
+const ONLY_ADDS = /\b(?:toJSON|toObject)['"]?\s*[:,]\s*\{(?:\s*(?:virtuals|getters|versionKey|flattenMaps|minimize)\s*:\s*(?:true|false)\s*,?)*\s*\}/g;
 const NONE = { k: 'none' };
 
 // The calls and names an expression is chained from, first to last.
@@ -243,14 +245,14 @@ export class Rows {
   }
 
   // toJSON: { transform }, schema.methods.toJSON: what they leave out is not
-  // read, so nothing of the schema is said to be sent whole.
-  schemaDrops(f, n) { return /\btoJSON\b|\btoObject\s*:/.test(f.text) || !!n.arguments[1] && this.object(n.arguments[1], f) === null; }
+  // read, so whether a column is sent is in doubt. { virtuals: true } only adds.
+  schemaDrops(f, n) { return WRITES_OUT.test(f.text.replace(ONLY_ADDS, '')) || !!n.arguments[1] && this.object(n.arguments[1], f) === null; }
 
   attributes(node, f, t, options) {
     const o = this.object(node, f);
     if (!o) return null;
     for (const p of o.properties) if (keyOf(p)) t.cols.set(keyOf(p), { name: keyOf(p), ...(/autoIncrement/.test(f.text.slice(p.start, p.end)) ? { counted: true } : {}) });
-    if (options && /defaultScope/.test(f.text.slice(options.start, options.end)) || /\btoJSON\b/.test(f.text)) t.drops = true;
+    if (options && /defaultScope/.test(f.text.slice(options.start, options.end)) || WRITES_OUT.test(f.text)) t.drops = true;
     t.cols.set('id', t.cols.get('id') ?? { name: 'id', counted: true });
     return t;
   }
@@ -639,6 +641,13 @@ export class Rows {
   // Every column a value carries: [{ op, table, col, inside, unclear }], where
   // inside is a row reached through another. out.as is a call whose caller was
   // written in the code.
+  // Plain objects out of the database, with no toJSON of the schema's.
+  lean(op) {
+    const { node, f } = op;
+    op.lean ??= /\.lean\s*\(/.test(f.text.slice(node.start, node.end + 200).split(';')[0]);
+    return op.lean;
+  }
+
   carried(v, out = [], depth = 0) {
     if (depth > 12) return out;
     if (v.k === 'alt' || v.k === 'list') for (const x of v.of) this.carried(x, out, depth + 1);
@@ -647,6 +656,7 @@ export class Rows {
     else if (v.k === 'as') out.as = v;
     else if (v.k === 'row') {
       const { pick } = v;
+      if (v.table.drops && !this.lean(v.op)) v = { ...v, unclear: true };
       if (pick.all) for (const [key, col] of v.table.cols) if (!pick.less.has(key) && !pick.cols.has(key) && (!col.hidden || pick.shown?.has(key))) out.push({ op: v.op, table: v.table, col, inside: v.inside, unclear: v.unclear, whole: true, sifted: v.sifted });
       for (const c of pick.cols.values()) out.push({ op: v.op, ...c, inside: v.inside || c.table !== v.op.table, unclear: v.unclear, sifted: v.sifted });
       for (const [key, r] of pick.rels) this.carried({ k: 'row', op: v.op, table: r.table, pick: r.pick, via: key, inside: true, unclear: v.unclear || r.unclear, sifted: v.sifted }, out, depth + 1);
