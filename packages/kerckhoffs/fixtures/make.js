@@ -5908,6 +5908,32 @@ const UNAUTH_READ_APPS = [{
     ],
   },
 }];
+const HASH_SENT_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k74'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      "app.get('/api/team', requireUser, async (req, res) => {",
+      { v: "  const { rows } = await db.query('select * from accounts order by id');", c: "  const { rows } = await db.query('select id, display_name from accounts order by id');", planted: 'k74a', title: 'GET /api/team answers with every column of every account, the password hash too', severity: 'error', symbol: null },
+      '  res.json(200, rows);',
+      '});',
+      "app.get('/api/people/:id', requireUser, async (req, res) => {",
+      "  const { rows } = await db.query('select * from accounts where id = $1', [req.params.id]);",
+      { line: '  const { password_hash, ...rest } = rows[0];', decoy: 'x74-01', title: 'The hash is taken out before the answer' },
+      '  res.json(200, rest);',
+      '});',
+      "app.get('/api/me', requireUser, async (req, res) => {",
+      { line: "  const { rows } = await db.query('select id, email, role from accounts where id = $1', [req.user.id]);", decoy: 'x74-02', title: 'Named columns of the caller\'s own row' },
+      '  res.json(200, rows[0]);',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5969,6 +5995,7 @@ export const CHECKS = [
   { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS, followed: true }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
   { check: 'unauthenticated-read', checks: ['unauthenticated-read'], plan: 'k73', make: () => buildRowsCheck({ check: 'unauthenticated-read', apps: UNAUTH_READ_APPS }) },
+  { check: 'password-hash-sent', checks: ['password-hash-sent'], plan: 'k74', make: () => buildRowsCheck({ check: 'password-hash-sent', apps: HASH_SENT_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

@@ -3162,6 +3162,23 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'one that only the server calls', action("import { everyone } from './actions';\nexport default async function Page() { return <p>{(await everyone()).length}</p>; }\n"), 'by hand');
 }
 
+// password-hash-sent: a whole account handed to somebody else.
+{
+  const C = 'password-hash-sent';
+  const model = (more = '') => `import mongoose from 'mongoose';\nconst schema = new mongoose.Schema({ name: String, email: String, password: { type: String${more} } });\nexport const User = mongoose.model('User', schema);\nconst post = new mongoose.Schema({ title: String, author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' } });\nexport const Post = mongoose.model('Post', post);\n`;
+  const app = (body, more) => ({ 'src/models.js': model(more), 'src/app.js': `import express from 'express';\nimport { User, Post } from './models.js';\nconst app = express();\napp.get('/x/:id', auth, async (req, res) => { ${body} });\napp.listen(3000);\n` });
+  says(C, 'every account as it is kept', app('res.json(await User.find());'), 'problem');
+  says(C, 'without the password', app("res.json(await User.find().select('-password'));"), 'nothing');
+  says(C, 'a password the schema hides', app('res.json(await User.find());', ', select: false'), 'nothing');
+  says(C, 'a password the schema hides and the query asks for', app("res.json(await User.find().select('+password'));", ', select: false'), 'problem');
+  says(C, 'the author of a post, whole', app("res.json(await Post.find().populate('author'));"), 'problem');
+  says(C, 'the name of the author', app("res.json(await Post.find().populate('author', 'name'));"), 'nothing');
+  says(C, 'an account by the id in the path', app('const user = await User.findById(req.params.id); res.json({ user });'), 'problem');
+  says(C, 'the same with the password deleted', app('const user = await User.findById(req.params.id).lean(); delete user.password; res.json({ user });'), 'nothing');
+  says(C, "the caller's own account", app('res.json(await User.findById(req.user.id));'), 'nothing');
+  says(C, 'what the caller may see, with whole accounts in it', app("res.json(await Post.find({ author: req.user.id }).populate('author'));"), 'by hand');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
