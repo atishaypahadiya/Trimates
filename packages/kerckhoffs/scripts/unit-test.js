@@ -1392,6 +1392,201 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('google-api-key: in a project that uses Gemini, the same key is an error from secret-in-repo instead', gem.findings.length === 1 && gem.findings[0].check === 'secret-in-repo' && gem.findings[0].severity === 'error' && /Gemini API \(package\.json depends on @google\/generative-ai\)/.test(gem.findings[0].message), gem.findings.map((f) => `${f.check} ${f.severity}`).join());
 }
 
+// What the checks on answers and settings say of code that no route reader
+// follows: beside each case that is right, a near twin that is still a problem.
+const saidOf = (() => {
+  let n = 0;
+  return (check, files) => {
+    const dir = join(UNIT, 'answers', String(n += 1));
+    rmSync(dir, { recursive: true, force: true });
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+    const { findings } = scan(dir, { only: [check] });
+    return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
+  };
+})();
+const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
+{
+  const pkg = { 'package.json': '{"name":"x"}' };
+  const page = '<!doctype html><html><head><title>x</title></head><body><script src="/a.js"></script></body></html>';
+  const node = (extra = '', listen = 'listen(3000)') => `import { createServer } from 'node:http';\ncreateServer((req, res) => {\n  res.setHeader('Content-Type', 'text/html');\n${extra}  res.end('<!doctype html><p>hi</p>');\n}).${listen};\n`;
+  const csp = (value) => ({ ...pkg, 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }, null, 1), 'index.html': page });
+  saysOf('a server of a test alone is not the project\'s server', 'nosniff', { ...pkg, 'test/stub.test.js': node() }, '');
+  saysOf('a server of the app is', 'nosniff', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
+  saysOf('a header another file names with a value is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/headers.js': "export const SAFE = { 'X-Content-Type-Options': 'nosniff' };\n" }, 'hand src/server.js:2');
+  saysOf('a header that is only read elsewhere is still missing', 'nosniff', { ...pkg, 'src/server.js': node(), 'src/look.js': "export const seen = (res) => res.headers.get('X-Content-Type-Options');\n" }, 'problem src/server.js:2');
+  saysOf('a header a proxy sets, in a folder that no package.json covers', 'nosniff', { 'web/package.json': '{"name":"x"}', 'web/src/server.js': node(), 'proxy/Caddyfile': 'example.com {\n\theader {\n\t\tX-Content-Type-Options "nosniff"\n\t}\n\treverse_proxy web:3000\n}\n' }, 'hand web/src/server.js:2');
+  saysOf('a file whose own function is called serve, listening on this machine alone', 'nosniff', { ...pkg, 'src/server.js': `${node('', "listen(3000, '127.0.0.1')")}\nasync function serve(work) { return work; }\nserve(1);\n` }, 'hand src/server.js:2');
+  saysOf('a server that listens on this machine alone is to be looked at', 'nosniff', { ...pkg, 'src/server.js': node('', "listen(3000, '127.0.0.1')") }, 'hand src/server.js:2');
+  saysOf('a server that sends only JSON needs no Referrer-Policy', 'referrer-policy', { ...pkg, 'src/server.js': "import { createServer } from 'node:http';\ncreateServer((req, res) => { res.end(JSON.stringify({ ok: true })); }).listen(3000);\n" }, '');
+  saysOf('one that sends a page does', 'referrer-policy', { ...pkg, 'src/server.js': node() }, 'problem src/server.js:2');
+  saysOf("base-uri 'self' keeps a base tag from another host", 'csp-missing', csp("default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"), '');
+  const none = saidOf('csp-missing', csp("default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'"));
+  ok('csp-missing: a policy with a nonce and no base-uri is still a problem', /^problem vercel\.json:/.test(none), none);
+}
+{
+  const app = (body) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/login.js': body });
+  saysOf('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), '');
+  saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
+  saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
+  saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+  saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
+  saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
+  saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('the same behind ?.', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response?.cookies?.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('a store of the framework inside, a Map outside', 'cookie-flags', app("const cookieStore = new Map();\nexport async function login() {\n  const cookieStore = await cookies();\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:4');
+  for (const [name, params, line] of [
+    ['a parameter taken out of an object', '{ cookies }', ''],
+    ['one taken out under another name', '{ jar: cookies }', ''],
+    ['one with a default', '{ cookies = fallback }', ''],
+    ['one taken out of a list', '[, cookies]', ''],
+    ['a const taken out of an object', 'event', 'const { cookies } = event;'],
+    ['a const taken out of a list', 'event', 'const [cookies] = event;'],
+  ]) saysOf(`${name}, beside a Map of that name`, 'cookie-flags', app(`const cookies = new Map();\nexport function login(${params}) {\n  ${line} cookies.set('session', 'v');\n}\n`), 'problem src/login.js:3');
+  saysOf('a Map that is given another value later', 'cookie-flags', app("let cookies = new Map();\nexport function login(event) {\n  cookies = event.cookies; cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  saysOf('a parameter that is a Map', 'cookie-flags', { 'package.json': '{"name":"x"}', 'src/a.ts': "export function keep(cookies: Map<string, string>): void {\n  cookies.set('session', 'v');\n}\n" }, '');
+}
+{
+  const echo = (test, extra = '') => ({ 'src/server.js': `${extra}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (${test}) {\n    res.setHeader('Access-Control-Allow-Origin', origin);\n    res.setHeader('Access-Control-Allow-Credentials', 'true');\n    res.setHeader('Vary', 'Origin');\n  }\n  res.setHeader('Set-Cookie', 'session=1');\n}\n` });
+  const LIST = "const ALLOWED = new Set(['https://app.example.com']);\n";
+  saysOf('a function that asks a list about the Origin guards it', 'cors-origin', echo('isAllowed(origin)', `${LIST}function isAllowed(o) { return ALLOWED.has(o); }\n`), '');
+  const loose = saidOf('cors-origin', echo('isAllowed(origin)', "function isAllowed(o) { return o.startsWith('https://app.example'); }\n"));
+  ok('cors-origin: one that asks only how it starts does not', /^problem src\/server\.js:/.test(loose), loose);
+  saysOf('an app that asks nothing', 'cors-origin', echo('origin'), 'problem src/server.js:4');
+  saysOf('a start with a scheme, a host and a colon leaves only the port open', 'cors-origin', echo("origin.startsWith('http://localhost:')"), '');
+  const open = saidOf('cors-origin', echo("origin.startsWith('http://localhost')"));
+  ok('cors-origin: without the colon another host fits it', /^problem src\/server\.js:/.test(open), open);
+  const asked = (body, top = '') => saidOf('cors-origin', echo('isAllowed(origin)', `${top}function isAllowed(o) { ${body} }\n`));
+  const kind = (said) => said.split(' ')[0] || 'nothing';
+  for (const [name, body, expected, top] of [
+    ['typeof is no comparison', "return typeof o === 'string';", 'hand'],
+    ['a list asked about something else is none', "return ALLOWED.has('https://app.example.com');", 'hand', LIST],
+    ['a list asked about the host alone is left to a person', 'return ALLOWED.has(new URL(o).hostname);', 'hand', LIST],
+    ['the end of the host is loose', "return o === 'https://app.example.com' || new URL(o).hostname.endsWith('example.com');", 'problem'],
+    ['the end of a lower-cased origin is loose', "return o === 'https://app.example.com' || o.toLowerCase().endsWith('example.com');", 'problem'],
+    ['the end of a name made from it is loose', "const host = new URL(o).hostname; return o === 'https://app.example.com' || host.endsWith('example.com');", 'problem'],
+    ['the end of a name taken out of it is loose', "const { hostname } = new URL(o); return o === 'https://app.example.com' || hostname.endsWith('example.com');", 'problem'],
+    ['a loose test behind ?. is loose', "return o === 'https://app.example.com' || o?.endsWith('example.com');", 'problem'],
+    ['a loose test on the next line is loose', "return o === 'https://app.example.com' ||\n    o.endsWith('example.com');", 'problem'],
+    ['a function that ends in true lets all through', "if (o === 'https://app.example.com') log(o);\n  return true;", 'hand'],
+    ['a pattern open at its end is loose', "return ALLOWED.has(o) || /^https:\\/\\/app\\.example/.test(o);", 'problem', LIST],
+    ['a named pattern open at its end is loose', 'return ALLOWED.has(o) || RE.test(o);', 'problem', `${LIST}const RE = /example\\.com/;\n`],
+    ['a named pattern for all of it is exact', 'return ALLOWED.has(o) || RE.test(o);', 'nothing', `${LIST}const RE = /^https:\\/\\/app\\.example\\.com$/;\n`],
+    ['a pattern from elsewhere is not read', 'return ALLOWED.has(o) || RE.test(o);', 'hand', `import { RE } from './re.js';\n${LIST}`],
+    ['the host beside the list is not read', 'return ALLOWED.has(o) || HOSTS.has(new URL(o).hostname);', 'hand', `${LIST}const HOSTS = new Set(['app.example.com']);\n`],
+    ['a switch beside the list lets all through', 'return DEV || ALLOWED.has(o);', 'hand', `${LIST}const DEV = process.env.DEV;\n`],
+    ['a switch in front of the list lets none through', 'if (!o || OFF) return false;\n  return ALLOWED.has(o);', 'nothing', `${LIST}const OFF = process.env.OFF;\n`],
+    ['a setting searched as one text', 'return process.env.ORIGINS.includes(o);', 'hand'],
+    ['a helper asked by a helper is read too', 'return second(o);', 'problem', "const second = (x) => x.endsWith('example.com');\n"],
+    ['a comparison of the whole of it is exact', "return o === 'https://app.example.com';", 'nothing'],
+    ['a list asked about an alias is exact', 'const given = o; return ALLOWED.has(given);', 'nothing', LIST],
+  ]) { const got = asked(body, top); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const EXACT = `${LIST}const listed = (o) => ALLOWED.has(o);\n`;
+  const LOOSER = "const ours = (o) => o.endsWith('example.com');\n";
+  for (const [name, test, top, expected] of [
+    ['two helpers, one of them loose', 'listed(origin) || ours(origin)', EXACT + LOOSER, 'problem'],
+    ['two helpers, one from elsewhere', 'listed(origin) || other(origin)', `import { other } from './other.js';\n${EXACT}`, 'hand'],
+    ['two helpers, both exact', 'listed(origin) || same(origin)', `${EXACT}const same = (o) => o === 'https://b.example.com';\n`, 'nothing'],
+    ['a helper from elsewhere beside the list', 'ALLOWED.has(origin) || other(origin)', `import { other } from './other.js';\n${LIST}`, 'hand'],
+    ['a test that decides nothing of the header', "listed(origin)) log('known'); if (true", EXACT, 'hand'],
+  ]) { const got = saidOf('cors-origin', echo(test, top)); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const early = saidOf('cors-origin', { 'src/server.js': `${EXACT}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (!origin || !listed(origin)) { res.statusCode = 403; return res.end(); }\n  res.setHeader('Access-Control-Allow-Origin', origin);\n  res.setHeader('Vary', 'Origin');\n}\n` });
+  ok('cors-origin: an answer given before it to every other origin', early === '', early);
+  const arrow = saidOf('cors-origin', echo('isAllowed(origin)', `${LIST}const isAllowed = (o) => ALLOWED.has(o) ||\n  o.endsWith('example.com');\n`));
+  ok('cors-origin: an arrow function is read to its end', kind(arrow) === 'problem', arrow || 'nothing');
+  const inline = saidOf('cors-origin', echo("ALLOWED.has(origin) || new URL(origin).hostname.endsWith('example.com')", LIST));
+  ok('cors-origin: a loose test beside the list, in the handler itself', kind(inline) === 'problem', inline || 'nothing');
+  const cors = (body, top = '') => saidOf('cors-origin', { 'src/server.js': `import cors from 'cors';\n${top}app.use(cors({ credentials: true, origin: ${body} }));\n` });
+  for (const [name, body, expected] of [
+    ['a pattern the origin is matched with', '(o, cb) => cb(null, o.match(/example\\.com/) !== null)', 'problem'],
+    ['a pattern that tidies the origin before it is tested', "(o, cb) => cb(null, LIST.includes(o.replace(/\\.evil/, '')))", 'problem'],
+    ['a loose test behind ?.', "(o, cb) => cb(null, o?.endsWith('example.com'))", 'problem'],
+    ['a loose test on the host', "(o, cb) => cb(null, new URL(o).hostname.endsWith('example.com'))", 'problem'],
+    ['a pattern that tidies a setting', "process.env.FRONTEND_URL.replace(/\\/+$/, '')", 'nothing'],
+  ]) { const got = cors(body); ok(`cors-origin: ${name}`, kind(got) === expected, got || 'nothing'); }
+  const bearer = (more = {}, line = '') => saidOf('cors-origin', { 'package.json': JSON.stringify({ name: 'x', dependencies: more.deps ?? {} }), 'src/server.js': `export function handle(req, res) {\n  const user = verify(req.headers.authorization);\n  ${line}\n  res.setHeader('Access-Control-Allow-Origin', req.headers.origin);\n  res.setHeader('Access-Control-Allow-Credentials', 'true');\n}\n`, ...more.files });
+  ok('cors-origin: callers known by a token alone are left to a person', kind(bearer()) === 'hand', bearer());
+  for (const [name, more, line] of [
+    ['a cookie named in a string', {}, "res.setHeader('Set-Cookie', 'sid=1');"],
+    ['a cookie named in a template', {}, 'res.append(`cookie-${user}`, 1);'],
+    ['a dependency that keeps sessions', { deps: { 'express-session': '1' } }],
+    ['a cookie set in another file', { files: { 'src/login.js': "export const login = (req, res) => res.cookie('sid', '1');\n" } }],
+  ]) { const got = bearer(more, line); ok(`cors-origin: ${name} may sign them in`, got.includes('problem src/server.js'), got || 'nothing'); }
+}
+{
+  const pkg = (scripts, more = {}) => JSON.stringify({ name: 'x', scripts, ...more }, null, 1);
+  const DEV = 'FROM node:22\nCOPY . .\nCMD ["npm", "run", "dev"]\n';
+  saysOf('an image that runs dev is a problem', 'debug-mode', { Dockerfile: DEV }, 'problem Dockerfile:3');
+  saysOf('the image named for development is to be looked at', 'debug-mode', { 'Dockerfile.dev': DEV }, 'hand Dockerfile.dev:3');
+  saysOf('so is one the source is mounted over', 'debug-mode', { Dockerfile: DEV, 'compose.yml': 'services:\n  web:\n    build: .\n    volumes:\n      - .:/app\n' }, 'hand Dockerfile:3');
+  saysOf('a volume for data is no such mount', 'debug-mode', { Dockerfile: DEV, 'compose.yml': 'services:\n  web:\n    build: .\n    volumes:\n      - data:/app/data\n' }, 'problem Dockerfile:3');
+  saysOf('a stage for development that the last one is not built from', 'debug-mode', { Dockerfile: 'FROM node:22 AS dev\nCMD ["npm", "run", "dev"]\nFROM node:22\nCMD ["node", "server.js"]\n' }, '');
+  saysOf('one that the last one is built from', 'debug-mode', { Dockerfile: 'FROM node:22 AS base\nENV NODE_ENV=development\nFROM base\nCMD ["node", "server.js"]\n' }, 'problem Dockerfile:2');
+  saysOf('vite preview serves what was built', 'debug-mode', { 'package.json': pkg({ start: 'vite preview' }, { license: 'UNLICENSED' }) }, '');
+  saysOf('vite as start, beside a build of the site, is to be looked at', 'debug-mode', { 'package.json': pkg({ start: 'vite', build: 'vite build' }) }, 'hand package.json:4');
+  saysOf('unless a Procfile runs it', 'debug-mode', { 'package.json': pkg({ start: 'vite', build: 'vite build' }), Procfile: 'web: npm start\n' }, 'problem package.json:4');
+  saysOf('nodemon alone turns no development mode on', 'debug-mode', { 'package.json': pkg({ start: 'nodemon server.js' }) }, 'hand package.json:4');
+  saysOf('with NODE_ENV=development it is on', 'debug-mode', { 'package.json': pkg({ start: 'NODE_ENV=development nodemon server.js' }) }, 'problem package.json:4');
+  const maps = 'export default {\n  build: { sourcemap: true },\n};\n';
+  saysOf('maps of a site', 'debug-mode', { 'vite.config.js': maps }, 'problem vite.config.js:2');
+  saysOf('maps of a project with an open licence', 'debug-mode', { 'vite.config.js': maps, 'package.json': pkg({}, { license: 'MIT' }) }, 'hand vite.config.js:2');
+  saysOf('the ISC that npm init writes is no such sign', 'debug-mode', { 'vite.config.js': maps, 'package.json': pkg({}, { license: 'ISC' }) }, 'problem vite.config.js:2');
+}
+{
+  const route = (inside, top = '') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${top}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${inside}\n  }\n}\n` });
+  const at = (n) => `src/route.js:${n}`;
+  const own = "class RateError extends Error {}\nexport const bad = (v) => { throw new RateError(`Invalid rate: ${String(v)}`); };\n";
+  const wrap = 'class RateError extends Error {}\nexport const bad = (err) => { throw new RateError(err.message); };\n';
+  const tested = 'if (error instanceof RateError) return res.status(400).json({ error: error.message });';
+  saysOf('the text of the project\'s own class', 'error-detail', route(tested, own), '');
+  saysOf('a class that repeats another error\'s text', 'error-detail', route(tested, wrap), `problem ${at(5)}`);
+  saysOf('no class is asked for', 'error-detail', route('res.status(500).json({ error: error.message });', own), `problem ${at(5)}`);
+  saysOf('the error only chooses between two texts', 'error-detail', route("res.status(500).send(error instanceof RateError ? 'Bad rate' : 'It failed');", own), '');
+  saysOf('a function that answers with fixed text', 'error-detail', route('res.status(500).json({ error: describe(error) });', "const describe = (error) => (error.code === 'ENOSPC' ? 'The disk is full' : 'It failed');\n"), '');
+  saysOf('a function that gives its text back', 'error-detail', route('res.status(500).json({ error: describe(error) });', 'const describe = (error) => `It failed: ${error.message}`;\n'), `problem ${at(4)}`);
+  saysOf('a function that gathers the texts in a list first', 'error-detail', route('res.status(500).json({ error: describe(error) });', "function describe(error) { const all = []; let at = error; while (at) { all.push(at.message); at = at.cause; } return all.join(', '); }\n"), `problem ${at(4)}`);
+  saysOf('fixed text in production for part of it', 'error-detail', route("res.status(500).json({ error: process.env.NODE_ENV === 'production' && error.status >= 500 ? 'It failed' : error.message });"), `hand ${at(3)}`);
+  const guarded = (test) => ({ 'package.json': '{"name":"x"}', 'app/api/hook/route.ts': `export async function POST(request) {\n  ${test}\n  try { await load(); } catch (error) {\n    return Response.json({ error: error.message }, { status: 500 });\n  }\n}\n` });
+  saysOf('a caller that knows a secret', 'error-detail', guarded("if (request.headers.get('x-key') !== process.env.HOOK_SECRET) return new Response(null, { status: 401 });"), 'hand app/api/hook/route.ts:4');
+  saysOf('a test that the secret is set lets anyone in', 'error-detail', guarded("if (process.env.HOOK_SECRET === undefined) return new Response(null, { status: 500 });"), 'problem app/api/hook/route.ts:4');
+  saysOf('a hook of the development server', 'error-detail', { 'package.json': '{"name":"x"}', 'plugin.js': "export const plugin = () => ({\n  configureServer(server) {\n    server.middlewares.use('/x', async (req, res) => {\n      try { await make(); } catch (error) { res.end(`Failed: ${error}`); }\n    });\n  },\n});\n" }, '');
+  const sent = (body) => ({ 'package.json': '{"name":"x"}', 'src/server.js': `export function get(req, res) {\n  ${body}\n}\n` });
+  saysOf('an answer inside a call that void or a condition stands before', 'error-detail', sent('void load().catch((error) => { res.status(500).json({ error: error.message }); });'), 'problem src/server.js:2');
+  saysOf('an answer inside what a condition waits for', 'error-detail', sent('if (load().catch((error) => { res.status(500).json({ error: error.message }); })) done();'), 'problem src/server.js:2');
+  saysOf('each of a list of errors', 'error-detail', sent('try { a(); } catch (error) { log(error); } const failed = load(); res.json({ errors: failed.map((error) => error.message) });'), 'hand src/server.js:2');
+  saysOf('an error that a call gave back', 'error-detail', sent('try { a(); } catch (error) { log(error); } const error = check(req); res.json({ error: String(error) });'), 'hand src/server.js:2');
+  saysOf('a text by the name of an error', 'error-detail', sent("const error = req.ok ? 'Fine' : 'It failed'; res.json({ error: String(error) });"), '');
+  const action = (more = {}) => ({ 'package.json': '{"name":"x"}', 'src/actions/save.ts': "'use server';\nexport async function save(form) {\n  try { await write(form); } catch (error) {\n    return { error: error.message };\n  }\n}\n", ...more });
+  saysOf('an action that no file imports', 'error-detail', action(), 'problem src/actions/save.ts:4');
+  saysOf('one that another file has taken the place of', 'error-detail', action({ 'src/save.ts': 'export async function save(form) { await write(form); }\n', 'src/page.ts': "import { save } from './save';\nsave();\n" }), 'hand src/actions/save.ts:4');
+  const local = "import http from 'node:http';\nhttp.createServer(async (req, res) => {\n  try { await load(); } catch (error) { res.end(String(error)); }\n}).listen(3000, '127.0.0.1');\n";
+  saysOf('a server on this machine alone, which a proxy may stand in front of', 'error-detail', { 'package.json': '{"name":"x"}', 'server.js': local }, 'problem server.js:3');
+  saysOf('the same started by a script', 'error-detail', { 'package.json': '{"name":"x"}', 'scripts/preview.js': local }, 'hand scripts/preview.js:3');
+}
+{
+  const shop = (use, field = 'z.number()', name = 'amount') => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5', zod: '4' } }), 'src/schema.ts': `import { z } from 'zod';\nexport const saleSchema = z.object({\n  ${name}: ${field},\n});\n`, 'src/use.ts': `import { saleSchema } from './schema';\n${use}` });
+  const problem = 'problem src/schema.ts:3';
+  const hand = 'hand src/schema.ts:3';
+  saysOf('a schema a request is read with', 'input-bounds', shop('export const post = (req, res) => save(saleSchema.parse(req.body));\n'), problem);
+  saysOf('a schema another server\'s answer is read with', 'input-bounds', shop("export async function sales() {\n  const res = await fetch('https://api.example.com/sales');\n  return saleSchema.parse(await res.json());\n}\n"), '');
+  saysOf('one that a function of the project reads an answer with', 'input-bounds', shop("async function apiGet(path, schema) {\n  const res = await fetch(path);\n  return schema.parse(await res.json());\n}\nexport const sales = () => apiGet('/sales', saleSchema);\n"), '');
+  saysOf('the same function, reading the body it is sent', 'input-bounds', shop('async function read(req, schema) {\n  return schema.parse(await req.json());\n}\nexport const post = (req) => read(req, saleSchema);\n'), problem);
+  saysOf('both a request and an answer', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\nexport const docs = { responses: { 200: saleSchema } };\n'), problem);
+  saysOf('only what the app answers', 'input-bounds', shop('export const docs = { responses: { 200: saleSchema } };\n'), '');
+  saysOf('a list of it that a request is read with', 'input-bounds', shop("import { z } from 'zod';\nconst many = z.array(saleSchema);\nexport const post = (req) => many.parse(req.body);\n"), problem);
+  saysOf('a value whose origin was not found is taken for input', 'input-bounds', shop('export const make = (data) => saleSchema.parse(data);\n'), problem);
+  saysOf('a part of the body by a name that sounds like a setting', 'input-bounds', shop('export const post = (req) => { const { config } = req.body; return saleSchema.parse(config); };\n'), problem);
+  saysOf('a setting that is handed in is left to a person', 'input-bounds', shop('export const check = (config) => saleSchema.parse(config);\n'), hand);
+  saysOf('what a middleware kept on the answer', 'input-bounds', shop('export const post = (req, res) => saleSchema.parse(res.locals.sale);\n'), problem);
+  saysOf('the settings of the process', 'input-bounds', shop('export const settings = saleSchema.parse(process.env);\n'), '');
+  saysOf('nothing uses it', 'input-bounds', shop('export const x = 1;\n'), hand);
+  saysOf('only the upper bound is missing', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()'), hand);
+  saysOf('and the field gives its sender something', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()', 'discount'), problem);
+  saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, '');
+  const handler = (guard) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'server.js': `const app = require('express')();\napp.post('/products', ${guard}async (req, res) => {\n  const { price } = req.body;\n  await db.product.create({ data: { price } });\n  res.end();\n});\n` });
+  saysOf('a handler that staff alone reach', 'input-bounds', handler('requireOwner, '), 'hand server.js:4');
+  saysOf('one that anyone signed in reaches', 'input-bounds', handler('requireUser, '), 'problem server.js:4');
+}
+
 // Large file versions: searched in 1 MB windows that overlap by 8 KB, each
 // key counted once by its position.
 {
@@ -2373,6 +2568,306 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
 }
 
+// ---- Dependencies: which lockfile covers a manifest, and which manifests are installed ----
+{
+  const project = (name, files) => {
+    const dir = join(UNIT, `dep-${name}`);
+    for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); }
+    const r = scan(dir, { only: ['missing-package', 'lockfile-missing', 'sri-missing'] });
+    return { r, said: r.findings.map((f) => `${f.severity} ${f.fingerprint}`).sort().join(', ') };
+  };
+  const npm = (packages) => ({ lockfileVersion: 3, packages: Object.fromEntries(Object.entries(packages).map(([k, v]) => [k, { version: v }])) });
+  const pnpm = (key) => `lockfileVersion: '9.0'\n\npackages:\n\n  ${key}:\n    resolution: {}\n`;
+  const app = (deps, more = {}) => ({ name: 'a', private: true, scripts: { start: 'node a.js' }, dependencies: deps, ...more });
+  const both = app({ zod: '^3.0.0', stripe: '^14.0.0' });
+  const old = npm({ 'node_modules/zod': '3.0.0' });
+  let p = project('two-locks', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('stripe@14.0.0') });
+  ok('dependencies: a package the other lockfile beside it records is not missing, and the one behind is noted', p.said === '' && Object.values(p.r.kerckhoffs.checks).some((c) => c.notes?.some((n) => /^package-lock\.json: does not record 1 /.test(n))), p.said);
+  p = project('two-locks-neither', { 'package.json': both, 'package-lock.json': old, 'pnpm-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: a package neither lockfile records is missing', p.said === 'warning missing-package|package.json|stripe', p.said);
+  const nested = { 'package.json': { name: 'r', private: true, workspaces: ['apps/*'] }, 'apps/web/package.json': both, 'apps/web/package-lock.json': old };
+  p = project('root-lock', { ...nested, 'package-lock.json': npm({ 'node_modules/zod': '3.0.0', 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: a stale lockfile inside a workspace does not outweigh the root\'s', p.said === '', p.said);
+  p = project('root-lock-neither', { ...nested, 'package-lock.json': old });
+  ok('dependencies: a package neither the workspace nor its root records is missing', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('root-lock-stranger', { ...nested, 'package.json': { name: 'r', private: true }, 'package-lock.json': npm({ 'node_modules/stripe': '14.0.0' }) });
+  ok('dependencies: the lockfile of a root that does not take the package in says nothing of it', p.said === 'warning missing-package|apps/web/package.json|stripe', p.said);
+  p = project('unread-lock', { 'package.json': both, 'package-lock.json': old, 'bun.lockb': Buffer.from([0x23, 0x21, 0x00, 0xff]) });
+  ok('dependencies: with a second lockfile that cannot be read, a missing package is to be checked by hand', p.said === 'info missing-package|package.json|stripe' && /could not be read/.test(p.r.findings[0].kerckhoffs.byHand?.why), p.said);
+  p = project('owned-scope', { 'package.json': app({ '@types/node': '20.0.0', '@types/pg': '8.0.0', '@acmee/ui': '1.0.0' }), 'package-lock.json': npm({ 'node_modules/@types/node': '20.0.0' }) });
+  ok('dependencies: a name under a scope the lockfile already has is by hand, one under an unknown scope a problem', p.said === 'info missing-package|package.json|@types/pg, warning missing-package|package.json|@acmee/ui', p.said);
+  const vendored = { 'vendor/glob/package.json': app({ tinyglobby: '0.2.17' }, { scripts: undefined }), 'vendor/glob/index.cjs': '' };
+  p = project('vendored', { ...vendored, 'package.json': app({ glob: 'file:vendor/glob' }), 'package-lock.json': npm({ 'vendor/glob': '1.0.0', 'node_modules/tinyglobby': '0.2.17' }) });
+  ok('dependencies: a folder the root lockfile installs is covered by it', p.said === '', p.said);
+  p = project('vendored-apart', { ...vendored, 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old });
+  ok('dependencies: a folder the root lockfile does not install has no lockfile', p.said === 'warning lockfile-missing|vendor/glob', p.said);
+  p = project('aube', { 'package.json': both, 'aube-lock.yaml': pnpm('zod@3.0.0') });
+  ok('dependencies: aube\'s lockfile, which is in pnpm\'s format, counts and is read', p.said === 'warning missing-package|package.json|stripe', p.said);
+  const lone = app({ jest: '^29.0.0' }, { scripts: undefined });
+  p = project('lone', { 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old, 'admin/package.json': lone, 'lib/package.json': { name: 'l', main: 'a.js', dependencies: { ms: '2.0.0' } } });
+  ok('dependencies: one manifest with nothing beside it may be all that a server is given, and is a problem', p.said === 'warning lockfile-missing|admin', p.said);
+  p = project('places', {
+    'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old,
+    'test/fixture/web/package.json': lone, 'examples/vite/package.json': app({ vite: '^8.0.0' }), 'packages/cli/templates/next/package.json': app({ next: '^15.0.0' }),
+    'rules/no-jest/package.json': lone, 'rules/no-radix/package.json': lone, 'scripts/i18n/package.json': app({ '@types/node': '^25.0.0' }),
+    'deploy/api/package.json': app({ fastify: '^5.0.0' }), 'runner/package.json': lone, 'runner/run.js': '', 'templates-service/package.json': app({ next: '^15.0.0' }),
+    'ui/package.json': { name: 'ui', publishConfig: { access: 'public' }, dependencies: { zod: '^3.0.0' } },
+  });
+  ok('dependencies: fixtures, examples, templates, type declarations and a set of manifests with nothing beside them are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'rules/no-radix', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
+}
+
+// ---- jwt-unverified: whose token it is, and whether the code runs ----
+{
+  const judge = (name, files) => {
+    const dir = join(UNIT, `jwt-${name}`);
+    for (const [f, body] of Object.entries({ 'package.json': '{"name":"a","private":true}', ...files })) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), body); }
+    return scan(dir, { only: ['jwt-unverified'] }).findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).join(', ');
+  };
+  const page = "import { jwtDecode } from 'jwt-decode';\nimport { api } from '@/lib/api';\nexport default function Page() {\n  const token = localStorage.getItem('token') || '';\n  const id = jwtDecode(token).sub;\n  return () => api.post('/salons', { id });\n}\n";
+  ok('jwt: a page marked use client is the client, whatever it posts', judge('use-client', { 'app/page.jsx': `'use client';\n${page.replace("localStorage.getItem('token') || ''", 'readToken()')}` }) === '');
+  ok('jwt: a token read from the device\'s own storage is not a caller\'s', judge('storage', { 'src/a.js': page }) === '');
+  const store = (from) => `import * as SecureStore from 'expo-secure-store';\nimport { jwtDecode } from 'jwt-decode';\nexport const useAuth = create((set) => ({\n  restore: async () => {\n    try {\n      const stored = ${from};\n      if (stored) { const d = jwtDecode(stored); if (d.exp > 1) return; }\n    } catch (e) { console.error(e); }\n  },\n  login: async (c) => { await api.post('/auth/login', c); },\n}));\n`;
+  ok('jwt: nor one a phone app stored', judge('phone', { 'src/a.js': store("await SecureStore.getItemAsync('token')") }) === '');
+  const action = (body) => `'use server';\nimport { decodeJwt } from 'jose';\nimport { cookies, headers } from 'next/headers';\nexport async function login(state, form) {\n${body}\n}\n`;
+  const answer = "  const res = await fetch('https://api.example/login', { method: 'POST', headers: { a: 'b' }, body: form });\n  const result = await res.json();\n  const role = decodeJwt(result.data.token).role;\n  request.headers.get('x');\n  return role;";
+  ok('jwt: a token this server was just answered with is not the caller\'s', judge('answer', { 'app/actions.js': action(answer) }) === '', judge('answer', { 'app/actions.js': action(answer) }));
+  const asked = (from) => judge('asked', { 'server.js': `import { jwtDecode } from 'jwt-decode';\nimport http from 'node:http';\nconst cached = localStorage.getItem('t');\nhttp.createServer(async (req, res) => {\n${from}\n  res.end(jwtDecode(token).sub);\n}).listen(1);\n` });
+  ok('jwt: a token from the request is the caller\'s', asked('  const token = req.headers.authorization;') === 'error server.js:6', asked('  const token = req.headers.authorization;'));
+  ok('jwt: and so is one from the body of the request, read as an answer is', asked('  const request = req;\n  const { token } = await request.json();\n  req.headers.a;') === 'error server.js:8');
+  ok('jwt: and one that falls back from storage to the request', asked("  const token = localStorage.getItem('t') ?? req.headers.authorization;") === 'error server.js:6');
+  ok('jwt: and one that is given another value later', asked("  let token = localStorage.getItem('t');\n  if (!token) { token = req.headers.authorization; }") === 'error server.js:7');
+  const param = "import { jwtDecode } from 'jwt-decode';\nconst token = localStorage.getItem('t');\nexport function who(token) {\n  return jwtDecode(token).sub;\n}\nexport const h = (req) => who(req.headers.authorization);\n";
+  ok('jwt: a parameter is not the stored value of the same name', judge('param', { 'server.js': param }) === 'error server.js:4', judge('param', { 'server.js': param }));
+  const decodes = "const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());\nrequest.headers.a;\n";
+  ok('jwt: a test that reads a token it was given is not judged', judge('spec', { 'e2e/login.spec.ts': decodes, 'tests/a.ts': `import { it } from 'vitest';\n${decodes}` }) === '');
+  ok('jwt: a route in a directory named test is', judge('test-route', { 'app/api/test/route.ts': `export async function GET(request) {\n  const token = request.headers.get('authorization');\n  ${decodes}}\n` }) === 'error app/api/test/route.ts:3');
+  const late = (name) => `import jwt from 'jsonwebtoken';\nexport const ${name} = async (req, res) => {\n  const u = jwt.verify(req.headers.authorization, process.env.K, { ignoreExpiration: true });\n  res.json(await end(u.sid));\n};\n`;
+  const served = (name) => ({ 'controller.js': late(name), 'server.js': `import { ${name} } from './controller.js';\napp.post('/x', ${name});\napp.listen(1);\n` });
+  ok('jwt: an expired token let into a sign-out is by hand, and into a refresh a problem', judge('logout', served('logout')) === 'info controller.js:3' && judge('refresh', served('refresh')) === 'error controller.js:3', `${judge('logout', served('logout'))} ${judge('refresh', served('refresh'))}`);
+  const routes = "import { refresh } from '../controller.js';\nexport default undefined;\nexport async function routes(app) { app.post('/refresh', refresh); }\n".replace('export default undefined;\n', '');
+  const parts = { 'src/controller.js': late('refresh'), 'src/routes/auth.js': routes };
+  ok('jwt: code only a routes file nothing loads uses is by hand', judge('dead', { ...parts, 'src/server.js': "import x from './x.js';\napp.listen(1);\n" }) === 'info src/controller.js:3');
+  ok('jwt: and a problem once the server loads that file', judge('alive', { ...parts, 'src/server.js': "import { routes } from './routes/auth.js';\nroutes(app);\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  ok('jwt: or loads its directory', judge('autoload', { ...parts, 'src/server.js': "for (const f of readdirSync(join(here, 'routes'))) app.register(await import(f));\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  // One controller with a skipped expiry check, and what else is in the project.
+  const kept = (name, files) => judge(`kept-${name}`, { 'src/controller.js': late('refresh'), 'src/server.js': "import x from './x.js';\napp.listen(1);\n", ...files }).split(' ')[0];
+  const auth = (more = '') => `import { refresh } from '../controller.js';\n${more}export async function routes(app) { app.post('/refresh', refresh); }\n`;
+  let got = kept('cycle', { 'src/server.js': "import { routes } from './routes/auth.js';\nexport const app = make();\nroutes(app);\napp.listen(1);\n", 'src/routes/auth.js': auth("import { app } from '../server.js';\n") });
+  ok('loaded: a server and its routes that import each other are loaded', got === 'error', got);
+  got = kept('closed-cycle', { 'src/routes/auth.js': auth("import { b } from './b.js';\n"), 'src/routes/b.js': "import { routes } from './auth.js';\nexport const b = () => routes;\n" });
+  ok('loaded: files that only import each other show no end that is dead, so they count as loaded', got === 'error', got);
+  const dynamic = (load) => ({ 'src/routes/auth.js': auth(), 'src/server.js': `import path from 'node:path';\nconst dir = path.join(__dirname, 'modules');\nconst load = async (n) => ${load};\napp.listen(1);\n` });
+  for (const [how, load, want] of [
+    ['a template', 'import(`./routes/${n}.js`)', 'error'], ['a sum', "require('./routes/' + n)", 'error'], ['a variable', 'import(n)', 'error'], ['path.join with a fixed part', "require(path.join(__dirname, 'routes', n))", 'error'],
+    ['path.join with nothing fixed', 'require(path.join(n, n))', 'error'], ['path.join of a name', 'require(path.join(dir, n))', 'error'],
+    ['a call inside a call', "require(path.join(root(), 'routes', n))", 'error'], ['a template with no directory', 'import(`./${n}.js`)', 'error'], ['a string and a choice', "require('./modules/a.js' && n)", 'error'], ['a comment first', "import(/* a */ './routes/auth.js')", 'error'], ['an alias', 'import(`@/routes/${n}`)', 'error'],
+    ['a template of another directory', 'import(`./modules/${n}.js`)', 'info'], ['a sum on another directory', "require('./modules/' + n)", 'info'],
+  ]) {
+    got = kept(`dynamic-${how.replace(/\W/g, '-')}`, dynamic(load));
+    ok(`loaded: a path made at run time from ${how} ${want === 'error' ? 'may load the file' : 'does not load this one'}`, got === want, got);
+  }
+  got = kept('bound-twice', { 'src/routes/auth.js': auth(), 'src/server.js': "const a = () => { const dir = './modules/'; return import(dir + 'x.js'); };\nconst b = (n) => { const dir = './routes/'; return import(dir + n); };\napp.listen(1);\n" });
+  ok('loaded: a name bound twice may load any file', got === 'error', got);
+  for (const [how, files] of [
+    ['a script that goes on after a semicolon', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job;echo done"}}' }],
+    ['a script that goes on after &&', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job&&echo done"}}' }],
+    ['a list with no quotes', { 'compose.yaml': 'services:\n  a:\n    command: [node, src/job]\n' }],
+    ['a script in package.json', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job.js"}}' }],
+    ['a serverless handler', { 'serverless.yml': 'functions:\n  a:\n    handler: job.main\n' }],
+    ['a SAM template', { 'template.yaml': 'Resources:\n  A:\n    Properties:\n      CodeUri: src/\n      Handler: job.main\n' }],
+    ['a bare name in quotes', { 'fly.toml': '[processes]\napp = "job"\n' }],
+  ]) {
+    got = kept(`manifest-${how.replace(/\W/g, '-')}`, { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", ...files });
+    ok(`loaded: a file named by ${how} is loaded`, got === 'error', got);
+  }
+  got = kept('manifest-root', { 'job.js': "import { refresh } from './src/controller.js';\nexport const main = refresh;\n", 'package.json': '{"name":"a","private":true,"scripts":{"job":"node job.js"}}' });
+  ok('loaded: a file at the root, named without a directory, is loaded', got === 'error', got);
+  got = kept('manifest-other', { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", 'serverless.yml': 'functions:\n  a:\n    handler: cronjob.main\n    description: jobless\n' });
+  ok('loaded: a longer name that holds the file\'s is not it', got === 'info', got);
+}
+
+// ---- Supabase: who a function asks, and whether a role is a power ----
+{
+  const judge = (name, sql) => {
+    const dir = join(UNIT, `sql-${name}`);
+    mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "a"\n');
+    writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
+    const r = scan(dir, { only: ['function-definer-exposed', 'privilege-column-writable'] });
+    return r.status === 'complete' ? r.findings.map((f) => `${f.severity} ${f.kerckhoffs.function ?? `${f.kerckhoffs.table} ${f.kerckhoffs.commands}`}`).sort().join(', ') : r.reason;
+  };
+  const table = 'create table public.links (id uuid primary key, org text, token_hash text);\nalter table public.links enable row level security;\n';
+  const fn = (name, args, returns, body, language = 'sql') => `create function public.${name}(${args}) returns ${returns} language ${language} security definer set search_path = '' as $$ ${body} $$;\n`;
+  const caller = fn('caller_role', '', 'text', 'select r.role from public.roles r where r.id = auth.uid()');
+  let got = judge('through', `${table}${caller}${fn('kind', '', 'text', 'select l.org from public.links l where l.id::text = public.caller_role()')}${fn('guarded', '', 'void', 'begin perform public.demand(); delete from public.links; end', 'plpgsql')}${fn('demand', '', 'void', "begin if auth.uid() is null then raise exception 'no'; end if; end", 'plpgsql')}`);
+  ok('functions: a body that asks through another function asks who is calling; whether one it performs stops the caller is by hand', got === 'info public.guarded', got);
+  for (const [how, body, language = 'sql'] of [
+    ['sets a column to its answer', 'update public.links set org = public.caller_role()'],
+    ['sets a second column to it', "update public.links set token_hash = 'a', org = public.caller_role() where id is not null"],
+    ['sets it when a row is there already', "insert into public.links values ('1') on conflict (id) do update set org = public.caller_role()"],
+    ['sets a flag from it and another', "update public.links set seen = token_hash = 'a' and org = public.caller_role()"],
+    ['begins a statement with it', 'declare w text; begin w = public.caller_role(); delete from public.links; end', 'plpgsql'],
+    ['only shows the comparison', 'select l.org = public.caller_role() from public.links l'],
+  ]) {
+    got = judge(`answer-${how.replace(/\W/g, '-')}`, table + caller + fn('f', '', 'void', body, language));
+    ok(`functions: one that ${how} asks nobody`, got === 'error public.f', got);
+  }
+  got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
+  ok('functions: one that compares it in a condition does', got === '', got);
+  got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
+  ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
+  got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
+  ok('functions: one that only notes who called does not', got === 'error public.wipe', got);
+  const preview = (where, after = "if not found then return; end if;") => fn('preview', '_token text, _email text', 'setof text', `declare l public.links; begin select * into l from public.links x where x.token_hash = ${where}; ${after} return next l.org; end`, 'plpgsql');
+  got = [preview("encode(extensions.digest(_token, 'sha256'), 'hex')"), preview('_token'), preview('public.sha256_hex(_email)'), preview('public.sha256_hex(_token)', '')].map((f, k) => judge(`secret-${k}`, table + f)).join(', ');
+  ok('functions: a stored hash compared with that of an argument is by hand; one compared as it is, the hash of an address, or no stop after it, is a problem', got === 'info public.preview, error public.preview, error public.preview, error public.preview', got);
+  const helper = fn('in_org', '_u uuid', 'boolean', 'select exists (select 1 from public.links l where l.id = _u)');
+  got = judge('policy-helper', `${table}${helper}create policy a on public.links for select to authenticated using (public.in_org(auth.uid()));`);
+  ok('functions: a yes-or-no question a policy asks is by hand', got === 'info public.in_org', got);
+  ok('functions: and a problem when no policy asks it', judge('no-policy', table + helper) === 'error public.in_org');
+
+  const roles = (policy, type = 'public.app_role', values = "'admin', 'user'") => `create type public.app_role as enum (${values});\ncreate table public.user_roles (id uuid primary key, user_id uuid not null references auth.users (id), role ${type} not null, unique (user_id, role));\nalter table public.user_roles enable row level security;\ncreate policy r on public.user_roles for select to authenticated using (auth.uid() = user_id);\ncreate policy w on public.user_roles for insert to authenticated with check (${policy});\n`;
+  const has = (body) => `create function public.has_role(_u uuid, _r public.app_role) returns boolean language sql security definer set search_path = '' as $$ ${body} $$;\n`;
+  const held = has('select exists (select 1 from public.user_roles where user_id = _u and role = _r)');
+  const writes = (name, sql) => judge(name, sql).split(', ').filter((x) => x.includes('user_roles')).join();
+  const open = 'error public.user_roles insert';
+  ok('privilege columns: a policy that asks for admin by a function that looks for it lets nobody raise themselves', writes('gate-fn', roles("public.has_role(auth.uid(), 'admin')") + held) === '');
+  const profiles = (more = '') => `create table public.profiles (id uuid primary key references auth.users (id), role text, is_admin boolean${more});\n`;
+  const own = (q, more) => profiles(more) + roles(q);
+  const byHand = 'info public.user_roles insert';
+  ok('privilege columns: and by a query of its own', writes('gate-query', own("exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')")) === '');
+  for (const [how, q, want, more = '', after = ''] of [
+    ['a power named only in the select list of an exists', "exists (select p.role = 'admin' from public.profiles p where p.id = auth.uid())", open],
+    ['one in a query of the select list', "exists (select (select 1 from public.profiles q where q.role = 'admin') from public.profiles p where p.id = auth.uid())", open],
+    ['one in an outer join', "exists (select 1 from public.a a left join public.profiles p on p.role = 'admin' where a.id = auth.uid())", open],
+    ['a union that lets the rest in', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' union select 1)", open],
+    ['the caller named without a comparison', "exists (select auth.uid() from public.profiles p where p.role = 'admin')", open],
+    ['a power in the condition of a join', "exists (select 1 from public.profiles p join public.profiles q on q.id = auth.uid() and q.is_admin)", byHand],
+    ['a role of another row than the caller\'s', "exists (select 1 from public.profiles a join public.profiles b on true where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['one with the second table after a comma', "exists (select 1 from public.profiles a, public.profiles b where a.id = auth.uid() and b.role = 'admin')", byHand],
+    ['a second table after a comma that is an organisation\'s', "exists (select 1 from public.profiles a, public.seats b where b.user_id = auth.uid() and b.role = 'admin')", byHand],
+    ['the role of the row being written', "exists (select 1 from public.profiles p where p.id = auth.uid() and user_roles.role = 'admin')", byHand],
+    ['the caller compared with the row being written', "exists (select 1 from public.profiles p where user_roles.user_id = auth.uid() and p.role = 'admin')", byHand],
+    ['a count, which is always there', "exists (select count(*) from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['a row the caller made, not theirs', "exists (select 1 from public.profiles p where p.made_by = auth.uid() and p.role = 'admin')", byHand, ', made_by uuid'],
+    ['one more condition, which only narrows', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('admin', 'superadmin') and p.active limit 1)", '', ', active boolean'],
+    ['the caller\'s own role compared with admin', "(select role from public.profiles where id = (select auth.uid())) = 'admin'", ''],
+    ['a query of a table that is not in the migrations', "exists (select 1 from public.elsewhere p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['the owner of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner')", byHand],
+    ['the admin of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand, ', org_id uuid'],
+    ['the owner of the row\'s own organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = user_roles.org_id)", '', ', org_id uuid', 'alter table public.user_roles add column org_id uuid;\n'],
+  ]) {
+    got = writes(`gate-${how.replace(/\W/g, '-')}`, own(q, more) + after);
+    ok(`privilege columns: ${how}: ${want === open ? 'a problem' : want ? 'by hand' : 'a gate'}`, got === want, got);
+  }
+  const lead = (using, check) => judge(`update-${using.length}-${check.length}`, `${profiles(', org_id uuid')}create table public.seats (id uuid primary key, user_id uuid, org_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\ncreate policy u on public.seats for update to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  const tied = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = seats.org_id)";
+  got = [lead(tied, ''), lead(tied, tied), lead('user_id is not null', tied), lead(tied, 'user_id is not null')].join(' / ');
+  ok('privilege columns: a power over the row\'s organisation must be asked of the row as it is written; asked of the old row alone it is by hand', got === ' /  /  / info public.seats update', got);
+  const admin = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')";
+  const update = (name, using, check, kind = 'permissive') => `create policy ${name} on public.seats as ${kind} for update to authenticated using (${using}) with check (${check});\n`;
+  const pair = (name, ...policies) => judge(`pair-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\n${policies.join('')}`);
+  const mine = update('own', 'user_id = auth.uid()', "user_id = auth.uid() and role = 'member'");
+  const openCheck = 'error public.seats update';
+  for (const [how, want, ...policies] of [
+    ['with an open check, beside one that lets owners in', openCheck, update('adm', admin, 'true'), mine],
+    ['with an open check, beside an owner policy that pins nothing', openCheck, update('adm', admin, 'true'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+    ['with an open check, alone', 'info public.seats update', update('adm', admin, 'true')],
+    ['and in the check, beside one that lets owners in and pins the role', '', update('adm', admin, admin), mine],
+    ['of a restrictive policy, beside an owner policy that pins nothing', '', update('adm', admin, 'true', 'restrictive'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+  ]) {
+    got = pair(how.replace(/\W/g, '-'), ...policies);
+    ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
+  }
+  got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
+  ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
+  got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
+  ok('privilege columns: an overloaded helper is by hand at most', ['info public.user_roles insert', open].includes(got) || /overload/.test(judge('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`)), got);
+  ok('privilege columns: a function that asks for a role anyone has is no such gate', writes('gate-user', roles("public.has_role(auth.uid(), 'user')") + held) === open);
+  ok('privilege columns: nor one that asks for admin or the owner of the row', writes('gate-or', roles("public.has_role(auth.uid(), 'admin') or user_id = auth.uid()") + held) === open);
+  ok('privilege columns: nor one whose body asks something else', writes('gate-else', roles("public.has_role(auth.uid(), 'admin')") + has('select true')) === open);
+  got = writes('gate-unread', roles('private.is_admin()'));
+  ok('privilege columns: a gate that is not in the migrations is by hand', got === 'info public.user_roles insert', got);
+  got = writes('gate-above', roles("public.has_role(auth.uid(), 'admin')", 'public.app_role', "'owner', 'admin', 'user'") + held);
+  ok('privilege columns: and so is an admin who can become the owner', got === 'info public.user_roles insert', got);
+
+  const chat = (check) => `create table public.messages (id uuid primary key, user_id uuid not null references auth.users (id), role text not null ${check});\nalter table public.messages enable row level security;\ncreate policy a on public.messages for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());\n`;
+  got = [chat("check (role in ('user', 'assistant', 'system'))"), chat("check (role in ('user', 'assistant', 'admin'))"), chat(''), `${chat("check (role in ('user', 'assistant'))")}alter table public.messages drop constraint messages_role_check;`].map((x, k) => judge(`chat-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that is who speaks in a chat is no power; one that may be admin, or anything, is', got === ` / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
+
+  const said = (name, more, check = "check (role in ('user', 'assistant'))") => judge(name, chat(check) + more);
+  const both = 'error public.messages insert, error public.messages update';
+  for (const [how, more, want] of [
+    ['dropped and added again without its check', "alter table public.messages drop column role; alter table public.messages add column role text;", both],
+    ['given another type', "create type public.any_role as enum ('admin', 'user');\nalter table public.messages drop constraint messages_role_check;\nalter table public.messages alter column role type public.any_role using role::public.any_role;", both],
+    ['altered in a form that is not read', 'alter table public.messages alter column role add generated always as identity;', both],
+    ['added again if it does not exist', 'alter table public.messages add column if not exists role text;', ''],
+    ['given a default', "alter table public.messages alter column role set default 'user';", ''],
+  ]) {
+    got = said(`column-${how.replace(/\W/g, '-')}`, more);
+    ok(`migrations: a column ${how} ${want ? 'may hold anything' : 'holds what it did'}`, got === want, got);
+  }
+  got = judge('column-retyped', `create type public.who as enum ('user', 'assistant');\ncreate type public.any_role as enum ('admin', 'user');\n${chat('').replace('role text', 'role public.who')}alter table public.messages alter role set data type public.any_role;`);
+  ok('migrations: a new type takes the place of the old one', got === both, got);
+  got = judge('column-table-check', `${chat('').replace('role text not null ', "role text not null, constraint said check (role in ('user', 'assistant'))")}alter table public.messages drop column role;\nalter table public.messages add column role text;`);
+  ok('migrations: a dropped column takes the constraints of the table that name it along', got === both, got);
+  got = judge('enum-renamed', `create type public.who as enum ('user', 'assistant');\n${chat('').replace('role text', 'role public.who')}alter type public.who rename value 'user' to 'admin';`);
+  ok('migrations: a value renamed in an enum is not missed', got === both, got);
+
+  const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
+  got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
+  got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
+  ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);
+  got = [crash(), crash(' unique'), `${crash()}create function public.may() returns boolean language sql as $$ select exists (select 1 from public.crashes where user_id = auth.uid() and role = 'admin') $$;`].map((x, k) => judge(`copy-${k}`, x)).join(' / ');
+  ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
+}
+
+// --live-db: what only the migrations say may be older than the database, so it
+// lowers a finding there and never drops it.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-older');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_t.sql'), [
+    'create table public.profiles (id uuid primary key, role text);',
+    "create table public.chat (id uuid primary key, role text check (role in ('user', 'assistant')));",
+    "create function public.is_boss() returns boolean language sql as $$ select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin') $$;",
+    'create function private.org() returns text language sql as $$ select id::text from public.profiles where id = auth.uid() $$;',
+  ].join('\n'));
+  const own = '(id = auth.uid())';
+  const direct = "(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = auth.uid()) AND (p.role = 'admin'::text))))";
+  const flag = '(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = ( SELECT auth.uid() AS uid)) AND p.is_admin)))';
+  const live = { chat: own, helped: 'is_boss()', direct, flag, plain: own };
+  const cols = (n) => ['id', 'role', ...(n === 'profiles' ? ['is_admin'] : [])].map((c) => ['public', n, c, 't', 't', 't', 't']);
+  const probed = (extra = []) => probe(dir, { only: ['privilege-column-writable', 'function-definer-exposed'], db: { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? [] : sql.includes('p.prosecdef')
+    ? [['public', 'mine', 't', 't', 'sql', 'select id from public.profiles where id::text = private.org()', 'f', 't', 't', 't', 't', '']]
+    : sql.includes('pg_policies') ? Object.entries(live).flatMap(([n, q]) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', own, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', q, null]])
+      : sql.includes('has_any_column_privilege') ? [...Object.keys(live), 'profiles'].map((n) => ['public', n, 't', 't', 't', 't', 't', 't', 't']) : sql.includes('has_column_privilege') ? [...Object.keys(live).flatMap(cols), ...extra] : [] }) } });
+  const got = Object.fromEntries((await probed(cols('profiles'))).findings.map((f) => [f.kerckhoffs.table ?? f.kerckhoffs.function, f.severity]));
+  ok('live-db: a chat role, a policy\'s helper and a function\'s helper known only from the migrations are by hand; a policy that asks for a role or a flag itself, of a table that was read, is a gate', JSON.stringify(got) === JSON.stringify({ 'public.mine': 'info', 'public.chat': 'info', 'public.helped': 'info', 'public.plain': 'error' }), JSON.stringify(got));
+  const flagged = async (extra) => (await probed(extra)).findings.find((f) => f.kerckhoffs.table === 'public.flag');
+  const tenant = await flagged([...cols('profiles'), ['public', 'profiles', 'org_id', 't', 't', 't', 't']]);
+  const unread = await flagged([]);
+  ok('live-db: a table whose columns were not read is not known to belong to nobody', unread?.severity === 'info', unread?.severity);
+  ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
+}
+
+// ---- dependency-advisory: a lockfile of a test's own app ----
+{
+  const dir = join(UNIT, 'advisory-place');
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/next': { version: '14.1.0' } } });
+  for (const at of ['', 'builder/test/shop/', 'latest/']) { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'package.json'), '{"name":"a","private":true}'); writeFileSync(join(dir, at, 'package-lock.json'), lock); }
+  const by = new Map();
+  for (const f of scan(dir, { only: ['dependency-advisory'] }).findings) by.set(fileOf(f), (by.get(fileOf(f)) ?? new Set()).add(f.severity));
+  const got = [...by].map(([f, s]) => `${f} ${[...s]}`).sort().join(', ');
+  ok('dependency-advisory: a version pinned only for a test\'s own app is by hand, anywhere else a problem', got === 'builder/test/shop/package-lock.json info, latest/package-lock.json error, package-lock.json error', got);
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');
@@ -2497,6 +2992,247 @@ const fileOf = (f) => f.where.locations[0].file;
   caught('csrf', 'the route takes its caller from the Authorization header, as express-jwt does', site, { 'routes/account.js': EMAIL.replace("'../auth.js';", "'../auth.js';\nimport { expressjwt } from 'express-jwt';").replace("'/email', requireUser", "'/email', expressjwt({ secret: process.env.KEY, algorithms: ['HS256'] }), requireUser") });
   caught('csrf', 'a route that renews the session and does nothing more', site, { 'routes/account.js': EMAIL.replace("'/email'", "'/refresh'") }, 'by hand');
   caught('csrf', 'a cookie whose part in signing in could not be told', { ...site, 'theme.js': LAX('theme') }, { 'theme.js': LAX('app') }, 'by hand');
+}
+
+// What a check says of a small project: 'problem', 'by hand' or 'nothing',
+// for each case beside its near twin, which must still be a problem.
+const said = (check, files, only = () => true) => {
+  const dir = join(UNIT, 'said');
+  rmSync(dir, { recursive: true, force: true });
+  for (const [path, text] of Object.entries({ 'package.json': '{"name":"unit-said"}', ...files })) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  const of = scan(dir, { only: [check] }).findings.filter((f) => f.check === check && only(f));
+  return of.some((f) => f.severity !== 'info') ? 'problem' : of.some((f) => f.kerckhoffs?.byHand) ? 'by hand' : of.length ? 'info' : 'nothing';
+};
+const says = (check, name, files, want, only) => { const got = said(check, files, only); ok(`${check}: ${name}`, got === want, `said ${got}`); };
+
+// Stages of a Dockerfile.
+{
+  const env = { '.env': 'API_SECRET=k3Jx9QpL2vTz\n', 'server.js': '' };
+  const build = 'FROM node:22 AS build\nWORKDIR /app\nCOPY . .\nRUN npm run build\nFROM nginx\n';
+  const C = 'dockerfile-copies-env';
+  says(C, 'an env file that stays in the build stage is not in the image', { ...env, Dockerfile: `${build}COPY --from=build /app/dist /usr/share/nginx/html\n` }, 'nothing');
+  says(C, 'one the last stage takes along with the whole directory is', { ...env, Dockerfile: `${build}COPY --from=build /app /srv\n` }, 'problem');
+  says(C, 'one a stage in between hands on is', { ...env, Dockerfile: 'FROM node:22 AS a\nWORKDIR /app\nCOPY . .\nFROM node:22 AS b\nCOPY --from=a /app /two\nFROM nginx\nCOPY --from=b /two /srv\n' }, 'problem');
+  says(C, 'a last stage built on the one that copies holds it', { ...env, Dockerfile: 'FROM node:22 AS build\nCOPY . .\nFROM build\nCMD ["node"]\n' }, 'problem');
+  says(C, 'the standalone output of Next.js carries .env', { ...env, Dockerfile: `${build}COPY --from=build /app/.next/standalone ./\n` }, 'problem');
+  says(C, 'and not an env file Next.js does not read', { '.env.docker': 'API_SECRET=k3Jx9QpL2vTz\n', Dockerfile: `${build}COPY --from=build /app/.next/standalone ./\n` }, 'nothing');
+  says(C, 'the stage a compose file names is shipped', { ...env, Dockerfile: `${build}COPY --from=build /app/dist /srv\n`, 'compose.yaml': 'services:\n  a:\n    build:\n      context: .\n      target: build\n' }, 'problem');
+  says(C, 'a stage nothing takes from is left to a person', { ...env, Dockerfile: 'FROM node:22 AS tools\nCOPY . .\nFROM nginx\n' }, 'by hand');
+  const A = 'secret-build-arg';
+  const arg = 'FROM node:22 AS build\nARG NPM_TOKEN\nRUN npm ci\nFROM node:22\nCOPY --from=build /app/dist /app\n';
+  says(A, 'an argument of a stage that is not shipped is not in the image', { Dockerfile: arg }, 'nothing');
+  says(A, 'the same argument passed by a workflow is kept by the build', { Dockerfile: arg, '.github/workflows/image.yml': 'jobs:\n  a:\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          build-args: |\n            NPM_TOKEN=${{ secrets.NPM_TOKEN }}\n' }, 'problem');
+  says(A, 'an argument of the shipped stage is in its history', { Dockerfile: 'FROM node:22 AS build\nFROM node:22\nARG NPM_TOKEN\n' }, 'problem');
+  says(A, "PostHog's project key is public", { Dockerfile: 'FROM node:22\nARG POSTHOG_API_KEY\n' }, 'nothing');
+  says(A, 'and its personal key is not', { Dockerfile: 'FROM node:22\nARG POSTHOG_PERSONAL_API_KEY\n' }, 'problem');
+}
+
+// secret-fallback: what the name and the code around it say.
+{
+  const C = 'secret-fallback';
+  const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
+  const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
+  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45'], ['JWT_REFRESH', '30 days']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
+  says(C, 'a secret of digits is one', of("export const x = process.env.JWT_SECRET || '123456';"), 'problem');
+  says(C, 'a check above it that stops production', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'nothing');
+  says(C, 'a check that only warns stops nothing', of(`if (!process.env.JWT_SECRET) console.warn('unset');\n${jwt}`), 'problem');
+  says(C, 'a check that another setting can turn off', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET && !process.env.POOL_ID) process.exit(1);\n${jwt}`), 'problem');
+  says(C, 'a check for development alone', of(`if (process.env.NODE_ENV === 'development' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'problem');
+  says(C, 'a function that leaves with the real one in production', of("export function secret() {\n  if (process.env.NODE_ENV === 'production') {\n    const s = process.env.JWT_SECRET?.trim();\n    if (!s || s.length < 32) { throw new Error('unset'); }\n    return s;\n  }\n  return process.env.JWT_SECRET || 'made-in-dev';\n}"), 'nothing');
+  says(C, 'a list of settings compared with the literal before it exits', of(`${jwt}\nif (config.env === 'production') {\n  const missing = [];\n  for (const v of all) { if (!v || v === 'made-in-dev') { missing.push(v); } }\n  if (missing.length) { process.exit(1); }\n}`), 'nothing');
+  const check = "import { secret } from './config.js';\nexport function assertSecret() {\n  if (process.env.NODE_ENV === 'production' && secret === 'made-in-dev') { throw new Error('default'); }\n}\n";
+  says(C, 'a check in another file that is always called', of(jwt, { 'src/check.js': check, 'src/index.js': "import { assertSecret } from './check.js';\nassertSecret();\n" }), 'by hand');
+  says(C, 'a check that an option can skip', of(jwt, { 'src/check.js': check, 'src/index.js': "import { assertSecret } from './check.js';\nif (!options.skip) { assertSecret(); }\n" }), 'problem');
+  says(C, 'a check nobody calls', of(jwt, { 'src/check.js': check }), 'problem');
+  const schema = (more) => ({ 'src/env.js': `import { z } from 'zod';\nexport const env = z.object({ JWT_SECRET: z.string().min(32)${more}, PORT: z.string() }).parse(process.env);\n` });
+  says(C, 'a schema that requires it', of(jwt, schema('')), 'by hand');
+  says(C, 'a schema that has it optional', of(jwt, schema('.optional()')), 'problem');
+  says(C, 'the one place that verifies refuses to without it', of(jwt, { 'src/auth.js': "export const auth = async (c, next) => {\n  const secret = process.env.JWT_SECRET;\n  if (!secret) { return c.json({ error: 'x' }, 500); }\n  await verify(c, secret);\n};\n" }), 'by hand');
+  says(C, 'the settings of a test runner', { 'playwright.config.ts': "export default { env: { ENCRYPTION_KEY: process.env.ENCRYPTION_KEY ?? 'only-for-tests' } };\n" }, 'nothing');
+  says(C, "words where another company's key goes", of("export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';"), 'by hand');
+  says(C, "words where the app's own key goes", of("export const key = process.env.ADMIN_API_KEY ?? 'change-me-here';"), 'problem');
+  says(C, 'a value the browser gets anyway', of("export const key = import.meta.env.VITE_API_KEY || 'dev-key-change-me';"), 'by hand');
+  says(C, 'the login of a test account', of("export const p = process.env.SHOP_TEST_PASSWORD || 'Shop2026!';"), 'by hand');
+  const seed = "export const seed = () => add(process.env.SEED_ADMIN_PASSWORD || 'Welcome2026');\n";
+  says(C, 'a seed somebody runs', { 'db/seed.js': seed }, 'by hand');
+  says(C, 'a script another file of the same name is imported beside', { 'scripts/seed/common.js': seed, 'src/common.js': '', 'src/server.js': "import './common.js';\n" }, 'by hand');
+  const pg = (value) => ({ 'src/db.js': "export const p = process.env.POSTGRES_PASSWORD || 'postgres';\n", 'compose.yaml': `services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: ${value}\n` });
+  says(C, 'a database that does not start without the variable', pg('${POSTGRES_PASSWORD}'), 'by hand');
+  says(C, 'a database with the same default', pg('${POSTGRES_PASSWORD:-postgres}'), 'problem');
+  says(C, 'a seed the server runs when it starts', { 'db/seed.js': seed, 'src/server.js': "import { seed } from '../db/seed.js';\nseed();\n" }, 'problem');
+}
+
+// Keys that were thought up. Every value is put together here, so no file
+// holds one in a live format.
+{
+  const R = 'secret-in-repo';
+  const words = ['sk', 'live', 'website', 'secret', '4173'].join('_');
+  const drawn = ['sk', 'live', '4eC39HqLyjWDarjtT1zdp7dc'].join('_');
+  const url = (password, host) => `postgres${'://'}shop:${password}@${host}:5432/shop`;
+  says(R, 'words with a live prefix are no key', { 'src/pay.js': `export const k = '${words}';\n` }, 'nothing');
+  says(R, 'a drawn one is', { 'src/pay.js': `export const k = '${drawn}';\n` }, 'problem');
+  says(R, 'words in an example file, under the name of a key', { '.env.example': `STRIPE_SECRET_KEY=${['sk', 'test', 'your', 'stripe', 'key'].join('_')}\n` }, 'nothing');
+  says(R, 'a database on a private name in a test', { 'test/url.test.js': `split('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'nothing');
+  says(R, 'the same address in code', { 'src/db.js': `connect('${url('4c1f9a-7b', 'db.internal')}');\n` }, 'problem');
+  says(R, 'a password of words for a public host, in a test', { 'test/url.test.js': `split('${url('orchard', 'db.shop.com')}');\n` }, 'by hand');
+  says(R, 'a drawn password for a public host, in a test', { 'test/url.test.js': `split('${url('q7Rt2LmZx9Kd', 'db.shop.com')}');\n` }, 'problem');
+  const pem = `-----BEGIN ${'RSA '}PRIVATE KEY-----\n${'MIICXQIBAAKBgQ'.repeat(4)}\n-----END ${'RSA '}PRIVATE KEY-----`;
+  says(R, 'a private key in a test', { 'test/sign.test.js': `const key = \`${pem}\`;\n` }, 'by hand');
+  says(R, 'a private key in code', { 'src/sign.js': `const key = \`${pem}\`;\n` }, 'problem');
+  const L = 'live-key-in-tests';
+  says(L, 'words with underscores between them', { 'test/pay.test.js': `const k = '${words}';\n` }, 'nothing');
+  says(L, 'words written as one still set scanners off', { 'test/pay.test.js': `const k = '${['sk', 'live', 'thisisnotakeybutlookslikeone'].join('_')}';\n` }, 'problem');
+  says(L, 'a drawn one', { 'test/pay.test.js': `const k = '${drawn}';\n` }, 'problem');
+}
+
+// secret-in-log: what is written, and who reads it.
+{
+  const C = 'secret-in-log';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  says(C, 'the id of a session no sign-in is near', at("log.info({ sessionId, km }, 'recounted');"), 'by hand');
+  says(C, 'the id of the session a cookie carries', at("const sessionId = req.cookies.sid;\nlog.info({ sessionId }, 'in');"), 'problem');
+  says(C, "a record's id in a file that reads a cookie for something else", at("const lang = req.cookies.lang;\nfor (const sessionId of old) log.info({ sessionId });"), 'by hand');
+  says(C, 'a certain one behind an unsure one', at("log.info(sessionId, password);"), 'problem');
+  says(C, 'how many passed', at('console.log(`pass ${c.pass} fail ${c.fail}`);'), 'nothing');
+  says(C, 'a password called pass', at('console.log(`login ${c.user} ${c.pass}`);'), 'problem');
+  says(C, 'one header picked by name', at("log.warn({ agent: request.headers?.['user-agent'] });"), 'nothing');
+  says(C, 'the header that signs in, picked the same way', at("log.warn({ a: request.headers?.['authorization'] });"), 'problem');
+  says(C, 'only in development', at("if (env.ENVIRONMENT === 'development') { console.log(`code ${options.otp}`); }"), 'nothing');
+  says(C, 'after production has left', at("function send() {\n  if (process.env.NODE_ENV === 'production') { return post(otp); }\n  console.log(otp);\n}"), 'nothing');
+  says(C, 'only in production', at("if (env.ENVIRONMENT === 'production') { console.log(`code ${options.otp}`); }"), 'problem');
+  says(C, 'in development or with a switch', at("if (env.ENVIRONMENT === 'development' || verbose) { console.log(options.otp); }"), 'problem');
+  says(C, 'whether there is one', at("console.log(!token, token === undefined, typeof token);"), 'nothing');
+  says(C, 'a command somebody runs', at('console.log(pair.privateKey);', 'scripts/keys.js'), 'by hand');
+  says(C, 'the same line in the server', at('console.log(pair.privateKey);'), 'problem');
+  says(C, "the visitor's own console", at("'use client';\nexport const F = () => { console.log(token); return <p/>; };", 'src/F.jsx'), 'by hand');
+  says(C, 'a page the server renders', at("export default async function P() { console.log(token); return <p/>; }", 'src/P.jsx'), 'problem');
+  says(C, 'a token that was just refused', at("if (!validateToken(token)) { console.error(`bad ${token}`); }"), 'by hand');
+  says(C, 'a token that was just accepted', at("if (validateToken(token)) { console.error(`good ${token}`); }"), 'problem');
+  says(C, 'what a function given it returns', at('console.log(JSON.stringify(await seed(pool, { password })));'), 'by hand');
+  says(C, 'the value written out', at('console.log(JSON.stringify({ password }));'), 'problem');
+}
+
+// secret-in-url and pii-in-url: what becomes part of an address.
+{
+  const C = 'secret-in-url';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  const form = 'new URLSearchParams({ client_id: id, client_secret: clientSecret })';
+  says(C, 'a form given to a post as its data', at(`await CapacitorHttp.post({ url: 'https://idp.example/token', data: ${form}.toString() });`), 'nothing');
+  says(C, 'a form given to a post as its second argument', at(`await axios.post('https://idp.example/token', ${form});`), 'nothing');
+  says(C, 'a form written to a request', at(`const body = ${form}.toString();\nconst req = https.request({ headers: { 'Content-Length': Buffer.byteLength(body) } });\nreq.write(body);`), 'nothing');
+  says(C, 'the same form behind a ?', at(`await fetch(\`https://idp.example/token?\${${form}}\`);`), 'problem');
+  says(C, 'the form of an OAuth token request, handed on', at("await postToken(new URLSearchParams({ client_secret: clientSecret, grant_type: 'authorization_code' }));"), 'by hand');
+  says(C, 'a form handed on that names no grant', at(`await postToken(${form});`), 'problem');
+  says(C, 'the address an authenticator app reads', at('const u = `otpauth://totp/Shop?secret=${secret}`;'), 'nothing');
+  says(C, 'a link that opens an app', at('location.href = `shop://callback?token=${accessToken}`;'), 'by hand');
+  says(C, 'the same link to a site', at('location.href = `https://shop.example/callback?token=${accessToken}`;'), 'problem');
+  says(C, 'a link of a flow that emails a token', at('const u = `${site}/reset-password?token=${token}`;'), 'by hand');
+  says(C, 'the same, said by the function', at("function unsubscribeUrl(token) { const u = new URL('/x', base); u.searchParams.set('token', token); return u; }"), 'by hand');
+  says(C, 'the same, said by the address it is set on', at("function send(token) { const u = new URL('/alerts/verify', base); u.searchParams.set('token', token); return mail(u); }"), 'by hand');
+  says(C, 'a token set on any other address', at("function send(token) { const u = new URL('/auth/callback', base); u.searchParams.set('token', token); return go(u); }"), 'problem');
+  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'problem');
+  says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
+  says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
+  says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
+  says(C, 'a server in a folder for development', at('done.searchParams.set("token", tokens.accessToken);', 'web/dev/preview/api.js'), 'by hand');
+  says(C, 'the same in the app', at('done.searchParams.set("token", tokens.accessToken);', 'web/devices/api.js'), 'problem');
+  says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'nothing');
+  const P = 'pii-in-url';
+  says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
+  says(P, 'params of a call that is not HTTP', at("api.proxy({ action: 'find', params: { type: 'customer', email } });"), 'by hand');
+  says(P, 'params of a get', at("axios.get('/api/me', { params: { email: user.email } });"), 'problem');
+  says(P, 'params of a get with a type argument', at("api.get<Me>('/api/me', { ...more, params: { email: user.email } });", 'src/a.ts'), 'problem');
+  says(P, 'after production has left', at("app.get('/dev', (req, reply) => {\n  if (process.env.NODE_ENV === 'production') return reply.code(404).send();\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'nothing');
+  says(P, 'the same with no such line', at("app.get('/dev', (req, reply) => {\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'problem');
+}
+
+// secret-in-repo by a variable's name.
+{
+  const C = 'secret-in-repo';
+  const db = (more, value = 'postgres', name = 'compose.yaml', top = '') => ({ [name]: `${top}services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: ${value}\n${more}` });
+  const open = '    ports:\n      - "5432:5432"\n';
+  says(C, 'words on a container that opens no port', db(''), 'by hand');
+  says(C, 'words on a container open to other machines', db(open), 'problem');
+  says(C, 'a port on this machine alone', db('    ports:\n      - "127.0.0.1:5432:5432"\n'), 'by hand');
+  says(C, 'a drawn password on a container that opens no port', db('', 'k3Jx9QpL2vTz'), 'problem');
+  says(C, 'words in a compose file for development', db(open, 'postgres', 'compose.dev.yaml'), 'by hand');
+  says(C, 'words in a file with a comment on development further down', db(`${open}  # for development\n  mail:\n    image: mail\n`), 'problem');
+  says(C, 'a value that says it is for development', db(open, 'devpassword'), 'by hand');
+  says(C, 'a drawn password in a compose file for development', db(open, 'k3Jx9QpL2vTz', 'compose.dev.yaml'), 'problem');
+  says(C, 'a switch', { 'compose.yaml': 'services:\n  db:\n    environment:\n      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"\n' }, 'nothing');
+  says(C, 'words that sign tokens, on a service that opens no port', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: supersecret\n' }, 'problem');
+  says(C, 'a value that says it is fake', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: fake-secret\n' }, 'nothing');
+  says(C, 'an address with no password in it', { '.env': 'DATABASE_URL=file:./dev.db\n' }, 'nothing');
+  says(C, 'a password that a quote keeps from being filled in', { '.env': "DATABASE_URL='postgres://${U}:${P}@db:5432/shop'\n" }, 'problem');
+  says(C, 'an environment file for tests', { '.env.test': 'JWT_SECRET=k3Jx9QpL2vTz\n' }, 'by hand');
+  says(C, 'the same in the one the app runs with', { '.env': 'JWT_SECRET=k3Jx9QpL2vTz\n' }, 'problem');
+}
+
+// secret-public-prefix by what code reads.
+{
+  const P = 'secret-public-prefix';
+  const vite = (text) => ({ 'package.json': '{"name":"unit-said","dependencies":{"vite":"7.0.0"}}', 'src/a.ts': `${text}\n` });
+  says(P, 'a read written in the text of a string', vite('export const sample = "<script>log(import.meta.env.VITE_API_SECRET)</script>";'), 'nothing');
+  says(P, 'a read in code', vite('export const s = import.meta.env.VITE_API_SECRET;'), 'problem');
+  says(P, 'a read in the hole of a template', vite('export const s = `a ${import.meta.env.VITE_API_SECRET}`;'), 'problem');
+  says(P, "the address of Firebase's database", vite('export const s = import.meta.env.VITE_FIREBASE_DATABASE_URL;'), 'nothing');
+  says(P, 'the address of any other', vite('export const s = import.meta.env.VITE_DATABASE_URL;'), 'problem');
+}
+
+// secret-in-log: a credential the name of what is logged does not give away.
+{
+  const C = 'secret-in-log';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  says(C, 'a longer name for a token', at('console.log(`${email}: ${resetToken}`);'), 'problem');
+  says(C, 'a name that counts tokens or finds a page', at('console.log(maxTokens, nextPageToken, hasPassword, passwordHash);'), 'nothing');
+  says(C, 'a secret variable of the environment', at('console.log(process.env.STRIPE_SECRET_KEY);'), 'problem');
+  says(C, 'a plain variable of the environment', at('console.log(process.env.PORT, process.env.STRIPE_PUBLISHABLE_KEY);'), 'nothing');
+  says(C, 'every variable of the environment', at('console.log(process.env);'), 'problem');
+  says(C, 'whether a secret variable is set', at("console.log(process.env.STRIPE_SECRET_KEY ? 'set' : 'unset');"), 'nothing');
+  says(C, "a database's address", at("const url = process.env.DATABASE_URL;\nconnect(url);\nconsole.log('db', url);"), 'problem');
+  says(C, "the address of a database that is a file", at("const DATABASE_URL = process.env.DATABASE_URL ?? './shop.db';\nconnect(DATABASE_URL);\nconsole.log('db', DATABASE_URL);"), 'nothing');
+  says(C, 'a link with the token to reset a password', at('const link = `${site}/reset-password?token=${token}`;\nawait mail(link);\nconsole.log(link);'), 'problem');
+  says(C, 'a link with the number of an order', at('const link = `${site}/orders?id=${order.id}`;\nawait mail(link);\nconsole.log(link);'), 'nothing');
+  says(C, 'the link a sign-in library hands over to be emailed', at('export const o = { sendMagicLink: async ({ email, url }) => { console.log(email, url); } };'), 'problem');
+  says(C, 'any other url', at('export const o = { onVisit: async ({ email, url }) => { console.log(email, url); } };'), 'nothing');
+  says(C, 'an object that holds a key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nsend(config);\nconsole.log(config);'), 'problem');
+  says(C, 'the one part of it that is no key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nconsole.log(config.port);'), 'nothing');
+  says(C, "Firebase's web config", at('const config = { apiKey: process.env.WEB_API_KEY, authDomain, projectId };\nconsole.log(config);'), 'nothing');
+  says(C, 'the body of a sign-in', at("app.post('/login', (req, res) => {\n  console.log(req.body);\n  const { email, password } = req.body;\n  check(email, password);\n});"), 'problem');
+  says(C, 'the body of an order', at("app.post('/orders', (req, res) => {\n  console.log(req.body);\n  const { sku, count } = req.body;\n  order(sku, count);\n});"), 'nothing');
+  const hook = "app.addHook('preHandler', (request, reply, done) => {\n  request.log.info({ body: request.body }, 'body');\n  done();\n});";
+  says(C, 'the body of every request, where one takes a password', { 'src/a.js': hook, 'src/login.js': 'export const login = (req) => { const { email, password } = req.body; return check(email, password); };\n' }, 'problem');
+  says(C, 'the body of every request, where none does', { 'src/a.js': hook, 'src/order.js': 'export const order = (req) => { const { sku } = req.body; return place(sku); };\n' }, 'nothing');
+  says(C, 'the header that signs in, asked for by name', at("console.log(c.req.header('Authorization'));"), 'problem');
+  says(C, 'another header asked for by name', at("console.log(c.req.header('X-Request-Id'));"), 'nothing');
+  says(C, 'not in production, asked of a function', at("if (!isProd(env)) { console.log(resetToken); return; }"), 'nothing');
+  says(C, 'a secret made only to be read off the screen', at("const sessionSecret = make();\nlogger.info('secret', sessionSecret);"), 'by hand');
+  says(C, 'a count called pass beside failN', at('console.log(`pass=${pass} fail=${failN}`);'), 'nothing');
+}
+
+// secret-in-url: a key in an address that an error's text carries to the caller.
+{
+  const C = 'secret-in-url';
+  const app = (route, client = 'node-fetch') => ({
+    'src/api.js': `${client ? `import fetch from '${client}';\n` : ''}const API_KEY = process.env.QUOTES_API_KEY || '';\nexport async function quote(symbol) {\n  const url = \`https://quotes.example/v1?symbol=\${symbol}&token=\${API_KEY}\`;\n  const r = await fetch(url);\n  if (!r.ok) throw new Error(\`status \${r.status}\`);\n  return r.json();\n}\n`,
+    'src/service.js': "import { quote } from './api.js';\nexport async function price(symbol) {\n  const q = await quote(symbol);\n  return q.price;\n}\n",
+    'src/route.js': `import { price } from './service.js';\napp.get('/price/:s', async (req, res) => {\n  try {\n    res.json(await price(req.params.s));\n  } catch (error) {\n    ${route}\n  }\n});\n`,
+  });
+  const text = (f) => /answers with the text of an error/.test(f.message);
+  const told = "const msg = error instanceof Error ? error.message : 'Unknown';\n    return res.status(500).json({ error: msg });";
+  says(C, 'a key a failed request writes into its error, sent on two calls away', app(told), 'problem', text);
+  says(C, 'the same error answered with words of its own', app("console.error(error);\n    return res.status(500).json({ error: 'Not available' });"), 'nothing', text);
+  says(C, 'the fetch of Node itself, which leaves the address out', app(told, null), 'nothing', text);
+  says(C, 'sent in one branch only', app("if (error.code === 'E1') { return res.status(404).json({ error: error.message }); }\n    return res.status(500).end();"), 'by hand', text);
+  const middle = (to) => ({ ...app(told), 'src/service.js': `import { quote } from './api.js';\nexport async function price(symbol) {\n  try {\n    return await quote(symbol);\n  } catch (e) {\n    throw new Error(${to});\n  }\n}\n` });
+  says(C, 'caught in between and thrown again with words of its own', middle("'No price'"), 'nothing', text);
+  says(C, 'caught in between and thrown again with its text', middle('`No price: ${e.message}`'), 'problem', text);
+  const own = (url) => ({ 'src/a.js': `app.get('/x', async (req, res) => {\n  try {\n    const url = \`https://api.example/x?${url}\`;\n    const r = await fetch(url);\n    if (!r.ok) throw new Error(\`failed: \${url}\`);\n  } catch (e) {\n    res.status(500).json({ error: e.message });\n  }\n});\n` });
+  says(C, 'an address with a key that the app throws itself', own('api_key=${apiKey}'), 'problem', text);
+  says(C, 'an address with no key', own('page=${page}'), 'nothing', text);
 }
 
 rmSync(UNIT, { recursive: true, force: true });
