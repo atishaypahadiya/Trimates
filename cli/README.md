@@ -20,7 +20,7 @@ It runs on macOS with Apple Silicon and Node 22 or later. Proving findings on a 
 
 ## Runs
 
-Type `/run` to check the folder you are in, or `/run fix` to also fix what it proves. One question first covers everything the run will do; read-only mode refuses a run.
+Type `/run` to check the folder you are in, uncommitted work included, or `/run fix` to prove what Kerckhoffs finds and fix it. One question first covers everything the run will do; read-only mode refuses a run.
 
 ## Proving
 
