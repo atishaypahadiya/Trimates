@@ -1,0 +1,65 @@
+// Whether a value somebody wrote is one that was thought up (words, a name,
+// a pattern) and not one that was issued or drawn at random. An issued key is
+// random letters of both cases and digits, so one that splits into plain
+// words has never been a key.
+
+// Kerckhoffs's own fixtures may not hold a value in a live format, so this
+// marker stands for a real one there and is never taken for made up.
+const STANDS_FOR_A_KEY = /KERCKHOFFS|KRKHOFFS/;
+const PART = /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d*$/;
+
+// Whole words, each in one case, with digits only behind them.
+export function readable(value) {
+  if (typeof value !== 'string' || STANDS_FOR_A_KEY.test(value)) return false;
+  const parts = value.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => PART.test(p) && p.length <= 32);
+}
+
+const SAYS_SO = /(?:^|[^a-z])(?:fake|dummy|mock(?:ed)?|masked|redacted|placeholder|not[-_ ]?(?:a[-_ ]?)?(?:real|secret|key))(?:[^a-z]|$)/i;
+// Made of words, and one of them says that it is no secret.
+export const saysFake = (value) => readable(value) && SAYS_SO.test(value);
+
+// Shapes whose random part has both cases, so a readable one was thought up.
+// An AWS key ID is capitals and digits alone, and can read as one word.
+const MIXED = new Set(['stripe', 'clerk', 'supabase', 'anthropic', 'openai', 'github', 'slack', 'sendgrid', 'vercel', 'resend']);
+export function madeUpKey(key, value) {
+  if (!MIXED.has(key.issuer) || !key.prefix || !value.startsWith(key.prefix)) return false;
+  return readable(value.slice(key.prefix.length));
+}
+
+const URL_PARTS = /^([a-z][a-z0-9+]*):\/\/(?:([^\s/@]*)@)?([^\s/?#]*)([^\s]*)$/i;
+const DATABASE = /^(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|cockroachdb|sqlserver|libsql)$/i;
+// A database address: { user, password, host }, with password '' when none is written. null for any other text.
+export function databaseUrl(text) {
+  const m = typeof text === 'string' ? text.match(URL_PARTS) : null;
+  if (!m || !DATABASE.test(m[1])) return null;
+  const at = m[2] ?? '';
+  const colon = at.indexOf(':');
+  return { user: colon < 0 ? at : at.slice(0, colon), password: colon < 0 ? '' : at.slice(colon + 1), host: m[3].replace(/:\d*$/, '').toLowerCase(), rest: m[4] };
+}
+// A database address with no password anywhere in it: a file, or a user who has none.
+export function holdsNoPassword(text) {
+  if (/^(?:file|sqlite3?):[^\s?]*$/i.test(text ?? '')) return true;
+  const u = databaseUrl(text);
+  return !!u && !u.password && !/[?&][^=]*(?:pass|token|key|secret)[^=]*=/i.test(u.rest) && /^(?:\/[\w-]{0,63})?(?:\?.*)?$/.test(u.rest);
+}
+const HERE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|host\.docker\.internal|[a-z0-9_-]+)$/;
+// This machine, or one name on a container network.
+export const isHere = (host) => HERE.test(host);
+const PRIVATE = /\.(?:internal|local|lan|invalid|test|example)$/;
+
+// Why the password in a database address is not known to be one: { safe }
+// when the text shows that it opens nothing, { why } when a person has to
+// look, or null. inTest: the file is a test or a fixture.
+export function doubtOfUrl(text, inTest, inExample = false) {
+  const u = databaseUrl(text.replace(/^[a-z+]+:\/\//i, (s) => s.toLowerCase()));
+  if (!u) return inTest ? { safe: true } : null;
+  if (saysFake(u.password) || saysFake(u.user) && readable(u.password)) return { safe: true };
+  const words = readable(u.password);
+  if (inTest) {
+    if (u.password.length <= 3 || !/^[a-z0-9.\[\]:-]+$/.test(u.host) || PRIVATE.test(u.host)) return { safe: true };
+    return words ? { why: 'the password is made of words and stands in a test, and whether that database is there was not tried' } : null;
+  }
+  if (words && u.password === u.user && (inExample || PRIVATE.test(u.host) || !/^[a-z0-9.\[\]:-]+$/.test(u.host))) return { why: 'the password is only the name of the user, on a host that is private or filled in when it runs, which is how a local default is written' };
+  return null;
+}

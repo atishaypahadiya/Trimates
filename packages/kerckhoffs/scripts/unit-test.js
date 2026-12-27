@@ -2415,6 +2415,37 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(A, 'and its personal key is not', { Dockerfile: 'FROM node:22\nARG POSTHOG_PERSONAL_API_KEY\n' }, 'problem');
 }
 
+// secret-fallback: what the name and the code around it say.
+{
+  const C = 'secret-fallback';
+  const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
+  const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
+  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45'], ['JWT_REFRESH', '30 days']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
+  says(C, 'a secret of digits is one', of("export const x = process.env.JWT_SECRET || '123456';"), 'problem');
+  says(C, 'a check above it that stops production', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'nothing');
+  says(C, 'a check that only warns stops nothing', of(`if (!process.env.JWT_SECRET) console.warn('unset');\n${jwt}`), 'problem');
+  says(C, 'a check that another setting can turn off', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET && !process.env.POOL_ID) process.exit(1);\n${jwt}`), 'problem');
+  says(C, 'a check for development alone', of(`if (process.env.NODE_ENV === 'development' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'problem');
+  says(C, 'a function that leaves with the real one in production', of("export function secret() {\n  if (process.env.NODE_ENV === 'production') {\n    const s = process.env.JWT_SECRET?.trim();\n    if (!s || s.length < 32) { throw new Error('unset'); }\n    return s;\n  }\n  return process.env.JWT_SECRET || 'made-in-dev';\n}"), 'nothing');
+  says(C, 'a list of settings compared with the literal before it exits', of(`${jwt}\nif (config.env === 'production') {\n  const missing = [];\n  for (const v of all) { if (!v || v === 'made-in-dev') { missing.push(v); } }\n  if (missing.length) { process.exit(1); }\n}`), 'nothing');
+  const check = "import { secret } from './config.js';\nexport function assertSecret() {\n  if (process.env.NODE_ENV === 'production' && secret === 'made-in-dev') { throw new Error('default'); }\n}\n";
+  says(C, 'a check in another file that is always called', of(jwt, { 'src/check.js': check, 'src/index.js': "import { assertSecret } from './check.js';\nassertSecret();\n" }), 'by hand');
+  says(C, 'a check that an option can skip', of(jwt, { 'src/check.js': check, 'src/index.js': "import { assertSecret } from './check.js';\nif (!options.skip) { assertSecret(); }\n" }), 'problem');
+  says(C, 'a check nobody calls', of(jwt, { 'src/check.js': check }), 'problem');
+  const schema = (more) => ({ 'src/env.js': `import { z } from 'zod';\nexport const env = z.object({ JWT_SECRET: z.string().min(32)${more}, PORT: z.string() }).parse(process.env);\n` });
+  says(C, 'a schema that requires it', of(jwt, schema('')), 'by hand');
+  says(C, 'a schema that has it optional', of(jwt, schema('.optional()')), 'problem');
+  says(C, 'the one place that verifies refuses to without it', of(jwt, { 'src/auth.js': "export const auth = async (c, next) => {\n  const secret = process.env.JWT_SECRET;\n  if (!secret) { return c.json({ error: 'x' }, 500); }\n  await verify(c, secret);\n};\n" }), 'by hand');
+  says(C, 'the settings of a test runner', { 'playwright.config.ts': "export default { env: { ENCRYPTION_KEY: process.env.ENCRYPTION_KEY ?? 'only-for-tests' } };\n" }, 'nothing');
+  says(C, "words where another company's key goes", of("export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';"), 'by hand');
+  says(C, "words where the app's own key goes", of("export const key = process.env.ADMIN_API_KEY ?? 'change-me-here';"), 'problem');
+  says(C, 'a value the browser gets anyway', of("export const key = import.meta.env.VITE_API_KEY || 'dev-key-change-me';"), 'by hand');
+  says(C, 'the login of a test account', of("export const p = process.env.SHOP_TEST_PASSWORD || 'Shop2026!';"), 'by hand');
+  const seed = "export const seed = () => add(process.env.SEED_ADMIN_PASSWORD || 'Welcome2026');\n";
+  says(C, 'a seed somebody runs', { 'db/seed.js': seed }, 'by hand');
+  says(C, 'a seed the server runs when it starts', { 'db/seed.js': seed, 'src/server.js': "import { seed } from '../db/seed.js';\nseed();\n" }, 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

@@ -11,12 +11,20 @@
 // plus JWT, SIGNING, HMAC, SALT, API_KEY, SESSION_KEY, COOKIE_KEY and
 // ENCRYPTION_KEY) or the literal is a key its issuer documents as secret.
 // Not reported: an empty literal (the variable is then simply unset), a
-// name for where a secret lives (_FILE, _PATH, _DIR, _URL), and code under
-// tests, fixtures and examples, which never runs in production.
+// name for where a secret lives (_FILE, _PATH, _DIR, _URL) or for something
+// about one (JWT_EXPIRES_IN, API_KEY_PREFIX), a length of time, and code
+// under tests, fixtures and examples or in a test runner's settings, which
+// never runs in production. Nor one the app does not start with: a check in
+// the same place that throws or exits in production when the variable is
+// unset or still the literal (lib/runs-when.js).
+// Left to a person: such a check, or a schema that requires the variable, in
+// another file; a script run by hand; a made-up key to another company's
+// API; a value under a prefix that puts it in the browser; and the login of
+// a test account.
 // The literal is never written to the finding.
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing } from '../lib/js.js';
@@ -24,6 +32,9 @@ import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
+import { readable, madeUpKey } from '../lib/made-up.js';
+import { around, refusals, callsAlways, onlyInDevelopment, isScript, isTestSetup } from '../lib/runs-when.js';
+import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -32,12 +43,18 @@ const CODE = /\.(?:[cm]?js|[cm]?ts)$/;
 const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
 const MORE = [['JWT'], ['SIGNING'], ['HMAC'], ['SALT'], ['API', 'KEY'], ['SESSION', 'KEY'], ['COOKIE', 'KEY'], ['ENCRYPTION', 'KEY'], ['PRIVATE', 'KEY']];
 const WHERE_TAILS = ['FILE', 'PATH', 'DIR', 'URL', 'URI', 'ENDPOINT', 'HOST', 'NAME'];
+// A name's last word is what it names: how long a token lasts is no token.
+const ABOUT_TAILS = ['EXPIRES', 'EXPIRE', 'EXPIRY', 'EXPIRATION', 'TTL', 'AGE', 'LIFETIME', 'DURATION', 'TIMEOUT', 'IN', 'MS', 'SECONDS', 'MINUTES', 'HOURS', 'DAYS', 'PREFIX', 'ISSUER', 'ISS', 'AUDIENCE', 'AUD', 'ALGORITHM', 'ALG', 'ALGO', 'LENGTH', 'SIZE', 'ROUNDS', 'COST', 'ITERATIONS', 'COUNT', 'LIMIT', 'VERSION', 'HEADER', 'ID', 'KID', 'TYPE', 'PROVIDER', 'STRATEGY', 'STORE', 'DOMAIN', 'REGION'];
+const LASTS = /^\d+(?:\.\d+)?\s*(?:ms|[smhdwy]|secs?|seconds?|mins?|minutes?|hours?|hrs?|days?|weeks?|months?|years?)$/i;
+const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
+// Words before API_KEY that name the app's own key, and not another company's.
+const OWN = /^(?:APP|API|ADMIN|INTERNAL|SERVICE|SERVER|BACKEND|GATEWAY|MASTER|ROOT|SYSTEM|WORKER|CRON|SITE|MY|OUR|AUTH|SECRET|DEFAULT|DEV|LOCAL|PUBLIC|CLIENT|WEB|WEBHOOK|X)$/;
 
 // What makes a name secret, with its article ("a password", "Resend's API
 // key"), or null.
 function secretName(name) {
   const parts = name.toUpperCase().split(/_+/).filter(Boolean);
-  if (WHERE_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
+  if (WHERE_TAILS.includes(parts.at(-1)) || ABOUT_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
   const t = secretToken(name, 'x');
   if (t) return /'s /.test(t) ? t : `a ${t.replace('_', ' ').toLowerCase()}`;
   const hit = MORE.find((seq) => parts.some((_, i) => seq.every((s, j) => parts[i + j] === s)));
@@ -85,28 +102,111 @@ function fallbacks(tokens) {
   return out;
 }
 
+// The project's code, read once and only when a fallback is found.
+function reader(files, root) {
+  let texts = null;
+  const tokens = new Map();
+  const all = () => (texts ??= files.flatMap((file) => { try { return [[file, decode(readFileSync(join(root, file)))]]; } catch { return []; } }));
+  const read = (file, text) => { if (!tokens.has(file)) try { tokens.set(file, tokenize(text, { jsx: /x$/.test(file) })); } catch { tokens.set(file, null); } return tokens.get(file); };
+  return { all, holding: (...words) => all().filter(([, text]) => words.some((w) => text.includes(w))).flatMap(([file, text]) => { const t = read(file, text); return t ? [{ file, tokens: t, text }] : []; }) };
+}
+
+// Whether a file's schema for the environment asks for the variable and has no default for it.
+function required(tokens, text, name) {
+  if (!/process\.env|import\.meta\.env|runtimeEnv/.test(text) || !/\b(?:parse|safeParse|cleanEnv|createEnv|validate|assert|Check|Parse)\s*\(/.test(text)) return false;
+  for (let i = 0; i < tokens.length; i++) {
+    if (!(isName(tokens[i], name) || (tokens[i].type === 'str' && tokens[i].value === name)) || !isPunct(tokens[i + 1], ':')) continue;
+    if (!isName(tokens[i + 2], ['z', 'v', 't', 'Type', 'Joi', 'joi', 'yup', 'str', 'envalid', 's'])) continue;
+    let depth = 0;
+    let loose = false;
+    for (let k = i + 2; k < tokens.length; k++) {
+      const t = tokens[k];
+      if (t.type === 'punct' && '([{'.includes(t.value)) depth++;
+      else if (t.type === 'punct' && ')]}'.includes(t.value)) { if (!depth) break; depth--; } else if (!depth && isPunct(t, ',')) break;
+      if (isName(t, ['optional', 'default', 'catch', 'nullish', 'nullable', 'prefault', 'devDefault', 'Optional'])) loose = true;
+    }
+    if (!loose) return true;
+  }
+  return false;
+}
+
+// Whether another file loads this one, by the last part of an import's path.
+function loaded(code, file) {
+  const stem = posix.basename(file).replace(/\.[^.]+$/, '');
+  const re = new RegExp(`(?:from|import|require)\\s*\\(?\\s*['"][^'"]*(?:^|[/'"])${stem.replace(/[^\w]/g, '\\$&')}(?:\\.[cm]?[jt]s)?['"]`);
+  return code.all().some(([f, text]) => f !== file && !TESTY.test(f) && !isScript(f) && re.test(text));
+}
+
+const SEED = /(?:^|\/)(?:seeds?|seeders?)(?:\/|\.[cm]?[jt]s$)|[.-]seeds?\.[cm]?[jt]s$/;
+const ELSEWHERE = 'and whether that runs before this value is used was not followed';
+
+// What the code around a fallback says of it: { safe } when the literal never is the secret in production, { why } when a person has to look.
+function settled(code, file, tokens, f) {
+  if (onlyInDevelopment(tokens, f.at)) return { safe: true };
+  const same = around(tokens, f.at).find((b) => b.fn !== undefined);
+  for (const r of refusals(tokens, f.name, f.literal)) {
+    const its = around(tokens, r.at).find((b) => b.fn !== undefined);
+    if (r.fn === null || its?.open === same?.open) return { safe: true };
+  }
+  for (const other of code.holding(f.name, f.literal)) {
+    if (TESTY.test(other.file) || isScript(other.file)) continue;
+    for (const r of refusals(other.tokens, f.name, f.literal)) {
+      if (r.fn === null || (r.fn && code.holding(r.fn).some((c) => callsAlways(c.tokens, r.fn)))) return { why: `${other.file}:${other.tokens[r.at].line} stops the app in production when ${f.name} is not set to a value of its own, ${ELSEWHERE}` };
+    }
+    if (other.file !== file && required(other.tokens, other.text, f.name)) return { why: `a schema in ${other.file} requires ${f.name}, ${ELSEWHERE}` };
+    if (other.file !== file && answersWithout(other.tokens, f.name)) return { why: `${other.file} reads ${f.name} too and answers with an error when it is not set, so whether anything signed with this literal is ever accepted was not seen` };
+  }
+  const words = f.name.toUpperCase().split(/_+/);
+  if (PUBLIC_PREFIX.test(f.name)) return { why: 'a value under this prefix is built into what the browser gets, so it is no secret to begin with, and whether a server takes this one was not seen' };
+  if (words.includes('TEST') || words.includes('E2E') || words[0] === 'DEV') return { why: 'the name says it is for tests or development, and whether this file runs anywhere else was not seen' };
+  const api = words.findIndex((w, i) => w === 'API' && words[i + 1] === 'KEY');
+  if (api > 0 && !OWN.test(words[api - 1]) && readable(f.literal) && /your|xxx|here|placeholder|change|example|dummy|fake/i.test(f.literal)) return { why: "the literal is made of words, which is no key to another company's API, and whether the app checks its own callers against it was not seen" };
+  if ((isScript(file) || SEED.test(file)) && !loaded(code, file)) return { why: 'nothing here that runs on a server loads this file, so it is a command somebody runs, and where they run it was not seen' };
+  return {};
+}
+
+// if (!secret) return res.status(500): the variable read again with nothing to fall back on.
+function answersWithout(tokens, name) {
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isName(tokens[i], ['const', 'let', 'var']) || tokens[i + 1]?.type !== 'name' || !isPunct(tokens[i + 2], '=')) continue;
+    let e = i + 3;
+    while (tokens[e] && !isPunct(tokens[e], ';') && tokens[e].line === tokens[i].line) e++;
+    const value = tokens.slice(i + 3, e);
+    if (!value.some((t) => isName(t, name)) || value.some((t) => isPunct(t, '||') || isPunct(t, '??'))) continue;
+    for (let k = e; k < Math.min(tokens.length, e + 40); k++) {
+      if (!isName(tokens[k], 'if') || !isPunct(tokens[k + 2], '!') || !isName(tokens[k + 3], tokens[i + 1].value) || !isPunct(tokens[k + 4], ')')) continue;
+      if (tokens.slice(k + 5, k + 30).some((t) => t.type === 'num' && /^50\d$/.test(t.value))) return true;
+    }
+  }
+  return false;
+}
+
 export function run(root) {
   const resolve = resolver(root);
   const findings = [];
   const notes = [];
   const gaps = [];
   let reads = 0;
-  for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
-    if (TESTY.test(file)) return;
+  const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
+  const code = reader(files, root);
+  for (const file of files) perFile(gaps, file, () => {
+    if (TESTY.test(file) || isTestSetup(file)) return;
     const text = decode(readFileSync(join(root, file)));
     if (!/\benv\b/.test(text)) return;
     const tokens = tokenize(text);
     const counts = {};
     for (const f of fallbacks(tokens)) {
       reads++;
-      if (!f.literal) continue;
-      const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && k.index === 0 && k.length === f.literal.length);
+      if (!f.literal || LASTS.test(f.literal)) continue;
+      const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && !madeUpKey(k.key, k.value) && k.index === 0 && k.length === f.literal.length);
       const why = key ? `the fallback is ${keyPhrase(key.key)}` : secretName(f.name) ? `${f.name} names ${secretName(f.name)}` : null;
       if (!why) continue;
+      const so = key ? {} : settled(code, file, tokens, f);
+      if (so.safe) continue;
       counts[f.name] = (counts[f.name] ?? 0) + 1;
       const t = tokens[f.at];
       const locations = [{ file, line: t.line, column: t.column }];
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'error',
@@ -128,7 +228,8 @@ export function run(root) {
             note: `Remove the fallback and check at start-up: const value = process.env.${f.name}; if (!value) { console.error('${f.name} is not set'); process.exit(1); }. For local development, set the variable in an .env file that .gitignore covers. If the literal was ever deployed, rotate the secret: tokens signed with it can be forged.`,
           },
         }, file),
-      }, { forbidden: f.literal.length >= 8 ? [f.literal] : [] }));
+      }, { forbidden: f.literal.length >= 8 ? [f.literal] : [] });
+      findings.push(so.why ? byHand(said, so.why) : said);
     }
   });
   return { findings, run: { reads, notes }, incomplete: gaps };
