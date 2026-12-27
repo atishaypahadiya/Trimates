@@ -221,6 +221,26 @@ describe("the proving VM's settings", () => {
     expect(launch).toMatch(/limactl delete -f "\$name"/);
   });
 
+  // grep -q left at the first match, limactl died of the closed pipe while it listed a second VM, and pipefail made
+  // that "not listed": the VM stayed, and every later one waited for it.
+  it('deletes its VM however slowly limactl lists others after it, and when the list itself fails', () => {
+    const launch = read('host/launch.sh');
+    const cleanup = launch.slice(launch.indexOf('cleanup() {'), launch.indexOf('trap cleanup EXIT'));
+    const run = (list: string, name = 'trimates-x') => {
+      const bin = mkdtempSync(join(tmpdir(), 'trimates-lima-'));
+      try {
+        writeFileSync(join(bin, 'limactl'), `#!/bin/bash\nif [[ $1 == list ]]; then ${list}; else echo "$*" >> ${bin}/did; fi\n`, { mode: 0o755 });
+        spawnSync('bash', ['-c', `set -euo pipefail; keep=false name=${name} out=${bin} log=${bin}/log; say() { :; }; ${cleanup} cleanup`], { env: { PATH: `${bin}:/usr/bin:/bin` } });
+        return existsSync(join(bin, 'did')) ? readFileSync(join(bin, 'did'), 'utf8').trim() : 'nothing';
+      } finally {
+        rmSync(bin, { recursive: true, force: true });
+      }
+    };
+    expect(run('echo trimates-x; sleep 0.2; echo ws-base; echo more')).toBe('delete -f trimates-x');
+    expect(run('exit 1')).toBe('delete -f trimates-x');
+    expect(run('echo ws-base')).toBe('nothing');
+  });
+
   it('starts the app only behind the run wall, once the canary shows it holds', () => {
     const guest = read('guest/guest.sh');
     const run = guest.slice(guest.indexOf('run_stage() {'));
