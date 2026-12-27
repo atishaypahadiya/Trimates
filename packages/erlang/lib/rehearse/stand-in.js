@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 export async function standIn(answers = {}) {
   const calls = new Map();
   const server = createServer((req, res) => {
-    const name = String(req.headers['x-erlang-host'] ?? '');
+    const name = String(req.headers.host ?? '');
     const a = answers[name] ?? answers[name.replace(/:\d+$/, '')];
     calls.set(name, (calls.get(name) ?? 0) + 1);
     req.resume();

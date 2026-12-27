@@ -51,7 +51,7 @@ export async function startDatabase({ seed = '', maxConnections = 100, waitMs = 
     let log = '';
     let ended = false;
     server.stderr.setEncoding('utf8').on('data', (t) => { log = (log + t).slice(-20_000); });
-    server.once('exit', () => { ended = true; });
+    server.once('close', () => { ended = true; });
     keep(server.pid);
     for (const from = Date.now(); !/ready to accept connections/.test(log);) {
       if (ended || Date.now() - from > waitMs) throw new Error(`PostgreSQL did not start: ${log.trim().split('\n').at(-1)}`);

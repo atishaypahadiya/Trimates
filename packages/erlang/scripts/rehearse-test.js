@@ -37,7 +37,7 @@ const SERVER = "import http from 'node:http'\n";
   says('guard: a step over the cap is refused', () => guard.checkLoad({ rate: 5, seconds: 21 }), /over the cap/);
   for (const rate of [0, -5, NaN, undefined]) says(`guard: a rate of ${rate} is refused`, () => guard.checkLoad({ rate, seconds: 5 }), /positive/);
   child.kill('SIGKILL');
-  await new Promise((r) => child.on('exit', r));
+  await new Promise((r) => child.on('close', r));
   says('guard: an app that has stopped is refused, as its port may be another\'s', () => guard.urlOn(mine, '/'), /has stopped/);
 }
 
@@ -46,16 +46,20 @@ const outside = createServer((q, r) => { reached.push(q.url); r.end('real'); });
 const reached = [];
 await new Promise((r) => outside.listen(0, '127.0.0.1', r));
 const elsewhere = outside.address().port;
-const stub = await standIn({ 'pay.example': { status: 201, body: { paid: true } } });
+const stub = await standIn({ 'slow.example': { delayMs: 2000 }, 'pay.example': { status: 201, body: { paid: true } } });
 const ask = async (name, body, { path = '/' } = {}) => {
   const run = await startApp({ ...app(name, `${SERVER}http.createServer(async (q, r) => { try { r.end(String(await (async () => { ${body} })())) } catch (e) { r.statusCode = 500; r.end(String(e.message)) } }).listen(Number(process.env.PORT ?? 3000), '0.0.0.0')`), standIn: stub });
-  try { const r = await fetch(guard.urlOn(run.app, path)); return { status: r.status, text: await r.text(), left: await run.escapes() }; } finally { await run.stop(); }
+  try { const r = await fetch(guard.urlOn(run.app, path), { signal: AbortSignal.timeout(10_000) }); return { status: r.status, text: await r.text(), left: await run.escapes() }; } finally { await run.stop(); }
 };
 try {
   const paid = await ask('paid', "const r = await fetch('https://pay.example/charge', { method: 'POST', body: '1' }); return r.status + ' ' + await r.text()");
   ok('outside: fetch is answered by the stand-in', paid.text === '201 {"paid":true}' && !paid.left.length, JSON.stringify(paid));
   const old = await ask('old', "const https = (await import('node:https')).default; return new Promise((ok, no) => https.get('https://pay.example/x', (r) => ok(r.statusCode)).on('error', no))");
   ok('outside: node:https is answered by the stand-in', old.text === '201' && !old.left.length, JSON.stringify(old));
+  const plain = await ask('plain', "const { Agent, get } = (await import('node:http')).default; const agent = new Agent({ keepAlive: true, maxSockets: 1 }); const one = () => new Promise((ok, no) => get('http://pay.example:8080/x', { agent }, (r) => { r.resume(); r.on('end', () => ok(r.statusCode)); }).on('error', no)); return [await one(), await one()].join() + ' ' + Object.values(agent.freeSockets).flat().length");
+  ok('outside: an agent of the app keeps its own sockets', plain.text === '201,201 1' && !plain.left.length, JSON.stringify(plain));
+  const slow = await ask('slow', "return fetch('https://slow.example/', { signal: AbortSignal.timeout(50) }).then(() => 'came', (e) => e.name)");
+  ok("outside: the app's own time limit still ends a slow call", slow.text === 'TimeoutError', JSON.stringify(slow));
   const unknown = await ask('unknown', "return (await fetch('https://nobody.example/')).status");
   ok('outside: a host with no answer written for it stops the run and is named', unknown.left.some((e) => /nobody\.example/.test(e.what)), JSON.stringify(unknown));
   const raw = await ask('raw', `const net = await import('node:net'); return new Promise((ok, no) => net.connect(${elsewhere}, '127.0.0.1').on('connect', () => ok('in')).on('error', no))`);
@@ -148,7 +152,7 @@ if (spawnSync(process.env.ERLANG_K6 ?? 'k6', ['version']).status === 0) {
   const dir = mkdtempSync(join(DIR, 'k6-'));
   const s = await step({ app: run.app, request: { path: '/a/$i', among: 7 }, rate: 10, seconds: 2, dir });
   ok('step: it counts answers and errors', s.answered >= 9 && s.errors >= 9 && s.answered + s.errors <= 22 && s.p95Ms > 0, JSON.stringify(s));
-  ok('step: each request asks for another of as many as were named', await (await fetch(guard.urlOn(run.app, '/seen'))).text() === '7');
+  ok('step: each request asks for another of as many as were named', await (await fetch(guard.urlOn(run.app, '/seen'), { signal: AbortSignal.timeout(10_000) })).text() === '7');
   const dead = await step({ app: run.app, request: { path: '/die' }, rate: 5, seconds: 5, dir });
   ok('step: an app that dies is said to, and the load stops', dead.died === true, JSON.stringify(dead));
   const over = await step({ app: run.app, request: { path: '/' }, rate: 5, seconds: 1, dir }).then(() => null, (e) => e);
