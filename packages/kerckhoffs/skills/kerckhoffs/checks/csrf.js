@@ -18,8 +18,9 @@
 //     unauthenticated-write reads them), which no forgery check can
 //     protect: a link or an image tag sends it. One finding per route.
 // SameSite cookies are a second layer, not the control (HDR-13).
-// On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-// code shows no page of someone else's on the same site. The browser still
+// On Hono and Fastify, a SameSite=Strict cookie, or on a POST a Lax one, which a
+// browser holds back there just the same, is taken for enough where the code
+// shows no page of someone else's on the same site. The browser still
 // sends it along from another subdomain and from another port of the host:
 // where someone else's pages run there, compare the Origin header as well.
 // Next.js: route handlers are judged, and middleware.ts counts as the
@@ -53,7 +54,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals, isCaller } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
 import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
@@ -351,11 +352,24 @@ function stub(r) {
       let at = n.callee;
       // c.env.DB.prepare(sql).run() begins at c as well, and is no answer.
       while (at?.object || at?.callee) { if (at.property?.name === 'env') return false; at = at.object ?? at.callee; }
-      if (!given.has(at?.name) && n.callee.property?.name !== 'getSession') return false;
+      if (!given.has(at?.name) && n.callee.property?.name !== 'getSession' && at?.name !== 'console') return false;
     }
     return Object.entries(n).every(([k, v]) => k === 'loc' || (Array.isArray(v) ? v.every((w) => typeof w !== 'object' || still(w)) : !v || typeof v !== 'object' || still(v)));
   };
   return still(f.body);
+}
+// if (!sid) return next(), before every route: a sign-in that is looked at and
+// not asked for. Where the same is done for a visitor nobody knows, and no
+// value of the caller's is used, whoever forges the request gains nothing by
+// the cookie. A package that is handed the whole request may read it itself.
+function sameForAnyone(trace, e) {
+  if (trace.opaque || trace.spent) return null;
+  const ours = (v) => !!v && !!find(v, (w) => isCaller(w));
+  const does = [...ownWrites(trace).map((w) => w.e), ...trace.events.filter((q) => q.own)];
+  const free = (q, how) => trace.events.some((o) => o.type === q.type && o.file === q.file && o.line === q.line && o.v?.name === q.v?.name && how(authAt(trace, o.facts)));
+  const whole = does.find((q) => q.type === 'call' && [q.v.recv, ...(q.v.args ?? [])].some((v) => v && find(v, (w) => !!w.cred || w.k === 'hreq')));
+  if (whole) return free(e, (a) => !a.ok) ? { maybe: `what ${whole.v.name ?? 'a call'}() at ${whole.file}:${whole.line} does with the cookie of the request it is handed whole could not be told` } : null;
+  return [e, ...does].every((q) => free(q, (a) => !a.ok && !a.maybe) && ![q.v, q.v?.body, q.v?.recv, ...(q.v?.args ?? [])].some(ours)) ? { ok: true } : null;
 }
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
@@ -368,7 +382,7 @@ const REASONS = quiet(CHECK, {
   'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
   'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
   'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
-  'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'strict-cookie': { says: 'the cookie is SameSite=Strict, or Lax on a POST, and no other site shares its domain', breaks: ['loose-cookie'] },
   'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
   'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
 });
@@ -512,7 +526,7 @@ export function run(root) {
     const all = namesOf(facts).map((name) => {
       const ways = name ? set.get(name) : null;
       if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
-      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size && !byHand ? 'strict' : null;
+      return ways.includes('none') ? 'none' : !set.has(null) && !wide.size && !byHand && ways.every((w) => w === 'strict' || w === 'lax' && r.method === 'POST') ? 'strict' : null;
     });
     return all.length && all.every((w) => w === all[0]) ? all[0] : null;
   };
@@ -554,6 +568,8 @@ export function run(root) {
       const auth = authAt(trace, e.facts);
       if (auth.maybe) { on.unsure(auth.maybe); continue; }
       if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
+      const anyone = sameForAnyone(trace, e);
+      if (anyone) { if (anyone.maybe) on.unsure(anyone.maybe); else on.safe('nobody-known', r); continue; }
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
       const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace);
@@ -569,7 +585,7 @@ export function run(root) {
     return false;
   }, null, REASONS));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite, which stops a POST from other sites, and not one from a page on another subdomain of this one' : null);
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

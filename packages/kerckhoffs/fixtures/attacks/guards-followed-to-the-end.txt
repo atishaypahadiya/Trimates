@@ -78,6 +78,8 @@ export const holds = pgTable('holds', { userId: text('user_id').notNull(), quant
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","postgres":"3.4.7","resend":"4.0.0","jwt-peek":"1.0.0"}}
 @@ shared g20
 {"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0","drizzle-orm":"0.44.0","jsonwebtoken":"9.0.2"}}
+@@ shared g21
+{"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0","token-house":"1.0.0"}}
 @@ app gf-switch-off-by-a-setting | unauthenticated-write, by hand
 @@ file package.json = g2
 @@ file src/index.ts
@@ -1976,4 +1978,282 @@ app.get('/mine', async (c) => {
   if (!who) return c.json({ e: 'no' }, 401)
   return c.json(await db.select().from(glazes).where(eq(glazes.ownerId, who.id)))
 })
+export default app
+@@ app gf-token-one-password-and-read-for-who | object-ownership
+@@ file package.json = g20
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { sign, verify } from 'hono/jwt'
+import { eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+const glazes = pgTable('glazes', { id: uuid('id').primaryKey(), ownerId: uuid('owner_id'), recipe: text('recipe') })
+const people = pgTable('people', { id: uuid('id').primaryKey(), email: text('email') })
+const db = drizzle(process.env.DATABASE_URL!)
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { password, name } = await c.req.json()
+  if (!password || password !== process.env.ONE_PASSWORD) return c.json({ e: 'no' }, 401)
+  return c.json({ token: await sign({ role: 'admin', iat: 1, exp: 2 }, process.env.KEY!, 'HS256') })
+})
+const signedIn = async (c: any, next: any) => {
+  const said = c.req.header('Authorization')
+  if (!said?.startsWith('Bearer ')) return c.json({ e: 'sign in' }, 401)
+  try { c.set('user', await verify(said.slice(7), process.env.KEY!, 'HS256')) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.get('/glazes/:id', signedIn, async (c) => {
+  const rows = await db.select().from(glazes).where(eq(glazes.id, c.req.param('id')))
+  return rows[0] ? c.json(rows[0]) : c.json({ e: 'none' }, 404)
+})
+app.get('/mine', signedIn, async (c: any) => c.json(await db.select().from(glazes).where(eq(glazes.ownerId, c.get('user').sub))))
+export default app
+@@ app gf-cookie-logs-only | silent, csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.post('/hello', known, (c) => { const who = c.get('who'); if (!who) return c.json({ e: 'none' }); console.log(who); return c.json({ hello: true }) })
+export default app
+@@ app gf-cookie-logs-and-tells | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+const rung: Record<string, string> = {}
+app.post('/hello', known, (c) => { const who = c.get('who'); console.log(who); rung[who] = 'yes'; return c.json({ hello: true }) })
+export default app
+@@ app gf-cookie-lax-post | silent, csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.post('/kiln', known, async (c) => { const f = await c.req.parseBody(); await pool.query('update people set kiln = $1 where id = $2', [f.kiln, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-lax-all | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.all('/kiln', known, async (c) => { const f = await c.req.parseBody(); await pool.query('update people set kiln = $1 where id = $2', [f.kiln, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-lax-or-none | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true, sameSite: process.env.FAR ? 'None' : 'Lax' })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.post('/kiln', known, async (c) => { const f = await c.req.parseBody(); await pool.query('update people set kiln = $1 where id = $2', [f.kiln, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-lax-of-a-parent | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true, sameSite: 'Lax', domain: '.kiln.example' })
+  return c.json({ ok: true })
+})
+const known = async (c: any, next: any) => {
+  try { c.set('who', (await verify(getCookie(c, 'sid') ?? '', process.env.KEY!, 'HS256')).sub) } catch { return c.json({ e: 'sign in' }, 401) }
+  await next()
+}
+app.post('/kiln', known, async (c) => { const f = await c.req.parseBody(); await pool.query('update people set kiln = $1 where id = $2', [f.kiln, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-same-for-anyone | silent, csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+app.use(async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return next()
+  try { c.set('who', (await verify(sid, process.env.KEY!, 'HS256')).sub) } catch { return next() }
+  return next()
+})
+app.post('/visit', async (c) => { const f = await c.req.parseBody(); await pool.query('insert into visits (page) values ($1)', [f.page]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-for-who-is-there | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+app.use(async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return next()
+  try { c.set('who', (await verify(sid, process.env.KEY!, 'HS256')).sub) } catch { return next() }
+  return next()
+})
+app.post('/visit', async (c) => { const f = await c.req.parseBody(); await pool.query('insert into visits (page, person_id) values ($1, $2)', [f.page, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-more-for-who-is-there | csrf
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+app.use(async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return next()
+  try { c.set('who', (await verify(sid, process.env.KEY!, 'HS256')).sub) } catch { return next() }
+  return next()
+})
+app.post('/visit', async (c) => { const f = await c.req.parseBody(); if (c.get('who')) await pool.query('update people set kiln = $1 where id = $2', [f.kiln, c.get('who')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-cookie-handed-on-whole | csrf, not judged
+@@ file package.json = g21
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { sign, verify } from 'hono/jwt'
+import { AuthorizationServer } from 'token-house'
+import { Pool } from 'pg'
+const pool = new Pool()
+const house = new AuthorizationServer()
+const app = new Hono()
+app.post('/login', async (c) => {
+  const { name, password } = await c.req.json()
+  const { rows } = await pool.query('select id from people where name = $1 and password_hash = crypt($2, password_hash)', [name, password])
+  if (!rows[0]) return c.json({ e: 'no' }, 401)
+  setCookie(c, 'sid', await sign({ sub: rows[0].id }, process.env.KEY!), { httpOnly: true, secure: true })
+  return c.json({ ok: true })
+})
+app.use(async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) return next()
+  try { c.set('who', (await verify(sid, process.env.KEY!, 'HS256')).sub) } catch { return next() }
+  return next()
+})
+app.post('/revoke', async (c) => { return await house.revoke(c.req.raw) })
 export default app

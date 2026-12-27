@@ -206,6 +206,8 @@ function ownedTables(root) {
     if (id && !op.rows.some((v) => find(v, (w) => /^(?:role|status|state)$/i.test(w.name ?? ''))) && ![...e.facts].some((f) => (f.ways ?? [f]).some((w) => ((w.fact ?? w).eq ?? [(w.fact ?? w).v]).some((v) => v && find(v, (q) => sameField(q, id) || q.src?.in === 'body' && !sameField(q, id)))))) out.open.add(op.table);
   }
   out.tokens = [...new Set(apps(root).routes.flatMap((r) => r.trace.events.filter((e) => e.type === 'call' && signsToken(e.v)).map((e) => e.v)))];
+  // where(eq(notes.ownerId, claims.sub)): a token under this key names somebody, whoever signed it.
+  out.naming = new Set(apps(root).routes.flatMap((r) => accesses(r.trace).flatMap(({ op }) => [...filters(op), ...op.rows]).map((v) => { const by = find(v, (w) => isCaller(w) && !!find(w, (q) => q.name === 'verify' && !!q.call)); return by && keyOf(find(by, (q) => q.name === 'verify' && !!q.call).args?.[1]); })).filter(Boolean));
   return out;
 }
 
@@ -224,7 +226,7 @@ function namesNobody(owned, facts) {
   const saysAdmin = (v) => [...(settled(v.args?.[0] ?? UNDEF).props ?? [])].some(([k, w]) => { const said = settled(w); return said.k === 'c' && (typeof said.v === 'string' ? /role/i.test(k) && ADMINISH.test(said.v) : said.v === true && ADMINISH.test(k)); });
   if ((owned.size || owned.asked.size) && !owned.tokens.every(saysAdmin)) return false;
   const key = keyOf(owned.tokens[0].args?.[1]);
-  if (!key || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props].every(([k, w]) => NAMELESS.test(k) && !saysWho(w)) && keyOf(v.args[1]) === key && plainly(v.args[2]); })) return false;
+  if (!key || owned.naming.has(key) || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props].every(([k, w]) => NAMELESS.test(k) && !saysWho(w)) && keyOf(v.args[1]) === key && plainly(v.args[2]); })) return false;
   const shown = authsIn(facts);
   return shown.length > 0 && shown.every((a) => a.kind === 'secret' || a.by?.name === 'verify' && keyOf(a.by.args?.[1]) === key);
 }
