@@ -20,7 +20,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
-import { Flow } from '../lib/flow.js';
+import { Flow, LARGEST } from '../lib/flow.js';
 import { Rows, answersOf, handlerOf, ownRoutes } from '../lib/rows.js';
 import { keepsAccounts, kindOf } from '../lib/personal.js';
 import { TESTY } from './secret-in-url.js';
@@ -29,7 +29,7 @@ export const CHECK = 'password-hash-sent';
 // What a query says when it asks for the caller's own row.
 const CALLER = /\b(?:session|currentUser|current_user|authUser|caller|viewer|claims|decoded|payload|token)\b|\b(?:req|request|ctx|context|c|res\.locals)\.(?:user|auth|session|userId|jwt|token)\b|\buser\??\.(?:id|_id|sub|email)\b|\bauth\w*\(\)/i;
 // A part of a mail address finds other people's rows, not one's own.
-const SEARCHES = /\b(?:contains|startsWith|endsWith|search|i?like|\$?regex|not|ne)\b/i;
+const SEARCHES = /\b(?:contains|startsWith|endsWith|search|i?like|\$?regex|not|ne)\b|\b(?:in|notIn|\$in|\$nin)\s*:|\bin\s*\(|\b(?:inArray|whereIn)\b/i;
 const LOOKUP = /\b(?:e_?mail|user_?name|login|phone)\b/i;
 
 export function run(root) {
@@ -46,6 +46,7 @@ export function run(root) {
     const { tokens } = read;
     for (const r of ownRoutes(root, file, read.text, tokens).routes) {
       const h = handlerOf(r, file, tokens, flow);
+      if (!h && read.text.length > LARGEST) { gaps.push(`${file}: too large to follow, so what its routes answer with was not judged`); break; }
       if (!h) continue;
       judged++;
       let best = null;

@@ -6,6 +6,7 @@
 import { closing, flat, isName, isPunct, parts } from './js.js';
 import { callsIn, expressionEnd } from './follow.js';
 import { aboutWrite, settledFor, textsOf } from './guards.js';
+import { decides, keptAs, withoutLogs } from './decides.js';
 
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 const tokensOf = ({ ctx, range: [a, b] }) => flat(ctx.tokens, a, b);
@@ -152,32 +153,24 @@ export const changesPlan = (reach) => reach.bodies.some((b) => tokensOf(b).some(
 const CALLER = /^(?:user|session|user_?id|currentUser|caller|account|auth|claims|uid|member|viewer)$/i;
 const IDS = /(?:^|_)id$|Id$|[a-z]id$/;
 const ID = { test: (f) => IDS.test(f) && !/(?:valid|paid|void|grid|android|uuid)$/i.test(f) };
-// A log names an id and holds it to nobody.
-function withoutLogs(all) {
-  const out = [];
-  for (let i = 0; i < all.length; i++) {
-    if (isName(all[i], ['console', 'logger', 'log']) && !dot(all[i - 1])) {
-      const o = isPunct(all[i + 1], '(') ? i + 1 : dot(all[i + 1]) && isPunct(all[i + 3], '(') ? i + 3 : -1;
-      let d = 0;
-      let c = o;
-      if (o > 0) for (; c < all.length; c++) { if (isPunct(all[c], '(')) d++; else if (isPunct(all[c], ')') && --d === 0) break; }
-      if (o > 0) { i = c; continue; }
-    }
-    out.push(all[i]);
-  }
-  return out;
-}
+// Whether the caller is named for more than being there: if (!req.user) asks nothing of an id.
+const asksAsWho = (all) => all.some((t, k) => {
+  if (t.type !== 'name' || !CALLER.test(t.value) || isPunct(all[k + 1], '=') || isPunct(all[k + 1], ':') || isName(all[k - 1], ['const', 'let', 'var'])) return false;
+  let s = k;
+  while (dot(all[s - 1])) s -= 2;
+  return dot(all[k + 1]) || !isPunct(all[s - 1], '!') && !(isPunct(all[k + 1], ')') && isPunct(all[s - 1], '(') && isName(all[s - 2], 'if'));
+});
 // What a middleware holds to the caller: the names of the ids it takes from
 // the request, where it also names the caller and turns some away.
 export function heldBy(layer) {
   const out = new Set();
   for (const body of layer.bodies) {
     const all = withoutLogs(tokensOf(body));
-    if (!all.some((t) => t.type === 'name' && CALLER.test(t.value)) || !all.some((t) => t.type === 'num' && /^40[134]$/.test(t.value) || isName(t, 'throw'))) continue;
+    if (!asksAsWho(all) || !all.some((t) => t.type === 'num' && /^40[134]$/.test(t.value) || isName(t, 'throw'))) continue;
     all.forEach((t, k) => {
       if (!isName(t, ['params', 'body', 'query']) || !dot(all[k - 1])) return;
-      if (dot(all[k + 1]) && all[k + 2]?.type === 'name' && ID.test(all[k + 2].value)) out.add(all[k + 2].value);
-      if (isPunct(all[k - 3], '=') && isPunct(all[k - 4], '}')) for (let q = k - 5; q >= 0 && !isPunct(all[q], '{'); q--) if (all[q].type === 'name' && ID.test(all[q].value)) out.add(all[q].value);
+      if (dot(all[k + 1]) && all[k + 2]?.type === 'name' && ID.test(all[k + 2].value) && decides(all, k + 2)) out.add(all[k + 2].value);
+      if (isPunct(all[k - 3], '=') && isPunct(all[k - 4], '}')) for (let q = k - 5; q >= 0 && !isPunct(all[q], '{'); q--) if (all[q].type === 'name' && ID.test(all[q].value) && keptAs(all, k).some((n) => all.some((x, j) => j > k && isName(x, n) && !dot(all[j - 1]) && decides(all, j)))) out.add(all[q].value);
     });
   }
   return out;

@@ -12,6 +12,7 @@ import { REFUSING, authMiddleware, jsFiles } from './routes.js';
 import { projectOf } from './refs.js';
 import { decode } from './isolate.js';
 import { TEST } from './app/index.js';
+import { decides, keptAs, withoutLogs } from './decides.js';
 
 const opens = (t) => t?.type === 'punct' && ['(', '[', '{'].includes(t.value);
 const closes = (t) => t?.type === 'punct' && [')', ']', '}'].includes(t.value);
@@ -27,7 +28,31 @@ const COUNTS = /rate_?limit|limit_?(?:rate|exceeded|reached)|throttl|slow_?down|
 const LIMITERS = /rate-?limit|express-slow-down|express-brute|bottleneck|@arcjet\//i;
 const SPENDS = /^(?:consume|limit|take|hit|check|allow|allowed|isAllowed|attempt|acquire|tryAcquire|increment|use)$/;
 // status === 429 looks at somebody else's answer, and turns nobody away.
-const turnsAway = (t, k, all) => t.type === 'num' && t.value === '429' && !compared(all, k) && !all.slice(Math.max(0, k - 25), k).some((q, n, some) => q.type === 'num' && q.value === '429' && compared(some, n));
+const answers429 = (t, k, all) => t.type === 'num' && t.value === '429' && !compared(all, k) && !all.slice(Math.max(0, k - 25), k).some((q, n, some) => q.type === 'num' && q.value === '429' && compared(some, n));
+
+const TALLY = /limit|count|attempt|tries|exceed|throttl|quota|hits|bucket|remaining|allowed|blocked|locked|too_?many|recent/i;
+// The number alone counts nothing: it has to be answered, and not only for what the request itself says.
+function turnsAway(t, k, all) {
+  if (!answers429(t, k, all)) return false;
+  if (isPunct(all[k - 1], '=') && all[k - 2]?.type === 'name' && isName(all[k - 3], ['const', 'let', 'var'])) { const name = all[k - 2].value; return all.some((x, j) => j > k && isName(x, name) && !dot(all[j - 1])); }
+  let depth = 0;
+  for (let i = k - 1; i > 0; i--) {
+    if (closes(all[i])) {
+      // if (...) return res.status(429), with no block.
+      if (!depth && isPunct(all[i], ')')) { let o = i; let d = 0; for (; o >= 0; o--) { if (closes(all[o])) d++; else if (opens(all[o]) && --d === 0) break; } if (isName(all[o - 1], 'if') && !all.slice(i, k).some((x) => isPunct(x, ';'))) return countsIn(all.slice(o + 1, i)); }
+      depth++;
+    } else if (opens(all[i])) {
+      if (depth) { depth--; continue; }
+      if (!isPunct(all[i], '{') || !isPunct(all[i - 1], ')')) continue;
+      let o = i - 1; let d = 0;
+      for (; o >= 0; o--) { if (closes(all[o])) d++; else if (opens(all[o]) && --d === 0) break; }
+      if (isName(all[o - 1], 'if')) return countsIn(all.slice(o + 1, i - 1));
+    }
+  }
+  return true;
+}
+// Whether a condition may be about a count: not where all it names is what was sent.
+const countsIn = (cond) => cond.some((t) => ['<', '>', '<=', '>='].some((p) => isPunct(t, p)) || t.type === 'name' && TALLY.test(t.value)) || cond.some((t, k) => isPunct(t, '(') && cond[k - 1]?.type === 'name') || !cond.some((t, k) => isName(t, ['query', 'body', 'params']) && dot(cond[k - 1]));
 
 // Whether code that a route runs counts requests and turns some away.
 export const limits = (reach) => somewhere(reach, turnsAway)
@@ -249,7 +274,18 @@ export function restrictedTo(follow, ctx, from, w) {
 const SIGNATURE = /^(?:verify|validate|check|assert|require|ensure)_?\w*(?:Signature|Webhook|Qstash|Hmac|CronSecret|CronAuth|Cron)\w*$|^constructEvent(?:Async)?$|^timingSafeEqual$|^safe_?equal$|^safe_?compare$/i;
 // verifySignature(req); on its own, where the code of it is here and neither
 // throws nor asks a package that does: its answer is lost.
-const thrownAway = (tokens, c) => { let p = c.start - 1; while (isName(tokens[p], ['await', 'void'])) p--; return !tokens[p] || [';', '{', '}'].some((q) => isPunct(tokens[p], q)); };
+// So it is where the answer is kept under a name that decides nothing.
+const thrownAway = (tokens, c) => {
+  let p = c.start - 1;
+  while (isName(tokens[p], ['await', 'void'])) p--;
+  if (!tokens[p] || [';', '{', '}'].some((q) => isPunct(tokens[p], q))) return true;
+  if (!isPunct(tokens[p], '=') || !keptAs(tokens, c.at).length) return false;
+  let end = c.at;
+  for (let d = 0; end < tokens.length; end++) { if (opens(tokens[end])) d++; else if (closes(tokens[end]) && --d < 0) break; }
+  const all = withoutLogs(tokens.slice(p - 1, end));
+  const [name] = keptAs(tokens, c.at);
+  return !all.some((t, k) => k > 0 && isName(t, name) && !dot(all[k - 1]) && decides(all, k));
+};
 function onlyTells(follow, ctx, c) {
   const def = follow.target(ctx, c);
   if (!def?.range) return false;
@@ -329,8 +365,8 @@ const FORGERY = /csrf|xsrf|csurf|lusca|same_?origin|check_?origin|verify_?origin
 export function turnsOthersAway(reach) {
   if ([...reach.packages, ...reach.lost].some((c) => FORGERY.test(c.name) || FORGERY.test(c.spec ?? ''))) return true;
   return reach.bodies.some((body) => {
-    const all = tokensOf(body);
-    const asks = all.some((t, k) => t.type === 'str' && /^(?:origin|sec-fetch-site|x-csrf-token|x-xsrf-token)$/i.test(t.value) || isName(t, 'origin') && isName(all[k - 2], 'headers') && dot(all[k - 1]) || t.type === 'name' && FORGERY.test(t.value) && isPunct(all[k + 1], '('));
+    const all = withoutLogs(tokensOf(body));
+    const asks = all.some((t, k) => (t.type === 'str' && /^(?:origin|sec-fetch-site|x-csrf-token|x-xsrf-token)$/i.test(t.value) || isName(t, 'origin') && isName(all[k - 2], 'headers') && dot(all[k - 1])) && decides(all, k) || t.type === 'name' && FORGERY.test(t.value) && isPunct(all[k + 1], '('));
     return asks && all.some(REFUSES);
   });
 }
@@ -484,6 +520,9 @@ export function heldToCaller(ctx, from, w, local) {
     return all.some((t, k) => isName(t, local) && !dot(all[k - 1]) && (() => {
       const at = EQUALS.some((p) => isPunct(all[k - 1], p)) ? k - 2 : EQUALS.some((p) => isPunct(all[k + 1], p)) ? k + 2 : -1;
       if (at < 0) return false;
+      // Turned away where they are the same: whoever is left names somebody else.
+      const op = all[at < k ? k - 1 : k + 1].value;
+      if (op[0] === '=' && !(isPunct(all[0], '!') && isPunct(all[1], '('))) return false;
       const chain = [];
       if (at < k) { for (let q = at; q >= 0 && all[q]?.type === 'name'; q -= 2) { chain.push(all[q].value); if (!dot(all[q - 1])) break; } } else for (let q = at; all[q]?.type === 'name'; q += 2) { chain.push(all[q].value); if (!dot(all[q + 1])) break; }
       return chain.some((n) => /^(?:session|user|currentUser|caller|viewer|me|claims|auth|account|principal|actor)$/i.test(n)) && chain.some((n) => /^(?:id|sub|uid|userId|user_id)$/.test(n));
@@ -587,7 +626,11 @@ export function guessable(ctx, r, body) {
     if (!fields.length) return 'something';
   }
   const tried = fields.filter((f) => GUESSED.test(f) && !LONG.test(f));
-  if (fields.includes('grant_type') || fields.includes('grantType')) return 'long';
+  if (fields.includes('grant_type') || fields.includes('grantType')) {
+    // Beside a password, only where the code takes other kinds of grant alone.
+    const kinds = flat(tokens, from, to).flatMap((t, k, all) => (t.type === 'str' && compared(all, k) ? [t.value] : []));
+    if (!tried.length || kinds.some((v) => /^(?:authorization_code|refresh_token|client_credentials|urn:)/.test(v)) && !kinds.includes('password')) return 'long';
+  }
   if (!tried.length) return fields.some((f) => LONG.test(f)) ? 'long' : r.kind === 'action' && fields.every((f) => WHERE_TO.test(f)) ? 'nothing' : 'something';
   // A new password beside a reset token: the token is what would be tried.
   return fields.some((f) => LONG.test(f)) && tried.every((f) => /pass|pwd/i.test(f)) ? 'long' : 'something';

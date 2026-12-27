@@ -1774,6 +1774,74 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   has('the guard of other routes is no guard of this one', 'deny-by-default', mounted(''), 'problem', { measured: true });
   has('words of a check in the open route itself', 'deny-by-default', mounted("  if (req.get('x-app') !== process.env.APP) return res.status(403).end();\n"), 'hand', { measured: true });
 
+  // The second review: each with a twin whose code does what the word says.
+  const long = { ...people(''), 'server.js': `${people('')['server.js']}\n${'// a line that is short\n'.repeat(70000)}` };
+  for (const check of ['password-hash-sent', 'unauthenticated-read']) {
+    const at = join(UNIT, `long-${check}`);
+    for (const [f, text] of Object.entries(long)) { mkdirSync(join(at, f, '..'), { recursive: true }); writeFileSync(join(at, f), text); }
+    const got = scan(at, { only: [check] });
+    ok(`review: a file too large to follow makes ${check} partial`, got.status === 'partial' && /server\.js: too large to follow/.test(got.reason), `${got.status} ${got.reason ?? ''}`.slice(0, 200));
+  }
+
+  const sqlFn = (name, returns, body) => `create function public.${name}() returns ${returns} language sql security definer set search_path = '' as $$ ${body} $$;\n`;
+  const definer = (helper) => ({ 'package.json': DEPS, 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.links (id uuid primary key, org text);\nalter table public.links enable row level security;\n${sqlFn('ok', 'boolean', helper)}${sqlFn('f', 'setof text', 'select org from public.links where public.ok()')}` });
+  has('a caller asked about in a comment only', 'function-definer-exposed', definer('select true /* auth.uid() */'), 'problem');
+  has('a caller asked about in the helper', 'function-definer-exposed', definer('select auth.uid() is not null'), '');
+  has('a caller named in a string only', 'function-definer-exposed', definer("select 'auth.uid()' <> ''"), 'problem');
+
+  const twoClients = (own, other) => { const got = people('', client(other)); return { ...got, 'prisma/client.js': `const { PrismaClient } = require('@prisma/client');\nexports.prisma = ${own};\n`, 'server.js': got['server.js'].replace("const { PrismaClient } = require('@prisma/client');\n", '').replace(`const prisma = ${BARE};`, "const { prisma } = require('./prisma/client.js');") }; };
+  has('the client that answers is kept in a folder called prisma', 'password-hash-sent', twoClients(BARE, LEAN), 'problem');
+  has('the same, and it leaves the column out', 'password-hash-sent', twoClients(LEAN, LEAN), '');
+
+  has('several accounts by their mail addresses', 'password-hash-sent', people("{ where: { email: { in: ['a@example.org', 'b@example.org'] } } }"), 'problem');
+  has('several accounts by the addresses that were sent', 'password-hash-sent', people('{ where: { email: { in: req.body.emails } } }'), 'problem');
+
+  has('a token of its own, or else the caller\'s, in brackets', 'jwt-unverified', decodes("((await axios.get('https://id.example.com/t')).data.token\n ?? req.headers.authorization)"), 'problem');
+  has('a token of its own, in brackets', 'jwt-unverified', decodes("((await axios.get('https://id.example.com/t')).data.token)"), '');
+
+  has('a signature check whose answer is kept and never read', 'unauthenticated-read', signed(TELLS, 'const valid = verifySignature(req);'), 'hand');
+  has('one whose answer is kept and only logged', 'unauthenticated-read', signed(TELLS, 'const valid = verifySignature(req); console.log(valid);'), 'hand');
+  has('one whose answer is kept and asked for', 'unauthenticated-read', signed(TELLS, 'const valid = verifySignature(req); if (!valid) return res.status(401).end();'), '');
+
+  const login = (first, sent = 'email, password') => serve(`app.post('/login', async (req, res) => { const { ${sent} } = req.body; ${first} const user = await prisma.user.findUnique({ where: { email } }); if (!user || !(await bcrypt.compare(password, user.password))) return res.status(401).end(); res.json({ token: jwt.sign({ id: user.id }, process.env.K) }); });`, "const bcrypt = require('bcryptjs');\nconst jwt = require('jsonwebtoken');\nconst tries = new Map();");
+  const unlimited = saidOf('auth-rate-limit', login(''));
+  ok('review: a sign-in that nothing counts is said', !!unlimited, unlimited || 'nothing');
+  has('the number 429, and no counting', 'auth-rate-limit', login('const retryStatus = 429;'), 'problem');
+  has('an answer of 429 for something that is not a count', 'auth-rate-limit', login("if (req.query.demo) return res.status(429).end();"), 'problem');
+  has('tries that are counted, and turned away', 'auth-rate-limit', login('const n = (tries.get(req.ip) ?? 0) + 1; tries.set(req.ip, n); if (n > 5) return res.status(429).end();'), '');
+  has('a grant_type that nothing reads', 'auth-rate-limit', login('', 'grant_type, email, password'), 'problem');
+
+  const link = (before, value) => ({ 'package.json': DEPS, 'link.js': `${before}\nexport function link(session) { const url = new URL('https://example.com/a'); url.searchParams.set('token', ${value}); return fetch(url); }\n` });
+  has('a real token, beside a dummy of that name elsewhere', 'secret-in-url', link("function demo() { const token = 'dummy'; return token; }", 'session.token'), 'problem');
+  has('the dummy itself', 'secret-in-url', link("const token = 'dummy';", 'token'), '');
+
+  const seats = (columns, check) => ({ 'package.json': DEPS, 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.api_keys (id uuid primary key, org_id uuid, key_hash text, ${columns}scopes text[], constraint c check (scopes <@ array['read:all','admin:all']::text[]));\nalter table public.api_keys enable row level security;\ncreate policy k on public.api_keys for insert to authenticated with check (${check});\n` });
+  const ORG = "org_id::text = (auth.jwt() ->> 'org_id')";
+  has('the scopes of a key', 'privilege-column-writable', seats('', ORG), 'hand');
+  has('the scopes of a key, beside a role that is held', 'privilege-column-writable', seats('role text, ', `${ORG} and role = 'member'`), 'hand');
+  has('the role is held, and so are the scopes', 'privilege-column-writable', seats('role text, ', `${ORG} and role = 'member' and scopes = '{read:all}'`), '');
+
+  has('an id that is only read', 'object-ownership', order('const id = req.params.id;'), 'problem');
+  has('an id that is asked for, and not whose it is', 'object-ownership', order('if (!req.params.id) return res.status(400).end();'), 'problem');
+
+  const mail = (guard) => ({ 'package.json': DEPS, 'server.js': `import express from 'express';\nconst app = express();\napp.use(express.urlencoded());\nasync function requireUser(req, res, next) {\n  req.user = await sessions.get(req.cookies.sid);\n${guard}  if (!req.user) return res.status(401).end();\n  next();\n}\napp.post('/email', requireUser, async (req, res) => {\n  await db.user.update({ where: { id: req.user.id }, data: { email: req.body.email } });\n  res.json({});\n});\napp.listen(3000);\n` });
+  const forged = saidOf('csrf', mail(''));
+  has('an Origin that is only logged', 'csrf', mail('  console.log(req.headers.origin);\n'), forged ? 'problem' : 'never');
+  has('an Origin that is kept and not compared', 'csrf', mail('  const origin = req.headers.origin;\n'), 'problem');
+  has('an Origin that is compared', 'csrf', mail('  if (req.headers.origin !== process.env.APP_URL) return res.status(403).end();\n'), '');
+  has('an Origin that is kept, and compared', 'csrf', mail("  const origin = req.get('origin');\n  if (!ALLOWED.includes(origin)) return res.status(403).end();\n"), '');
+
+  const post = (guard) => ({ 'package.json': '{"name":"x","dependencies":{"next":"15","next-auth":"4"}}', 'app/api/posts/route.js': `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { userId, title } = await req.json();\n${guard}  await db.post.create({ data: { userId, title } });\n  return Response.json({});\n}\n` });
+  has('an owner that is turned away where it is the caller', 'client-derived-value', post('  if (session.user.id === userId) return new Response(null, { status: 403 });\n'), 'problem');
+  has('an owner that is turned away where it is another', 'client-derived-value', post('  if (session.user.id !== userId) return new Response(null, { status: 403 });\n'), '');
+
+  const secret = (guard) => ({ 'package.json': DEPS, 'auth.js': `const jwt = require('jsonwebtoken');\n${guard}\nconst key = process.env.JWT_SECRET || 'made-in-dev';\nexports.sign = (user) => jwt.sign({ id: user.id }, key);\n` });
+  has('one value of a secret is refused', 'secret-fallback', secret("if (process.env.JWT_SECRET === 'blocked') throw new Error('no');"), 'problem');
+  has('a secret that is missing is refused', 'secret-fallback', secret("if (!process.env.JWT_SECRET) throw new Error('no');"), '');
+
+  has('a size inside the body', 'sql-concat', list('req.body.page.size'), 'problem');
+  has('a length two steps down', 'sql-concat', list('body.page.length', 'const { body } = req;'), 'problem');
+
   const dir = join(UNIT, 'too-long');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), DEPS);

@@ -40,7 +40,18 @@ import { who } from './rls-disabled.js';
 export const CHECKS = ['function-definer-exposed', 'function-search-path'];
 export const ROLES = ['anon', 'authenticated'];
 const READ_LANGUAGES = [null, 'sql', 'plpgsql'];
-const ASKS_CALLER = /\bauth\s*\.\s*(?:uid|role|jwt)\s*\(|current_setting\s*\(\s*'request\.jwt|\b(?:is|has|can|check|require|assert)_[a-z0-9_]*\s*\(/i;
+// What a body runs: its comments ask nothing, and nor does the text of a string.
+const runs = (body) => body.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (m) => (m[0] !== "'" ? ' ' : /^'request\.jwt/i.test(m) ? m : "''"));
+const DIRECT = /\bauth\s*\.\s*(?:uid|role|jwt)\s*\(|current_setting\s*\(\s*'request\.jwt/i;
+// A name like is_admin() is taken at its word only where its code is not here.
+function asksCaller(body, functions, depth = 0) {
+  const text = runs(body);
+  if (DIRECT.test(text)) return true;
+  return [...text.matchAll(/(?:\b([a-z_]\w*)\s*\.\s*)?\b((?:is|has|can|check|require|assert)_[a-z0-9_]*)\s*\(/gi)].some(([, schema, name]) => {
+    const g = functions.get(`${(schema ?? 'public').toLowerCase()}.${name.toLowerCase()}`);
+    return !g?.body || depth > 3 || asksCaller(g.body, functions, depth + 1) || !!asksThrough(g.body, functions, depth + 1);
+  });
+}
 const TOUCHES_TABLE = /\b(?:from|into|join)\s+(?:only\s+)?["a-z_]|\bupdate\s+(?:only\s+)?["a-z_][\w."]*\s+set\b/i;
 const INVERTED = /\bauth\s*\.\s*uid\s*\(\s*\)\s*\)?\s*is\s+not\s+null\s+then\s+raise\b|\bauth\s*\.\s*role\s*\(\s*\)\s*\)?\s*=\s*'authenticated'\s+then\s+raise\b/i;
 
@@ -59,7 +70,7 @@ function asksThrough(body, functions, depth = 0) {
     if (!isId(ts[k]) || !isP(ts[k + 1], '(')) continue;
     const g = functions.get(`${isP(ts[k - 1], '.') ? ts[k - 2]?.value : 'public'}.${ts[k].value}`);
     if (!g?.body) continue;
-    const asks = ASKS_CALLER.test(g.body) ? 'sure' : depth < 3 ? asksThrough(g.body, functions, depth + 1) : null;
+    const asks = asksCaller(g.body, functions, depth) ? 'sure' : depth < 3 ? asksThrough(g.body, functions, depth + 1) : null;
     if (!asks) continue;
     let j = isP(ts[k - 1], '.') ? k - 3 : k - 1;
     if (isW(ts[j], 'perform')) { if (/\braise\s+(?:exception|sqlstate)\b/i.test(g.body)) found ??= 'perhaps'; continue; }
@@ -156,7 +167,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   if (f.trigger || !roles.length) return { findings, note: null };
   if (!READ_LANGUAGES.includes(f.language) || f.body === null) return { findings, note: `${id}: security definer and callable by ${roles.join(' and ')}, in ${f.language ?? 'a form'} whose body is not read; check that it asks who is calling` };
   const inverted = INVERTED.test(f.body);
-  if (!inverted && (ASKS_CALLER.test(f.body) || !TOUCHES_TABLE.test(f.body))) return { findings, note: null };
+  if (!inverted && (asksCaller(f.body, functions) || !TOUCHES_TABLE.test(f.body))) return { findings, note: null };
   const through = inverted ? null : asksThrough(f.body, functions);
   if (through === 'sure') return { findings, note: null };
   const open = roles.includes('anon') || p.config.signup;

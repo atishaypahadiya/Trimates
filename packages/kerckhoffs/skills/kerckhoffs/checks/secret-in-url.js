@@ -90,7 +90,15 @@ function secretValue(toks, resolve = (k) => k, at = {}) {
   if (!names.length || toks.some((t) => isPunct(t, '('))) return null;
   const last = names[names.length - 1].value;
   if (ONE_TIME.test(names.map((n) => n.value).join('.'))) return null;
-  return HOLDS.test(last) ? { what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last } : null;
+  return HOLDS.test(last) ? { what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last, plain: names.length === 1 } : null;
+}
+
+// Whether a name declared at token k is the one meant at token i: its block is still open there.
+function seenFrom(tokens, k, i) {
+  let depth = 0;
+  const [from, to] = k < i ? [k, i] : [0, k];
+  for (let j = from; j < to; j++) { if (['{', '('].some((p) => isPunct(tokens[j], p))) depth++; else if (['}', ')'].some((p) => isPunct(tokens[j], p)) && --depth < 0) return false; }
+  return k < i || depth === 0;
 }
 
 // Query and fragment parameters set in a template or string token:
@@ -362,7 +370,7 @@ const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
 function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
   if (schemeOf(q.text) === 'otpauth' || onlyInDevelopment(tokens, i)) return { safe: true };
-  if (v.name && tokens.some((t, k) => isName(t, v.name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { safe: true };
+  if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { safe: true };
   if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
   if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };

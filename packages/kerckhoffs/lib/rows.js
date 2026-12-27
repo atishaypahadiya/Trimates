@@ -125,7 +125,9 @@ export class Rows {
     const clients = [];
     for (const file of this.files) {
       const text = this.flow.text(file);
-      if (!text || !/PrismaClient\s*(?:<[^>]*>)?\s*\(/.test(text) || isAside(file) || /(?:^|\/)(?:prisma|scripts?|seeds?)\/|(?:^|\/)seed\.[cm]?[jt]s$/.test(file)) continue;
+      if (!text || !/PrismaClient\s*(?:<[^>]*>)?\s*\(/.test(text) || isAside(file)) continue;
+      // A script keeps its client to itself; one that is handed out may answer.
+      if (/(?:^|\/)(?:prisma|scripts?|seeds?)\/|(?:^|\/)seed\.[cm]?[jt]s$/.test(file) && !/\bexports?\b/.test(text)) continue;
       const f = this.flow.open(file);
       for (const c of f?.calls.get('PrismaClient') ?? []) clients.push(new Map((this.object(this.prop(this.object(c.arguments[0], f), 'omit'), f)?.properties ?? []).map((p) => [keyOf(p)?.toLowerCase(), (this.object(p.value, f)?.properties ?? []).filter((q) => bare(q.value)?.value === true).map(keyOf)])));
     }

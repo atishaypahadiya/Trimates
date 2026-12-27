@@ -102,12 +102,12 @@ function ownExpression(tokens, from, depth) {
   if (asked ? !isPunct(tokens[i + 1], '(') && !isPunct(tokens[i + 1], '.') : !['.', '?.', '['].some((p) => isPunct(tokens[i + 1], p)) && tokens[i + 1] && !isPunct(tokens[i + 1], ';') && tokens[i + 1].line === head.line) return false;
   if (!asked && !isOwn(tokens, i, head.value, depth + 1)) return false;
   // localStorage.getItem('token') ?? req.query.token is not only its own.
-  for (let k = i + 1, open = around; k < tokens.length && tokens[k].line - head.line < 4; k++) {
+  for (let k = i + 1, open = around, least = around; k < tokens.length && tokens[k].line - head.line < 4; k++) {
     if (isPunct(tokens[k], '(')) open++;
-    else if (isPunct(tokens[k], ')') && --open < 0) break;
+    else if (isPunct(tokens[k], ')')) { if (--open < 0) break; least = Math.min(least, open); }
     else if (isPunct(tokens[k], ';')) break;
     else if (open === 0 && tokens[k].line !== tokens[k - 1].line && tokens[k].type === 'name') break;
-    else if (['??', '||', '?', ':'].some((p) => isPunct(tokens[k], p)) && open === 0 && tokens[k + 1]?.type === 'name' && !['null', 'undefined'].includes(tokens[k + 1].value)) return false;
+    else if (['??', '||', '?', ':'].some((p) => isPunct(tokens[k], p)) && open === least && tokens[k + 1]?.type === 'name' && !['null', 'undefined'].includes(tokens[k + 1].value)) return false;
   }
   return true;
 }

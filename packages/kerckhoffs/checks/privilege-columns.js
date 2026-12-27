@@ -548,55 +548,58 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       const may = writable(role, cmd);
       const named = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
       const free = (list) => [...t.columns].filter((c) => (may === '*' || may.has(c)) && list(c));
-      const scoped = named.length ? [] : free((c) => /^(?:scopes?|permissions?)$/.test(c) && about?.mayHoldAdmin(id, c));
-      const cols = named.length ? named : scoped.length ? scoped : free((c) => shownBy(t, c));
-      if (!cols.length) continue;
-      const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
-      const checkOf = (x) => x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null);
-      // An insert policy with no check refuses every row (AUZ-06); a policy for all has its using for one.
-      // Using is asked of the row as it was, so a power over one organisation
-      // asked for there says nothing of the one that the row is moved to.
-      // Nor is it enough of a permissive policy: Postgres takes a row that any
-      // of them lets in by using, and then what any of them lets by its check.
-      const lets = (x) => t.policies.some((o) => o !== x && o.permissive && applies(o) && o.using && !gate(o.using, functions, t, about)?.sure);
-      const asks = (x) => {
-        const g = gate(checkOf(x), functions, t, about);
-        if (g?.sure || cmd !== 'update' || !x.check) return g;
-        const old = gate(x.using, functions, t, about);
-        if (!old?.sure) return g ?? (x.permissive && lets(x) ? null : old);
-        if (!x.permissive && old.everywhere) return old;
-        return x.permissive && lets(x) ? g : { ...old, sure: false, why: `its policy asks for ${old.powers.join(' or ')} over the row as it was, and not as it is written` };
-      };
-      // An admin who may make themselves the owner still gains by it.
-      const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));
-      const shut = (x) => { const g = asks(x); return !!g?.sure && !above(g); };
-      const permissive = t.policies.filter((x) => x.permissive && applies(x) && checkOf(x) && !shut(x));
-      if (!permissive.length) continue;
-      const restrictive = t.policies.filter((x) => !x.permissive && applies(x));
-      if (restrictive.some(shut)) continue;
-      const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
-      if (!open.length) continue;
-      for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
-      // An update filtered on a column also needs a select policy that
-      // shows the row; without one it touches nothing [S55], and only an
-      // update with no filter gets through.
-      if (cmd === 'update' && !t.policies.some((x) => x.permissive && (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')))) blind.add(role);
-      const letting = permissive.filter((x) => !open.every((c) => pins(checkOf(x), c, t.name)));
-      for (const x of letting) policies.add(x);
-      // Postgres refuses a query whose policies lead back to the table they
-      // are on, and an update of chosen rows takes the select policies too.
-      const shown = t.policies.filter((x) => (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')));
-      const circular = shown.some((x) => readsItself(x.using, t)) && t.policies.some((x) => applies(x) && (readsItself(x.using, t) || readsItself(x.check, t)));
-      const copies = open.map((c) => about?.copied(id, c) ?? null);
-      const partly = letting.map(asks);
-      if (circular) doubts.add('its policies read the table they are on, which Postgres refuses as infinite recursion, so today every such write fails; it opens as soon as that is repaired');
-      else if (!named.length && !scoped.length) doubts.add('its policy for reading lets an admin see past the column, and whether the owner of a row may also set it was not seen');
-      else if (scoped.length) doubts.add('its own check lets the column hold an admin\'s rights, and whether that is more than whoever writes the row already has was not followed');
-      else if (copies.every(Boolean)) doubts.add(copies[0]);
-      else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add('by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read');
-      else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
-      else sure = true;
-      for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(functions, tr, cmd, c))) triggered.set(tr.name, tr);
+      const groups = { named, scoped: free((c) => !named.includes(c) && /^(?:scopes?|permissions?)$/.test(c) && about?.mayHoldAdmin(id, c)), shown: free((c) => !named.includes(c) && shownBy(t, c)) };
+      // A role that the policy holds says nothing of the scopes beside it.
+      for (const [kind, cols] of Object.entries(groups)) {
+        if (!cols.length) continue;
+        const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
+        const checkOf = (x) => x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null);
+        // An insert policy with no check refuses every row (AUZ-06); a policy for all has its using for one.
+        // Using is asked of the row as it was, so a power over one organisation
+        // asked for there says nothing of the one that the row is moved to.
+        // Nor is it enough of a permissive policy: Postgres takes a row that any
+        // of them lets in by using, and then what any of them lets by its check.
+        const lets = (x) => t.policies.some((o) => o !== x && o.permissive && applies(o) && o.using && !gate(o.using, functions, t, about)?.sure);
+        const asks = (x) => {
+          const g = gate(checkOf(x), functions, t, about);
+          if (g?.sure || cmd !== 'update' || !x.check) return g;
+          const old = gate(x.using, functions, t, about);
+          if (!old?.sure) return g ?? (x.permissive && lets(x) ? null : old);
+          if (!x.permissive && old.everywhere) return old;
+          return x.permissive && lets(x) ? g : { ...old, sure: false, why: `its policy asks for ${old.powers.join(' or ')} over the row as it was, and not as it is written` };
+        };
+        // An admin who may make themselves the owner still gains by it.
+        const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));
+        const shut = (x) => { const g = asks(x); return !!g?.sure && !above(g); };
+        const permissive = t.policies.filter((x) => x.permissive && applies(x) && checkOf(x) && !shut(x));
+        if (!permissive.length) continue;
+        const restrictive = t.policies.filter((x) => !x.permissive && applies(x));
+        if (restrictive.some(shut)) continue;
+        const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
+        if (!open.length) continue;
+        for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
+        // An update filtered on a column also needs a select policy that
+        // shows the row; without one it touches nothing [S55], and only an
+        // update with no filter gets through.
+        if (cmd === 'update' && !t.policies.some((x) => x.permissive && (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')))) blind.add(role);
+        const letting = permissive.filter((x) => !open.every((c) => pins(checkOf(x), c, t.name)));
+        for (const x of letting) policies.add(x);
+        // Postgres refuses a query whose policies lead back to the table they
+        // are on, and an update of chosen rows takes the select policies too.
+        const shown = t.policies.filter((x) => (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')));
+        const circular = shown.some((x) => readsItself(x.using, t)) && t.policies.some((x) => applies(x) && (readsItself(x.using, t) || readsItself(x.check, t)));
+        const copies = open.map((c) => about?.copied(id, c) ?? null);
+        const partly = letting.map(asks);
+        if (circular) doubts.add('its policies read the table they are on, which Postgres refuses as infinite recursion, so today every such write fails; it opens as soon as that is repaired');
+        else if (kind === 'shown') doubts.add('its policy for reading lets an admin see past the column, and whether the owner of a row may also set it was not seen');
+        else if (kind === 'scoped') doubts.add('its own check lets the column hold an admin\'s rights, and whether that is more than whoever writes the row already has was not followed');
+        else if (copies.every(Boolean)) doubts.add(copies[0]);
+        else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add('by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read');
+        else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
+        else sure = true;
+        for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(functions, tr, cmd, c))) triggered.set(tr.name, tr);
+        break;
+      }
     }
     if (!hits.size) continue;
     const cols = [...hits.keys()];

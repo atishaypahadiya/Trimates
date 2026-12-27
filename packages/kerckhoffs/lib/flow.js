@@ -426,18 +426,21 @@ export class Flow {
     return this.start('unknown', n, from, path, `${want} was not found in ${f.file}`);
   }
 
+  // Array.isArray(ids): its length is a number then, whoever sent it.
+  isList(n, f) { const said = f.text.slice(n.start, n.end); return f.text.split('Array.isArray(').slice(1).some((x) => x.startsWith(`${said})`)); }
+
   // req.query, or a body that was read: whoever sends it names what is in it,
   // so its size and length are values like any other.
   bag(node, f, left = 6) {
     const n = bare(node);
     if (!n || !left) return false;
-    if (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') return /^(?:query|body|params)$/.test(keyName(n.property, n.computed) ?? '') && REQUEST_NAME.test(rootName(n.object) ?? '');
+    if (n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') return /^(?:query|body|params)$/.test(keyName(n.property, n.computed) ?? '') && REQUEST_NAME.test(rootName(n.object) ?? '') || !this.isList(n, f) && this.bag(n.object, f, left - 1);
     if (isCall(n)) return /^(?:json|formData|parseBody)$/.test(nameOf(n.callee) ?? '') || /^(?:parse|parseAsync)$/.test(nameOf(n.callee) ?? '') && this.bag(n.arguments[0], f, left - 1);
     if (n.type !== 'Identifier') return false;
     const b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
     if (!b || b.writes.length) return false;
     if (b.kind === 'param') return /^(?:query|body|params|searchParams)$/.test(b.path.at(-1) ?? '');
-    return !!b.init && (b.path.length ? b.path.length === 1 && /^(?:query|body|params)$/.test(b.path[0]) && REQUEST_NAME.test(rootName(b.init) ?? '') : this.bag(b.init, f, left - 1));
+    return !!b.init && (b.path.length ? b.path.length === 1 && /^(?:query|body|params)$/.test(b.path[0]) && REQUEST_NAME.test(rootName(b.init) ?? '') || !this.isList(n, f) && this.bag(b.init, f, left - 1) : this.bag(b.init, f, left - 1));
   }
 
   member(n, f, ctx, path, depth) {

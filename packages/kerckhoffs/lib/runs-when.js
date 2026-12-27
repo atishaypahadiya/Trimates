@@ -149,6 +149,14 @@ export function onlyInDevelopment(tokens, i) {
 const stops = (tokens, a, b) => { for (let k = a; k <= b; k++) if (isName(tokens[k], 'throw') || (isName(tokens[k], 'exit') && isPunct(tokens[k - 1], '.') && isName(tokens[k - 2], ['process', 'Deno']))) return true; return false; };
 const mentions = (tokens, a, b, test) => { for (let k = a; k <= b; k++) if (test(tokens[k], k)) return true; return false; };
 
+// Whether a condition holds where the variable is not set: not one that asks
+// for some other value of it, or for there being one.
+function missesIt(tokens, a, b, isIt, literal) {
+  if (!mentions(tokens, a, b, isIt)) return false;
+  for (let k = a; k <= b; k++) if (isPunct(tokens[k], '===') || isPunct(tokens[k], '==')) { const s = [tokens[k - 1], tokens[k + 1]].find((t) => t?.type === 'str' && t.value !== 'undefined'); if (s && s.value !== '' && s.value !== literal) return false; }
+  return tokens.slice(a, b + 1).some((t) => t.type === 'punct' && !['.', '?.', '[', ']'].includes(t.value));
+}
+
 // Where a file stops the app when an environment variable is not set, or
 // when it is still the text written for it: [{ at, fn }], fn being the
 // function that has to be called for it to run, null at the top of the file.
@@ -174,7 +182,7 @@ export function refusals(tokens, name, literal) {
     if (!block) while (end < tokens.length - 1 && !isPunct(tokens[end], ';') && tokens[end + 1].line === tokens[end].line) end++;
     if (end < 0 || !stops(tokens, close + 1, end)) continue;
     const parts = split(tokens, k + 2, close - 1, '&&');
-    const asked = parts.some(([a, b]) => mentions(tokens, a, b, isIt));
+    const asked = parts.some(([a, b]) => mentions(tokens, a, b, isIt) && split(tokens, a, b, '||').some(([x, y]) => missesIt(tokens, x, y, isIt, literal)));
     const plain = parts.every(([a, b]) => mentions(tokens, a, b, isIt) || modeOf(tokens, a, b) === 'live');
     // Or a block for production alone that compares with the text and stops.
     const inside = !asked && plain && block && literal.length > 3 && mentions(tokens, close + 2, end, (t, j) => t.type === 'str' && t.value === literal && /^[!=]==?$/.test(tokens[j - 1]?.value ?? ''));

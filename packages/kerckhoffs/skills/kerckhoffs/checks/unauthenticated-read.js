@@ -26,7 +26,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
-import { Flow, bare } from '../lib/flow.js';
+import { Flow, bare, LARGEST } from '../lib/flow.js';
 import { Rows, answersOf, handlerOf, keyOf, linksOf, ownRoutes } from '../lib/rows.js';
 import { follower, callsIn } from '../lib/follow.js';
 import { asksWho, before, behind, byCookie, callerKnown, isRouter, layersBefore, layersOn, notBuilt, provedByProgram, NOT_BUILT } from '../lib/guards.js';
@@ -207,6 +207,7 @@ export function run(root) {
       if (r.kind === 'action' ? false : r.method !== 'GET') continue;
       if (OPEN_PATH.test(r.path)) continue;
       const h = handlerOf(r, file, tokens, flow);
+      if (!h && read.text.length > LARGEST) { gaps.push(`${file}: too large to follow, so what its routes answer with was not judged`); break; }
       if (!h) continue;
       judged++;
       let best = null;
