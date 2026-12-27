@@ -11,7 +11,8 @@
 // an expression, not a literal: a fixed address in code is the app's own.
 // Not reported: a link in a one-time email flow (reset, verify, invite,
 // confirm, magic link, unsubscribe), where the address identifies the
-// account the link was sent to.
+// account the link was sent to; and a line that runs only in development.
+// A params object that no HTTP call is seen to take is left to a person.
 //
 // A warning (SHOULD): the name is the evidence that the value is personal.
 
@@ -21,7 +22,9 @@ import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
-import { paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { onlyInDevelopment } from '../lib/runs-when.js';
+import { byHand } from '../lib/by-hand.js';
+import { indexOf, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -62,10 +65,10 @@ export function run(root) {
       const expr = kind && expression(q.toks);
       if (!expr) continue;
       // The one-time email link: the flow is named in the URL's own text.
-      if (ONE_TIME.test(q.text ?? '')) continue;
+      if (ONE_TIME.test(q.text ?? '') || onlyInDevelopment(tokens, indexOf(tokens, q.at))) continue;
       counts[q.param] = (counts[q.param] ?? 0) + 1;
       const locations = [{ file, line: q.at.line, column: q.at.column }];
-      findings.push(finding({
+      const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'warning',
@@ -82,7 +85,8 @@ export function run(root) {
           top10: ['A06:2025'],
           fix: { kind: 'guided', locations, note: `Take the ${kind === 'an email address' ? 'email address' : 'phone number'} out of the URL: send it in the body of a POST, or look the person up from the session or an opaque id on the server. A form that pre-fills it can keep it in memory or sessionStorage between pages.` },
         }, file),
-      }));
+      });
+      findings.push(q.sent === false ? byHand(said, NOT_SEEN_SENT) : said);
     }
   });
   return { findings, run: { notes }, incomplete: gaps };

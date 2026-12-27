@@ -35,7 +35,7 @@ node ~/trimates/packages/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/yo
 
 ## A real result
 
-Here Kerckhoffs scans a small Express app with three planted token defects, and finds all three. The test suite reruns this command and compares its output line by line.
+Here Kerckhoffs scans a small Express app with three planted token defects, and finds all three. The last note lists what is left to look at by hand. The test suite reruns this command and compares its output line by line.
 
 <!-- run: output-of="node bin/kerckhoffs.js fixtures/jwt-unverified/vulnerable" -->
 ```text
@@ -43,7 +43,10 @@ $ node bin/kerckhoffs.js fixtures/jwt-unverified/vulnerable
 error   jwt-unverified  server/session.js:23  server/session.js:23 verifies a token with ignoreExpiration: true, so a token that has expired, or was stolen long ago, is still accepted. Remove the option: the verify call checks exp (and nbf) by default.
 error   jwt-unverified  server/session.js:9  server/session.js:9 reads a token's claims with jwt.decode, which never checks the signature: the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns.
 error   jwt-unverified  server/session.js:18  server/session.js:18 reads a token's claims with a hand-rolled base64 decode of the payload, which never checks the signature: the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns.
-complete: 3 finding(s). Report: dist/reports/vulnerable/report.json
+info    route-callers  server.js:8  Check by hand: 1 route asks nobody, and sounds by name like one for everyone:
+  server.js: POST /api/session/refresh (line 8)
+ This is not counted as a problem: whether each is meant for everyone is yours to say.
+complete: 4 finding(s), 1 of them info, which do not fail the run. Report: dist/reports/vulnerable/report.json
 ```
 
 ## Responsible use

@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { jsFiles, readJs, routesIn } from '../lib/routes.js';
+import { jsFiles, middlewareOf, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, tokenize } from '../lib/js.js';
 import { bodyIn, wholeBodyAt } from '../lib/body.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -34,6 +34,9 @@ import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { restrictedTo } from '../lib/guards.js';
 
 export const CHECK = 'mass-assignment';
 export const REASONS = quiet(CHECK, {
@@ -202,8 +205,11 @@ function judge(r, on, push) {
 
 const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`;
 
+const RUNS_IT = /admin|staff|role|owner|manager|super_?user/i;
+
 export function run(root) {
   const findings = [];
+  const follow = follower(root);
   const notes = [];
   const gaps = [];
   const push = (file, fp, locations, where, message, framework = null) => findings.push(weigh(framework, finding({
@@ -229,7 +235,8 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    const { routes } = routesIn(file, text, tokens);
+    const ctx = follow.own(file, text, tokens);
+    const { routes, uses } = routesIn(file, text, tokens);
     const inRoutes = [];
     for (const r of routes) {
       if (!r.handler) continue;
@@ -243,6 +250,7 @@ export function run(root) {
       if (bound && bound.line !== w.line) locations.push({ file, line: bound.line, column: bound.column });
       push(file, fingerprint(CHECK, file, `${r.method} ${r.path}`), locations, { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }] },
         routeMessage(r, describe(w), w.call, `${file}:${w.line}`));
+      if (middlewareOf(r, uses).some((m) => m.name && RUNS_IT.test(m.name)) || restrictedTo(follow, ctx, from, w.at)) byHand(findings.at(-1), 'only somebody who is given that right gets here, and whether any field of the record is not theirs to set could not be told');
     }
     // Client code and code outside routes: a whole form into a write.
     if (!/new\s+FormData/.test(text)) return;

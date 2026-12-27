@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 // The headers an app's live site sends by its host's own configuration: _headers (Netlify, Cloudflare Pages),
@@ -8,6 +8,8 @@ import { join, posix } from 'node:path';
 export type Production = {
   // Where the live site's configuration sends rule's header, good enough to pass it, on route; or undefined.
   sends(rule: string, route: string): string | undefined;
+  // The host that sends rule's header on route by itself, whatever the project's files say; or undefined.
+  hostSends?(rule: string, route: string): string | undefined;
   // Whether the started command is a dev server, which also shapes CORS, error pages and rate limits.
   dev: boolean;
 };
@@ -170,13 +172,49 @@ function rulesOf(appDir: string, shownDir: string): Rule[] {
   return rules;
 }
 
+// https://developers.cloudflare.com/pages/configuration/serving-pages/: sent with every file Pages serves.
+const PAGES_SENDS = new Set(['nosniff', 'referrer-policy']);
+const PAGES_DEPLOY = /\bwrangler\b[^\n]*\bpages\s+(?:deploy|publish)\b|\bpages\s+deploy\b|cloudflare\/pages-action/;
+// The same signs, and the same _headers file beside them, that Kerckhoffs' static check goes by.
+function onPages(appDir: string, shownDir: string): boolean {
+  const read = (path: string) => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  if (!HEADERS_FILES.some((f) => read(join(appDir, f)))) return false;
+  if (['wrangler.toml', 'wrangler.json', 'wrangler.jsonc'].some((f) => read(join(appDir, f)).includes('pages_build_output_dir')) || PAGES_DEPLOY.test(read(join(appDir, 'package.json')))) return true;
+  const inRepo = shownDir && shownDir !== '.' ? shownDir : '';
+  const workflows = join(appDir, posix.relative(inRepo, ''), '.github', 'workflows');
+  let names: string[] = [];
+  try {
+    names = readdirSync(workflows).filter((n) => /\.ya?ml$/.test(n));
+  } catch {
+    return false;
+  }
+  return names.some((n) => {
+    const text = read(join(workflows, n));
+    return PAGES_DEPLOY.test(text) && (!inRepo || text.includes(inRepo));
+  });
+}
+
 // appDir: the app's folder in the run's checkout; shownDir: that folder as the person's findings name it.
 export function productionOf(appDir: string, shownDir: string, start: string): Production {
   const dev = DEV.test(start);
   if (APPLIES_ITSELF.test(start)) return { sends: () => undefined, dev };
   const rules = rulesOf(appDir, shownDir);
+  const pages = onPages(appDir, shownDir);
   return {
     dev,
+    hostSends(rule, route) {
+      const path = /^GET (\/\S*)$/.exec(route)?.[1];
+      if (!pages || !PAGES_SENDS.has(rule) || !path) return undefined;
+      const on = rules.filter((r) => r.matches(path.split('?')[0]!));
+      const changed = on.some((r) => r.detached.some((d) => NAMES[rule]!.includes(d)) || r.headers.some((h) => EVERY[rule]!.includes(h.name) && !GOOD[rule]!([h])));
+      return changed ? undefined : 'Cloudflare Pages';
+    },
     sends(rule, route) {
       const good = GOOD[rule];
       const path = /^GET (\/\S*)$/.exec(route)?.[1];

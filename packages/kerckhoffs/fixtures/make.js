@@ -5870,6 +5870,97 @@ const LIVE_DB_TIMEOUTS_APPS = [{
   },
 }];
 
+// Rows about people that nobody should read without signing in (k73), another
+// person's password hash in an answer (k74), and a sign-in that believes the
+// address it is sent (k75).
+const PEOPLE_MIGRATION = ['-- Kerckhoffs fixture. Local only, never deployed.', 'create table customers (id serial primary key, full_name text not null, email text not null, phone text);', 'create table stores (id serial primary key, name text not null, phone text, address text);', 'create table accounts (id serial primary key, email text not null, display_name text, password_hash text not null, role text not null);', 'create table notes (id serial primary key, account_id integer not null references accounts(id), body text not null, published boolean not null default false);'];
+const UNAUTH_READ_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k73'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      "import jwt from 'jsonwebtoken';",
+      ...SERVER_IMPORTS,
+      'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);',
+      { v: "app.get('/api/customers', async (req, res) => {", c: "app.get('/api/customers', requireUser, async (req, res) => {", planted: 'k73a', title: 'GET /api/customers lists the name, email and phone of every customer to anyone', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers order by id');",
+      '  res.json(200, rows);',
+      '});',
+      { v: "app.get('/api/customers/:id', async (req, res) => {", c: "app.get('/api/customers/:id', requireUser, async (req, res) => {", planted: 'k73b', title: 'GET /api/customers/:id gives one customer for each number that counts up', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers where id = $1', [req.params.id]);",
+      '  res.json(200, rows[0]);',
+      '});',
+      { line: "app.get('/api/stores', async (req, res) => { const { rows } = await db.query('select * from stores'); res.json(200, rows); });", decoy: 'x73-01', title: 'Stores with their phone and address: places, meant to be found' },
+      { line: "app.get('/api/customers-count', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, { count: rows.length }); });", decoy: 'x73-02', title: 'Only how many customers there are' },
+      { line: "app.get('/api/customer-names', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows.map((c) => ({ id: c.id }))); });", decoy: 'x73-03', title: 'The row is read whole and only its id is answered' },
+      "app.get('/api/crm', async (req, res) => {",
+      '  const session = sessionOf(req);',
+      { line: "  if (!session) return res.json(401, { error: 'sign in' });", decoy: 'x73-04', title: 'A guard at the top of the handler' },
+      "  const { rows } = await db.query('select * from customers');",
+      '  res.json(200, rows);',
+      '});',
+      "app.use('/api/admin', requireAdmin);",
+      { line: "app.get('/api/admin/customers', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows); });", decoy: 'x73-05', title: 'A guard in front of the whole prefix' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+const HASH_SENT_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k74'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      "app.get('/api/team', requireUser, async (req, res) => {",
+      { v: "  const { rows } = await db.query('select * from accounts order by id');", c: "  const { rows } = await db.query('select id, display_name from accounts order by id');", planted: 'k74a', title: 'GET /api/team answers with every column of every account, the password hash too', severity: 'error', symbol: null },
+      '  res.json(200, rows);',
+      '});',
+      "app.get('/api/people/:id', requireUser, async (req, res) => {",
+      "  const { rows } = await db.query('select * from accounts where id = $1', [req.params.id]);",
+      { line: '  const { password_hash, ...rest } = rows[0];', decoy: 'x74-01', title: 'The hash is taken out before the answer' },
+      '  res.json(200, rest);',
+      '});',
+      "app.get('/api/me', requireUser, async (req, res) => {",
+      { line: "  const { rows } = await db.query('select id, email, role from accounts where id = $1', [req.user.id]);", decoy: 'x74-02', title: 'Named columns of the caller\'s own row' },
+      '  res.json(200, rows[0]);',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+const UNPROVEN_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k75'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server/tokens.js': [SERVER_HEADER, "import jwt from 'jsonwebtoken';", 'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);', "export const verifyIdToken = async (idToken) => jwt.verify(idToken, process.env.PROVIDER_PUBLIC_KEY, { algorithms: ['RS256'] });"],
+    'server.js': [
+      SERVER_HEADER,
+      "import { tokenFor, verifyIdToken } from './server/tokens.js';",
+      ...SERVER_IMPORTS,
+      { line: "app.post('/api/auth/social', async (req, res) => {", planted: 'k75a', title: 'POST /api/auth/social signs in whoever the body names by email', severity: 'error', symbol: null },
+      { v: '  const { email, provider } = req.body;', c: '  const { idToken, provider } = req.body; const { email } = await verifyIdToken(idToken);', fixes: 'k75a' },
+      "  const { rows } = await db.query('select id, role from accounts where email = $1', [email]);",
+      "  if (!rows[0]) return res.json(404, { error: `no account at ${provider}` });",
+      '  res.json(200, { token: tokenFor(rows[0]) });',
+      '});',
+      "app.post('/api/auth/lookup', async (req, res) => {",
+      '  const { email } = req.body;',
+      { line: "  const { rows } = await db.query('select id from accounts where email = $1', [email]);", decoy: 'x75-01', title: 'An account is looked up by email, and no session is given' },
+      '  res.json(200, { exists: rows.length > 0 });',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5930,6 +6021,9 @@ export const CHECKS = [
   { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS, followed: true }) },
   { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS, followed: true }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
+  { check: 'unauthenticated-read', checks: ['unauthenticated-read'], plan: 'k73', make: () => buildRowsCheck({ check: 'unauthenticated-read', apps: UNAUTH_READ_APPS }) },
+  { check: 'password-hash-sent', checks: ['password-hash-sent'], plan: 'k74', make: () => buildRowsCheck({ check: 'password-hash-sent', apps: HASH_SENT_APPS }) },
+  { check: 'sign-in-unproven', checks: ['sign-in-unproven'], plan: 'k75', make: () => buildRowsCheck({ check: 'sign-in-unproven', apps: UNPROVEN_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

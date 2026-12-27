@@ -6,7 +6,11 @@
 //                          itself, or it turned into text. Caught errors
 //                          are the names of catch (e), .catch((e) => ...),
 //                          and the first parameter of four-parameter error
-//                          middleware. Validation details (issues,
+//                          middleware; elsewhere than in a Hono or Fastify
+//                          app also a name its text was put in, the error a
+//                          callback or a database client gives, and what a
+//                          function is handed by a catch block (lib/
+//                          error-text.js). Validation details (issues,
 //                          flatten(), format()) are for the client and are
 //                          not judged; a return in a catch block of
 //                          a Next.js server action (its value goes to the
@@ -21,13 +25,26 @@
 //                          productionBrowserSourceMaps true, or a Create
 //                          React App build with GENERATE_SOURCEMAP not set
 //                          to false; errorhandler() mounted unconditionally.
+//                          Of a Dockerfile, what its last stage ends up with.
+//                          To be checked by hand: an image or a start script
+//                          that development alone may use, a watcher that
+//                          turns no development mode on, and the maps of a
+//                          library or of a project with an open licence.
 //   secret-in-log  ERR-03  a log call (console.*, logger.*, log.*) given
 //                          the request's headers whole, its Authorization or
 //                          Cookie header, its cookies, its session, or a
 //                          value named for a password, token, secret, key
-//                          or session id, not passed through a function
+//                          or session id (resetToken, STRIPE_SECRET_KEY,
+//                          DATABASE_URL), an address or object that carries
+//                          one, the whole environment, or a request's body
+//                          with a password in it, not passed through a function
 //                          named for masking (mask, redact, hash, scrub,
 //                          truncate) and not only tested (x ? ... : ...).
+//                          Not one that runs only in development. Left to a
+//                          person: the id of a session the file does not take
+//                          from a sign-in, a script run by hand, the browser's
+//                          console, a value the line above it refused, and one
+//                          handed to a function whose result is logged.
 // Live mode (--live) shows what a running server actually returns.
 // Messages name the token that matched (NODE_ENV=development, next dev),
 // never the whole script or line: other inline assignments may be secrets.
@@ -39,6 +56,10 @@ import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
+import { byHand } from '../lib/by-hand.js';
+import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
+import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opens, opposite, place, find } from '../lib/app/judge.js';
 import { alts, settled, isStr, keepEither, once, reaches } from '../lib/app/values.js';
@@ -50,6 +71,11 @@ import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
 import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
+import { isAside, isMinified as isPacked, isTool } from '../lib/aside.js';
+import { ErrorText } from '../lib/error-text.js';
+import { onlyHere } from '../lib/headers.js';
+import { COMPOSE } from '../lib/compose.js';
+import { get, parse as parseYaml } from '../lib/yaml.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
@@ -85,8 +111,13 @@ const CLIENT_SAFE = new Set(['issues', 'flatten', 'format', 'errors', 'status', 
 const SECRET_NAME = /^(?:password|passwd|pwd|pass|token|accessToken|access_token|refreshToken|refresh_token|idToken|secret|clientSecret|apiKey|api_key|apikey|authorization|cookie|cookies|session|sessionId|session_id|sid|jwt|otp|privateKey|private_key)$/i;
 const MASK = /mask|redact|hash|scrub|truncate|censor|obfuscate|present/i;
 const LOG_OWNER = /^(?:console|logger|log|winston|pino)$/;
+const COMMAND = /(?:^|\/)(?:scripts?|cli|commands|seeds?|seeders?)\/|(?:^|[/.-])(?:cli|seeds?|seeder)\.[cm]?[jt]s$|(?:^|\/)better-auth\.config\.[cm]?[jt]s$/;
+const IN_BROWSER = /^\s*['"]use client['"]|\buse(?:State|Effect|Ref|Callback|Memo|Reducer)\s*[<(]|\bwindow\.|\bdocument\.|from\s*['"](?:vue|@vue\/[\w-]+|element-plus)['"]/m;
+// Calls that give back what they are given, in another form.
+const REWRITES = /^(?:string|stringify|inspect|format|concat|join|push|trim|toString|dump|serialize|encode\w*|decode\w*|pad(?:Start|End)|json|red|green|yellow|blue|cyan|magenta|gray|grey|white|bold|dim|underline|bg\w+)$/i;
+const TESTED = /^(?:[!=]==?|&&|[<>]=?|instanceof|in)$/;
 const LOG_METHOD = /^(?:log|info|warn|error|debug|trace|fatal|verbose|silly)$/;
-const DEV_START = /\bNODE_ENV=(?:development|dev)\b|\bnext\s+dev\b|^vite(?:\s|$)|\bvite\s+(?:dev|serve)\b|\bnodemon\b|--inspect\b|\bnuxt\s+dev\b|\bastro\s+dev\b/;
+const DEV_START = /\bNODE_ENV=(?:development|dev)\b|\bnext\s+dev\b|^vite(?!\s+(?:preview|build|optimize)\b)(?:\s|$)|\bvite\s+(?:dev|serve)\b|\bnodemon\b|--inspect\b|\bnuxt\s+dev\b|\bastro\s+dev\b/;
 
 export function run(root) {
   const findings = [];
@@ -94,22 +125,27 @@ export function run(root) {
   const gaps = [];
   const counts = {};
   const small = [];
+  const memo = {};
   const { followed, leaks, answered } = leaksOf(root);
   const found = apps(root);
   const read = found.ev?.files;
-  const push = (check, file, loc, message, note, detection = 'static', doubt = null) => {
+  const push = (check, file, loc, message, note, detection = 'static', doubt = null, person = null) => {
     const m = META[check];
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
-    findings.push(weigh(check === 'error-detail' ? frameworkAt(root, file) ?? (doubt && NAMES[found.used[0]]) : null, finding({
+    const f = weigh(check === 'error-detail' ? frameworkAt(root, file) ?? (doubt && NAMES[found.used[0]]) : null, finding({
       specialist: 'kerckhoffs', check, severity: 'warning',
       fingerprint: fingerprint(check, file, String(counts[key])),
       message, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
       extension: checked({ strength: 'SHOULD', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
-    }), doubt));
+    }), doubt);
+    const why = doubt || person;
+    findings.push(why ? byHand(f, why) : f);
   };
-  for (const file of walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f))) perFile(gaps, file, () => {
+  const codeFiles = walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f));
+  const texts = new ErrorText(root, codeFiles);
+  for (const file of codeFiles) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (!/catch|err|console|log|errorhandler/.test(text)) return;
     let tokens;
@@ -122,12 +158,14 @@ export function run(root) {
     let program = apart ? null : loaded;
     if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
     const packed = these && isMinified(file, text) ? packedIn(text) : null;
-    const left = errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed);
+    const bundled = !program && isPacked(file, text);
+    if (bundled) small.push(file);
+    const left = bundled || isTool(file) ? null : errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed, texts);
     if (left) {
       small.push(file);
       if (canServe(file, text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
     }
-    secretInLog(file, tokens, push);
+    secretInLog(file, tokens, push, text, root, memo);
     for (let i = 0; i < tokens.length; i++) {
       if (isName(tokens[i], 'errorhandler') && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'use')) {
         const before = text.slice(Math.max(0, tokens[i].start - 200), tokens[i].start);
@@ -740,12 +778,16 @@ const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.valu
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null) {
+function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null, texts = null) {
   let left = null;
   const names = errorNames(tokens);
   if (quiet) for (const n of caughtNames(quiet)) names.add(n);
-  if (!names.size && !quiet) return null;
-  let aliases = null;
+  const heard = quiet ? null : texts.heard(file);
+  for (const n of heard?.names ?? []) names.add(n);
+  if (!names.size && !quiet && !heard.parts.length) return null;
+  let aliases = heard?.parts ?? null;
+  const known = heard ? new Set([...names, ...heard.parts.map((q) => q.name)]) : names;
+  const standsFor = (args, at) => aliases.find((q) => q.from <= at && at < q.to && args.some((a, k) => isName(a, q.name) && !isListed(texts.program(file), a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':') && !['.', '?.'].some((d) => isPunct(args[k + 1], d))));
   const found = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -771,9 +813,11 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const args = flat(tokens, i + 2, close - 1);
     const leak = leakIn(args, names, !!quiet);
     if (leak && packed?.(t)) { left ??= t; continue; }
-    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak) }); continue; }
+    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
+    const part = !quiet && standsFor(args, t.start);
+    if (part) found.push({ t, leak: `${part.err}.${part.field}`, verb: 'sends', told, span: [tokens[i + 1].start, tokens[close].start] });
   }
   // A server action's return value goes back to the browser: a return in
   // a catch block, in a file with actions, is a response.
@@ -790,20 +834,22 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         for (; e < be; e++) {
           const u = tokens[e];
           // return { error } } console.error(error): with no semicolon, where
-          // the block ends. Projects of Next.js are read as they always were.
-          if (beside && d === 0 && isPunct(u, '}')) break;
+          // the block ends.
+          if (d === 0 && isPunct(u, '}')) break;
           if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
           else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
           else if (d === 0 && isPunct(u, ';')) break;
           if (d === 0 && e > k + 1 && u.line !== tokens[e - 1].line && !isPunct(tokens[e - 1], ',') && !isPunct(u, '.') && !isPunct(u, '?.')) break;
         }
-        const leak = leakIn(flat(tokens, k + 1, e - 1), names);
+        const said = flat(tokens, k + 1, e - 1);
+        const part = !quiet && standsFor(said, tokens[k].start);
+        const leak = leakIn(said, names) ?? (part ? `${part.err}.${part.field}` : null);
         if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
-        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,' });
+        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,', span: [tokens[k].start, tokens[Math.min(e, be)].start] });
       }
     }
   }
-  for (const { t, leak, verb, told = 'caller', at = t.start } of found) {
+  for (const { t, leak, verb, told = 'caller', at = t.start, span } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
     let doubt = null;
@@ -822,18 +868,58 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       if (doubt?.reason) continue;
       if (told === null) doubt ??= 'what it is sent on is handed in, and whether that leads to the caller was not seen';
     }
+    // A server that no framework runs, in a project that uses one elsewhere.
+    const apart = quiet && !/['"](?:hono|fastify|@hono\/[^'"]*|@fastify\/[^'"]*)(?:\/[^'"]*)?['"]/.test(texts.text(file));
+    if (span && (!quiet || apart && doubt === null)) {
+      const said = quiet ? texts.reach(file, span[0]) : texts.judge(file, span[0], span[1], known, verb !== 'sends');
+      if (said === true) continue;
+      doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
+    }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
   }
   return left;
 }
 
-function secretInLog(file, tokens, push) {
+// Whether the block around token i is the one taken when a check refused name.
+const refused = (tokens, i, name) => around(tokens, i).some((b) => b.cond && !b.not && isPunct(tokens[b.cond[0]], '!') && tokens[b.cond[0] + 1]?.type === 'name' && /valid|verif|check|match/i.test(tokens[b.cond[0] + 1].value)
+  && isPunct(tokens[b.cond[0] + 2], '(') && closing(tokens, b.cond[0] + 2) === b.cond[1] && tokens.slice(b.cond[0] + 3, b.cond[1]).some((t) => isName(t, name)));
+
+// const secret = make(); log(secret); and no other use of it: the line is what the file is for.
+const madeToBeRead = (tokens, i, name) => around(tokens, i).length === 0 && !tokens.some((t) => isName(t, 'export')) && flat(tokens).filter((t) => isName(t, name)).length === 2;
+
+export function secretInLog(file, tokens, push, text, root, memo = {}) {
+  const inBrowser = /x$/.test(file) && IN_BROWSER.test(text);
+  let holds = null;
+  // What a chain that no plain name gives away carries: an address, an object, a body.
+  const carried = (chain, i) => {
+    const name = chain.join('.');
+    const last = chain.at(-1);
+    if (/ur[il]$/i.test(last) && saysCredential(last) && databaseIsAFile(root, chain.length === 1 ? (holds ??= carryNames(tokens)).env.get(last) : null, memo)) return null;
+    if (chain.includes('env') && chain.length > 1 && last !== 'env') return isCredential(last) ? name : null;
+    if (/^process\.env$/.test(name)) return 'every environment variable';
+    if (saysCredential(last)) return name;
+    const body = (as) => {
+      const has = bodyOfSignIn(tokens, i, as);
+      if (has) return `the request's body, which holds ${has},`;
+      const taken = inHook(tokens, i) && takesPassword(root, memo);
+      return taken ? `the body of every request, the one with the password that ${taken} takes too,` : null;
+    };
+    if (/^(?:req|request|ctx\.request)\.body$/.test(name)) return body(null);
+    if (chain.length > 1) return null;
+    holds ??= carryNames(tokens);
+    if (holds.env.has(last)) return name;
+    if (linkHanded(tokens, i, last)) return `the link in ${last}`;
+    const h = heldAt(tokens, holds.bound, last, i);
+    if (h ? h.body : last === 'body' && takenOut(tokens, last, i)) return body(last);
+    return h?.what ?? (last === 'headers' && takenOut(tokens, last, i) ? "the request's headers" : null);
+  };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !LOG_METHOD.test(t.value) || !isPunct(tokens[i - 1], '.') || !isPunct(tokens[i + 1], '(') || !LOG_OWNER.test(tokens[i - 2]?.value ?? '')) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
     let what = null;
+    let unsure = null;
     for (const [a, b] of parts(tokens, i + 1, close)) {
       const arg = flat(tokens, a, b);
       for (let k = 0; k < arg.length && !what; k++) {
@@ -841,34 +927,121 @@ function secretInLog(file, tokens, push) {
         if (x.type !== 'name') continue;
         // Inside a masking call, or only tested: skip.
         let masked = false;
+        let into = null;
         let depth = 0;
         for (let q = k - 1; q >= 0; q--) {
           if (isPunct(arg[q], ')')) depth++;
-          else if (isPunct(arg[q], '(')) { if (depth === 0) { if (arg[q - 1]?.type === 'name' && MASK.test(arg[q - 1].value)) masked = true; } else depth--; }
+          else if (isPunct(arg[q], '(')) { if (depth === 0) { const callee = arg[q - 1]; if (callee?.type === 'name') { if (MASK.test(callee.value) || callee.value === 'Boolean') masked = true; else if (!REWRITES.test(callee.value)) into = callee.value; } } else depth--; }
         }
         if (masked) continue;
         let end = k;
-        while (isPunct(arg[end + 1], '.') || isPunct(arg[end + 1], '?.') || (isPunct(arg[end + 1], '[') && arg[end + 2]?.type === 'str' && isPunct(arg[end + 3], ']'))) end += isPunct(arg[end + 1], '[') ? 3 : 2;
+        const optional = () => isPunct(arg[end + 1], '?.') && isPunct(arg[end + 2], '[') && arg[end + 3]?.type === 'str' && isPunct(arg[end + 4], ']');
+        while (isPunct(arg[end + 1], '.') || isPunct(arg[end + 1], '?.') || (isPunct(arg[end + 1], '[') && arg[end + 2]?.type === 'str' && isPunct(arg[end + 3], ']'))) end += optional() ? 4 : isPunct(arg[end + 1], '[') ? 3 : 2;
         if (isPunct(arg[end + 1], '?')) { k = end; continue; }
         const chain = arg.slice(k, end + 1).filter((y) => y.type === 'name' || y.type === 'str').map((y) => y.value);
         if (isPunct(arg[k - 1], '.') || isPunct(arg[k - 1], '?.')) continue;
         const last = chain.at(-1);
+        const before = arg[k - 1];
+        if (isPunct(before, '!') || TESTED.test(arg[end + 1]?.value ?? '') || (before?.type === 'punct' && /^[!=]==?$/.test(before.value)) || isName(before, 'typeof')) { k = end; continue; }
         if (/^(?:req|request)$/.test(chain[0]) && chain.length === 2 && ['headers', 'cookies', 'session'].includes(chain[1]) && !isPunct(arg[end + 1], '(')) what = `the request's ${chain[1]}`;
         else if (chain.includes('headers') && /^(?:authorization|cookie|x-api-key|proxy-authorization)$/i.test(last)) what = `the ${last} header`;
-        else if (isName(arg[end + 1], 'get') || (isPunct(arg[end + 1], '.') && isName(arg[end + 2], 'get') && arg[end + 4]?.type === 'str' && /^(?:authorization|cookie)$/i.test(arg[end + 4].value))) what = `the ${arg[end + 4].value} header`;
-        else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) what = chain.join('.');
+        else if (/^(?:get|header)$/.test(last) && /^(?:req|request|headers?|c|ctx)$/.test(chain.at(-2) ?? '') && isPunct(arg[end + 1], '(') && arg[end + 2]?.type === 'str' && /^(?:authorization|cookie|x-api-key)$/i.test(arg[end + 2].value) && !TESTED.test(arg[end + 4]?.value ?? '') && !isPunct(arg[end + 4], '?')) what = `the ${arg[end + 2].value} header`;
+        else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
+          const name = chain.join('.');
+          // Beside a count of those that failed, pass is a count too.
+          if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail/i.test(y.value))) { k = end; continue; }
+          const why = into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
+            : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
+            : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
+            : null;
+          if (why) unsure ??= { what: name, why }; else what = name;
+        }
+        else if (!into && !isPunct(arg[end + 1], '(') && !isPunct(arg[end + 1], '[') && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
+          what = carried(chain, i);
+          if (what && chain.length === 1 && madeToBeRead(tokens, i, last)) { unsure ??= { what, why: 'it is made at the top of this file, which does nothing with it but write it out, as a command that makes a secret for somebody to copy does' }; what = null; }
+        }
         k = end;
       }
       if (what) break;
     }
-    if (!what) continue;
+    if (!what && !unsure) continue;
+    if (onlyInDevelopment(tokens, i)) continue;
+    let person = what ? null : unsure.why;
+    what ??= unsure.what;
+    if (COMMAND.test(file)) person ??= 'it is written to the screen of whoever runs this command, and whether it is ever run where the output is kept, as in CI, was not seen';
+    else if (inBrowser && isName(tokens[i - 2], 'console')) person ??= "it is written to the console of the visitor's own browser, and whether a tool here collects that console was not seen";
     push('secret-in-log', file, { line: t.line, column: t.column }, `${file}:${t.line} writes ${what} to the log. Logs are kept longer and read by more people and tools than the systems they record; a token, password or session id in them works for whoever reads it. Log that one was present, masked, never its value.`,
-      "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).");
+      "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).", 'static', null, person);
+  }
+}
+
+const WATCHER = /^nodemon$/;
+const WATCHES = 'a watcher starts the server again when a file changes, and turns no development mode on by itself';
+const RUNS_DEV = /\b(?:npm|yarn|pnpm|bun)["',\s]+(?:run["',\s]+)?dev\b/;
+const RUNS_START = /\b(?:npm|yarn|pnpm|bun)["',\s]+(?:run["',\s]+)?start\b/;
+const plain = (line) => line.replace(/["\[\],]/g, ' ');
+
+// The lines of a Dockerfile that say how its image runs: the last ENV
+// NODE_ENV, CMD and ENTRYPOINT of the last stage and the stages it is built
+// from. What another stage says is not in the image a plain build makes.
+function saidLast(lines) {
+  const stages = [];
+  lines.forEach((l, i) => {
+    const from = l.match(/^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i);
+    if (from) stages.push({ of: from[1].toLowerCase(), name: from[2]?.toLowerCase(), at: i, says: {} });
+    const key = /^\s*ENV\s+(?:\S+=\S*\s+)*NODE_ENV[\s=]/i.test(l) ? 'mode' : l.match(/^\s*(CMD|ENTRYPOINT)\b/i)?.[1].toLowerCase();
+    if (key) (stages.at(-1) ?? (stages.push({ says: {} }), stages.at(-1))).says[key] = i;
+  });
+  let says = {};
+  for (let k = stages.length - 1; k >= 0;) {
+    says = { ...stages[k].says, ...says };
+    const { of } = stages[k];
+    k = stages.findLastIndex((s, n) => n < k && s.name && s.name === of);
+  }
+  return Object.values(says).sort((x, y) => x - y);
+}
+
+// What the compose files do with a Dockerfile: whether one keeps the source
+// mounted over the image, as only development does, and which files build it.
+function composed(root, dockerfile) {
+  const out = { mounted: null, by: [] };
+  const at = (dir, p) => posix.normalize(posix.join(dir, p)).replace(/\/$/, '');
+  for (const file of walk(root, (n) => COMPOSE.test(n)).filter(outside)) {
+    let value = null;
+    try { value = parseYaml(decode(readFileSync(join(root, file))), { tags: ['reset', 'override'] }).value; } catch { continue; }
+    const text = (node) => (node?.kind === 'scalar' && !node.empty ? node.value : null);
+    for (const s of get(value, 'services')?.value.entries ?? []) {
+      const build = get(s.value, 'build')?.value;
+      const context = build && at(posix.dirname(file), text(build) ?? text(get(build, 'context')?.value) ?? '.');
+      if (!build || at(context, text(get(build, 'dockerfile')?.value) ?? 'Dockerfile') !== dockerfile) continue;
+      out.by.push(file);
+      const mounts = get(s.value, 'volumes')?.value;
+      const own = (mounts?.kind === 'seq' ? mounts.items : []).map((v) => text(v)?.match(/^(\.{1,2}(?:\/[^:]*)?):\//)?.[1] ?? text(get(v, 'source')?.value)).filter((v) => v?.startsWith('.'));
+      const folder = posix.dirname(dockerfile);
+      if (own.some((v) => [context, folder, `${folder}/src`, `${context}/src`].map((d) => posix.normalize(d)).includes(at(posix.dirname(file), v)))) out.mounted = file;
+    }
+  }
+  return out;
+}
+
+const DEV_NAME = /[.-](?:dev|development|local)(?:[.-]|$)/i;
+const OPEN = /\bMIT License\b|\bApache License\b|\bGENERAL PUBLIC LICENSE\b|\bMozilla Public License\b|\bISC License\b|Permission is hereby granted, free of charge|Redistribution and use in source and binary forms/i;
+// npm init writes ISC for everyone, so alone it says nothing.
+const OPEN_ID = /^\(?(?:MIT|Apache-2\.0|A?GPL-|LGPL-|MPL-2\.0|BSD-|Unlicense|0BSD)/i;
+function openLicence(root, dir) {
+  for (let d = dir; ; d = posix.dirname(d)) {
+    for (const f of ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE', 'COPYING']) try { if (OPEN.test(decode(readFileSync(join(root, d, f))))) return posix.join(d, f); } catch {}
+    try { if (OPEN_ID.test(JSON.parse(decode(readFileSync(join(root, d, 'package.json')))).license ?? '')) return posix.join(d, 'package.json'); } catch {}
+    if (d === '.' || d === '/') return null;
   }
 }
 
 function debugConfig(root, push, gaps) {
-  const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter(outside);
+  const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter((f) => outside(f) && !isAside(f));
+  const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return ''; } };
+  const scriptsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { return JSON.parse(read(posix.join(d, 'package.json'))).scripts ?? {}; } catch {} if (d === '.' || d === '/') return {}; } };
+  const startIsRun = (dir) => files.some((f) => posix.dirname(f) === dir && (posix.basename(f) === 'Procfile' ? /^web\s*:.*/m.test(read(f)) && RUNS_START.test(read(f).match(/^web\s*:.*/m)[0]) : /^Dockerfile/.test(posix.basename(f)) && saidLast(read(f).split('\n')).some((i) => RUNS_START.test(read(f).split('\n')[i]))));
+  const publicMaps = (file) => { const by = openLicence(root, posix.dirname(file)); return by ? `${by} gives the project an open licence, and maps show nothing new where the source is public` : null; };
   for (const file of files) perFile(gaps, file, () => {
     if (!within(root, join(root, file))) return;
     const text = decode(readFileSync(join(root, file)));
@@ -878,13 +1051,16 @@ function debugConfig(root, push, gaps) {
     if (base === 'package.json') {
       const pkg = JSON.parse(text);
       const start = pkg.scripts?.start;
-      if (typeof start === 'string' && DEV_START.test(start)) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config');
+      const dev = typeof start === 'string' ? start.match(DEV_START)?.[0].trim() : null;
+      const siteOnly = /^vite$|^vite\s+(?:dev|serve)$/.test(dev ?? '') && /\bvite\s+build\b/.test(pkg.scripts.build ?? '') && !startIsRun(posix.dirname(file));
+      const unsure = !dev ? null : siteOnly ? 'the site is what the build script writes, and nothing that was read runs start where it is served' : WATCHER.test(dev) ? WATCHES : null;
+      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
       const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
         const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
         const envs = walk(root, (n) => /^\.env(?:\.production)?$/.test(n)).filter((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/'));
         const off = envs.some((f) => /^\s*GENERATE_SOURCEMAP\s*=\s*false\b/m.test(decode(readFileSync(join(root, f)))));
-        if (!off) push('debug-mode', file, { line: lineOf(/"build"\s*:/) }, `${file}: a Create React App build writes source maps by default, with the original source inside, and serves them with the app. Set GENERATE_SOURCEMAP=false for the build unless the source is public.`, "Prefix the build script with GENERATE_SOURCEMAP=false (or set it in .env.production); upload maps to an error tracker if you need them.", 'config');
+        if (!off) push('debug-mode', file, { line: lineOf(/"build"\s*:/) }, `${file}: a Create React App build writes source maps by default, with the original source inside, and serves them with the app. Set GENERATE_SOURCEMAP=false for the build unless the source is public.`, "Prefix the build script with GENERATE_SOURCEMAP=false (or set it in .env.production); upload maps to an error tracker if you need them.", 'config', publicMaps(file));
       }
       return;
     }
@@ -894,8 +1070,19 @@ function debugConfig(root, push, gaps) {
       return;
     }
     if (base.startsWith('Dockerfile')) {
-      const i = lines.findIndex((l) => (/^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l)) || (/^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(l.replace(/["\[\],]/g, ' ')))));
-      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config');
+      const i = saidLast(lines).find((k) => ((l) => (/^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l)) || (/^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(plain(l)))))(lines[k])) ?? -1;
+      if (i < 0) return;
+      const dir = posix.dirname(file);
+      const beside = files.filter((f) => f !== file && posix.dirname(f) === dir && /^Dockerfile/.test(posix.basename(f)) && !DEV_NAME.test(posix.basename(f)));
+      const { mounted, by } = composed(root, posix.normalize(file));
+      const script = /NODE_ENV/i.test(lines[i]) || !RUNS_DEV.test(lines[i]) ? null : scriptsAt(dir).dev;
+      const started = script ?? lines[i].match(DEV_START)?.[0] ?? '';
+      const unsure = DEV_NAME.test(base) ? `${base} is by its name the image for development${beside.length ? `, and ${beside[0]} is beside it` : ''}`
+        : beside.some((f) => /prod/i.test(posix.basename(f))) ? `${beside.find((f) => /prod/i.test(posix.basename(f)))} is beside it, and this one may be for development alone`
+          : mounted ? `${mounted} mounts the source over this image, as is done for development, and whether it is deployed too was not seen`
+            : by.length && by.every((f) => DEV_NAME.test(posix.basename(f))) ? `only ${by[0]} builds it, and whether it is deployed too was not seen`
+              : /\bnodemon\b/.test(started) && !DEV_START.test(started.replace(/\bnodemon\b/g, '')) ? WATCHES : null;
+      push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config', unsure);
       return;
     }
     let tokens;
@@ -904,7 +1091,7 @@ function debugConfig(root, push, gaps) {
       const vite = base.startsWith('vite') && isName(tokens[i], 'sourcemap') && isPunct(tokens[i + 1], ':') && (isName(tokens[i + 2], 'true') || (tokens[i + 2].type === 'str' && tokens[i + 2].value === 'inline'));
       const next = base.startsWith('next') && isName(tokens[i], 'productionBrowserSourceMaps') && isPunct(tokens[i + 1], ':') && isName(tokens[i + 2], 'true');
       if (!vite && !next) continue;
-      push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} turns on source maps for the production build${vite ? ' (build.sourcemap)' : ' (productionBrowserSourceMaps)'}: the maps are served with the app, and their sourcesContent is the original source, comments included. Turn them off unless the source is public; upload them to an error tracker instead.`, `Set ${vite ? "sourcemap to false (or 'hidden', and keep the .map files off the server)" : 'productionBrowserSourceMaps to false'}.`, 'config');
+      push('debug-mode', file, { line: tokens[i].line, column: tokens[i].column }, `${file}:${tokens[i].line} turns on source maps for the production build${vite ? ' (build.sourcemap)' : ' (productionBrowserSourceMaps)'}: the maps are served with the app, and their sourcesContent is the original source, comments included. Turn them off unless the source is public; upload them to an error tracker instead.`, `Set ${vite ? "sourcemap to false (or 'hidden', and keep the .map files off the server)" : 'productionBrowserSourceMaps to false'}.`, 'config', vite && tokens.some((t, k) => isName(t, 'lib') && isPunct(tokens[k + 1], ':') && isPunct(tokens[k + 2], '{')) ? 'this builds a library, which other projects take in and no site serves as it is' : publicMaps(file));
     }
   });
 }

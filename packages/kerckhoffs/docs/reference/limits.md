@@ -10,6 +10,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
 
+## lib/callers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `3` | Reads the caller to make a session or a line in a log, and refuses nobody. |
+
 ## lib/compose.js
 
 | Constant | Value | Comment in the source |
@@ -34,6 +40,22 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `MAX` | `1048576` (`1 << 20`) |  |
 
+## lib/flow.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `STEPS` | `6000` |  |
+| `DEEP` | `60` |  |
+| `CALLERS` | `30` |  |
+| `LARGEST` | `1500000` (`1_500_000`) |  |
+
+## lib/follow.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `6` |  |
+| `MANY` | `200` |  |
+
 ## lib/git.js
 
 | Constant | Value | Comment in the source |
@@ -48,11 +70,23 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `CACHE_BYTES` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 | `MAX_OBJECT` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 
+## lib/handlers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `4` |  |
+
 ## lib/issuers.js
 
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `MAX` | `1048576` (`1024 * 1024`) |  |
+
+## lib/key-in-error.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEPTH` | `6` |  |
 
 ## lib/live.js
 
@@ -78,6 +112,13 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `MAX` | `1048576` (`1 << 20`) |  |
+
+## lib/rows.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `40` |  |
+| `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
 
 ## lib/yaml.js
 

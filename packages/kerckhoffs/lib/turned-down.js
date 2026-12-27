@@ -4,11 +4,15 @@
 // a person (docs/explanation/how-sure.md). What was seen on the running app
 // stays a problem, and so does what the code of a Hono or Fastify app settles.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isSettled } from './app/weigh.js';
+import { byHand } from './by-hand.js';
 
 // wrong, read, and what most often made it wrong.
 const DOWN = {
   'client-derived-value': [9, 11, 'a check further on, or a field the caller is meant to choose'],
+  'cookie-flags': [12, 21, 'flags that a shared wrapper or a plugin adds'],
   'cors-origin': [11, 20, 'a sign-in that never travels in a cookie, so another site gains nothing'],
   csrf: [44, 50, 'a session cookie set to SameSite=Lax, which another site cannot send along'],
   'dockerfile-copies-env': [16, 28, 'a file that stays in a build stage and never reaches the final image'],
@@ -30,12 +34,50 @@ const DOWN = {
 };
 export const TURNED_DOWN = Object.keys(DOWN);
 
-export function turnDown(f) {
+// Worth doing, and nobody is harmed today where it is not done.
+const PRACTICE = new Set(['brief-missing', 'nosniff', 'referrer-policy']);
+
+// Words of a check of who is calling. Where a file has one, a report that such
+// a check is missing was wrong 6 times of 6 on projects the rule was not made from.
+const CALLER = /\b(?:401|403)\b|unauthori[sz]ed|forbidden|(?:require|check|verify|ensure|assert|is)_?(?:auth|admin|session|user|token|role|signed|owner)|auth(?:enticate|Middleware|Guard)|jwt|bearer|getSession|getUser|currentUser/i;
+const NEEDS_CALLER = new Set(['client-only-auth', 'deny-by-default']);
+const blank = (s) => s.replace(/[^\n]/g, ' ');
+function callerCheck(root, f) {
+  for (const { file } of f.where.locations ?? []) {
+    let text;
+    try { text = readFileSync(join(root, file), 'utf8'); } catch { continue; }
+    const code = text.replace(/\/\*[^]*?\*\//g, blank).replace(/(^|\s)\/\/.*$/gm, blank).replace(/^\s*import\b[^;\n]*$/gm, blank);
+    const line = code.split('\n').findIndex((l) => CALLER.test(l)) + 1;
+    if (line) return `${file}:${line}`;
+  }
+  return null;
+}
+
+// Of the reports read on projects the rule was not made from, these two kinds
+// were right in 1 of 23, and the others in 3 of 8.
+const ASIDE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
+function doubtOfKept(f) {
+  if (f.kerckhoffs.basis === 'name') return byHand(f, 'only its name says it is a secret, and such a value is most often a default for a database on the developer\'s own machine');
+  const file = f.where.locations?.[0]?.file ?? '';
+  return ASIDE.test(file) ? byHand(f, 'a key in a test, an example, a script or a document is most often made up') : f;
+}
+
+export function turnDown(f, root = null) {
+  if (f.severity === 'info') return f;
+  if (PRACTICE.has(f.check)) {
+    f.severity = 'info';
+    f.message = `Good practice, not a problem: ${f.message}`;
+    f.kerckhoffs = { ...f.kerckhoffs, goodPractice: true };
+    return f;
+  }
+  if (f.detection.includes('live') || isSettled(f)) return f;
+  f.kerckhoffs ??= {};
   const [wrong, read, cause] = DOWN[f.check] ?? [];
-  if (!read || f.severity === 'info' || f.detection.includes('live') || isSettled(f)) return f;
-  const why = `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`;
-  f.severity = 'info';
-  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
-  f.kerckhoffs = { ...f.kerckhoffs, byHand: { why } };
+  if (read) return byHand(f, `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`);
+  if (f.check === 'secret-in-repo') return doubtOfKept(f);
+  const seen = root && NEEDS_CALLER.has(f.check) ? callerCheck(root, f) : null;
+  if (!seen) return f;
+  byHand(f, `${seen} looks like the check of who is calling that this says is missing`);
+  f.kerckhoffs.byHand.seen = seen;
   return f;
 }

@@ -205,6 +205,24 @@ const MIG = 'supabase/migrations';
   ok('gap: a do block that runs row-level-security statements makes the report partial', r.status === 'partial' && /do block/.test(r.reason ?? ''), `status ${r.status}`);
 }
 {
+  // A block that switches row security on by a statement it puts together:
+  // the tables it names, or all there are when it takes them from the
+  // catalogue, may be closed by it. One it doesn't name is still open.
+  const said = (name, sql) => { const d = copy(R, name); writeFileSync(join(d, MIG, '20260106000000_loop.sql'), sql); return scan(d, { only: [R] }).findings.filter((f) => f.where.locations[0].file.startsWith('supabase/')); };
+  const of = (list, id) => list.find((f) => f.fingerprint.endsWith(`|${id}`));
+  const listed = said('loop-listed', "do $$ declare t text; begin foreach t in array array['orders', 'coupons'] loop execute format('alter table public.%I enable row level security', t); end loop; end $$;\n");
+  ok('loop: a table the block names may be closed, so it is by hand', of(listed, 'public.orders')?.severity === 'info' && !!of(listed, 'public.orders').kerckhoffs.byHand && of(listed, 'public.coupons')?.severity === 'info', JSON.stringify(listed.map((f) => [f.fingerprint, f.severity])));
+  ok('loop: a table it does not name is still a problem', of(listed, 'public.invoices')?.severity === 'error');
+  const all = said('loop-all', "do $$ declare r record; begin for r in select tablename from pg_tables where schemaname = 'public' loop execute format('alter table public.%I enable row level security', r.tablename); end loop; end $$;\n");
+  ok('loop: from the catalogue, every table of the schema it names may be closed', all.length === 3 && all.every((f) => f.severity === 'info'), JSON.stringify(all.map((f) => f.severity)));
+  const other = said('loop-other-schema', "do $$ declare r record; begin for r in select tablename from pg_tables where schemaname = 'private' loop execute format('alter table private.%I enable row level security', r.tablename); end loop; end $$;\n");
+  ok('loop: over another schema closes nothing here', other.length === 3 && other.every((f) => f.severity === 'error'), JSON.stringify(other.map((f) => f.severity)));
+  const off = said('loop-disables', "do $$ declare t text; begin foreach t in array array['orders'] loop execute format('alter table public.%I disable row level security', t); end loop; end $$;\n");
+  ok('loop: one that switches it off closes nothing', of(off, 'public.orders')?.severity === 'error');
+  const later = said('loop-then-off', "do $$ begin execute 'alter table public.orders enable row level security'; end $$;\nalter table public.orders disable row level security;\n");
+  ok('loop: switched off again after the block is a problem', of(later, 'public.orders')?.severity === 'error');
+}
+{
   const d = copy(R, 'unparseable');
   writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security nowait;\n');
   const r = scan(d, { only: [R] });
@@ -332,6 +350,14 @@ const PCHECKS = [RP, 'brief-missing'];
 
 // ---- public-key-open-table (k05) ----
 const K5 = 'public-key-open-table';
+{
+  const d = copy(K5, 'loop-perhaps', { tracked: true });
+  const open = scan(d, { only: [K5] }).findings.filter((f) => f.severity === 'error');
+  const [id, dir] = [open.find((f) => /row-level security is off/.test(f.message))?.where.resources[0].name, 'supabase/migrations'];
+  writeFileSync(join(d, dir, '29990101000000_loop.sql'), `do $$ begin execute format('alter table public.%I enable row level security', '${id?.split('.')[1]}'); end $$;\n`);
+  const f = scan(d, { only: [K5] }).findings.find((x) => x.where.resources[0].name === id);
+  ok('key: a table a block may have closed is by hand', !!id && f?.severity === 'info' && !!f.kerckhoffs.byHand, `${id} ${f?.severity}`);
+}
 {
   const d = copy(K5, 'no-key');
   writeFileSync(join(d, 'dist/assets/app-7c1e9a4b.js'), 'export const ready = true;\n');
@@ -513,7 +539,7 @@ for (const signup of [true, false]) {
   const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
   git('init', '-q');
   git('add', '-f', '.env');
-  const r = scan(d, { only: [SR] });
+  const r = scan(d, { only: [SR], measured: false });
   const got = r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
   ok('secret in repo: an .env committed before .gitignore covered it is still committed, and its key is an error (the index is read, not git run)', r.status === 'complete' && got === 'error .env:2, warning .env:3, warning .env:7, warning .env:8', got);
   const n = copy(SR, 'negated', { tracked: true, twin: 'clean' });

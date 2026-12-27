@@ -226,6 +226,7 @@ describe('a Kerckhoffs check that did not run', () => {
   it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {
     expect(parse({ byHand: { framework: 'Hono', why: 'x' } })).toMatchObject({ look: 'by-hand' });
     expect(parse({ word: { says: 'public', route: 'GET /x', checks: [] } })).toMatchObject({ look: 'owner-word' });
+    expect(parse({ goodPractice: true })).toMatchObject({ look: 'good-practice' });
     expect(parse({})).not.toHaveProperty('look');
   });
 

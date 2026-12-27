@@ -8,10 +8,12 @@ import { projects } from '../lib/supabase.js';
 import { briefFor, ownerColumnOf } from '../lib/brief.js';
 import * as functions from './functions.js';
 import * as columns from './privilege-columns.js';
+import { read as readMigrations } from '../lib/migrations.js';
 import { lex } from '../lib/sql.js';
 import { quoteIdent } from '../lib/pgwire.js';
 import { rollbackUnsafe, touches } from '../lib/rollback.js';
 
+const older = (functions) => [...functions].map(([id, f]) => [id, { ...f, older: true }]);
 const TIMED_OUT = ['57014', '55P03'];
 
 // Every function in the exposed schemas, with what checks/functions.js
@@ -126,15 +128,20 @@ async function g03(root, p, db, out, only, reach) {
   }
   const read = new Map();
   const undecided = new Map();
+  // The catalogue read gives no argument names and no policies, and only the
+  // exposed schemas: a body from the migrations may be older than what runs.
+  const written = readMigrations(root, p);
+  const functionsIn = new Map([...older(written.functions), ...rows.map((r) => [`${r[0]}.${r[1]}`, { language: r[4], body: r[5], overloaded: rows.some((o) => o !== r && o[0] === r[0] && o[1] === r[1]) }])]);
+  const tablesIn = [...written.tables.values(), written.storage.objects];
   for (const [schema, name, prosecdef, searchPath, language, body, trigger, exA, exU, usA, usU, args] of rows) {
     const id = `${schema}.${name}`;
     const catalogue = { prosecdef: bool(prosecdef), searchPath: bool(searchPath), execute: { anon: bool(exA), authenticated: bool(exU) }, usage: { anon: bool(usA), authenticated: bool(usU) } };
-    const f = { schema, name, definer: catalogue.prosecdef, searchPath: catalogue.searchPath, trigger: bool(trigger), language, body };
+    const f = { schema, name, definer: catalogue.prosecdef, searchPath: catalogue.searchPath, trigger: bool(trigger), language, body, args: written.functions.get(id)?.args, returns: written.functions.get(id)?.returns };
     const roles = functions.ROLES.filter((r) => catalogue.execute[r] && catalogue.usage[r]);
     if (!read.has(id)) read.set(id, []);
     read.get(id).push({ catalogue, trigger: f.trigger, args });
     try {
-      const r = functions.judge(p, f, roles, { where: { resources: [{ kind: 'function', name: id }] }, detection: ['live'], extra: { liveDb: { catalogue, attempts: [] } } });
+      const r = functions.judge(p, f, roles, { where: { resources: [{ kind: 'function', name: id }] }, detection: ['live'], extra: { liveDb: { catalogue, attempts: [] } }, functions: functionsIn, tables: tablesIn });
       if (r.note) {
         out.notes.push(r.note);
         undecided.set(`function-definer-exposed|${id}`, `the database's ${id} has a body in ${language ?? 'a form'} that is not read`);
@@ -295,6 +302,9 @@ async function g05(root, p, db, out, reach) {
     bodies.set(fn, { body });
   }
   const live = new Set();
+  const written = readMigrations(root, p);
+  // The columns of a table with row-level security off are not read.
+  const about = { ...columns.aboutOf(written), older: true, columns: (id) => (tables.get(id)?.columns.size ? tables.get(id).columns : undefined) };
   for (const [id, t] of tables) {
     if (!t.rls || undecided.has(id)) continue;
     const reach = (role, cmd) => t.usage[role] && t.any[cmd][role];
@@ -306,7 +316,8 @@ async function g05(root, p, db, out, reach) {
         listFrom: prot.from,
         reach,
         writable,
-        functions: bodies,
+        functions: new Map([...older(written.functions), ...bodies]),
+        about,
         detection: ['live'],
         extra: (cmd, cols) => ({ liveDb: { catalogue: catalogue(cols), attempts: [] } }),
       })) {
@@ -369,7 +380,7 @@ function whyColumns(id, k, t) {
   }
   const holders = functions.ROLES.filter((r) => t.usage[r] && present.some((c) => t.privileges.get(c)[cmd][r]));
   if (!holders.length) return { why: `the database says neither anon nor authenticated may ${cmd} ${present.join(', ')} on ${id}`, unreachable: false };
-  const admits = t.policies.some((x) => x.permissive && (x.cmd === cmd || x.cmd === 'all') && holders.some((r) => x.roles.includes(r) || x.roles.includes('public')) && (x.check ?? (cmd === 'update' ? x.using : null)));
+  const admits = t.policies.some((x) => x.permissive && (x.cmd === cmd || x.cmd === 'all') && holders.some((r) => x.roles.includes(r) || x.roles.includes('public')) && (x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null)));
   if (!admits) return { why: `the database has no permissive ${cmd} policy on ${id} that admits ${holders.join(' or ')}`, unreachable: false };
   return { why: `the database's ${cmd} policies on ${id} pin ${present.join(', ')}`, unreachable: false };
 }

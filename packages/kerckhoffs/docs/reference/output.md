@@ -92,6 +92,8 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `byHand` | `object` | no | On an info finding: something to check by hand and not a problem yet, because its check, or the way this one was found, is wrong too often to say more. docs/explanation/how-sure.md has what was measured for each check. |
 | `byHand.framework` | `"Hono"`, `"Fastify"` | no | Where the doubt is about how an app on that framework was read. |
 | `byHand.why` | `string` | yes | What it is unsure of. |
+| `byHand.seen` | `string` | no | The file and line to look at first: what looks like the thing the finding says is missing. |
+| `goodPractice` | `true` | no | On an info finding: worth doing, and not a problem where it is not done. |
 | `word` | `object` | no | On an owner-word finding: what kerckhoffs.config.json says that the code does not prove. |
 | `word.says` | `"public"`, `"admin"` | yes |  |
 | `word.route` | `string` | no |  |

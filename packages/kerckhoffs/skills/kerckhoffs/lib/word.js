@@ -15,7 +15,7 @@ import { currentScan, CONFIG } from './scope.js';
 export const CHECK = 'owner-word';
 // The checks that ask who may call a route. A public one may still be flooded,
 // fed a bad price or made to fetch an address.
-const WHO = new Set(['unauthenticated-write', 'deny-by-default', 'object-ownership', 'client-only-auth']);
+const WHO = new Set(['unauthenticated-write', 'unauthenticated-read', 'deny-by-default', 'object-ownership', 'client-only-auth']);
 const word = () => currentScan()?.word ?? { publicRoutes: [], adminChecks: [] };
 
 const same = (entry, method, path) => {

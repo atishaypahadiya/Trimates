@@ -112,7 +112,15 @@ export function fnAt(tokens, i) {
   const async = isName(tokens[j], 'async');
   if (async) j++;
   if (isName(tokens[j], 'function')) { j++; if (tokens[j]?.type === 'name') j++; }
-  if (isPunct(tokens[j], '<')) { while (j < tokens.length && !isPunct(tokens[j], '>')) j++; j++; }
+  // <S extends z.ZodType<any, any>, T>
+  if (isPunct(tokens[j], '<')) {
+    for (let angle = 0; j < tokens.length; j++) {
+      if (isPunct(tokens[j], '<')) angle++;
+      else if (tokens[j].type === 'punct' && /^>{1,3}$/.test(tokens[j].value)) angle -= tokens[j].value.length;
+      if (angle <= 0) break;
+    }
+    j++;
+  }
   if (!isPunct(tokens[j], '(')) return null;
   const pe = closing(tokens, j);
   if (pe < 0) return null;
@@ -197,6 +205,8 @@ function rewrite(tokens, from, to, rules) {
 
 const reqDot = (like, req, field) => [tok(like, 'name', req), tok(like, 'punct', '.'), tok(like, 'name', field)];
 const notMember = (t, i) => !isPunct(t[i - 1], '.') && !isPunct(t[i - 1], '?.');
+// The bracket at i opens a group, (await x).y, and not what a call is handed.
+const groups = (t, i) => isPunct(t[i], '(') && !['>', ')', ']', '?.'].some((p) => isPunct(t[i - 1], p)) && (t[i - 1]?.type !== 'name' || isName(t[i - 1], ['return', 'await', 'typeof', 'void', 'in', 'of', 'case', 'throw', 'yield', 'else', 'default']));
 const plain = (t, i) => notMember(t, i) && !isPunct(t[i + 1], ':');
 
 // Rules for a route handler. req: the request's name; params: the name the
@@ -218,10 +228,10 @@ function handlerRules(req, params, ctx, searchNames) {
   };
   const body = (t, i) => isName(t[i], 'await') && isName(t[i + 1], req) && isPunct(t[i + 2], '.') && isName(t[i + 3], ['json', 'formData']) && isPunct(t[i + 4], '(') && isPunct(t[i + 5], ')');
   return [
-    { match: (t, i) => { if (!isPunct(t[i], '(') || !isName(t[i + 1], 'await')) return 0; const n = P(t, i + 2); return n && isPunct(t[i + 2 + n], ')') ? n + 3 : 0; }, make: (t, i) => reqDot(t[i + 2], req, 'params') },
+    { match: (t, i) => { if (!groups(t, i) || !isName(t[i + 1], 'await')) return 0; const n = P(t, i + 2); return n && isPunct(t[i + 2 + n], ')') ? n + 3 : 0; }, make: (t, i) => reqDot(t[i + 2], req, 'params') },
     { match: (t, i) => { if (!isName(t[i], 'await')) return 0; const n = P(t, i + 1); return n ? n + 1 : 0; }, make: (t, i) => reqDot(t[i + 1], req, 'params') },
     { match: P, make: (t, i) => reqDot(t[i], req, 'params') },
-    { match: (t, i) => (isPunct(t[i], '(') && body(t, i + 1) && isPunct(t[i + 7], ')') ? 8 : 0), make: (t, i) => reqDot(t[i + 2], req, 'body') },
+    { match: (t, i) => (groups(t, i) && body(t, i + 1) && isPunct(t[i + 7], ')') ? 8 : 0), make: (t, i) => reqDot(t[i + 2], req, 'body') },
     { match: (t, i) => (body(t, i) ? 6 : 0), make: (t, i) => reqDot(t[i + 1], req, 'body') },
     { match: (t, i) => { const n = SP(t, i); return n && isPunct(t[i + n], '.') && isName(t[i + n + 1], 'get') && isPunct(t[i + n + 2], '(') && t[i + n + 3]?.type === 'str' && isPunct(t[i + n + 4], ')') ? n + 5 : 0; },
       make: (t, i, n) => [...reqDot(t[i], req, 'query'), tok(t[i + n - 2], 'punct', '.'), tok(t[i + n - 2], 'name', t[i + n - 2].value)] },

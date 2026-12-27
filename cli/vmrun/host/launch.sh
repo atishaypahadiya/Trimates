@@ -58,10 +58,12 @@ said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'g
 bash "$here/shared-machine.sh" "$name"
 
 cleanup() {
-  local code=$?
+  local code=$? listed
   if [[ $keep == true ]]; then
     say "kept $name (limactl delete -f $name when done)"
-  elif limactl list -q 2>/dev/null | grep -qx "$name"; then
+  # Read whole before it is searched: a grep that leaves at its match kills limactl in the middle of its list, which
+  # pipefail takes for "not listed".
+  elif ! listed=$(limactl list -q 2>/dev/null) || grep -qx "$name" <<<"$listed"; then
     limactl delete -f "$name" >>"$log" 2>&1 || say "could not delete $name"
   fi
   rm -f "$out/tool.tgz"
