@@ -195,6 +195,29 @@ is('SQL with or between the id and the caller', app("app.delete('/notes/:id', re
 is('a helper that has nothing to do where there is no row', route('DELETE', `  await gate(id);\n${gone}`, helper('  if (!note) return;\n  if (note.userId !== session.user.id) throw new Error("no");'), GATE), 'tied', 'lib/gate.ts:7');
 is('a row that is not there, and nothing else asked', route('DELETE', `  if (!(await db.note.findUnique({ where: { id } }))) return new Response(null, { status: 404 });\n${gone}`), 'loose');
 
+const ORDER = { 'src/order.js': "import { pool } from './db.js';\nconst set = (table, id, values) => pool.save(table, id, values);\nexport class Order { static update(id, values) { return set('orders', id, values); } static async take(id, by) { await pool.query('delete from notes where id = $1 and user_id = $2', [id, by]); } }\n", 'schema.sql': `${SQL}create table orders (id uuid primary key, user_id uuid not null);\n` };
+const order = (code) => app(`import { Order } from './order.js';\n${code}`, ORDER);
+is('a model of its own, by an id', order("app.post('/orders/:id/cancel', requireAuth, async (req, res) => { await Order.update(req.params.id, { status: 'x' }); res.end(); });"), 'loose');
+is('a model of its own, whose code holds the row', order("app.post('/notes/:id/take', requireAuth, async (req, res) => { await Order.take(req.params.id, req.userId); res.end(); });"), 'tied');
+is('a word that was sent goes to code that is not here', route('POST', '  const { text } = await request.json();\n  await summarize(text);\n  return Response.json({});', {}, "import { summarize } from '@acme/words';\n"), 'nothing');
+is('an id goes to code that is not here', route('POST', '  await archive(id);\n  return Response.json({});', {}, "import { archive } from '../../../../lib/missing';\n"), 'unsure');
+is('a route after one like that says nothing of it', app("import { archive } from './missing.js';\napp.post('/a/:id', requireAuth, async (req, res) => { await pool.query('select 1 from notes'); archive(req.params.id); res.end(); });\napp.post('/b', requireAuth, async (req, res) => { await pool.query('delete from notes where user_id = $1', [req.userId]); res.end(); });"), 'unsure');
+
+// Ties that look real and are not, and one that looks like none and is.
+is('the owner is what the body says', route('DELETE', `  const { userId } = await request.json();\n  await db.note.deleteMany({ where: { id, userId } });\n  return Response.json({});`), 'loose');
+is('the owner is what the body says, compared', route('DELETE', `  const { userId } = await request.json();\n  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId !== userId) return new Response(null, { status: 403 });\n${gone}`), 'loose');
+is('the body, before the session', route('DELETE', '  const { userId } = await request.json();\n  const owner = userId ?? session.user.id;\n  await db.note.deleteMany({ where: { id, userId: owner } });\n  return Response.json({});'), 'loose');
+is('compared with a column the table does not have', app("app.delete('/notes/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from notes where id = $1', [req.params.id]);\n  if (rows[0].ownerId != req.userId) return res.status(403).end();\n  await pool.query('delete from notes where id = $1', [req.params.id]);\n  res.end();\n});"), 'unsure');
+is('compared only where the row has an owner', route('DELETE', `  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId && note.userId != session.user.id) return new Response(null, { status: 403 });\n${gone}`), 'unsure');
+is('compared with undefined', route('DELETE', `  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId == undefined) return new Response(null, { status: 403 });\n${gone}`), 'loose');
+is('two rows compared with each other', route('DELETE', `  const note = await db.note.findUnique({ where: { id } });\n  const owner = await db.user.findUnique({ where: { id: note.userId } });\n  if (note.userId !== owner.id) return new Response(null, { status: 403 });\n${gone}`), 'loose');
+is('the check stands after the write', route('PATCH', '  const { text } = await request.json();\n  await db.note.update({ where: { id }, data: { text } });\n  const note = await db.note.findUnique({ where: { id } });\n  if (note.userId !== session.user.id) return new Response(null, { status: 403 });\n  return Response.json(note);'), 'loose');
+is('a helper that is asked after the write', route('DELETE', '  await db.note.delete({ where: { id } });\n  await assertCanWrite(id);\n  return Response.json({});', guards, USE), 'loose');
+is('SQL with the caller in an or', app("app.get('/notes/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from notes where id = $1 and (user_id = $2 or body is not null)', [req.params.id, req.userId]);\n  res.json(rows[0]);\n});"), 'loose');
+is('SQL with the caller in one half of an or', app("app.get('/notes/:id', requireAuth, async (req, res) => {\n  const { rows } = await pool.query('select * from notes where id = $1 or (id = $1 and user_id = $2)', [req.params.id, req.userId]);\n  res.json(rows[0]);\n});"), 'loose');
+is('the caller in an or beside the id', route('GET', '  return Response.json(await db.note.findFirst({ where: { id, OR: [{ userId: session.user.id }, { text: { not: "" } }] } }));'), 'loose');
+is('an update whose count nobody looks at', app("app.put('/notes/:id', requireAuth, async (req, res) => {\n  await pool.query('update notes set body = $1 where id = $2 and user_id = $3', [req.body.text, req.params.id, req.userId]);\n  res.json({ ok: true });\n});"), 'tied', 'src/app.js:7');
+
 {
   const root = join(base, 'note');
   const files = { ...LIB, 'package.json': '{"name":"t","dependencies":{"next":"15.0.0"}}' };

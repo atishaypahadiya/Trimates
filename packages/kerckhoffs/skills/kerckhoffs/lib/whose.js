@@ -46,6 +46,7 @@ const PICKS = /^(?:find\w*|count|aggregate|groupBy|exists|distinct|first|get|sel
 const CHANGES = /^(?:update\w*|delete\w*|upsert\w*|remove|destroy|del|replaceOne|findOneAnd\w+|findByIdAnd\w+|set|increment|decrement|restore)$/;
 const ADDS = /^(?:create\w*|insert\w*|add|bulkCreate)$/;
 const NOT = /^\$?(?:not|none|ne|nin|notIn|neq|notInArray|notExists|isNot|whereNot|gte?|lte?|gt|lt)$/i;
+const BUILT_IN = /^(?:String|Number|parseInt|parseFloat|BigInt|Boolean|(?:de|en)codeURI(?:Component)?|isNaN|fetch|set(?:Timeout|Interval|Immediate)|structuredClone|revalidate\w*)$/;
 const LEAVES = /^(?:redirect|permanentRedirect|notFound|unauthorized|forbidden|abort)$/;
 const ANSWERS = /^(?:json|send|jsonp|end|render|download|sendFile|write)$/;
 
@@ -68,6 +69,55 @@ const oneOf = (list) => {
 const all = (list) => list.reduce(both, NONE);
 const sent = (name) => label({ from: new Set([name]), whole: name });
 const lineOf = (f, n) => ({ file: f.file, line: n.loc.start.line });
+
+const ASKED = { me: false, ids: EMPTY, any: EMPTY };
+const join = (list) => list.reduce((x, y) => ({ me: x.me || y.me, ids: plus(x.ids, y.ids), any: plus(x.any, y.any), open: x.open || y.open }), ASKED);
+// One of several: it is the caller's only where each of them is.
+const either = (list) => ({ ...join(list), me: list.some((x) => x.me) && list.every((x) => x.me || x.open && !x.ids.size) });
+
+// The parts of a condition in SQL that a word stands between, outside of
+// brackets: [from, to] in the text.
+function partsAt(text, from, to, word) {
+  const out = [];
+  let deep = 0;
+  let start = from;
+  let between = false;
+  for (let i = from; i < to; i++) {
+    if (text[i] === "'") { const end = text.indexOf("'", i + 1); i = end < 0 || end > to ? to : end; continue; }
+    if (text[i] === '(') deep++;
+    if (text[i] === ')') deep--;
+    if (deep || /\w/.test(text[i - 1] ?? '')) continue;
+    const said = text.slice(i, i + 8).match(/^(or|and|between|case|end)\b/i)?.[1].toLowerCase();
+    if (said === 'between') between = true;
+    else if (said === 'and' && between) between = false;
+    else if (said === word) { out.push([start, i]); start = i + word.length; }
+  }
+  return [...out, [start, to]];
+}
+const closes = (text, at, to) => { let deep = 0; for (let i = at; i < to; i++) { if (text[i] === '(') deep++; if (text[i] === ')' && !--deep) return i; } return to; };
+
+// Where the condition after a where ends.
+const partsEnd = (text, where) => { let deep = 0; for (let i = where; i < text.length; i++) { if (text[i] === '(') deep++; if (text[i] === ')' && --deep < 0) return i; if (!deep && /^\s(?:group\s+by|order\s+by|limit|returning|union|offset|for\s+update|on\s+conflict)\b/i.test(text.slice(i, i + 14))) return i; } return text.length; };
+
+// What a condition in SQL asks, told from what each of its values does.
+function askedIn(text, from, to, of) {
+  while (/\s/.test(text[from] ?? '') && from < to) from++;
+  while (to > from && /\s/.test(text[to - 1])) to--;
+  if (text[from] === '(' && closes(text, from, to) === to - 1) return askedIn(text, from + 1, to - 1, of);
+  for (const [word, make] of [['or', either], ['and', join]]) {
+    const parts = partsAt(text, from, to, word);
+    if (parts.length > 1) return make(parts.map(([a, b]) => askedIn(text, a, b, of)));
+  }
+  const inner = text.slice(from, to).search(/\(\s*select\b/i);
+  if (inner >= 0) {
+    const end = closes(text, from + inner, to);
+    const where = text.slice(from, end).search(/\bwhere\b/i);
+    if (where >= 0) return join([of(from, from + where), askedIn(text, from + where + 5, end, of), of(end, to)]);
+  }
+  return { ...of(from, to), open: OPEN.test(text.slice(from, to)) };
+}
+
+const plainName = (c) => c.replaceAll('_', '').toLowerCase();
 
 export class Whose {
   constructor(root, flow, rows) { this.root = root; this.flow = flow; this.rows = rows; this.owned = new Map(); }
@@ -180,6 +230,7 @@ export class Whose {
     this.put = new Map();
     this.stack = [];
     this.cut = false;
+    this.lost = null;
     this.labels = new Map();
     const top = { id: 0, fn: null, f: null, fns: new Set(), params: new Map(), up: null };
     this.top = top;
@@ -428,10 +479,27 @@ export class Whose {
       return n.operator[0] === '!' ? say(v.own, v.not) : say(v.not, v.own);
     }
     if (eq) {
+      const gone = a.me && this.missing(n.right, frame) || b.me && this.missing(n.left, frame);
+      if (gone) return label({ from: sum.from, me: sum.me, maybe: { keys: sum.from, why: `it is compared with ${gone}, which the table does not have (${frame.f.file}:${n.loc.start.line})` } });
       const keys = plus(this.same(a, b, n, frame.f), plus(a.own, b.own));
       return n.operator[0] === '!' ? say(NO_PLACE, keys) : say(keys, NO_PLACE);
     }
     return /^[<>]/.test(n.operator) ? say(sum.own, NO_PLACE) : say(NO_PLACE, NO_PLACE);
+  }
+
+  // note.ownerId, where a declared table has no such column.
+  missing(node, frame) {
+    const n = bare(node);
+    const name = isMember(n) && !n.computed ? n.property.name : null;
+    const on = name ? bare(n.object) : null;
+    if (!on || isMember(on) && !on.computed) return null;
+    const acc = [...this.eval(on, frame).acc];
+    const t = acc.length === 1 ? acc[0].table : null;
+    if (!t || t.unread || !t.cols.size || t.kind === 'mongoose' || isMember(bare(on.object)) && !on.computed) return null;
+    const has = [...t.cols.keys(), ...[...t.cols.values()].map((c) => c.as).filter(Boolean), ...t.rels.keys()].some((c) => plainName(c) === plainName(name));
+    const f = this.flow.open(acc[0].at.file);
+    const said = acc[0].said ?? (f && acc[0].node ? f.text.slice(acc[0].node.start, acc[0].node.end) : name);
+    return has || /\bjoin\b/i.test(said) || new RegExp(`\\b${name}\\b`).test(said) ? null : frame.f.text.slice(n.start, n.end);
   }
 
   // Where one of two is enough, both have to show it, unless the other is
@@ -521,13 +589,25 @@ export class Whose {
     return got;
   }
 
+  // Whether the code of a method asks the database itself.
+  reaches(n, code, frame) {
+    if (this.stack.length > DEEP || this.stack.some((x) => x.fn === bare(code.node))) return false;
+    const [accesses, ties, doubts, steps] = [this.accesses.length, this.ties.length, this.doubts.length, this.steps];
+    this.enter(bare(code.node), code.f, n.arguments.map((a) => this.eval(a, frame)), { up: this.top, call: n, from: frame });
+    const did = this.accesses.length > accesses;
+    this.accesses.length = accesses; this.ties.length = ties; this.doubts.length = doubts; this.steps = steps;
+    return did;
+  }
+
   call(n, frame) {
     const { f } = frame;
     const { root, links } = linksOf(n);
     const last = links.at(-1);
     const name = last.name ?? '';
     const op = this.accessOf(n, frame);
-    if (op) {
+    // A model of the project's own is read before it is taken for a library's.
+    const code = op && !op.table && !last.first ? this.flow.def(n.callee, f) : null;
+    if (op && !(code?.node && isFn(bare(code.node)) && this.reaches(n, code, frame))) {
       for (const l of links) for (const a of l.args ?? []) this.walk(a, frame);
       return this.record(op, n, frame);
     }
@@ -572,7 +652,7 @@ export class Whose {
       this.doubts.push({ frame, block: this.blockOf(n, f), keys: new Map([...sum.from].map((k) => [k, null])), why: maybe.why, time: ++this.time });
       return label({ maybe, from: sum.from });
     }
-    if (sum.from.size && !d && last.first && root?.type === 'Identifier' && !/^(?:String|Number|parseInt|BigInt|Boolean|decodeURIComponent|encodeURIComponent|isNaN|fetch|revalidate\w*)$/.test(name)) this.lost ??= name;
+    if (!d && last.first && root?.type === 'Identifier' && !BUILT_IN.test(name) && [...sum.from].some((k) => IDISH.test(k))) this.lost ??= name;
     // What a package makes of a value is still that value: z.parse(body).
     const kept = both(on.props && !given.length ? on : { ...both(on, sum) }, this.flat(seen));
     return kept === NONE ? NONE : label({ ...kept, req: undefined });
@@ -596,10 +676,7 @@ export class Whose {
   // column that holds an id is held to.
   cond(node, frame, column = null) {
     const n = bare(node);
-    const none = { me: false, ids: EMPTY, any: EMPTY };
-    const join = (list) => list.reduce((x, y) => ({ me: x.me || y.me, ids: plus(x.ids, y.ids), any: plus(x.any, y.any), open: x.open || y.open }), none);
-    // One of several: it is the caller's only where each of them is.
-    const either = (list) => { const j = join(list); return { ...j, me: list.length > 0 && list.some((x) => x.me) && list.every((x) => x.me || x.open && !x.ids.size) }; };
+    const none = ASKED;
     if (!n) return none;
     const f = frame.f;
     if (n.type === 'ObjectExpression') return join(n.properties.map((p) => {
@@ -730,7 +807,9 @@ export class Whose {
         const byId = /ById|ByPk/.test(links[i].name);
         const options = this.rows.object(arg(links[i], links[i].name === 'update' ? 1 : 0), f);
         const own = t?.kind === 'sequelize' || !t && /^(?:findAll|update|destroy|findAndCountAll)$/.test(links[i].name) || !!options && options.properties.length > 0 && !!this.rows.prop(options, 'where');
-        const conds = verb.adds ? [] : byId ? [this.cond(arg(links[i]), frame, 'id')] : own ? [this.cond(this.rows.prop(options, 'where'), frame)] : [this.cond(arg(links[i]), frame)];
+        const first = bare(arg(links[i]));
+        const byArg = !t && !!first && first.type !== 'ObjectExpression' && links[i].args.length > 1;
+        const conds = verb.adds ? [] : byId || byArg ? [this.cond(arg(links[i]), frame, 'id')] : own ? [this.cond(this.rows.prop(options, 'where'), frame)] : [this.cond(arg(links[i]), frame)];
         return { ...verb, table: t ?? this.tableNamed(called), name: t?.name ?? called, conds, under: verb.adds ? under(t, arg(links[i])) : [], node: links[i].node };
       }
     }
@@ -768,19 +847,18 @@ export class Whose {
     }).filter((p) => p.node);
     const where = said.search(/\bwhere\b/i);
     const columnBefore = (at) => said.slice(0, at).match(/["`]?(\w+)["`]?\s*(?:=|\bin\b|\bis\b)\s*(?:any\s*)?\(?\s*(?:\$\w+\s*,\s*)*$/i)?.[1] ?? null;
-    const base = { write: verb === 'update' || verb === 'delete', adds: verb === 'insert', verb, table: t, name, node };
+    const base = { write: verb === 'update' || verb === 'delete', adds: verb === 'insert', verb, table: t, name, node, said };
     if (verb === 'insert' && where < 0) {
       const columns = said.match(/\binto\s+[\w."`[\]]+\s*\(([^)]*)\)/i)?.[1].split(',').map((c) => c.replace(/["`\s[\]]/g, '')) ?? [];
       const under = params.map((p, k) => ({ column: columns[k], v: this.eval(p.node, frame) })).filter((x) => x.column && IDISH.test(x.column) && x.v.from.size).map((x) => { const table = this.parentBy(t, x.column); return { v: x.v, table, name: table?.name ?? (OWNER.test(x.column) ? 'users' : x.column) }; });
       return { ...base, conds: [], under };
     }
-    // where a = $1 or b = $2 holds the row to neither.
-    const loose = /\bwhere\b(?:(?!\band\b)[\s\S])*\bor\b/i.test(said) && !/\bwhere\b[\s\S]*\band\b/i.test(said);
-    const conds = params.filter((p) => where >= 0 && p.q.index > where || /\bon\b[^$?]*$/i.test(said.slice(0, p.q.index))).map((p) => {
+    const of = (from, to) => join(params.filter((p) => p.q.index >= from && p.q.index < to).map((p) => {
       const c = this.cond(p.node, frame, columnBefore(p.q.index));
-      const not = /(?:<>|!=|\bnot\s+in\s*\()\s*$/i.test(said.slice(0, p.q.index));
-      return not ? { me: false, ids: EMPTY, any: c.any } : loose ? { ...c, me: false } : c;
-    });
+      return /(?:<>|!=|\bnot\s+in\s*\()\s*$/i.test(said.slice(0, p.q.index)) ? { ...ASKED, any: c.any } : c;
+    }));
+    const end = where < 0 ? said.length : partsEnd(said, where);
+    const conds = where < 0 ? [] : [askedIn(said, where + 5, end, of), join(params.filter((p) => p.q.index < where && /\bon\b[^$?]*$/i.test(said.slice(0, p.q.index))).map((p) => this.cond(p.node, frame, columnBefore(p.q.index))))];
     return { ...base, conds };
   }
 }
