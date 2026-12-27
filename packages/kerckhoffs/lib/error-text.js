@@ -27,7 +27,7 @@ const names = (p) => (!p ? [] : p.type === 'Identifier' ? [p.name] : p.type === 
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test(n?.type ?? '') || n?.type === 'BlockStatement' && /^(?:Return|Throw)Statement$/.test(n.body.at(-1)?.type ?? '');
 
 // A read of a name: no key, no property of something else, no declaration.
-const reads = (n, up) => n.type === 'Identifier' && !(isMember(up) && up.property === n && !up.computed) && !(up?.type === 'ObjectProperty' && up.key === n && up.value !== n && !up.shorthand);
+const reads = (n, up) => n.type === 'Identifier' && !(isFn(up) && up.params.includes(n)) && !(isMember(up) && up.property === n && !up.computed) && !(up?.type === 'ObjectProperty' && up.key === n && up.value !== n && !up.shorthand);
 const LITTLE = /^(?:name|code|status|statusCode|issues|errors|flatten|format|expose|constructor)$/;
 const FILLS = /^(?:push|unshift|add|set|append|assign)$/;
 // Whether an identifier at the end of a path is only asked about there, or

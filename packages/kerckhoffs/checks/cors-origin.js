@@ -32,7 +32,8 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { isAside } from '../lib/aside.js';
-import { whole } from '../lib/app/origin.js';
+import { echoed } from '../lib/origin-read.js';
+import { parseText } from '../lib/parse.js';
 import { projectOf } from '../lib/refs.js';
 
 export const CHECK = 'cors-origin';
@@ -109,6 +110,12 @@ function originOption(tokens, a, b) {
     }
   }
   if (suffix) return { how: 'loose', why: `the origin is tested with endsWith(${suffix})`, doubt: `what ${suffix} holds was not seen: with no dot in front it lets a look-alike pass` };
+  // const RE = /example\.com/, asked as RE.test(origin)
+  for (let k = 0; k < range.length; k++) {
+    if (range[k].type !== 'name' || !isDot(range[k + 1]) || !isName(range[k + 2], 'test') || !isPunct(range[k + 3], '(') || !ofOrigin(range, k + 4, closing(range, k + 3) - 1, known)) continue;
+    const re = tokens.find((t, q) => t.type === 'regex' && isPunct(tokens[q - 1], '=') && isName(tokens[q - 2], range[k].value));
+    if (re && !/^\/\^.*\$\/[a-z]*$/.test(re.value)) return { how: 'loose', why: `the pattern ${re.value} is not anchored at both ends, so any origin containing it matches` };
+  }
   // cb(null, true) or cb(null, origin) with no test before it.
   const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test'].includes(t.value) && isDot(range[k - 1])) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
   const answersAll = range.some((t, k) => t.type === 'name' && isPunct(range[k + 1], '(') && isName(range[k + 2], 'null') && isPunct(range[k + 3], ',') && (isName(range[k + 4], 'true') || (param && isName(range[k + 4], param))) && isPunct(range[k + 5], ')'));
@@ -182,77 +189,6 @@ function endOf(tokens, a, b) {
   return b;
 }
 
-// How a..b tests the Origin: exact where all of it is compared, loose (the
-// token) where a look-alike passes, unread where a part of it is compared.
-function testsOf(tokens, a, b, known) {
-  const out = { exact: false, loose: null, unread: false };
-  for (let k = a; k <= b; k++) {
-    const t = tokens[k];
-    if (t.type === 'punct' && ['===', '!=='].includes(t.value)) {
-      const left = known.get(tokens[k - 1]?.type === 'name' && !isDot(tokens[k - 2]) && !isName(tokens[k - 2], 'typeof') ? tokens[k - 1].value : '') ?? null;
-      const right = known.get(tokens[k + 1]?.type === 'name' && !isDot(tokens[k + 2]) && !isPunct(tokens[k + 2], '(') && !isPunct(tokens[k + 2], '[') ? tokens[k + 1].value : '') ?? null;
-      const other = left ? tokens[k + 1] : right ? tokens[k - 1] : null;
-      if (!other || left && right) continue;
-      if (other.type === 'str' && other.value && other.value !== 'null') { if ((left ?? right) === 'direct') out.exact = true; else out.unread = true; }
-      else if (other.type === 'name' && !isName(other, ['undefined', 'null', 'true', 'false'])) out.unread = true;
-      continue;
-    }
-    // A pattern written where it is used: /^https:\/\/app\.example$/.test(origin).
-    if (t.type === 'regex' && isDot(tokens[k + 1]) && isName(tokens[k + 2], ['test', 'exec']) && isPunct(tokens[k + 3], '(')) {
-      const kind = ofOrigin(tokens, k + 4, closing(tokens, k + 3) - 1, known);
-      if (!kind) continue;
-      if (!whole(t.value.replace(/^\/|\/[a-z]*$/g, ''))) out.loose ??= tokens[k + 2]; else if (kind === 'direct') out.exact = true; else out.unread = true;
-      continue;
-    }
-    if (t.type !== 'name' || !isDot(tokens[k - 1]) || !isPunct(tokens[k + 1], '(')) continue;
-    const from = LOOSE.has(t.value) || t.value === 'has' || t.value === 'test' ? ofOrigin(tokens, chainStart(tokens, k - 1, a), k - 2, known) : null;
-    if (from && LOOSE.has(t.value)) { if (from === 'direct' && wholeHost(tokens, k)) out.exact = true; else out.loose ??= t; continue; }
-    if (!from && ['has', 'includes', 'indexOf', 'test', 'some', 'find', 'every'].includes(t.value)) {
-      const close = closing(tokens, k + 1);
-      const args = close > 0 ? parts(tokens, k + 1, close) : [];
-      const kind = args.length === 1 ? ofOrigin(tokens, ...args[0], known) : null;
-      if (kind === 'direct' && ['has', 'includes'].includes(t.value)) out.exact = true;
-      else if (kind || tokens.slice(k + 2, close).some((x) => x.type === 'name' && known.has(x.value))) out.unread = true;
-    }
-  }
-  return out;
-}
-
-// if (origin && !allowed(origin)) return: a function of the file's own that is
-// asked about the Origin in a condition, and whether it compares it whole.
-function guardOf(tokens, from, to, known) {
-  for (let i = from; i <= to; i++) {
-    if (tokens[i].type !== 'name' || !isPunct(tokens[i + 1], '(') || isDot(tokens[i - 1]) || isName(tokens[i], ['if', 'while', 'switch', 'String', 'URL', 'Boolean', 'Headers', 'Response'])) continue;
-    const close = closing(tokens, i + 1);
-    const args = close > 0 ? parts(tokens, i + 1, close) : [];
-    const kind = args.length === 1 ? ofOrigin(tokens, ...args[0], known) : null;
-    if (!kind) continue;
-    let open = i;
-    for (let d = 0; open > from; open--) { if (isPunct(tokens[open], ')')) d++; else if (isPunct(tokens[open], '(') && open !== i + 1 && d-- === 0) break; }
-    const tested = isPunct(tokens[open], '(') && isName(tokens[open - 1], 'if') || isPunct(tokens[close + 1], '?');
-    if (!tested) continue;
-    const name = tokens[i].value;
-    const at = tokens.findIndex((t, k) => t.type === 'name' && t.value === name && (isName(tokens[k - 1], 'function') || isName(tokens[k - 1], 'const') && isPunct(tokens[k + 1], '=')));
-    if (at < 0) return { name, exact: false };
-    let a = at + 1;
-    while (a < tokens.length && !isPunct(tokens[a], '(') && !isPunct(tokens[a + 1], '=>')) a++;
-    const lone = !isPunct(tokens[a], '(');
-    const p = tokens[lone ? a : a + 1];
-    let b = lone ? a + 1 : closing(tokens, a);
-    if (p?.type !== 'name' || b < 0) return { name, exact: false };
-    while (b < tokens.length && !isPunct(tokens[b], '{') && !isPunct(tokens[b], '=>')) b++;
-    if (isPunct(tokens[b], '=>') && isPunct(tokens[b + 1], '{')) b++;
-    const end = isPunct(tokens[b], '{') ? closing(tokens, b) : endOf(tokens, b + 1, tokens.length - 1);
-    if (end < 0) return { name, exact: false };
-    const body = flat(tokens, b, end);
-    const said = testsOf(body, 0, body.length - 1, learnNames(body, 0, body.length - 1, new Map([[p.value, kind]])));
-    // return true with no return false: what is asked before it decides nothing.
-    const all = body.some((t, k) => isName(t, 'return') && isName(body[k + 1], 'true')) && !body.some((t, k) => isName(t, 'return') && !isName(body[k + 1], 'true'));
-    return { name, exact: said.exact && !said.loose && !all, loose: !!said.loose };
-  }
-  return null;
-}
-
 const SIGNS_IN = /cookie|session/i;
 const KEEPS = /cookie|session|passport|next-auth|better-auth|^@auth\/|^@clerk\/|^@supabase\/ssr$|lucia|csurf|csrf|keycloak/i;
 const holds = (tokens, re) => flat(tokens).some((t) => ['name', 'str', 'tpl', 'regex'].includes(t.type) && re.test(t.value));
@@ -294,7 +230,8 @@ export function run(root) {
   for (const file of jsFiles(root).filter((f) => !isAside(f))) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
-    const { tokens } = read;
+    const { text, tokens } = read;
+    let program = null;
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       // cors({ ... })
@@ -343,23 +280,20 @@ export function run(root) {
       }
       const fromOrigin = readsOrigin(tokens, va, vb) || value.some((x) => x.type === 'name' && bound.has(x.value));
       if (!fromOrigin) continue;
-      const known = learnNames(block, 0, block.length - 1, new Map());
-      const guard = guardOf(tokens, from, to, known);
-      const said = testsOf(block, 0, block.length - 1, known);
-      const exact = guard?.exact || said.exact;
-      const { loose } = said;
+      let said = { said: 'unread' };
+      try { program ??= parseText(file, text); said = echoed(program, t.start); } catch {}
       const vary = block.some((x, k) => ['str', 'name'].includes(x.type) && x.value.toLowerCase() === 'vary' && block.slice(k + 1, k + 4).some((y) => y.type === 'str' && /\borigin\b/i.test(y.value)));
-      if (exact && !loose && !guard?.loose && vary) continue;
+      const exact = said.said === 'exact';
+      if (exact && vary) continue;
       const rules = credentials ? ['HDR-08', 'HDR-09'] : ['HDR-08'];
-      const why = !exact || loose || guard?.loose ? (loose ? `matched with ${loose.value}, so a look-alike origin passes` : guard?.loose ? `tested only by ${guard.name}(), which lets a look-alike origin pass` : 'echoed with no check against a list') : 'checked, but sent without Vary: Origin, so a cache can serve one origin\'s answer to another';
-      const echoed = !exact && !loose && !guard?.loose;
-      const doubt = !echoed ? null
-        : guard ? `${guard.name}() is given the Origin first, and what it lets through was not read`
-          : said.unread ? 'a part of the Origin, or a name that was not followed, is compared first, and what that lets through was not read'
+      const why = exact ? 'checked, but sent without Vary: Origin, so a cache can serve one origin\'s answer to another'
+        : said.said === 'loose' ? `matched with ${said.how}, so a look-alike origin passes` : 'echoed with no check against a list';
+      const doubt = exact || said.said === 'loose' ? null
+        : said.said === 'unread' ? 'something is asked about the Origin first, and not all of what that lets through was read'
           : !credentials ? 'with no Access-Control-Allow-Credentials it gives another site no more than * would, and whether these answers are public was not seen'
             : byToken(root, file, tokens) ? 'this file knows its callers by the Authorization header and nothing in the project reads a cookie, and another site has no such header to send for a visitor' : null;
-      push(file, { line: t.line, column: t.column }, exact && !loose && !guard?.loose ? ['HDR-08'] : rules,
-        `${file}:${t.line} sets Access-Control-Allow-Origin from the request's Origin header, ${why}.${credentials && (!exact || loose || guard?.loose) ? ' With Access-Control-Allow-Credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers.' : ''} Compare the Origin with an exact list of full origins, set the header only on a match, and send Vary: Origin.`, FIX, doubt);
+      push(file, { line: t.line, column: t.column }, exact ? ['HDR-08'] : rules,
+        `${file}:${t.line} sets Access-Control-Allow-Origin from the request's Origin header, ${why}.${credentials && !exact ? ' With Access-Control-Allow-Credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers.' : ''} Compare the Origin with an exact list of full origins, set the header only on a match, and send Vary: Origin.`, FIX, doubt);
     }
   });
   // Header tables.

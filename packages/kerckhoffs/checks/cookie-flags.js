@@ -38,6 +38,8 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { boundAt } from '../lib/bindings.js';
+import { parseText } from '../lib/parse.js';
 import { isTool } from '../lib/aside.js';
 
 export const CHECK = 'cookie-flags';
@@ -144,7 +146,7 @@ function fastifyDefaults(tokens, text) {
 const RESPONSE = /^(?:res|response|reply|resp|ctx|c)$/;
 
 // The cookies the file sets: [{ at, name, lib, secure, httpOnly, sameSite, credential, unreadable }].
-function cookiesIn(tokens, text, base = null) {
+function cookiesIn(tokens, text, base = null, file = '') {
   const consts = constsOf(tokens);
   const out = [];
   const imported = (pkg) => {
@@ -174,33 +176,16 @@ function cookiesIn(tokens, text, base = null) {
     });
   };
   const start = { secure: on(base?.get('secure')?.value), httpOnly: on(base?.get('httpOnly')?.value), sameSite: ((v) => (v === true ? 'strict' : v || null))(base?.get('sameSite')?.value) };
-  // The declaration of a name that token i sees, the innermost one: whether it
-  // is a Map there. cookies.set() of a Map sends nothing.
+  // const cookies = new Map(), as the innermost scope of token i has it:
+  // cookies.set() of a Map sends nothing. Told for certain, or the cookie is judged.
+  let program = null;
   const isMap = (i) => {
-    const name = tokens[i].value;
-    let best = -1;
-    let map = false;
-    for (let d = 0; d < tokens.length; d++) {
-      if (!isName(tokens[d], name)) continue;
-      const kept = isName(tokens[d - 1], ['const', 'let', 'var']);
-      let open = d - 1;
-      for (let deep = 0; open >= 0; open--) { if (['}', ')', ']'].some((c) => isPunct(tokens[open], c))) deep++; else if (['{', '(', '['].some((c) => isPunct(tokens[open], c)) && deep-- === 0) break; }
-      let [a, b] = [open, open < 0 ? tokens.length : closing(tokens, open)];
-      if (!kept) {
-        // A parameter: seen in the body that follows its brackets.
-        if (!isPunct(tokens[open], '(') || !(isPunct(tokens[d - 1], '(') || isPunct(tokens[d - 1], ',')) || isPunct(tokens[d + 1], '.') || b < 0) continue;
-        let k = b + 1;
-        if (!isPunct(tokens[k], '{') && !isPunct(tokens[k], '=>') && !isPunct(tokens[k], ':') || isName(tokens[open - 1], ['if', 'for', 'while', 'switch'])) continue;
-        while (k < tokens.length && !isPunct(tokens[k], '{') && !isPunct(tokens[k], ';')) k++;
-        [a, b] = [k, isPunct(tokens[k], '{') ? closing(tokens, k) : -1];
-      }
-      if (!(a < i && i < b) || a < best) continue;
-      best = a;
-      let k = d + 1;
-      if (isPunct(tokens[k], ':')) { map = isName(tokens[k + 1], 'Map'); if (map) continue; while (k < b && !isPunct(tokens[k], '=') && !isPunct(tokens[k], ';')) k++; }
-      map = isPunct(tokens[k], '=') && isName(tokens[k + 1], 'new') && isName(tokens[k + 2], 'Map');
-    }
-    return map;
+    try { program ??= parseText(file, text); } catch { return false; }
+    const b = boundAt(program, tokens[i].start, tokens[i].value);
+    if (b?.id.type !== 'Identifier') return false;
+    const type = b.id.typeAnnotation?.typeAnnotation;
+    if (b.kind === 'param') return type?.type === 'TSTypeReference' && type.typeName.name === 'Map';
+    return ['const', 'let', 'var'].includes(b.kind) && b.node.init?.type === 'NewExpression' && b.node.init.callee.name === 'Map';
   };
   // request.cookies.set(name, value): the request handed on to the page.
   const sent = (at) => isPunct(tokens[at - 1], '.') && isName(tokens[at - 2], ['req', 'request']);
@@ -304,7 +289,7 @@ export function run(root) {
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null)) {
+    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file)) {
       cookies++;
       const t = tokens[c.at];
       const label = c.name ?? 'a cookie';
