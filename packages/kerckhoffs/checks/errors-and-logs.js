@@ -6,7 +6,11 @@
 //                          itself, or it turned into text. Caught errors
 //                          are the names of catch (e), .catch((e) => ...),
 //                          and the first parameter of four-parameter error
-//                          middleware. Validation details (issues,
+//                          middleware; elsewhere than in a Hono or Fastify
+//                          app also a name its text was put in, the error a
+//                          callback or a database client gives, and what a
+//                          function is handed by a catch block (lib/
+//                          error-text.js). Validation details (issues,
 //                          flatten(), format()) are for the client and are
 //                          not judged; a return in a catch block of
 //                          a Next.js server action (its value goes to the
@@ -773,8 +777,12 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
   let left = null;
   const names = errorNames(tokens);
   if (quiet) for (const n of caughtNames(quiet)) names.add(n);
-  if (!names.size && !quiet) return null;
-  let aliases = null;
+  const heard = quiet ? null : texts.heard(file);
+  for (const n of heard?.names ?? []) names.add(n);
+  if (!names.size && !quiet && !heard.parts.length) return null;
+  let aliases = heard?.parts ?? null;
+  const known = heard ? new Set([...names, ...heard.parts.map((q) => q.name)]) : names;
+  const standsFor = (args, at) => aliases.find((q) => q.from <= at && at < q.to && args.some((a, k) => isName(a, q.name) && !isListed(texts.program(file), a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':') && !['.', '?.'].some((d) => isPunct(args[k + 1], d))));
   const found = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -803,6 +811,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
+    const part = !quiet && standsFor(args, t.start);
+    if (part) found.push({ t, leak: `${part.err}.${part.field}`, verb: 'sends', told, span: [tokens[i + 1].start, tokens[close].start] });
   }
   // A server action's return value goes back to the browser: a return in
   // a catch block, in a file with actions, is a response.
@@ -826,7 +836,9 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
           else if (d === 0 && isPunct(u, ';')) break;
           if (d === 0 && e > k + 1 && u.line !== tokens[e - 1].line && !isPunct(tokens[e - 1], ',') && !isPunct(u, '.') && !isPunct(u, '?.')) break;
         }
-        const leak = leakIn(flat(tokens, k + 1, e - 1), names);
+        const said = flat(tokens, k + 1, e - 1);
+        const part = !quiet && standsFor(said, tokens[k].start);
+        const leak = leakIn(said, names) ?? (part ? `${part.err}.${part.field}` : null);
         if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
         if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,', span: [tokens[k].start, tokens[Math.min(e, be)].start] });
       }
@@ -854,7 +866,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     // A server that no framework runs, in a project that uses one elsewhere.
     const apart = quiet && !/['"](?:hono|fastify|@hono\/[^'"]*|@fastify\/[^'"]*)(?:\/[^'"]*)?['"]/.test(texts.text(file));
     if (span && (!quiet || apart && doubt === null)) {
-      const said = quiet ? texts.reach(file, span[0]) : texts.judge(file, span[0], span[1], names, verb !== 'sends');
+      const said = quiet ? texts.reach(file, span[0]) : texts.judge(file, span[0], span[1], known, verb !== 'sends');
       if (said === true) continue;
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
