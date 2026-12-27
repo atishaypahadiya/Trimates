@@ -62,10 +62,10 @@ function readSaid(v: unknown, where: string, board: Board): Said | string {
   return { text: o.text.trim().slice(0, MAX_TEXT), entries: entries as number[] };
 }
 
-// The stories that stand, what is wrong with each that does not, and which sentences to split.
-export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[]; split: string[] } {
-  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'], split: [] };
-  const split: string[] = [];
+// The stories that stand, what is wrong with each that does not, and what to mend in those that do.
+export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[]; mend: string[] } {
+  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'], mend: [] };
+  const mend: string[] = [];
   const stories: Story[] = [];
   const wrong: string[] = [];
   input.stories.slice(0, MAX_STORIES).forEach((raw: unknown, i) => {
@@ -75,15 +75,17 @@ export function readStories(input: Record<string, unknown>, board: Board): { sto
     const sentences = (Array.isArray(o.wrong) ? o.wrong : []).slice(0, MAX_SENTENCES).map((s, j) => readSaid(s, `story ${i + 1}, sentence ${j + 1}`, board));
     const means = readSaid(o.means, `story ${i + 1}, what it means`, board);
     const fix = readSaid(o.fix, `story ${i + 1}, the fix`, board);
-    const bad = [...(title ? [] : [`story ${i + 1} has no title`]), ...(harm ? [] : [`story ${i + 1} has no harm, one of ${HARMS.join(', ')}`]), ...(sentences.length ? [] : [`story ${i + 1} does not say what is wrong`]), ...[...sentences, means, fix].filter((x) => typeof x === 'string')];
+    const bad = [...(title ? [] : [`story ${i + 1} has no title`]), ...(sentences.length ? [] : [`story ${i + 1} does not say what is wrong`]), ...[...sentences, means, fix].filter((x) => typeof x === 'string')];
     if (bad.length) return void wrong.push(...bad);
     const what = sentences as Said[];
-    split.push(...what.flatMap((x, j) => mixed(x, `story ${i + 1}, sentence ${j + 1}`, board)));
-    stories.push({ title, harm: harm!, wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
+    // It only orders the report, so a story is not lost over it.
+    if (!harm) mend.push(`story ${i + 1} has no harm, one of ${HARMS.join(', ')}`);
+    mend.push(...what.flatMap((x, j) => mixed(x, `story ${i + 1}, sentence ${j + 1}`, board)));
+    stories.push({ title, harm: harm ?? 'rough', wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
   });
   if (input.stories.length > MAX_STORIES) wrong.push(`only the first ${MAX_STORIES} stories are taken`);
   stories.sort((a, b) => HARMS.indexOf(a.harm) - HARMS.indexOf(b.harm) || surer(a.level, b.level));
-  return { stories, wrong, split };
+  return { stories, wrong, mend };
 }
 
 // What was reported and is in no story, or is surer than every story it is in: listed under them, so nothing is

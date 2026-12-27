@@ -176,6 +176,13 @@ describe('a case', () => {
     expect(text.indexOf('gives away')).toBeLessThan(text.indexOf('Slow list'));
   });
 
+  it('keeps a story whose harm is none of the five, last, after asking once', async () => {
+    const { r, tries } = await told([{ ...OPEN, harm: 'catastrophic' }, story('Slow list', [3])]);
+    expect(heard(tries[1]!)).toContain('story 1 has no harm, one of exposed, stops, blocked, slow, rough');
+    expect(r.stories.map((s) => [s.title, s.harm])).toEqual([['Slow list', 'slow'], ['The order list gives away passwords', 'rough']]);
+    expect(r.refusedSentences).toBe(0);
+  });
+
   it('tells the model a check stayed quiet and why, and never that the place is fine', async () => {
     const { sent } = await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [post({ kind: 'problem', says: 'GET /orders takes any field.', rule: 'mass-assignment', places: [{ file: 'src/orders.js', from: 3, to: 3, quote: "'/orders'" }] })]][t.round] ?? ['Done.']) : ['Done.']));
     const answers = sent.map(heard).join('\n');

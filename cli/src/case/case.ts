@@ -308,7 +308,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       refusedSentences += read.wrong.length;
       // The second try is taken as far as it stands, and never for less than the first gave.
       if (read.stories.length >= stories.length) stories = read.stories;
-      const again = [...read.wrong, ...read.split];
+      const again = [...read.wrong, ...read.mend];
       if (!again.length || ++tries > 1) return { output: 'Taken.', last: true };
       return { output: `Not taken: ${again.slice(0, 20).join('; ')}. Call tell_stories again with all the stories.`, isError: true };
     },
