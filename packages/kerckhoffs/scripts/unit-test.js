@@ -8,6 +8,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
+import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
@@ -1605,6 +1606,23 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   why('{ origin: true }', 'credentials that are not there', /with no credentials/);
   why('{ origin: true, credentials: false }', 'credentials that are false', /with no credentials/);
   for (const given of ['credentials', "'credentials': true", '...shared', '[name]: true', 'credentials: allowed']) why(`{ origin: true, ${given} }`, `credentials given as ${given}`, given.includes(': true') && !given.startsWith('[') ? /^$/ : /was not seen/);
+  const patterns = {
+    exact: ['^https:\\/\\/shop\\.example$', '^https?:\\/\\/localhost(:\\d+)?$', '^http:\\/\\/localhost:.*$', '^https:\\/\\/[a-z0-9-]+\\.shop\\.example$', '^https:\\/\\/.*\\.shop\\.example$', '^https:\\/\\/([\\w-]+\\.)*shop\\.example$', '^https:\\/\\/(?:www|app)\\.shop\\.example$', '^http:\\/\\/192\\.168\\.\\d+\\.\\d+:3000$', '^https:\\/\\/a\\.example$|^https:\\/\\/b\\.example$'],
+    loose: ['^.*$', '.*', '^https:\\/\\/.*shop\\.example$', '^https:\\/\\/[^/]+shop\\.example$', '^https:\\/\\/[a-z-]*shop\\.example$', '^https:\\/\\/www.shop\\.example$', '^https:\\/\\/shop\\.example.*$', '^https:\\/\\/shop\\.[a-z]+$', '^https:\\/\\/[a-z]+\\.example$', '^https:\\/\\/[a-z]+\\.co\\.uk$', '^https:\\/\\/a\\.example|b\\.example$', '^https:\\/\\/(.*)?shop\\.example$'],
+    unsure: ['^https:\\/\\/(?!evil).*\\.shop\\.example$', '^(https:\\/\\/)\\1$'],
+  };
+  for (const [how, all] of Object.entries(patterns)) for (const re of all) ok(`origin-pattern: ${re} is ${how}`, holdsOrigin(re) === how, holdsOrigin(re));
+  const asked = (test) => plugin(`{ origin: (origin, done) => { const other = 'x'; if (${test}) return done(null, true); done(new Error('no'), false); }, credentials: true }`);
+  const [strict, wide] = ['/^https:\\/\\/shop\\.example$/', '/^https:\\/\\/.*shop\\.example$/'];
+  saysOf('a pattern closed at both ends and wide between them', 'cors-origin', matched(wide), 'problem src/app.js:2');
+  saysOf('the same asked by test()', 'cors-origin', asked(`${wide}.test(origin)`), 'problem src/app.js:2');
+  saysOf('the same as the origin', 'cors-origin', plugin(`{ origin: ${wide}, credentials: true }`), 'problem src/app.js:2');
+  saysOf('the same in a list', 'cors-origin', plugin(`{ origin: [${strict}, ${wide}], credentials: true }`), 'problem src/app.js:2');
+  saysOf('a strict one in a list', 'cors-origin', plugin(`{ origin: [${strict}], credentials: true }`), '');
+  saysOf('a pattern that was not worked out', 'cors-origin', matched('/^https:\\/\\/(?!evil).*\\.shop\\.example$/'), 'hand src/app.js:2');
+  for (const end of ['=== 0', '!== -1', '>= 0']) saysOf(`search() ${end}`, 'cors-origin', asked(`origin.search(${strict}) ${end}`), '');
+  saysOf('search() as it stands, which is 0 where it matches', 'cors-origin', asked(`origin.search(${strict})`), 'problem src/app.js:2');
+  saysOf('match() of something else', 'cors-origin', asked(`other.match(${strict}) || true`), 'problem src/app.js:2');
   saysOf('options given to a Nest app', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.enableCors(OPTIONS);'), 'problem src/app.js:2');
   saysOf('every origin where a setting is missing', 'cors-origin', plugin('{ origin: process.env.WEB || true, credentials: true }'), 'hand src/app.js:2');
   const twice = (first, second) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${own}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${first}\n    ${second}\n    if (error instanceof RateError) return res.status(400).json({ error: said });\n  }\n}\n` });

@@ -35,6 +35,7 @@ import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { isAside } from '../lib/aside.js';
 import { echoed } from '../lib/origin-read.js';
+import { holdsOrigin } from '../lib/origin-pattern.js';
 import { parseText } from '../lib/parse.js';
 import { projectOf } from '../lib/refs.js';
 
@@ -87,7 +88,7 @@ function originOption(tokens, a, b) {
   if (a === b && v.type === 'regex') {
     const body = v.value.replace(/^\/|\/[a-z]*$/g, '');
     if (!body.startsWith('^') || !body.endsWith('$')) return { how: 'loose', why: `the pattern ${v.value} is not anchored at both ends, so any origin containing it matches` };
-    return null;
+    return byPattern(v.value);
   }
   const range = flat(tokens, a, b);
   if (range.some((t) => t.type === 'str' && t.value === 'null')) return { how: 'null', why: "the list admits 'null' (sandboxed frames and local files)" };
@@ -98,8 +99,19 @@ function originOption(tokens, a, b) {
   // FRONTEND_URL.replace(/\/+$/, ''): a pattern that tidies one fixed origin.
   const tidies = (k) => isPunct(range[k - 1], '(') && isName(range[k - 2], ['replace', 'replaceAll', 'split']) && isDot(range[k - 3]) && !ofOrigin(range, chainStart(range, k - 3, 0), k - 4, known);
   if (range.some((t, k) => t.type === 'regex' && !tidies(k) && (!t.value.replace(/^\/|\/[a-z]*$/g, '').startsWith('^') || !t.value.replace(/^\/|\/[a-z]*$/g, '').endsWith('$')))) return { how: 'loose', why: 'a pattern in the list is not anchored at both ends' };
+  // One of a list of origins, or asked of the origin: re.test(origin), origin.match(re).
+  let unsure = null;
+  for (let k = 0; k < range.length; k++) {
+    if (range[k].type !== 'regex' || tidies(k)) continue;
+    const asked = isDot(range[k + 1]) && isName(range[k + 2], ['test', 'exec']) && isPunct(range[k + 3], '(') && ofOrigin(range, k + 4, closing(range, k + 3) - 1, known)
+      || isPunct(range[k - 1], '(') && isName(range[k - 2], ['match', 'search']) && isDot(range[k - 3]) && ofOrigin(range, chainStart(range, k - 3, 0), k - 4, known)
+      || !isFn && (isPunct(range[k - 1], '[') || isPunct(range[k - 1], ','));
+    const by = asked ? byPattern(range[k].value) : null;
+    if (by && !by.doubt) return by;
+    unsure ??= by;
+  }
   if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where a setting is missing, and whether it is missing where this runs was not seen' };
-  if (!isFn) return null;
+  if (!isFn) return unsure;
   let suffix = null;
   for (let k = 0; k < range.length; k++) {
     const t = range[k];
@@ -107,7 +119,12 @@ function originOption(tokens, a, b) {
       const arg = range[k + 2];
       if (t.value === 'endsWith' && arg?.type === 'str' && arg.value.startsWith('.')) continue;
       if (wholeHost(range, k)) continue;
-      if (arg?.type === 'regex' && /^\/\^[^|]*\$\/[a-z]*$/.test(arg.value)) continue;
+      if (arg?.type === 'regex' && t.value === 'match') continue;
+      if (arg?.type === 'regex' && t.value === 'search') {
+        const [is, sign, one] = range.slice(k + 4, k + 7);
+        if (['===', '==', '>='].some((p) => isPunct(is, p)) && sign?.value === '0' || ['!==', '!='].some((p) => isPunct(is, p)) && isPunct(sign, '-') && one?.value === '1') continue;
+        return { how: 'loose', why: 'the origin is tested with search, which gives 0 where the pattern matches and -1, which counts as true, where it does not', ...(['===', '==', '<', '>', '!==', '!='].some((p) => isPunct(is, p)) ? { doubt: 'the origin is tested with search, and which of its answers lets an origin through was not worked out' } : {}) };
+      }
       // origin.endsWith(suffix): whether it starts at a dot is a setting's to say.
       if (t.value === 'endsWith' && arg?.type === 'name') { suffix = arg.value; continue; }
       return { how: 'loose', why: `the origin is tested with ${t.value}, so a look-alike such as https://evil-${arg?.type === 'str' ? arg.value.replace(/^https?:\/\//, '') : 'yoursite'} or one with your name in its path passes` };
@@ -118,13 +135,23 @@ function originOption(tokens, a, b) {
   for (let k = 0; k < range.length; k++) {
     if (range[k].type !== 'name' || !isDot(range[k + 1]) || !isName(range[k + 2], 'test') || !isPunct(range[k + 3], '(') || !ofOrigin(range, k + 4, closing(range, k + 3) - 1, known)) continue;
     const re = tokens.find((t, q) => t.type === 'regex' && isPunct(tokens[q - 1], '=') && isName(tokens[q - 2], range[k].value));
+    const by = re && /^\/\^.*\$\/[a-z]*$/.test(re.value) ? byPattern(re.value) : null;
+    if (by && !by.doubt) return by;
+    unsure ??= by;
     if (re && !/^\/\^.*\$\/[a-z]*$/.test(re.value)) return { how: 'loose', why: `the pattern ${re.value} is not anchored at both ends, so any origin containing it matches` };
   }
   // cb(null, true) or cb(null, origin) with no test before it.
-  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test', 'match', 'search'].includes(t.value) && isDot(range[k - 1])) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
+  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test'].includes(t.value) && isDot(range[k - 1])) || (isName(t, ['match', 'search']) && isDot(range[k - 1]) && isPunct(range[k + 1], '(') && ofOrigin(range, chainStart(range, k - 1, 0), k - 2, known)) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
   const answersAll = range.some((t, k) => t.type === 'name' && isPunct(range[k + 1], '(') && isName(range[k + 2], 'null') && isPunct(range[k + 3], ',') && (isName(range[k + 4], 'true') || (param && isName(range[k + 4], param))) && isPunct(range[k + 5], ')'));
   if (answersAll && !tests) return { how: 'any', why: 'the origin function admits every origin' };
-  return null;
+  return unsure;
+}
+
+// What a pattern closed at both ends still lets through (lib/origin-pattern.js).
+function byPattern(literal) {
+  const how = holdsOrigin(literal.replace(/^\/|\/[a-z]*$/g, ''));
+  if (how === 'exact') return null;
+  return { how: 'loose', why: `the pattern ${literal} lets through hosts that are not under one domain`, ...(how === 'unsure' ? { doubt: `which origins the pattern ${literal} lets through was not worked out` } : {}) };
 }
 
 const isDot = (t) => isPunct(t, '.') || isPunct(t, '?.');
