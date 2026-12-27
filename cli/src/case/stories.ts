@@ -64,7 +64,9 @@ function readSaid(v: unknown, where: string, board: Board): Said | string {
   if (!entries.length) return `${where} names no entry`;
   const missing = entries.filter((n) => !board.get(n));
   if (missing.length) return `${where} names ${missing.slice(0, 5).map((n) => `#${String(n).slice(0, 20)}`).join(', ')}, not on the board`;
-  return { text: o.text.trim().slice(0, MAX_TEXT), entries: entries as number[] };
+  // What a try showed is said of the report that was tried.
+  const of = entries.map((n) => (board.get(n)!.kind === 'tried' ? board.get(n)!.about! : (n as number)));
+  return { text: o.text.trim().slice(0, MAX_TEXT), entries: [...new Set(of)] };
 }
 
 // The stories that stand, what is wrong with each that does not, and what to mend in those that do.
@@ -89,9 +91,12 @@ export function readStories(input: Record<string, unknown>, board: Board): { sto
     stories.push({ title, harm: harm ?? 'rough', wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
   });
   if (input.stories.length > MAX_STORIES) wrong.push(`only the first ${MAX_STORIES} stories are taken`);
-  stories.sort((a, b) => HARMS.indexOf(a.harm) - HARMS.indexOf(b.harm) || surer(a.level, b.level));
-  return { stories, wrong, mend };
+  return { stories: inOrder(stories), wrong, mend };
 }
+
+const inOrder = (stories: Story[]) => [...stories].sort((a, b) => HARMS.indexOf(a.harm) - HARMS.indexOf(b.harm) || surer(a.level, b.level));
+// The running copy can answer after the stories were written.
+export const levelled = (stories: Story[], board: Board) => inOrder(stories.map((s) => ({ ...s, level: storyLevel(s.wrong, board) })));
 
 export type Aside = { entry: Entry; why: Entry };
 
@@ -102,7 +107,7 @@ export function setAside(stories: Story[], board: Board): Aside[] {
   return board.entries.flatMap((entry) => {
     const said = (kind: Entry['kind']) => board.entries.find((o) => o.about === entry.n && o.kind === kind && o.grade !== 'guess' && !o.weak);
     const why = said('dispute');
-    return why && isProblem(entry) && entry.grade !== 'seen' && !told.has(entry.n) && !said('agree') ? [{ entry, why }] : [];
+    return why && isProblem(entry) && levelOf(entry, board.entries) !== 'proved' && !told.has(entry.n) && !said('agree') ? [{ entry, why }] : [];
   });
 }
 

@@ -6,6 +6,29 @@ import type { Ended } from './converse.js';
 import { HARNESSES } from './harness.js';
 import { type Aside, type Said, saidLevel, type Story } from './stories.js';
 
+// What each story and each report came to on the running copy, and what that cost: the numbers a test of it reads.
+export type TriedStory = { title: string; level: Level; tried: 'seen' | 'not seen' | 'not tried'; on: string[]; reasons: string[]; minutes: number };
+export function triedOf(r: CaseReport) {
+  const reported = r.board.entries.filter((e) => e.trade === 'kerckhoffs' && e.kind === 'check');
+  const minutes = (ms: number) => Math.round(ms / 6000) / 10;
+  const became = (n: number) => {
+    const t = r.board.entries.find((e) => e.kind === 'tried' && e.about === n);
+    return r.board.get(n)?.grade === 'seen' || t?.grade === 'seen' ? 'seen' : t ? 'not seen' : 'not tried';
+  };
+  return {
+    copies: (r.copy?.copies ?? []).map(({ ms, reports, ...c }) => ({ ...c, minutes: minutes(ms), reports: reports.map((i) => reported[i]!.n) })),
+    ...(r.noCopy ? { noCopy: r.noCopy } : {}),
+    reports: reported.map((e) => ({ n: e.n, rule: e.rule, became: became(e.n), reason: r.untried.find((u) => u.n === e.n)?.reason })),
+    stories: r.stories.map((s): TriedStory => {
+      const of = entriesOf(s);
+      const all = of.map(became);
+      const copies = (r.copy?.copies ?? []).filter((c) => c.reports.some((i) => of.includes(reported[i]!.n)));
+      return { title: s.title, level: s.level, tried: all.includes('seen') ? 'seen' : all.includes('not seen') ? 'not seen' : 'not tried', on: [...new Set((r.copy?.tried ?? []).filter((t) => t.state === 'seen' && t.at !== undefined && of.includes(reported[t.at]!.n)).flatMap((t) => t.on))], reasons: [...new Set(r.untried.filter((u) => of.includes(u.n)).map((u) => u.reason))], minutes: minutes(copies.reduce((sum, c) => sum + c.ms, 0)) };
+    }),
+  };
+}
+const entriesOf = (s: Story) => [...new Set([...s.wrong, s.means, s.fix].flatMap((x: Said) => x.entries))];
+
 export const LEVEL_SAID: Record<Level, string> = { proved: 'Proved', likely: 'Likely', look: 'Worth a look' };
 const SHOWN = 5;
 const OPEN_SHOWN = 15;
@@ -16,15 +39,16 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 const placesOf = (e: Entry) => (e.places.length ? e.places.map((p) => `${p.file}:${p.from}`) : e.finding ? [e.finding.file] : []);
 
 function storyText(s: Story, r: CaseReport): string {
-  const entries = [...new Set([...s.wrong, s.means, s.fix].flatMap((x: Said) => x.entries))].map((n) => r.board.get(n)!);
+  const entries = entriesOf(s).map((n) => r.board.get(n)!);
+  const { tried, on } = triedOf(r).stories[r.stories.indexOf(s)]!;
   const places = [...new Set(entries.flatMap(placesOf))];
   const checks = [...new Set(entries.flatMap((e) => (e.kind === 'check' ? [`${INSPECTORS[e.trade!].name} ${e.rule}`] : [])))];
   const quiet = [...new Set(entries.flatMap((e) => (e.back === 'quiet' && e.backSaid ? [e.backSaid] : [])))];
   const silent = [...new Set(entries.flatMap((e) => (e.back === 'silent' && e.rule ? [e.rule] : [])))];
-  const disputed = entries.some((e) => r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
+  const disputed = entries.some((e) => levelOf(e, r.board.entries) !== 'proved' && r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
   // Said only beside something surer: a story that is all doubtful says so in its heading.
   const marked = (x: Said, mark: string) => (s.level !== 'look' && saidLevel(x, r.board) === 'look' ? `${mark}${x.text}` : x.text);
-  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(tried === 'not tried' ? [] : [`On a running copy of the app: ${tried}${tried === 'seen' && on.length ? ` on ${some(on, SHOWN)}` : ''}.`]), ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
 }
 
 function restText(entries: Entry[], all: readonly Entry[]): string[] {
@@ -34,7 +58,7 @@ function restText(entries: Entry[], all: readonly Entry[]): string[] {
     by.set(key, [...(by.get(key) ?? []), e]);
   }
   return [...by].map(([key, same]) => {
-    const beside = [...new Set(same.flatMap((e) => [...(e.back === 'quiet' && e.backSaid ? [`A check stayed quiet there, and the reason was: ${e.backSaid}`] : []), ...all.flatMap((o) => (o.about === e.n && o.weak ? [`A reading doubts it: ${o.says}`] : []))]))];
+    const beside = [...new Set(same.flatMap((e) => [...(e.back === 'quiet' && e.backSaid ? [`A check stayed quiet there, and the reason was: ${e.backSaid}`] : []), ...all.flatMap((o) => (o.about === e.n && o.kind === 'tried' ? [`On a running copy of the app: ${o.says[0]!.toLowerCase()}${o.says.slice(1)}`] : [])), ...all.flatMap((o) => (o.about === e.n && o.weak ? [`A reading doubts it: ${o.says}`] : []))]))];
     return [`- ${key}${same.length > 1 ? ` (${same.length})` : ''}: ${some([...new Set(same.flatMap(placesOf))], SHOWN) || 'no place named'}`, ...beside.slice(0, SHOWN)].join('. ');
   });
 }
@@ -60,13 +84,22 @@ const endedSaid = (e: Ended): string | undefined => {
 export const asideText = (aside: Aside[]): string =>
   aside.map(({ entry, why }) => `${entry.kind === 'check' ? `${INSPECTORS[entry.trade!].name} ${entry.rule}` : 'Found by the model'}, ${placesOf(entry).join(', ') || 'no place named'}\n${entry.says}\nSet aside because: ${why.says} (${placesOf(why).join(', ')})\n`).join('\n');
 
+function untriedText(r: CaseReport): string[] {
+  const by = new Map<string, number>();
+  for (const u of r.untried) by.set(u.reason, (by.get(u.reason) ?? 0) + 1);
+  const why = [...by].sort((a, b) => b[1] - a[1]).map(([reason, n]) => `${reason}${n > 1 ? ` (${n})` : ''}`);
+  return why.length ? [`${count(r.untried.length, 'report')} could not be tried on the running copy: ${why.slice(0, SHOWN).join('; ')}${why.length > SHOWN ? `; and ${why.length - SHOWN} more reasons` : ''}`] : [];
+}
+
 export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
   const main = r.stories.filter((s) => s.level !== 'look');
   const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level);
+  const proved = restText(rest('proved'), r.board.entries);
   if (main.length) out.push(main.map((s) => storyText(s, r)).join('\n\n'));
-  add(main.length ? 'Also likely, and in no story above' : 'Likely', [...rest('proved'), ...rest('likely')].length ? restText([...rest('proved'), ...rest('likely')], r.board.entries) : []);
+  add(main.length ? 'Also proved, and in no story above' : 'Proved', proved);
+  add(main.length ? 'Also likely, and in no story above' : 'Likely', restText(rest('likely'), r.board.entries));
   const looks = r.stories.filter((s) => s.level === 'look').map((s) => storyText(s, r));
   const lookRest = restText(rest('look'), r.board.entries);
   if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
@@ -87,14 +120,20 @@ export function reportText(r: CaseReport): string {
     ...(r.skipped ? [`${count(r.skipped, 'link or nested repository', 'links or nested repositories')} left out`] : []),
     ...r.conversations.flatMap((c) => (endedSaid(c.ended) ? [`The look at ${trades(c.trades)} ${endedSaid(c.ended)}`] : [])),
     ...(r.storyEnd && endedSaid(r.storyEnd) ? [`The writing of the stories ${endedSaid(r.storyEnd)}`] : []),
+    ...(r.noCopy ? [`No copy of the app was started, so nothing is proved: ${r.noCopy}`] : []),
+    ...untriedText(r),
+    ...(r.copy?.partial ?? []).map((p) => `On the running copy: ${p}`),
     ...(r.noBrain ? [`No model looked through the code: ${r.noBrain}`] : []),
   ]);
   const checks = r.checks.filter((c) => !c.result.error).map((c) => `${INSPECTORS[c.inspector].name} ${countsText(c.result.counts)}`);
   const looked = r.items.length - r.open.length;
   add('How it was checked', [
-    `Read: ${r.base}. Nothing was run, so nothing is proved.`,
+    `Read: ${r.base}.${r.copy?.copies.length ? '' : ' Nothing was run, so nothing is proved.'}`,
+    ...(r.copy?.copies ?? []).map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${count(c.reports.length, 'report')} of Kerckhoffs tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes`),
+    ...(r.copy?.said ?? []),
     ...(checks.length ? [`Checks: ${checks.join('; ')}`] : []),
     ...(r.noBrain ? [] : [`The model looked at ${looked} of ${count(r.items.length, 'place')}; ${count(r.refusedPosts, 'claim')} and ${count(r.refusedSentences, 'sentence')} of its own did not stand and were refused`, `${r.tokensGuessed ? 'About ' : ''}${r.tokens.toLocaleString('en-US')} tokens, ${(r.ms / 60_000).toFixed(1)} minutes`]),
   ]);
+  if (r.copy?.ask.length) out.push(r.copy.ask.join('\n'));
   return out.join('\n\n');
 }

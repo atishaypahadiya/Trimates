@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { Refused } from '../agents/own-fixer.js';
 import type { Brain, ToolCall, ToolSpec } from '../brain/brain.js';
 import { hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
@@ -13,9 +14,10 @@ import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.j
 import { weakness } from './evidence.js';
 import { HARNESSES, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
-import { asideText } from './report.js';
+import { type CopyProof, onRoute, type Prove } from './prove.js';
+import { asideText, triedOf } from './report.js';
 import type { Snapshot } from './snapshot.js';
-import { type Aside, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
+import { type Aside, levelled, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
 
 // How the model works on a case: one conversation with every harness, or one for each at the same time, which
 // share the board or do not. What the checks do, and what counts as evidence, is the same in all of them.
@@ -35,12 +37,16 @@ const MAX_POSTS = 200;
 // Of one rule's reports, how many are written out; the others are given by number.
 const SAME = 8;
 
+const COPY = 'the running copy';
+
 const TRADES: readonly Inspector[] = ['kerckhoffs', 'erlang', 'itten'];
 
 export type CaseInput = {
   snapshot: Snapshot;
   // Runs one inspector's checks on the snapshot, or says why they cannot run.
   inspect: (inspector: Inspector) => Promise<InspectorResult | { cannot: string }>;
+  // Tries Kerckhoffs' reports on a running copy of the app, or why that cannot be.
+  prove?: Prove | { cannot: string };
   brain?: Brain;
   // Why there is no model to look, when brain is left out.
   noBrain?: string;
@@ -68,6 +74,10 @@ export type CaseReport = {
   aside: Aside[];
   // Where those are written out, when the board is kept.
   asideFile?: string;
+  // What the running copy showed, and the reports no try could be made of, each with why; or why there was no copy.
+  copy?: CopyProof;
+  untried: { n: number; reason: string }[];
+  noCopy?: string;
   items: Item[];
   open: Item[];
   notListed: number;
@@ -175,15 +185,43 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   const items = lists.flatMap((l) => l.items);
   const readers = new Map<Inspector, Reader>();
   const isOpen = (i: Item) => !lookedAt(i, readers.has(i.trade) ? [readers.get(i.trade)!] : []);
+  // The copy is started while the model reads: both take minutes.
+  const reported = board.entries.filter((e) => e.trade === 'kerckhoffs');
+  let copy: CopyProof | undefined;
+  let noCopy = o.prove && 'cannot' in o.prove ? o.prove.cannot : undefined;
+  const untried: CaseReport['untried'] = [];
+  const found = results.kerckhoffs;
+  const proof = (async () => {
+    if (typeof o.prove !== 'function' || !found || found.status === 'error' || !reported.length || o.signal.aborted) return;
+    try {
+      copy = await o.prove({ ...found, findings: found.findings.filter((f) => !f.notRun) });
+    } catch (error) {
+      noCopy = `it broke off: ${hide((error as Error).message)}`;
+      return;
+    }
+    for (const t of copy.tried) {
+      const on = t.on.length ? ` on ${t.on.slice(0, 5).join(', ')}` : '';
+      const n = t.at === undefined ? undefined : reported[t.at]!.n;
+      const about = t.finding.message;
+      if (n === undefined) {
+        // Kept as a check's report, since a dev server or a gap can leave it unsure.
+        if (t.state !== 'not-seen') board.add({ by: COPY, kind: 'check', grade: t.state === 'seen' ? 'seen' : 'check', says: `${about}${t.reason ? ` (${t.reason})` : ''}`, places: [], trade: 'kerckhoffs', rule: t.finding.rule, finding: { ...t.finding, file: onRoute(t.finding) } });
+      } else if (t.state === 'not-tried') untried.push({ n, reason: hide(t.reason ?? 'no reason was given') });
+      else board.add({ by: COPY, kind: 'tried', grade: t.state === 'seen' ? 'seen' : 'check', says: t.state === 'seen' ? `Seen${on}${t.reason ? `, ${t.reason}` : ''}: ${about}` : `Tried and not seen${on}${t.reason ? `: ${t.reason}` : ''}`, places: [], trade: 'kerckhoffs', about: n });
+    }
+  })();
   let refusedPosts = 0;
   let refusedSentences = 0;
   let posts = 0;
   const conversations: Conversation[] = [];
-  const report = (stories: Story[], storyEnd?: Ended): CaseReport => {
+  const report = async (told: Story[], storyEnd?: Ended): Promise<CaseReport> => {
+    // Awaited on every way out: the VM is taken away before the copy it was made from is.
+    await proof;
+    const stories = levelled(told, board);
     const aside = setAside(stories, board);
     const asideFile = o.boardFile && aside.length ? join(dirname(o.boardFile), 'set-aside.txt') : undefined;
     if (asideFile) writeFileSync(asideFile, asideText(aside), { mode: 0o600 });
-    return {
+    const made: CaseReport = {
       base: o.snapshot.base,
       credentials: o.snapshot.credentials,
       skipped: o.snapshot.skipped,
@@ -194,6 +232,9 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       untold: untold(stories, board),
       aside,
       ...(asideFile ? { asideFile } : {}),
+      ...(copy ? { copy } : {}),
+      untried,
+      ...(noCopy ? { noCopy } : {}),
       items,
       open: items.filter(isOpen),
       notListed: lists.reduce((n, l) => n + l.left, 0),
@@ -207,6 +248,8 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       tokensGuessed: budget.guessed,
       ms: Date.now() - started,
     };
+    if (o.boardFile) writeFileSync(join(dirname(o.boardFile), 'tried.json'), `${JSON.stringify(triedOf(made), null, 1)}\n`, { mode: 0o600 });
+    return made;
   };
   const { brain } = o;
   if (!brain || o.signal.aborted || !taking.length) return report([]);
@@ -300,9 +343,9 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     };
     const news = () => {
       unread = false;
-      const fresh = board.entries.slice(told).filter((e) => e.by !== by);
+      const fresh = board.entries.slice(told).filter((e) => e.by !== by && (way === 'board' || e.by === COPY));
       told = board.entries.length;
-      return way === 'board' && fresh.length ? `New on the board from the others.\n${asData(boardText(fresh))}` : undefined;
+      return fresh.length ? `New on the board.\n${asData(boardText(fresh))}` : undefined;
     };
     const ended = await converse({
       brain,
@@ -323,6 +366,14 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   o.said?.('looking through the code');
   await Promise.all((way === 'one' ? [taking] : taking.map((t) => [t])).map(look));
   if (o.signal.aborted || !board.entries.some((e) => e.kind === 'check' || e.kind === 'problem')) return report([]);
+
+  // The stories wait for the copy as long as the reading might have taken: what comes later still raises them.
+  if (typeof o.prove === 'function') {
+    o.said?.('waiting for the running copy');
+    const enough = new AbortController();
+    await Promise.race([proof, wait(Math.max(0, budget.left(LOOKING)), undefined, { signal: enough.signal }).catch(() => {})]);
+    enough.abort();
+  }
 
   o.said?.('writing the report');
   let stories: Story[] = [];

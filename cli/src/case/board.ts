@@ -23,7 +23,8 @@ export type Place = { file: string; from: number; to: number; quote: string };
 export type Entry = {
   n: number;
   by: string;
-  kind: Post | 'check';
+  // tried: what became of the entry named in about on the running copy; seen there, or tried and not seen.
+  kind: Post | 'check' | 'tried';
   grade: Grade;
   says: string;
   places: Place[];
@@ -99,8 +100,9 @@ export class Board {
 }
 
 export function levelOf(e: Entry, all: readonly Entry[]): Level {
-  if (e.grade === 'seen') return 'proved';
-  if (e.grade === 'guess') return 'look';
+  const tried = all.filter((o) => o.about === e.n && o.kind === 'tried');
+  if (e.grade === 'seen' || tried.some((o) => o.grade === 'seen')) return 'proved';
+  if (e.grade === 'guess' || tried.length) return 'look';
   const about = (kind: Post) => all.some((o) => o.about === e.n && o.kind === kind && o.grade !== 'guess' && !o.weak);
   if (about('dispute')) return 'look';
   if (e.kind === 'check') return (e.finding?.severity !== 'info' && !e.finding?.look) || about('agree') ? 'likely' : 'look';

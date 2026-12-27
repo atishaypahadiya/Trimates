@@ -1,16 +1,23 @@
 import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIMITS, runCase } from '../case/case.js';
+import { proveAll } from '../case/prove.js';
 import { reportText } from '../case/report.js';
-import { takeSnapshot } from '../case/snapshot.js';
+import { standing, takeSnapshot } from '../case/snapshot.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import type { InspectorResult } from '../inspectors/types.js';
+import { commitFiles } from '../run/commit-files.js';
 import { shortId } from '../run/ids.js';
 import { type LiveRun, PHASES, type RunPlan } from '../run/types.js';
+import { RUN_MINUTES } from '../run/vm.js';
+import { unreadCode } from '../run/unread-code.js';
+import { vmMinutes } from '../run/vm-times.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
-import { oneLine, resolvePath, tidy } from './paths.js';
+import { COMMAND, findStarts, type Starts, startsOf, vmSaid } from './on-copy.js';
+import { oneLine, projectRoot, resolvePath, tidy } from './paths.js';
+import { VM_SIZE } from './run.js';
 import type { Tool, ToolContext } from './types.js';
 
 const TRADES: readonly Inspector[] = ['kerckhoffs', 'erlang', 'itten'];
@@ -23,18 +30,31 @@ function looker(ctx: ToolContext) {
   return { noBrain: same?.kind === 'talks-only' ? `${same.name} is only used to talk` : same?.kind === 'agent' ? 'the model you talk with has no way yet to use these tools' : 'no model is connected' };
 }
 
+// How the app in this folder starts, as it stands, uncommitted work included; or why no copy of it can be.
+async function startsIn(target: string, scope: string, given: string | undefined, givenStarts: Record<string, string>, ctx: ToolContext): Promise<Pick<Starts, 'provings' | 'noProof'> | { error: string }> {
+  const adapter = inspectorOf('kerckhoffs')!;
+  const found = await ctx.inspectors!.found(adapter.id);
+  if (found?.status !== 'found') return { provings: [], noProof: notReady(adapter, found) };
+  const at = await standing(target, { home: ctx.home, signal: ctx.signal });
+  if ('error' in at) return at;
+  const files = (at.files ?? commitFiles(at.root, at.head))?.files ?? [];
+  return findStarts({ ...at, target, project: realpathSync.native(projectRoot(target)), scope, binary: found.path!, ...(given !== undefined ? { given } : {}), givenStarts, mostlyUnread: unreadCode(files, at.rel)?.mostly === true }, ctx);
+}
+
 export const checkApp: Tool = {
   asksFirst: true,
   spec: {
     name: 'check_app',
     description:
-      "Check the user's whole app and report what is wrong, in stories: Kerckhoffs (security), Erlang (load) and Itten (design) run all their checks on a copy of the folder as it stands, uncommitted work included, and then the user's model looks through the code with them. Use it when the user wants their app or project checked. Works with or without git. It reads only: nothing is run, so nothing is proved, and nothing in the folder changes. The user is asked once, every time.",
+      "Check the user's whole app and report what is wrong, in stories: Kerckhoffs (security), Erlang (load) and Itten (design) run all their checks on a copy of the folder as it stands, uncommitted work included, and then the user's model looks through the code with them. Use it when the user wants their app or project checked. Works with or without git. Kerckhoffs' reports are then tried on a copy of the app, started in a fresh VM on this Mac when it can run one, so what is seen there is proved. Nothing in the folder changes. The user is asked once, every time.",
     parameters: {
       type: 'object',
       properties: {
         request: { type: 'string', description: 'What the user asked for, in their own words.' },
         leave_out: { type: 'array', items: { type: 'string', enum: [...TRADES] }, description: 'Only when the user narrowed the request in their own words: the ones they do not want. Left out, all three take part.' },
         target: { type: 'string', description: 'The folder to check, any on this computer, only when the user named it. Default: the working directory.' },
+        start: { type: 'string', description: 'The one command that starts the app, only as the user gave it, after a check asked for it. Otherwise leave it out: Trimates finds it.' },
+        starts: { type: 'object', additionalProperties: { type: 'string' }, description: 'When the folder holds several apps: the start command the user gave for each, by the app\'s folder from the top of the repository ("." for the top).' },
         url: { type: 'string', description: "For itten's checks: the address of the app's page on this computer, when its dev server is already running." },
       },
     },
@@ -59,20 +79,34 @@ export const checkApp: Tool = {
     const scope = oneLine(target);
     const minutes = LIMITS.ms / 60_000;
 
+    const given = str(input.start);
+    if (given !== undefined && !COMMAND.test(given)) return fail('start is one command on one line, of printable characters, at most 300.');
+    const givenStarts = startsOf(input.starts);
+    if (typeof givenStarts === 'string') return fail(givenStarts);
+    const starts = taking.includes('kerckhoffs') ? await startsIn(target, scope, given, givenStarts, ctx) : { provings: [], noProof: 'Kerckhoffs was left out' };
+    if ('error' in starts) return fail(starts.error);
+    const { provings } = starts;
+    const vm = vmSaid(provings, RUN_MINUTES, 'the folder as it stands');
+    const timed = vmMinutes(inspectors.trimatesHome);
+    const noCopy = starts.noProof ?? 'Trimates found no app to start';
+
     const page = input.url === undefined ? undefined : pageAddress(str(input.url));
     if (page && 'error' in page) return fail(`Itten cannot load that page: ${page.error}.`);
     const decision = await permit.ask({
       title: `Check ${scope}`,
-      command: `check ${scope}`,
+      command: [`check ${scope}`, ...vm.commands].join('\n'),
       cwd: '',
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}; none of your app's own code`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}` : "; none of your app's own code"}`],
+        ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
+        ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
         ['Changes', 'nothing in your files; git records the copy in .git until the check ends'],
-        ['Costs', name ? `at most ${LIMITS.tokens.toLocaleString('en-US')} tokens and ${minutes} minutes` : 'no tokens'],
+        ['Costs', [name ? `at most ${LIMITS.tokens.toLocaleString('en-US')} tokens and ${minutes} minutes of reading` : 'no tokens', ...(provings.length ? [`${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM, beside the reading, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])] : [])].join('; ')],
       ],
+      ...(provings.length ? { reason: vm.why } : {}),
     });
     if (decision === 'no') {
       permit.declined();
@@ -82,8 +116,13 @@ export const checkApp: Tool = {
     const id = shortId();
     const snapshot = await takeSnapshot(target, id, { home: ctx.home, signal: ctx.signal });
     if ('error' in snapshot) return fail(`The app was not checked: ${snapshot.error}.`);
-    const plan: RunPlan = { id, scope, parts: taking.map((inspector) => ({ inspector, reads: snapshot.base })), phases: PHASES.filter((p) => p !== 'prove') };
+    const plan: RunPlan = { id, scope, parts: taking.map((inspector) => ({ inspector, reads: snapshot.base })), phases: provings.length ? PHASES : PHASES.filter((p) => p !== 'prove') };
+    // Two things go on at once: the reading, and the copy.
+    let reading = '';
+    let copying: string | undefined;
     const show = (step: string) => ctx.progress?.({ run: { plan, phase: 'read', parts: taking.map((inspector) => ({ inspector, state: 'reading' as const })), step } satisfies LiveRun });
+    const tell = () => show([reading, copying && `on the copy: ${copying}`].filter(Boolean).join('; '));
+    let copies: Promise<unknown> = Promise.resolve();
     try {
       const inspect = async (inspector: Inspector): Promise<InspectorResult | { cannot: string }> => {
         const adapter = inspectorOf(inspector)!;
@@ -108,13 +147,33 @@ export const checkApp: Tool = {
           'checking the app',
         ).done;
       };
+      const prove = async (result: InspectorResult) => {
+        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [] });
+        const at = await snapshot.commit!();
+        if ('error' in at) return none(at.error);
+        for (const p of provings) {
+          p.base = at.wt.head;
+          p.step = (step) => {
+            copying = step;
+            tell();
+          };
+        }
+        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx);
+        copies = all.catch(() => {});
+        return all;
+      };
       const request = str(input.request);
-      const report = await runCase({ snapshot, inspect, ...(brain ? { brain } : { noBrain }), leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, boardFile: join(inspectors.trimatesHome, 'runs', id, 'board.jsonl'), said: show });
+      const report = await runCase({ snapshot, inspect, prove: provings.length ? prove : { cannot: noCopy }, ...(brain ? { brain } : { noBrain }), leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, boardFile: join(inspectors.trimatesHome, 'runs', id, 'board.jsonl'), said: (step) => {
+        reading = step;
+        tell();
+      } });
       const text = reportText(report);
       if (ctx.signal.aborted) return { ...fail('The check was stopped.'), detail: text.split('\n') };
       const told = report.stories.length;
       return { output: text, verb: 'Checked', target: scope, summary: report.noBrain ? 'by the checks alone' : `${told} ${told === 1 ? 'story' : 'stories'}, ${report.items.length - report.open.length} of ${report.items.length} places looked at`, detail: text.split('\n') };
     } finally {
+      // Whatever broke off in between, the VM is gone before the copy it came from is.
+      await copies;
       await snapshot.remove();
     }
   },

@@ -6,6 +6,7 @@ import { type Brain, BrainError, type ChatMessage, type StreamPart } from '../br
 import { countOf, type Finding, type InspectorResult, type KnownCheck } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
 import { type CaseInput, runCase } from './case.js';
+import type { CopyProof, Tried } from './prove.js';
 import { reportText } from './report.js';
 
 const dirs: string[] = [];
@@ -270,6 +271,80 @@ describe('a case', () => {
   it('stops the writer from reading for ever, and still gets the stories', async () => {
     const { r } = await run((t) => (trade(t) !== 'stories' ? ['Done.'] : heard(t).includes('Tell the stories now') ? [{ tool: 'tell_stories', input: { stories: [story('All rows', [2])] } }] : [{ tool: 'read_places', input: { entries: [2] } }]));
     expect(r.stories).toHaveLength(1);
+  });
+
+  const seen = (over: Partial<Tried> = {}): CopyProof => ({ tried: [{ at: 0, finding: OWNER, state: 'seen', on: ['GET /orders/:id'], ...over }], copies: [{ start: 'npm start', started: true, ms: 90_000, reports: [0] }], ask: [], said: [], partial: [] });
+  const OWNED = [{ tool: 'tell_stories', input: { stories: [story('Anyone reads any order', [1])] } }];
+  const withCopy = (prove: CaseInput['prove'], stories: Part[] = OWNED, extra: Partial<CaseInput> = {}) => run((t) => (trade(t) === 'stories' ? stories : ['Done.']), { prove, ...extra });
+
+  it('calls a story proved when its report was seen on the running copy, and says where and at what cost', async () => {
+    const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
+    dirs.push(dirname(file));
+    const { r } = await withCopy(async () => seen(), OWNED, { boardFile: file });
+    const text = reportText(r);
+    expect(text).toMatch(/^Proved: Anyone reads any order\n[\s\S]*?On a running copy of the app: seen on GET \/orders\/:id\./);
+    expect(text).toContain('Started with npm start in a VM of its own: 1 report of Kerckhoffs tried there, 1.5 minutes');
+    expect(text).not.toContain('Nothing was run');
+    expect(JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8'))).toEqual({
+      copies: [{ start: 'npm start', started: true, minutes: 1.5, reports: [1] }],
+      reports: [{ n: 1, rule: 'object-ownership', became: 'seen' }],
+      stories: [{ title: 'Anyone reads any order', level: 'proved', tried: 'seen', on: ['GET /orders/:id'], reasons: [], minutes: 1.5 }],
+    });
+  });
+
+  it('raises a story by what the copy showed after it was written', async () => {
+    let written = () => {};
+    const after = new Promise<void>((done) => (written = done));
+    const { r } = await run((t) => (trade(t) === 'stories' ? (written(), OWNED) : ['Done.']), { prove: async () => (await after, seen()), limits: { ms: 600 } });
+    expect(r.stories.map((s) => s.level)).toEqual(['proved']);
+  });
+
+  it('gives the writer of the stories what the copy showed, and takes a sentence on the try as one on the report', async () => {
+    const { r, sent } = await withCopy(async () => seen(), [{ tool: 'tell_stories', input: { stories: [story('Anyone reads any order', [3])] } }]);
+    expect(everything(sent.find((t) => trade(t) === 'stories')!)).toContain('#3 the running copy tried of #1 [seen]');
+    expect(r.stories.map((s) => [s.level, s.wrong[0]!.entries])).toEqual([['proved', [1]]]);
+  });
+
+  it('never calls a report fine for not being seen there, and never removes it', async () => {
+    const { r } = await withCopy(async () => seen({ state: 'not-seen', on: [] }), ['Done.']);
+    expect(reportText(r)).toMatch(/Worth a look, not sure\n- Kerckhoffs object-ownership: src\/orders\.js:7\. On a running copy of the app: tried and not seen/);
+  });
+
+  it('keeps the level of a report that could not be tried, and says why', async () => {
+    const { r } = await withCopy(async () => seen({ state: 'not-tried', reason: 'it is on a route nothing probed', on: [] }));
+    expect(r.stories.map((s) => s.level)).toEqual(['look']);
+    expect(reportText(r)).toContain('1 report could not be tried on the running copy: it is on a route nothing probed');
+    expect(reportText(r)).not.toContain('On a running copy of the app');
+  });
+
+  it('puts what only the running copy showed on the board as proved', async () => {
+    const live = seen();
+    live.tried.push({ finding: { rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no policy.', routes: ['GET /'] }, state: 'seen', on: ['GET /'] });
+    const { r } = await withCopy(async () => live);
+    expect(reportText(r)).toMatch(/Also proved, and in no story above\n- Kerckhoffs csp-missing: GET \//);
+  });
+
+  it('lets no reading set aside or doubt what was seen there', async () => {
+    const dispute = post({ kind: 'dispute', about: 1, says: 'A guard covers it.', places: [START] });
+    const { r } = await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [dispute]][t.round] ?? ['Done.']) : ['Done.']), { prove: async () => seen() });
+    expect(r.aside).toEqual([]);
+    expect(reportText(r)).toMatch(/^Proved\n- Kerckhoffs object-ownership/);
+  });
+
+  it('gives the whole report when no copy can be had, or it did not start, and asks the one thing that is missing', async () => {
+    const none = await withCopy({ cannot: 'this Mac has no Lima' });
+    expect(reportText(none.r)).toMatch(/Worth a look: Anyone[\s\S]*No copy of the app was started, so nothing is proved: this Mac has no Lima/);
+    const down = await withCopy(async () => ({ ...seen({ state: 'not-tried', reason: 'the app did not answer', on: [] }), copies: [{ start: 'npm start', started: false, ms: 60_000, reports: [0] }], ask: ['What command starts your app?'] }));
+    expect(reportText(down.r)).toMatch(/Started with npm start in a VM of its own: it did not start, or did not answer, 1\.0 minutes[\s\S]*\n\nWhat command starts your app\?$/);
+    const broke = await withCopy(async () => Promise.reject(new Error('no room')));
+    expect(reportText(broke.r)).toContain('nothing is proved: it broke off: no room');
+  });
+
+  it('waits for the copy before it ends, also when it was stopped', async () => {
+    const stop = new AbortController();
+    let over = false;
+    await run(() => (stop.abort(), ['Done.']), { signal: stop.signal, prove: () => new Promise((done) => setTimeout(() => ((over = true), done(seen())), 50)) });
+    expect(over).toBe(true);
   });
 
   const FINISH = { tool: 'finish', input: {} };

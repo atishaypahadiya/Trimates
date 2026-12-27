@@ -1,10 +1,11 @@
 import { constants, copyFileSync, lstatSync, mkdirSync, rmSync, type Stats } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { refusedFolder } from '../inspectors/runner.js';
+import { type CommitFiles, commitFiles, standingFiles } from '../run/commit-files.js';
 import { probeRepo } from '../run/repo.js';
 import type { RunWorktree } from '../run/types.js';
-import { addRunFolder, addRunWorktree, removeRunWorktree } from '../run/worktree.js';
-import { tidy } from '../tools/paths.js';
+import { addRunFolder, addRunWorktree, commitCopy, removeRunWorktree } from '../run/worktree.js';
+import { secretName, tidy } from '../tools/paths.js';
 import { readGit } from '../tools/shell.js';
 import { walk } from '../tools/walk.js';
 
@@ -13,8 +14,9 @@ const MAX_BYTES = 1024 * 1024 * 1024;
 
 // The folder as it stands, uncommitted work included, in a place of Trimates' own. at: where the folder asked
 // about is in it. credentials: files named as credentials that are in the person's folder and not in the copy.
-// skipped: links and nested repositories left out.
-export type Snapshot = { at: string; worktree?: RunWorktree; base: string; credentials: string[]; skipped: number; remove: () => Promise<void> };
+// skipped: links and nested repositories left out. commit: the same files as a commit, for a copy of the app to be made
+// from, and the folder asked about in it.
+export type Snapshot = { at: string; worktree?: RunWorktree; base: string; credentials: string[]; skipped: number; commit?: () => Promise<{ wt: RunWorktree; rel: string } | { error: string }>; remove: () => Promise<void> };
 
 const stat = (path: string): Stats | undefined => {
   try {
@@ -70,6 +72,30 @@ export async function takeSnapshot(target: string, id: string, options: { home: 
   return taken;
 }
 
+const isSecret = (rel: string) => rel.split('/').some((p) => secretName(p));
+const changedIn = (root: string, rel: string) => readGit(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'], root)?.split('\0').flatMap((e) => (e ? [e.slice(3)] : [])).filter((file) => !rel || file.startsWith(`${rel}/`));
+
+// What a snapshot of target would hold, read where it is and before anything is copied, for the question that comes
+// first. files is left out when the commit alone says it.
+export async function standing(target: string, { home, signal }: { home: string; signal: AbortSignal }): Promise<{ root: string; rel: string; head: string; files?: CommitFiles } | { error: string }> {
+  const repo = probeRepo(target, home);
+  if (repo.kind === 'unsafe') return { error: `Trimates will not read this repository: ${repo.why}` };
+  if (repo.kind === 'git' && repo.head) {
+    const rel = relative(repo.root, target);
+    if (!repo.dirty) return { root: repo.root, rel, head: repo.head };
+    const changed = changedIn(repo.root, rel);
+    const over = commitFiles(repo.root, repo.head);
+    if (!changed || !over) return { error: 'git could not list the files of this folder' };
+    return { root: repo.root, rel, head: repo.head, files: standingFiles(repo.root, changed.filter((f) => !isSecret(f)), over) };
+  }
+  const listed: string[] = [];
+  for await (const found of walk(target, { signal, home })) {
+    if (!found.dir) listed.push(found.rel);
+    if (listed.length > MAX_FILES) return { error: `${tidy(target, home)} holds more files than Trimates copies for one run` };
+  }
+  return { root: target, rel: '', head: '', files: standingFiles(target, listed) };
+}
+
 async function ofCommit(target: string, root: string, head: string, dirty: boolean, id: string, { home, signal }: { home: string; signal: AbortSignal }): Promise<Snapshot | { error: string }> {
   const wt = await addRunWorktree(root, head, id, { home, signal });
   if ('error' in wt) return wt;
@@ -77,8 +103,8 @@ async function ofCommit(target: string, root: string, head: string, dirty: boole
   try {
     const rel = relative(root, target);
     let skipped = 0;
-    const status = dirty ? readGit(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all'], root) : '';
-    if (status === undefined) {
+    const changed = dirty ? changedIn(root, rel) : [];
+    if (!changed) {
       await remove();
       return { error: 'git could not list the uncommitted changes' };
     }
@@ -86,7 +112,6 @@ async function ofCommit(target: string, root: string, head: string, dirty: boole
     const inFolder = await credentialsIn(target, home, signal);
     const whole = (file: string) => (rel ? `${rel}/${file}` : file);
     const isCredential = (file: string) => inFolder.some((c) => (c.endsWith('/') ? file.startsWith(whole(c)) : file === whole(c)));
-    const changed = status.split('\0').flatMap((e) => (e ? [e.slice(3)] : [])).filter((file) => !rel || file.startsWith(`${rel}/`));
     // What is gone goes first: a folder can stand where a file or a link was.
     for (const file of changed) {
       const now = stat(join(root, file));
@@ -99,7 +124,10 @@ async function ofCommit(target: string, root: string, head: string, dirty: boole
       if (!put(join(root, file), wt.path, file)) skipped++;
     }
     const credentials = inFolder.filter((c) => (c.endsWith('/') ? ![...tracked].some((t) => t.startsWith(whole(c))) : !tracked.has(whole(c))));
-    return { at: rel ? join(wt.path, rel) : wt.path, worktree: wt, base: `commit ${head.slice(0, 7)}${dirty ? ' and the uncommitted changes' : ''}`, credentials, skipped, remove };
+    return { at: rel ? join(wt.path, rel) : wt.path, worktree: wt, base: `commit ${head.slice(0, 7)}${dirty ? ' and the uncommitted changes' : ''}`, credentials, skipped, commit: async () => {
+      const made = dirty ? await commitCopy(wt.path, id, { home, signal }) : wt;
+      return 'error' in made ? made : { wt: made, rel };
+    }, remove };
   } catch (error) {
     await remove();
     return { error: `the folder could not be copied: ${(error as Error).message}` };
@@ -125,7 +153,10 @@ async function ofFolder(target: string, id: string, { home, signal }: { home: st
       if (++files > MAX_FILES || (bytes += s.size) > MAX_BYTES) return fail(`${tidy(target, home)} holds more than Trimates copies for one run (${MAX_FILES} files or 1 GB); start it in the folder of one app`);
       if (!put(found.path, place.path, found.rel)) skipped++;
     }
-    return { at: place.path, base: 'the folder as it is, with no git history', credentials: await credentialsIn(target, home, signal), skipped, remove };
+    return { at: place.path, base: 'the folder as it is, with no git history', credentials: await credentialsIn(target, home, signal), skipped, commit: async () => {
+      const made = await commitCopy(place.path, id, { home, signal });
+      return 'error' in made ? made : { wt: made, rel: '' };
+    }, remove };
   } catch (error) {
     return fail(`the folder could not be copied: ${(error as Error).message}`);
   }

@@ -439,6 +439,37 @@ export async function bundleRunWorktree(wt: RunWorktree, file: string, options: 
   return { bundled: true };
 }
 
+// The files at top, a copy in a run's own folder, as the one commit of a repository of Trimates' own beside it: what
+// nobody has committed can then go where a run's commit goes, and nothing is written to the person's .git. What it gives
+// back is a checkout of that commit, since what a copy started is told by asking git there.
+export async function commitCopy(top: string, id: string, options: WorktreeOptions = {}): Promise<RunWorktree | { error: string }> {
+  const home = options.home ?? homedir();
+  if (!ownFolder(top, id, home) || kind(top) !== 'folder') return { error: 'this copy is not one Trimates made for a run, so Trimates leaves it alone' };
+  const gitDir = join(dirname(top), '.trimates-copy.git');
+  // Named after the project folder, as a run's own checkout is.
+  const path = join(dirname(top), '.trimates-copy', basename(top));
+  const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
+  const run = (...args: string[]) => git(['--git-dir', gitDir, '--work-tree', top, '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Trimates', '-c', 'user.email=trimates@localhost', ...UNSIGNED, ...args], top, ceiling(dirname(top)), limit);
+  const failed = (r: Ran) => ({ error: r.stopped ?? `git could not keep the copy: ${firstLine(r.stderr)}` });
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const made = await git(['init', '--quiet', '--template=', `--separate-git-dir=${gitDir}`, path], dirname(top), ceiling(dirname(top)), limit);
+  if (made.code !== 0) return failed(made);
+  // Above any .gitattributes of the project's: every file goes in as it is, through no filter program.
+  mkdirSync(join(gitDir, 'info'), { recursive: true });
+  writeFileSync(join(gitDir, 'info', 'attributes'), '* -filter -text -ident -working-tree-encoding\n');
+  // --force: what the project's .gitignore names and is in the copy is there because it is tracked.
+  for (const args of [['add', '--all', '--force', '--', '.'], ['commit', '--quiet', '--no-verify', '--allow-empty', '--message', 'the folder as it stands']]) {
+    const r = await run(...args);
+    if (r.code !== 0) return failed(r);
+  }
+  const at = await run('rev-parse', '--verify', 'HEAD');
+  const head = at.stdout.trim();
+  if (at.code !== 0 || !COMMIT.test(head)) return failed(at);
+  const wt = { id, path, gitDir, commonDir: gitDir, head };
+  const out = await inCheckout(wt, ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', 'HEAD'], options);
+  return out.code === 0 ? wt : failed(out);
+}
+
 const inCheckout = (wt: RunWorktree, args: string[], options: WorktreeOptions) =>
   git(args, wt.path, ceiling(dirname(wt.path)), { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) });
 const NOT_AS_MADE = { error: 'the run’s checkout is not as Trimates made it, so nothing more is done in it' };
