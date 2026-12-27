@@ -356,8 +356,8 @@ function tokenChecks(file, text, tokens, push) {
       if (!fromReq && !bound) continue;
       const guarded = /startsWith\(\s*['"`]\/['"`]\s*\)|\.origin\s*[!=]==|\.host(?:name)?\s*[!=]==|ALLOWED|allowList|allowlist|isSafeRedirect|safeRedirect|URL_CHECK/.test(body) || URL_CHECKER.test(body);
       if (guarded) continue;
-      push('unsafe-url-scheme', file, { line: tokens[i].line, column: tokens[i].column }, `${r.method} ${r.path} redirects to a URL taken from the request (${file}:${tokens[i].line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not //), or to an allow-list of hosts.`,
-        "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.", [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }]);
+      push('unsafe-url-scheme', file, { line: tokens[i].line, column: tokens[i].column }, `${r.method} ${r.path} redirects to a URL taken from the request (${file}:${tokens[i].line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site, or to an allow-list of hosts.`,
+        "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || !URL.canParse(next, origin) || new URL(next, origin).origin !== origin) next = '/'. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.", [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }]);
     }
   }
 }

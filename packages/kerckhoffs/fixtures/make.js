@@ -4693,7 +4693,7 @@ const INJECTION_APPS = [{
       '  res.json(200, { total: rule(Number(req.body.total)) });',
       '});',
       { line: "setTimeout(() => console.log('warm'), 100);", decoy: 'x35-01', title: 'setTimeout with a function' },
-      { line: "app.get('/api/login/done', async (req, res) => { const next = String(req.query.next ?? '/'); res.redirect(new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/'); });", decoy: 'x34-02', title: 'A redirect checked to stay on the site' },
+      { line: "app.get('/api/login/done', async (req, res) => { const next = String(req.query.next ?? '/'); res.redirect(URL.canParse(next, 'https://shop.example.test') && new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/'); });", decoy: 'x34-02', title: 'A redirect checked to stay on the site' },
       '',
       "app.listen(3000, '127.0.0.1');",
     ],
