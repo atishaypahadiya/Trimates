@@ -1427,6 +1427,12 @@ const says = (name, check, files, expected) => { const got = saidOf(check, files
   says('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
   says('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
   says('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+  says('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
+  says('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
+  says('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  says('the same behind ?.', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response?.cookies?.set('session', 'v');\n}\n"), 'problem src/login.js:3');
+  says('a store of the framework inside, a Map outside', 'cookie-flags', app("const cookieStore = new Map();\nexport async function login() {\n  const cookieStore = await cookies();\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:4');
+  says('a parameter that is a Map', 'cookie-flags', { 'package.json': '{"name":"x"}', 'src/a.ts': "export function keep(cookies: Map<string, string>): void {\n  cookies.set('session', 'v');\n}\n" }, '');
 }
 {
   const echo = (test, extra = '') => ({ 'src/server.js': `${extra}export function handle(req, res) {\n  const origin = req.headers.origin;\n  if (${test}) {\n    res.setHeader('Access-Control-Allow-Origin', origin);\n    res.setHeader('Access-Control-Allow-Credentials', 'true');\n    res.setHeader('Vary', 'Origin');\n  }\n  res.setHeader('Set-Cookie', 'session=1');\n}\n` });

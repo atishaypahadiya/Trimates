@@ -174,7 +174,34 @@ function cookiesIn(tokens, text, base = null) {
     });
   };
   const start = { secure: on(base?.get('secure')?.value), httpOnly: on(base?.get('httpOnly')?.value), sameSite: ((v) => (v === true ? 'strict' : v || null))(base?.get('sameSite')?.value) };
-  const maps = new Set([...text.matchAll(/\b([A-Za-z_$][\w$]*)\s*(?::\s*Map<[^=;)]*?>?\s*)?=\s*new Map\b/g), ...text.matchAll(/\b([A-Za-z_$][\w$]*)\s*:\s*Map</g)].map((m) => m[1]));
+  // The declaration of a name that token i sees, the innermost one: whether it
+  // is a Map there. cookies.set() of a Map sends nothing.
+  const isMap = (i) => {
+    const name = tokens[i].value;
+    let best = -1;
+    let map = false;
+    for (let d = 0; d < tokens.length; d++) {
+      if (!isName(tokens[d], name)) continue;
+      const kept = isName(tokens[d - 1], ['const', 'let', 'var']);
+      let open = d - 1;
+      for (let deep = 0; open >= 0; open--) { if (['}', ')', ']'].some((c) => isPunct(tokens[open], c))) deep++; else if (['{', '(', '['].some((c) => isPunct(tokens[open], c)) && deep-- === 0) break; }
+      let [a, b] = [open, open < 0 ? tokens.length : closing(tokens, open)];
+      if (!kept) {
+        // A parameter: seen in the body that follows its brackets.
+        if (!isPunct(tokens[open], '(') || !(isPunct(tokens[d - 1], '(') || isPunct(tokens[d - 1], ',')) || isPunct(tokens[d + 1], '.') || b < 0) continue;
+        let k = b + 1;
+        if (!isPunct(tokens[k], '{') && !isPunct(tokens[k], '=>') && !isPunct(tokens[k], ':') || isName(tokens[open - 1], ['if', 'for', 'while', 'switch'])) continue;
+        while (k < tokens.length && !isPunct(tokens[k], '{') && !isPunct(tokens[k], ';')) k++;
+        [a, b] = [k, isPunct(tokens[k], '{') ? closing(tokens, k) : -1];
+      }
+      if (!(a < i && i < b) || a < best) continue;
+      best = a;
+      let k = d + 1;
+      if (isPunct(tokens[k], ':')) { map = isName(tokens[k + 1], 'Map'); if (map) continue; while (k < b && !isPunct(tokens[k], '=') && !isPunct(tokens[k], ';')) k++; }
+      map = isPunct(tokens[k], '=') && isName(tokens[k + 1], 'new') && isName(tokens[k + 2], 'Map');
+    }
+    return map;
+  };
   // request.cookies.set(name, value): the request handed on to the page.
   const sent = (at) => isPunct(tokens[at - 1], '.') && isName(tokens[at - 2], ['req', 'request']);
   const NONE = { secure: false, httpOnly: false, sameSite: null };
@@ -206,7 +233,7 @@ function cookiesIn(tokens, text, base = null) {
     }
     // cookies().set(...), response.cookies.set(...), cookieStore.set(...)
     if (dotted && t.value === 'set' && (isName(tokens[i - 2], ['cookies', 'cookieStore', 'jar', ...stores]) || callsCookies(i - 2))) {
-      if (sent(i - 2) || maps.has(tokens[i - 2].value)) continue;
+      if (sent(i - 2) || tokens[i - 2].type === 'name' && !isPunct(tokens[i - 3], '.') && !isPunct(tokens[i - 3], '?.') && isMap(i - 2)) continue;
       if (args.length === 1 && isPunct(tokens[args[0][0]], '{')) {
         const opts = optionsOf(tokens, args[0], consts);
         const n = opts?.get('name')?.value;
