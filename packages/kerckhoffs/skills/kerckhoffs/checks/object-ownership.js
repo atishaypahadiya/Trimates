@@ -29,7 +29,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, unsealedIn } from '../lib/app/judge.js';
 import { MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -953,7 +953,8 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
       const under = known && !adminAt(e.facts) ? addsUnder(op, columnsOf(op), tableNamed, owned) : [];
       const astray = known && ofOneTeam(e.facts, columnsOf) && elsewhereTo(op, owned);
       const loose = under.find((u) => { const is = (w) => w === u.row || sameField(w, u.id); return !passes(() => ties(e.facts, is, u.row, false, reached(e.facts, e.facts, u.id, u.row)) || !!u.row && [...asked(dataOp(u.row))].some((v) => scopes(v, reached(e.facts, e.facts, u.id, u.row), u.id)))?.shown; });
-      if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`);
+      if (given.some((v) => unsealedIn(e.facts, v))) on.unsure(`it finds what it ${op.write ? 'changes' : 'reads'} by what a token says of its holder, in a part that is not the part whose signature was checked`);
+      else if (loose) on.unsure(`whether the row of ${loose.to} it adds to is one the caller may add to could not be told`);
       else if (astray && !passes(() => ties(e.facts, (w) => sameField(w, astray.id), undefined, false, reached(e.facts, e.facts, astray.id)))?.shown) on.unsure(`the request may name the ${astray.to} of what it adds to ${op.table ?? 'a table'}, where other routes use the caller's own, and whether that is meant could not be told`);
       else on.safe('picks-none-by-request', r);
       continue;

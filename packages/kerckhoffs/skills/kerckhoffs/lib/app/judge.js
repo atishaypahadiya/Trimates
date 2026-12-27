@@ -13,6 +13,7 @@ import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
+import { ofEnv, opposite, setUp } from './switched.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -308,6 +309,12 @@ const isEnv = reaches((v) => !!v.env);
 // Built into the page that every visitor is sent.
 const OPEN_ENV = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const envSecret = reaches((v) => !OPEN_ENV.test(v.name ?? '') && (!!v.env || !!v.recv?.env) && secretish(v.name ?? ''));
+// createHmac('sha256', KEY).update(what was sent).digest(): made from the
+// request, and still only by who has the key.
+const madeWithKey = reaches((v) => v.k === 'x' && !!v.call && v.name === 'createHmac' && !!v.args?.[1] && !fromRequest(v.args[1]) && !(constant(v.args[1]) && !looksSecret(v.args[1].v)));
+// A token says who its holder is. A signature over the message, which says only
+// that its sender has the key, is signedBy()'s.
+const signedToken = (p, q) => (madeWithKey(q) && showsBytes(p) && !madeWithKey(p) && [q, ...chain(q).flatMap((l) => l.args ?? [])].some((a) => partsOf(a).size) ? { how: 'a signature made again with the key', by: p, kind: 'user' } : null);
 function secret(p, q) {
   if (constant(q)) return looksSecret(q.v) && showsCredential(p);
   if (fromRequest(q) || namesWho(p) && (SAID.test(p.name ?? '') || !secretish(p.name ?? '') && !secretish(q.name ?? '') && !q.call)) return false;
@@ -350,6 +357,8 @@ function authFrom(f) {
       if (COUNTS.test(p.name ?? '') || PLACES.test(p.name ?? '')) continue;
       if (p.name === 'certVerified' && isStr(q) && q.v === 'SUCCESS') return { how: 'a client certificate', by: p, kind: 'secret' };
       if (proof(p) === 'yes') return { how: 'a check of the caller', by: p, kind: oneForAll(p) ? 'secret' : 'user' };
+      const again = signedToken(p, q);
+      if (again) return again;
       if (!PARTLY.test(p.name ?? '') && secret(p, q)) return { how: 'a shared secret', by: p, kind: 'secret' };
     }
     return null;
@@ -361,6 +370,9 @@ function authFrom(f) {
   if (FAILS.test(v.name ?? '') || COMPARES[v.op] && v.deps.some((d) => COUNTS.test(d.name ?? ''))) return null;
   if (bodyOf(v)) return null;
   if (listed(v) || v.name === '0' && holdsKey(v.recv)) return { how: 'a list of keys', by: v, kind: 'secret' };
+  const [one, two] = v.k === 'x' && v.call && /^(?:timingSafeEqual|safeEqual|constantTime\w*)$/i.test(v.name ?? '') ? v.args ?? [] : [];
+  const again = one && two && (signedToken(one, two) ?? signedToken(two, one));
+  if (again) return again;
   const shared = v.k === 'x' && /equal|compare/i.test(v.name ?? '') && [...v.args ?? [], ...v.deps ?? []].some((a) => envSecret(a) && !fromRequest(a));
   return proof(v) === 'yes' && !always(v) ? { how: 'a check of the caller', by: v, kind: shared || oneForAll(v) ? 'secret' : 'user' } : null;
 }
@@ -391,15 +403,7 @@ keepEither('auth', (f) => { const a = authFrom(f) ?? (nobodyYet(f) ? { how: 'no 
 // if (!AUTH_ENABLED) return, if (options.auth === null): how the app is set up,
 // which no caller chooses. A key that is not set, where the check compares with
 // that key, is a hole of its own: sameKey().
-// What is read from a store the environment names (env.DB, env.COUNTS.get(key)) is no setting.
-const ofEnv = (v) => { let at = v; while (at?.k === 'x' && !at.env && (at.recv || at.op && at.deps?.length)) { if (at.call && !TIDIES.test(at.name ?? '')) return false; at = at.recv ?? at.deps[0]; } return !!at?.env; };
-const TIDIES = /^(?:trim|toLowerCase|toUpperCase|toString|split|includes|startsWith|endsWith|replace|filter|map|parse|safeParse)$/;
 const sameKey = (set, shown) => (set.eq ?? [set.v]).some((v) => v?.k === 'x' && (shown.eq ?? [shown.v]).some((s) => s && !!find(s, (w) => w === v || !!w.name && w.name === v.name && (ofEnv(w) || w.recv === v.recv))));
-const setUp = (f) => {
-  const sides = (f.eq ?? (f.v ? [f.v] : [])).filter((v) => v && v.k !== 'c');
-  if (f.is || !sides.length || !sides.every((v) => v.k === 'x' && !hasInput(v) && (ofEnv(v) || v.unknown))) return null;
-  return /^\w+$/.test(sides[0].name ?? '') && sides[0].name !== 'argument' ? sides[0].name : 'a setting';
-};
 keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
   if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, weak: f.ways.every((w) => w.fact.mode && w.weak && !(w.others ?? []).length), others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
@@ -440,13 +444,19 @@ export const leaveAt = (facts, roles = true) => { for (const f of facts) { const
 // met again, what it asked is lost, and only that somebody was turned away is
 // known. One that asked about the request alone (its Origin) says nothing of
 // who may do this.
-export const opposite = (key) => key.replace(/:(true|false)$/, (_, t) => (t === 'true' ? ':false' : ':true'));
 const compared = (f) => !!f.eq && f.eq.every((v) => v && v.k !== 'c') && f.eq.some((v) => isCaller(v));
-export function barredAt(trace, facts, before) {
+// caller.kind === 'service' || caller.user.role === 'admin': known to hold, and
+// not which of the two.
+const ofRank = seeks((w) => w.k === 'x' && (ADMINISH.test(w.name ?? '') || LEAVE.test(w.name ?? '')), (w) => opens(w) || !!w.op || !!w.call);
+const eitherOf = (f) => f.v?.k === 'any' && f.v.alts.some((a) => !!ofRank(a.v) || [...a.facts].some((g) => (g.eq ?? [g.v]).some((v) => v && !!ofRank(v))));
+// Past which anyone gets who asks for it: who.isRider || body.token.length > 3.
+const onAsking = (f) => !f.t && f.v?.k === 'any' && f.v.alts.some((a) => a.v.k !== 'c' && showsInput(a.v));
+export function barredAt(trace, facts, before, either = false) {
   for (const r of refusals(trace)) {
     if (r.status !== 403 || r.i >= before) continue;
     const own = [...r.e.facts].filter((f) => !facts.has(f.key));
-    if (own.some((f) => !f.is && facts.has(opposite(f.key)))) continue;
+    if (own.some(onAsking) || either && !own.some((f) => !f.t && f.v?.k === 'any')) continue;
+    if (own.some((f) => !f.is && facts.has(opposite(f.key)) && !eitherOf(f))) continue;
     if (own.length && own.every((f) => !f.is && (f.eq ?? [f.v]).every((v) => v && (v.k === 'c' || showsInput(v))))) continue;
     // What was compared with the caller is still known, on one side or the other.
     const known = [...facts].filter((f) => !r.e.facts.has(f.key));
@@ -510,6 +520,8 @@ export function callerOf(facts) {
   const covered = (part) => { const at = part.lastIndexOf(' '); const [of, n] = [part.slice(0, at), part.slice(at + 1)]; return n !== '?' && (over.has(`${of} *`) || over.has(part) || over.has(`${of} <`) && /^\d+$/.test(n)); };
   return (w) => isCaller(w) || w.k === 'x' && !w.src && ((parts) => parts.size > 0 && [...parts].every(covered))(partsOf(w));
 }
+// A claim read from a part of the token that the signature is not over.
+export const unsealedIn = (facts, v) => { const is = callerOf(facts); return is === isCaller ? null : find(v, (w) => w.k === 'x' && !w.call && !w.src && !!w.recv && parsedClaims(w.recv) && partsOf(w).size > 0 && !is(w)); };
 // The row a value was read from.
 export const readFrom = (w, record) => { for (let at = w; at; at = at.recv) if (at === record) return true; return false; };
 export const rowOf = (w) => { if (w.k !== 'x' || w.call) return null; for (let at = w.recv; at; at = at.recv) { const op = at.call && dataOp(at); if (op) return op.write ? null : at; } return null; };
@@ -645,6 +657,8 @@ function decide(trace, facts, before) {
   for (const f of facts) if (f.eq && f.t && f.eq.some((v) => v?.src && isInput(v)) && refusals(trace).some((q) => q.status === 401 && q.i < before && q.e.facts.has(opposite(f.key)))) { const kept = f.eq.find((v) => v?.k === 'x' && !hasInput(v) && ofEnv(v)); if (kept) return { maybe: `whether ${kept.name ?? 'what the caller has to send'}, which the caller has to send, is a secret could not be told` }; }
   // The way where the check is not there, gone on its own, before the other or after it.
   for (const f of facts) if (f.is === 'setup' && refusals(trace).some((q) => [401, 403].includes(q.status) && [...q.e.facts].some((g) => g.is === 'setup' && g.on === f.on && g.t !== f.t))) return { maybe: f.why, setUp: true };
+  const barred = facts.has && barredAt(trace, facts, before, true);
+  if (barred) return { maybe: barred };
   return { none: true, decoded: !!decoded };
 }
 
@@ -988,7 +1002,23 @@ const counts = (op) => /^(?:insert|create|add|put|save|upsert)/i.test(op.verb);
 const ownCount = (op) => !!op.keyed && op.given.some((v) => !!find(v, (w) => w.op === '+' && (w.deps ?? []).some((q) => q.k === 'c' && q.v === 1) && (w.deps ?? []).some((q) => find(q, (g) => !!g.call && /^(?:get|getItem)$/.test(g.name ?? '') && op.given.some((k) => idOf(settled(k)) === idOf(settled(g.args?.[0] ?? con0)))))));
 // INSERT INTO visits ... ON CONFLICT DO UPDATE SET diagnosis: written over, and no trail.
 const writtenOver = (op) => /\bon\s+(?:conflict\b[\s\S]*\bdo\s+update|duplicate\s+key\s+update)\b/i.test(op.sql ?? '') && !/\b(\w+)\s*=\s*(?:\w+\.)?\1\s*[+-]/i.test(op.sql);
-const trail = (op, all) => !writtenOver(op) && (ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table)));
+// DELETE FROM sessions WHERE expires_at < now(): what is taken away was over
+// already, whoever's request it happens on.
+const RUNS_OUT = /^(?:\w+_)?(?:expir(?:es|ed|y|ation)?(?:_?(?:at|on|date|time))?|valid_?until)$/i;
+const isOver = (op) => /^(?:delete|remove|destroy)/i.test(op.verb) && (op.sql
+  ? /^\s*delete\s+from\s+[^\s]+\s+where\s+["`]?(\w+)["`]?\s*<=?\s*(?:now\(\)|current_timestamp|\$1|\?|datetime\('now'\)|unixepoch\(\))\s*;?\s*$/i.exec(op.sql)?.slice(1).some((c) => RUNS_OUT.test(c)) && !op.given.some(hasInput)
+  : whereOf(op).length === 1 && overBy(settled(whereOf(op)[0])));
+const whereOf = (op) => { const at = op.links.filter((l) => l.name === 'where' && l.args); return at.length ? at.flatMap((l) => l.args) : filters(op); };
+const overBy = (v) => {
+  if (hasInput(v)) return false;
+  if (/^lte?$/.test(v.name ?? '') && v.args?.length === 2) return RUNS_OUT.test(settled(v.args[0]).name ?? '');
+  const o = v.k === 'obj' && v.props.size === 1 && !v.spread.length ? [...v.props][0] : null;
+  if (!o) return false;
+  if (o[0] === 'where') return overBy(settled(o[1]));
+  const by = settled(o[1]);
+  return RUNS_OUT.test(o[0]) && by.k === 'obj' && by.props.size === 1 && /^\$?lte?$/.test([...by.props.keys()][0]);
+};
+const trail = (op, all) => isOver(op) || !writtenOver(op) && (ownCount(op) || TRIES.test(op.table ?? '') && (counts(op) || all.some((q) => q.op.table === op.table && counts(q.op))) || TRAIL.test(op.table ?? '') && !/^(?:delete|remove|destroy|truncate|findByIdAndDelete|findOneAndDelete)/i.test(op.verb) && (/^(?:insert|create|add|put|save)/i.test(op.verb) || /rate_?limit|throttle|hits?$|page_?view|count/i.test(op.table)));
 export const ownWrites = (trace) => writes(trace).filter(({ e, op }, _, all) => (e.own || e.mine) && !trail(op, all));
 
 // A sign-up, whatever its path: the one way in is a new account with a

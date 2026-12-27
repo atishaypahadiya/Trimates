@@ -18,7 +18,8 @@ import { describe } from '../isolate.js';
 import { projectOf } from '../refs.js';
 import { setUpAs, standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
-import { specOf, WORKS_OUT } from './known.js';
+import { hold, maybeFact, specOf, WORKS_OUT } from './known.js';
+import { byDefault } from './switched.js';
 
 // One route, and a whole scan: a route past either is not judged, and named.
 const STEPS = 150000;
@@ -162,6 +163,10 @@ export class Evaluator {
     this.building = 0;
     this.trace = null;
     this.ran = new Set();
+    // Of the building: how often it did something with an app, and the
+    // functions that took most of what a statement may take and did not.
+    this.apps = 0;
+    this.endless = new Set();
     this.unparsed = new Map();
     this.later = [];
     this.calls = new Map();
@@ -240,8 +245,9 @@ export class Evaluator {
   }
   now(at, key) { return at instanceof Map ? at.get(key) : at[key]; }
   // Leaves the state that holds if any of ways happened: [{ writes, facts }].
-  join(mark, ways) {
+  join(mark, every) {
     this.undo(mark);
+    const ways = this.trace ? byDefault(every) : every;
     this.facts = meetAll(ways.map((w) => w.facts));
     const all = new Map();
     const born = ways.map((w) => w.writes.get(this.births));
@@ -1717,6 +1723,7 @@ export class Evaluator {
     if (o.k === 'c' && (o.v === null || o.v === undefined)) { if (optional || !this.trace) return UNDEF; throw new Thrown(x({ name: 'TypeError', err: true, ...this.at(node) })); }
     if (o.through) { const to = o.through(); if (to) return this.member(to, key, node, optional); }
     const own = this.fw.member?.(o, k, this, node, key);
+    if (own) this.apps++;
     if (own) return own;
     const set = k !== null && o.k !== 'obj' ? o.props?.get(k) : null;
     if (set) return set;
@@ -1850,6 +1857,7 @@ export class Evaluator {
         return this.lost('something that is not a function is called', node);
       default: {
         const own = this.fw.call?.(f, args, this, node, self);
+        if (own) this.apps++;
         if (own) return own;
         // const query = pool.query.bind(pool); query(sql)
         if (f.k === 'x' && f.call && f.name === 'bind' && f.recv?.k === 'x') return this.call(f.recv, [...(f.args ?? []).slice(1), ...args], node);
@@ -1891,6 +1899,10 @@ export class Evaluator {
     const v = x({ name: f.name ?? null, recv: f.recv, ext: f.ext, args, call: true, deps: f.deps, glob: f.glob, ...(works ? { pure: true, worked: true } : {}), ...(f.missing ? { why: f.why, missing: true } : {}), ...this.at(node), of: f });
     this.emit('call', node, { v });
     if (f.missing && this.trace) this.lost(f.why, node, { given: args });
+    // return guard(c, next), whose code is not here: it may refuse, and where
+    // it does not the request goes on.
+    const on = this.trace && args.find((a) => a.goesOn);
+    if (on) { hold(this, maybeFact(`${f.name ?? 'what it is handed to'}${f.ext?.spec ? ` of ${f.ext.spec}` : ''} (${v.file}:${v.line}) runs before it and is not known`, { spec: f.ext?.spec, name: f.name })); this.call(on, [], node); return UNDEF; }
     // What a sign-in library is configured with runs when it decides, not here.
     const fns = SIGN_IN.test(f.ext?.spec ?? '') && !/firestore|database/.test(f.ext.spec) ? [] : args.flatMap((a) => (a.k === 'obj' ? [...a.props.values()] : [a])).filter((a) => a.k === 'fn');
     // What a server of tools or of a schema is given when it is made runs when
@@ -2103,6 +2115,8 @@ export class Evaluator {
     }
     const env = new Env(f.env);
     const n = f.node;
+    if (!this.trace && this.endless.has(n) && ![...args, self, f.self].some((a) => a?.k === 'app')) return x({ name: f.name, args, call: true, ...this.at(node) });
+    const [taken, touching, under] = [this.steps, this.apps, this.conds];
     const began = this.trace?.events.length;
     const were = this.trace?.raised?.length ?? 0;
     const from = this.trail.length;
@@ -2114,6 +2128,7 @@ export class Evaluator {
     this.frames.push(frame);
     const facts = this.facts;
     let thrown = null;
+    let lost = false;
     try {
       if (n.type !== 'ArrowFunctionExpression') {
         env.vars.set('this', { v: f.self ?? self ?? UNDEF });
@@ -2131,12 +2146,22 @@ export class Evaluator {
         if (!r) frame.returns.push({ v: UNDEF, facts: this.facts, writes: null });
       }
     } catch (e) {
-      if (!(e instanceof Thrown)) throw e;
-      thrown = e;
+      // createApp() { const rules = compileAll(); app.use(guard); ... }: what
+      // took so long made no app and added nothing to one, so what it gives
+      // back is not known, and the app below it is still read.
+      const beside = e instanceof Spent && !this.trace && this.total <= ALL && this.apps === touching && !this.appFiles?.has(f.mod.file) && this.steps - taken > STEPS / 2 && ![...args, self, f.self].some((a) => a?.k === 'app');
+      if (!beside && !(e instanceof Thrown)) throw e;
+      if (beside) lost = true; else thrown = e;
     } finally {
       this.nest = nest;
       this.stack.pop();
       this.close(frame);
+    }
+    if (lost) {
+      this.endless.add(n);
+      this.undo(frame.mark);
+      Object.assign(this, { facts, conds: under.slice(0, frame.conds), steps: taken });
+      return x({ name: f.name, args, call: true, ...this.at(node) });
     }
     env.over = true;
     // return Promise.reject(e) is a throw, and what a returned promise proved
@@ -2219,6 +2244,7 @@ export class Evaluator {
   construct(f, args, node) {
     if (f.k === 'any') return any(f.alts.filter((a) => a.v.k !== 'c').map((a) => ({ v: this.construct(a.v, args, node), facts: a.facts })));
     const own = this.fw.construct?.(f, args, this, node);
+    if (own) this.apps++;
     if (own) return own;
     if (f.k === 'nat') return f.make ? f.make(this, args, node) : f.call(this, args, node, null) ?? UNDEF;
     if (f.k === 'fn') { const self = obj(); const r = this.enter(f, args, node, self); return r.k === 'c' ? self : r; }
