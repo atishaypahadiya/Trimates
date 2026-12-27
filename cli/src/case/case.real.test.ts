@@ -1,0 +1,112 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { AgentRuns } from '../agents/runs.js';
+import { detectInspectors } from '../inspectors/index.js';
+import { VM_PROVER } from '../run/vm.js';
+import { twoApps } from '../test/two-apps.js';
+import { runTool } from '../tools/index.js';
+import { SessionRules } from '../tools/permissions.js';
+import type { ToolContext } from '../tools/types.js';
+
+// Real VMs, as vm.real.test.ts has them, and only when asked for with TRIMATES_REAL_VM=1: seven in all.
+const REAL = process.env.TRIMATES_REAL_VM === '1';
+
+const page = (...headers: string[]) =>
+  ["const http = require('node:http');", 'http.createServer((req, res) => {', "  res.setHeader('content-type', 'text/html');", ...headers, "  res.end('<!doctype html><title>shop</title><h1>shop</h1>');", '}).listen(Number(process.env.PORT), process.env.HOSTNAME);', ''].join('\n');
+// Under a name the code does not spell out, so only the running app shows it is set.
+const NOSNIFF = "  res.setHeader(['x-content', 'type', 'options'].join('-'), 'nosniff');";
+
+function shop() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-case-')));
+  const project = join(root, 'shop');
+  mkdirSync(project);
+  writeFileSync(join(project, 'server.js'), page(NOSNIFF));
+  writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'shop', private: true, scripts: { start: 'node server.js' } }));
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'shop']]) execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'ignore' });
+  return { root, project };
+}
+
+async function both(at: { root: string; project: string }) {
+  const { root, project } = at;
+  const env = { PATH: ['/opt/homebrew/bin', '/usr/bin', '/bin'].join(':'), HOME: root };
+  const look = detectInspectors(env);
+  expect((await look).find((f) => f.id === 'kerckhoffs')).toMatchObject({ status: 'found', source: 'bundled' });
+  const rules = new SessionRules();
+  rules.mode = 'ask';
+  const trimatesHome = join(root, '.trimates');
+  const ctx: ToolContext = {
+    cwd: project,
+    home: root,
+    setCwd: () => {},
+    signal: new AbortController().signal,
+    env,
+    permit: { rules, ask: async () => 'once', declined: () => {} },
+    // Lima's VMs and its cached image live in the person's real home, not this test's.
+    inspectors: { root: project, found: async (id) => (await look).find((f) => f.id === id), runs: new AgentRuns(), timeoutMs: 120_000, trimatesHome, prover: { ...VM_PROVER, run: (r) => VM_PROVER.run({ ...r, home: process.env.HOME! }) } },
+  };
+  return {
+    run: async () => {
+      const { outcome } = await runTool({ id: 'r', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, ctx);
+      return outcome.run!.parts[0]!.findings.filter((f) => f.proof.state === 'proved').map((f) => `${f.rule} ${f.file}`).sort();
+    },
+    check: async () => {
+      const { outcome } = await runTool({ id: 'c', name: 'check_app', input: { leave_out: ['erlang', 'itten'] } }, ctx);
+      const runs = join(trimatesHome, 'runs');
+      const id = readdirSync(runs).find((d) => readdirSync(join(runs, d)).includes('tried.json'))!;
+      const read = (name: string) => readFileSync(join(runs, id, name), 'utf8');
+      const board = read('board.jsonl').trim().split('\n').map((l) => JSON.parse(l) as { finding?: { rule: string; file: string } });
+      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number }[]; reports: { n: number; became: string }[] };
+      rmSync(join(runs, id), { recursive: true });
+      console.log(outcome.output, JSON.stringify(tried, null, 1));
+      const of = (became: string) => tried.reports.filter((r) => r.became === became).map((r) => `${board[r.n - 1]!.finding!.rule} ${board[r.n - 1]!.finding!.file}`).sort();
+      return { seen: of('seen'), notSeen: of('not seen'), started: tried.copies.map((c) => c.started) };
+    },
+  };
+}
+const noneLeft = () => expect(execFileSync('limactl', ['list', '-q']).toString()).not.toMatch(/^trimates-/m);
+
+describe.skipIf(!REAL)('the proof inside a case, on real copies', () => {
+  it('proves all that start_run proves, and says of a header the app does set that it was not seen missing', async () => {
+    for (const make of [shop, twoApps]) {
+      const at = make();
+      try {
+        const { run, check } = await both(at);
+        const proved = await run();
+        const { seen, notSeen, started } = await check();
+        expect(proved.length).toBeGreaterThan(0);
+        expect(seen).toEqual(expect.arrayContaining(proved));
+        expect(seen.filter((s) => s.startsWith('nosniff'))).toEqual([]);
+        expect(notSeen.some((s) => s.startsWith('nosniff'))).toBe(true);
+        expect(started).toContain(true);
+        noneLeft();
+      } finally {
+        rmSync(at.root, { recursive: true, force: true });
+      }
+    }
+  }, 80 * 60_000);
+
+  it('tries the folder as it stands: with a change nobody committed, and with no git', async () => {
+    const at = shop();
+    try {
+      const { check } = await both(at);
+      const before = await check();
+      expect(before.seen.some((s) => s.startsWith('referrer-policy'))).toBe(true);
+      // Again under a name the code does not spell out: Kerckhoffs still reports it, and only this copy shows it is set.
+      writeFileSync(join(at.project, 'server.js'), page(NOSNIFF, "  res.setHeader(['referrer', 'policy'].join('-'), 'no-referrer');"));
+      for (const git of [true, false]) {
+        if (!git) rmSync(join(at.project, '.git'), { recursive: true });
+        const { seen, notSeen, started } = await check();
+        expect([git, started]).toEqual([git, [true]]);
+        expect(seen.some((s) => s.startsWith('csp-missing'))).toBe(true);
+        expect(seen.some((s) => s.startsWith('referrer-policy'))).toBe(false);
+        expect(notSeen.some((s) => s.startsWith('referrer-policy'))).toBe(true);
+      }
+      noneLeft();
+    } finally {
+      rmSync(at.root, { recursive: true, force: true });
+    }
+  }, 80 * 60_000);
+});
