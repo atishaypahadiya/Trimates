@@ -20,9 +20,11 @@
 // A route handler calling a managed auth service (Supabase auth's
 // signInWithPassword, signUp, signInWithOtp, resetPasswordForEmail,
 // verifyOtp) is limited by that service: noted, not reported (LIM-01 asks
-// for that to be recorded). Not read: a limiter applied by a router
-// mounted elsewhere (app.use('/api', router)) or by the host (a WAF, an
-// edge rule); name it at the route, or the route is reported.
+// for that to be recorded). A limit is also looked for in the functions the
+// handler calls and in what runs before its router where that is mounted
+// (lib/guards.js). Not read: one applied by the host (a WAF, an edge rule).
+// A route that takes only a long random token, and a costly one behind a
+// permission, are left to a person.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf } from '../lib/routes.js';
@@ -41,6 +43,10 @@ import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
+import { bodyIn } from '../lib/body.js';
+import { byHand } from '../lib/by-hand.js';
+import { callsIn, follower } from '../lib/follow.js';
+import { NOT_BUILT, behind, boundTo, guessable, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 
 export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
 // Every database call is looked at, also through a client that is generated and
@@ -108,6 +114,18 @@ function costlyIn(tokens, from, to) {
     for (const [re, what] of COSTLY) if (re.test(name) || re.test(t.value)) return { at: i, name, what };
   }
   return null;
+}
+
+const ONE_TIME = /^(?:consume|redeem|use|claim|spend)\w*(?:Token|Code|Link|Invite)\w*$/i;
+// Why a costly call may cost its sender nothing worth a loop, or null.
+function unlikely(ctx, from, at) {
+  const { tokens } = ctx;
+  if (callsIn(tokens, from, at - 1).some((c) => ONE_TIME.test(c.name))) return 'it uses up a one-time token before it sends, and what limits how many of those are given out was not followed';
+  // nodemailer.createTransport({ host: account.smtpHost }): the caller's own server.
+  const sender = isPunct(tokens[at - 1], '.') && tokens[at - 2]?.type === 'name' ? boundTo(ctx, from, at, tokens[at - 2].value) : null;
+  if (!sender || !callsIn(tokens, ...sender).some((c) => c.name === 'createTransport')) return null;
+  const host = tokens.slice(sender[0], sender[1] + 1).findIndex((t, k, all) => isName(t, 'host') && isPunct(all[k + 1], ':') && all[k + 2]?.type === 'name' && !isName(all[k + 2], ['process', 'env', 'config']) && !/^[A-Z_]+$/.test(all[k + 2].value));
+  return host < 0 ? null : 'the mail server is looked up for the request and not taken from the settings, so it may be the caller\'s own';
 }
 
 const SAYS = {
@@ -1032,40 +1050,52 @@ export function run(root, { only = null } = {}) {
     findings.push(f);
     return f;
   };
-  const openAuth = new Map(); // project → [{ r, file }]
+  const openAuth = new Map(); // project → [{ r, file, why }]
+  const follow = follower(root);
   for (const f of files) {
     const { file, project, text, tokens } = f;
     const names = new Set(defs.filter((d) => d.project === project).map((d) => d.name));
+    const ctx = follow.own(file, text, tokens);
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) {
-      if (!r.handler) continue;
+      if (!r.handler || !r.kind && sendsRequests(follow, ctx, r.call)) continue;
       const { from, to } = r.handler;
       const mw = middlewareOf(r, uses);
       const limited = mw.some((m) => m.name && (names.has(m.name) || LIMIT_NAME.test(m.name))) || consumesIn(tokens, from, to, names).length > 0;
       const body = text.slice(tokens[from].start, tokens[to].end);
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
+      const costly = isAuth || limited ? null : costlyIn(tokens, from, to);
+      if (!limited && (isAuth || costly) && (limits(follow.reach(ctx, [from, to])) || behind(follow, ctx, r, uses, limits))) continue;
       if (isAuth && !limited) {
         if (MANAGED.test(body)) { notes.push(`${file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); continue; }
+        const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
+        if (takes === 'nothing') continue;
+        const why = notBuilt(follow, ctx, r) ? NOT_BUILT : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : null;
         if (!openAuth.has(project)) openAuth.set(project, []);
-        openAuth.get(project).push({ r, file });
+        openAuth.get(project).push({ r, file, why });
         continue;
       }
       if (isAuth || limited || mw.some((m) => m.name && ADMIN.test(m.name))) continue;
-      const c = costlyIn(tokens, from, to);
+      const c = costly;
       if (!c) continue;
-      push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
+      const who = restrictedTo(follow, ctx, from, c.at);
+      if (who === 'admin' || provedByProgram(follow, ctx, from, c.at)) continue;
+      const why = notBuilt(follow, ctx, r) ? NOT_BUILT : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
+      const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
         costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),
         COSTLY_FIX, endpoints);
+      if (why) byHand(said, why);
     }
     // Spoofable keys: keyGenerator of a middleware limiter, or a consume
     // call's argument, reading (directly or through one bound name) a
     // header the client sets.
     for (const d of defs.filter((x) => x.file === file && x.key)) {
       const h = headersRead(tokens, d.key[0], d.key[1]).find((x) => SPOOFABLE.test(x.name));
-      if (h) push('limiter-spoofable-key', [file, d.name], project, { file, line: tokens[h.at].line, column: tokens[h.at].column },
+      const said = h && push('limiter-spoofable-key', [file, d.name], project, { file, line: tokens[h.at].line, column: tokens[h.at].column },
         `The limiter ${d.name} (${file}:${d.line}) is keyed on the ${h.name} header, which the client sets: each request can carry a new value and so a fresh allowance, and the limit stops nothing. Key it on the connection's address (req.socket.remoteAddress, or req.ip with trust proxy set to the exact number of proxies in front) and on the account.`,
         "Key on the address the server sees (req.ip with app.set('trust proxy', <number of proxies>), never true) and on the account or email; drop the header.", null, [{ file, line: d.line, column: d.column }]);
+      if (said && setByHost(root, file, h.name.toLowerCase())) byHand(said, `the host this project is set up for writes ${h.name} itself, over what the client sent; it is wrong wherever else the same code runs`);
     }
     for (const r of routes) {
       if (!r.handler) continue;
@@ -1078,9 +1108,14 @@ export function run(root, { only = null } = {}) {
         let header = direct?.name ?? null;
         if (at === null) for (let k = c.arg[0]; k <= c.arg[1]; k++) if (tokens[k].type === 'name' && spoofed.has(tokens[k].value) && !isPunct(tokens[k - 1], '.')) { at = spoofed.get(tokens[k].value); header = headersRead(tokens, at, at)[0]?.name ?? 'a client header'; break; }
         if (at === null) continue;
-        push('limiter-spoofable-key', [file, `${r.method} ${r.path}`, c.name], project, { file, line: tokens[at].line, column: tokens[at].column },
+        const named = (header ?? '').toLowerCase();
+        const set = setByHost(root, file, named);
+        const after = provedByProgram(follow, ctx, from, c.at);
+        const said = push('limiter-spoofable-key', [file, `${r.method} ${r.path}`, c.name], project, { file, line: tokens[at].line, column: tokens[at].column },
           `${r.method} ${r.path} limits by ${header} (read at ${file}:${tokens[at].line}, passed to ${c.name} at line ${tokens[c.at].line}), a header the client sets: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
           'Pass the address the server sees (req.socket.remoteAddress, or req.ip with trust proxy set to the number of proxies) and, as a second key, the account or normalized email.', [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], tokens[c.at].line !== tokens[at].line ? [{ file, line: tokens[c.at].line, column: tokens[c.at].column }] : []);
+        if (set) byHand(said, `the host this project is set up for writes ${named} itself, over what the client sent; it is wrong wherever else the same code runs`);
+        else if (after) byHand(said, 'a secret or a signature is asked for before the limit, so only a program that has it picks the key');
       }
     }
   }
@@ -1100,10 +1135,11 @@ export function run(root, { only = null } = {}) {
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
-  for (const [project, open] of openAuth) for (const { r, file } of open) {
-    push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
+  for (const [project, open] of openAuth) for (const { r, file, why } of open) {
+    const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
       `${r.method} ${r.path} is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }], [], r.framework);
+    if (why) byHand(said, why);
   }
   findings.push(...unread);
   for (const c of CHECKS) findings.push(...notReadFindings(root, c, META[c], SAYS[c]));

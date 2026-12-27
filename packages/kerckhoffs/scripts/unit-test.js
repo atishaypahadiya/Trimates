@@ -2379,6 +2379,32 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
 }
 
+{
+  // Each pair: code that is guarded somewhere the route itself does not show,
+  // and its near twin that is not. want: what is said of the first.
+  const guarded = (check, name, want, files, twin) => {
+    const said = (which, extra) => {
+      const dir = join(UNIT, `guards-${check}-${name.replace(/\W+/g, '-')}-${which}`);
+      for (const [file, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"4","next":"15"}}', ...files, ...extra })) { if (text === null) continue; mkdirSync(join(dir, file, '..'), { recursive: true }); writeFileSync(join(dir, file), text); }
+      const found = scan(dir, { only: [check] }).findings.filter((f) => f.check === check);
+      return !found.length ? 'none' : found.some((f) => f.severity !== 'info') ? 'problem' : 'by hand';
+    };
+    const got = [said('a', {}), said('b', twin)];
+    ok(`${check}: ${name}`, got[0] === want && got[1] === 'problem', got.join(', '));
+  };
+  const LIMITER = "const seen = new Map();\nexport function allow(key) { const n = (seen.get(key) ?? 0) + 1; seen.set(key, n); return n <= 5; }\nexport function refuse(req) { if (!allow(req.headers.get('x-real-ip'))) return Response.json({}, { status: 429 }); return null; }\n";
+  const LOGIN = "import { refuse } from '../../../lib/slow';\nexport async function POST(req) {\n  const no = refuse(req);\n  if (no) return no;\n  const { email, password } = await req.json();\n  return Response.json(await check(email, password));\n}\n";
+  guarded('auth-rate-limit', 'a limit in a helper the handler calls', 'none', { 'lib/slow.js': LIMITER, 'app/api/login/route.js': LOGIN }, { 'lib/slow.js': 'export function refuse(req) { console.log(req.url); return null; }\n' });
+  const AUTH_ROUTER = "import { Router } from 'express';\nconst router = Router();\nrouter.post('/login', async (req, res) => { res.json(await check(req.body.email, req.body.password)); });\nexport default router;\n";
+  const mount = (layer) => `import express from 'express';\n${layer && "import rateLimit from 'express-rate-limit';\n"}import authRouter from './routes/auth.js';\nconst app = express();\n${layer && 'const slow = rateLimit({ windowMs: 1000, max: 5 });\n'}app.use('/auth', ${layer}authRouter);\napp.listen(3000);\n`;
+  guarded('auth-rate-limit', 'a limiter before the router where another file mounts it', 'none', { 'routes/auth.js': AUTH_ROUTER, 'server.js': mount('slow, ') }, { 'server.js': mount('') });
+  guarded('auth-rate-limit', 'a sign-in that takes nothing a script could try', 'none', { 'app/login/actions.js': "'use server';\nexport async function login() {\n  const url = await startOAuth('github');\n  redirect(url);\n}\n" }, { 'app/login/actions.js': "'use server';\nexport async function login(formData) {\n  const ok = await check(formData.get('email'), formData.get('password'));\n  return ok;\n}\n" });
+
+  const MAIL = (guard) => `import { mustRun } from '../../../lib/who';\nexport async function POST(req) {\n${guard}  const { to } = await req.json();\n  await resend.emails.send({ to, subject: 'Hi', text: 'Hi' });\n  return Response.json({});\n}\n`;
+  const SECRET = "export function mustRun(req) { if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) throw new Error('no'); }\n";
+  guarded('costly-unlimited', 'a program proves itself with a secret first', 'none', { 'lib/who.js': SECRET, 'app/api/digest/route.js': MAIL('  mustRun(req);\n') }, { 'app/api/digest/route.js': MAIL('') });
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
