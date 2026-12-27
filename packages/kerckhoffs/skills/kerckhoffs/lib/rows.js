@@ -178,6 +178,7 @@ export class Rows {
       const at = { file: f.file, line: n.loc.start.line };
       if (LISTS.test(name ?? '') || name === 'table' && links.length === 2 && /schema/i.test(root?.name ?? '')) {
         t = table(bare(first)?.value ?? '', { kind: 'drizzle', ...at });
+        if (this.object(second, f)?.properties.some((p) => p.type === 'SpreadElement')) t.spread = true;
         for (const p of this.object(second, f)?.properties ?? []) if (keyOf(p)) {
           const said = linksOf(p.value).links;
           t.cols.set(keyOf(p), { name: keyOf(p), as: bare(said[0]?.args?.[0])?.value, ...fromText([['c', said.map((l) => `${l.name} ${this.words(l.args)}`).join(' ')]]).get('c'), type: said[0]?.name });
@@ -239,6 +240,7 @@ export class Rows {
       if (ref) t.rels.set(key, { ref, many: list, ofId: true });
       else t.cols.set(key, { name: key, type: (v?.type === 'ObjectExpression' ? get('type') : v)?.name ?? null, hidden: get('select')?.value === false });
     }
+    if (o.properties.some((p) => p.type === 'SpreadElement') || /\.plugin\s*\(|schema\w*\s*\.\s*add\s*\(/i.test(d.f.text)) t.spread = true;
     if (this.schemaDrops(d.f, n)) t.drops = true;
     t.cols.set('_id', { name: '_id' });
     return t;
@@ -252,6 +254,7 @@ export class Rows {
     const o = this.object(node, f);
     if (!o) return null;
     for (const p of o.properties) if (keyOf(p)) t.cols.set(keyOf(p), { name: keyOf(p), type: f.text.slice(p.value?.start ?? p.start, p.end).match(/\b(?:DataTypes|Sequelize|DT)\.(\w+)/)?.[1] ?? null, ...(/autoIncrement/.test(f.text.slice(p.start, p.end)) ? { counted: true } : {}) });
+    if (o.properties.some((p) => p.type === 'SpreadElement')) t.spread = true;
     if (options && /defaultScope/.test(f.text.slice(options.start, options.end)) || WRITES_OUT.test(f.text)) t.drops = true;
     t.cols.set('id', t.cols.get('id') ?? { name: 'id', counted: true });
     return t;

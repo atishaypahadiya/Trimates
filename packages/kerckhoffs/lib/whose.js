@@ -47,13 +47,22 @@ const MAY_OWN = /mail|phone|user_?name|login|person|holder|belong|assign|private
 // these words alone. Any other column leaves the table unclear, so a word that
 // is missing here never makes a row nobody's.
 const NAMES_NOBODY = /^(?:bool(?:ean)?|timestamp\w*|date\w*|time\w*|interval|decimal|numeric|real|float\w*|double\w*|money|vector|tsvector|now)$/i;
-const THINGS = new Set(`abbreviation active alt amount answer app archived area article background badge banner barcode base big body brand bucket bytes calories caption capacity category categories code color colour config content cost count country cover created currency current day days default deleted depth desc description details difficulty dimensions discount display duration emoji enabled end event excerpt expires extra featured features file filename flag font footer format full game genre header heading headline height hero hex hidden html hour icon image images index info ingredients instructions intro is isbn iso item items kind label lang language large lat latitude layout length level limit link list lng locale location logo lon long longitude main markdown max media message method min minutes model mode month name notes number numbers options order origin page pages path percent photo picture platform plural position poster pretty preview price prices priority product published quantity question questions rank rate rating reading region release released required requirements rich rows rule rules score season seconds section seo sequence series settings short singular size sku slug small sort source start state stats status step steps stock style sub subject subtitle subtype summary svg symbol table tag tagline tags tax template text theme thumb thumbnail tier time timezone title tone total track translations type unit units updated uri url value values variant variants version video views visible volume week weight width word words year years zone`.split(' '));
+const THINGS = new Set(`abbreviation active alt amount answer app archived area article background badge banner barcode base big body brand bucket bytes calories caption capacity category categories cents code color colour config content cost count country cover created currency current day days default deleted depth desc description details difficulty dimensions discount display duration emoji enabled end event excerpt expires extra featured features file filename flag font footer format full game genre header heading headline height hero hex hidden html hour icon image images index info ingredients instructions intro is isbn iso item items kind label lang language large lat latitude layout length level limit link list lng locale location logo lon long longitude main markdown max media message method min minutes model mode month name notes number numbers options order origin page pages path percent photo picture platform plural position poster pretty preview price prices priority product published quantity question questions rank rate rating reading region release released required requirements rich rows rule rules score season seconds section seo sequence series settings short singular size sku slug small sort source start state stats status step steps stock style subject subtitle subtype summary svg symbol table tag tagline tags tax template text theme thumb thumbnail tier time timezone title tone total track translations type unit units updated uri url value values variant variants version video views visible volume week weight width word words year years zone`.split(' '));
 const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[_\d]+/).filter(Boolean);
 const ELSEWHERE = /^(?:stripe|paddle)_?(?:price|product)_?id$/i;
 const namesNobody = (name, c) => OWN_ID.test(name) || NAMES_NOBODY.test(c.type ?? c.typed ?? '') || ELSEWHERE.test(name) || wordsOf(name).every((w) => THINGS.has(w));
 const person = (name) => { const n = tableName(name ?? ''); return !!n && (PEOPLE.test(n) || PEOPLE.test(`${n}s`)); };
 const MEMBERS = /member|participant|collaborator|^users?_|_?users?$/i;
 const OPEN = /publi[cs]|publish|visib|shared?\b|unlisted/i;
+// Seen by everyone, and not by a team or by whoever a variable says.
+const isOpen = (text) => { const said = [...text.matchAll(/['"`]([\w -]*)['"`]/g)].map((m) => m[1]); return OPEN.test(text) && !/\bfalse\b|\$\w/i.test(text) && (said.length ? said.some((x) => /^(?:public|published|everyone|anyone|open|unlisted|world|all|link)$/i.test(x)) : !/\bshared?\b|shared?[A-Z_]|[a-z]Shared?\b/.test(text)); };
+// What of a caller names them or their team, what only leads there, and what
+// many callers have in common. Anything else of theirs is in doubt.
+const NAMES_CALLER = /(?:^|_)(?:ids?|uid|uuid|sub|oid|email|user_?name|login|handle|phone(?:_?number)?|wallet|address|key|by)$|[a-z\d](?:Ids?|Uid|Uuid|Email|Wallet|Address|By)$/i;
+const LEADS_ON = /^(?:rows?|data|docs?|items|results?|value|payload|props|user_?metadata|app_?metadata|session_?claims|get|find\w*|filter|map|\d+)$/i;
+const IN_COMMON = /^(?:is|has|can)[A-Z_]|^(?:plan|roles?|tier|region|locale|lang(?:uage)?|country|city|state|status|type|kind|level|time_?zone|verified|active|permissions?|scopes?|aud|iss|iat|exp|department|gender|age|theme|currency|subscription|grade)(?:_?(?:id|slug|key|name|code))?$/i;
+// Tables that a project fills itself, whoever's rows may point to them.
+const CATALOGUE = /^(?:countr(?:y|ie)|state|cit(?:y|ie)|region|province|currenc(?:y|ie)|language|locale|(?:sub)?categor(?:y|ie)|tag|genre|product|brand|plan|price|tier|role|permission|feature|faq|color|size|unit|ingredient|movie|film|airport|airline|station|holiday|timezone|skill|industr(?:y|ie))s?$/i;
 const MAY_GUARD = /auth|perm|access|owner|role|guard|allow|polic|protect|can[A-Z_]|may[A-Z_]|belong|verify|check|ensure|assert|require/i;
 const SAME = /^(?:equals|isEqual|includes|has|some|every|find|findLast|findIndex|indexOf|timingSafeEqual)$/;
 const ROWS_LEFT = /^(?:filter|find|findLast)$/;
@@ -62,6 +71,7 @@ const CHANGES = /^(?:update\w*|delete\w*|upsert\w*|remove|destroy|del|replaceOne
 const ADDS = /^(?:create\w*|insert\w*|add|bulkCreate)$/;
 const NOT = /^\$?(?:not|none|ne|nin|notIn|neq|notInArray|notExists|isNot|whereNot|gte?|lte?|gt|lt)$/i;
 const BUILT_IN = /^(?:String|Number|parseInt|parseFloat|BigInt|Boolean|(?:de|en)codeURI(?:Component)?|isNaN|fetch|set(?:Timeout|Interval|Immediate)|structuredClone|revalidate\w*)$/;
+const DOES = /^(?:delete|remove|drop|destroy|update|save|set|edit|move|copy|get|fetch|load|find|read|archive|publish|share|send|pay|refund|cancel)/i;
 const LEAVES = /^(?:redirect|permanentRedirect|notFound|unauthorized|forbidden|abort)$/;
 const SAVES = /^(?:save|deleteOne|remove|destroy|update|updateOne|delete)$/;
 const LISTED = /^(?:updateMany|deleteMany|updateOne|deleteOne|findMany|find|findAll|select|selectDistinct|groupBy|insertMany)$/;
@@ -75,7 +85,9 @@ const ORDINARY = /^(?:users?|members?|viewers?|customers?|guests?|students?|clie
 const ONE_ROW = /^(?:get|one|oneOrNone|first|single|maybeSingle|findOne|findFirst\w*|findUnique\w*)$/;
 const COUNTS = /^(?:length|rowCount|count|size|deletedCount|modifiedCount|matchedCount|affectedRows|changes|numDeletedRows)$/;
 // The session or the user itself, and not something of theirs that may be missing.
-const PRESENT = /^_?(?:user|session|currentUser|authUser|caller|viewer|me|claims|auth|account|principal|actor|identity|user_?id|uid)$/i;
+const PRESENT = /^_?(?:user|session|currentUser|authUser|caller|viewer|me|claims|auth|principal|actor|identity|user_?id|uid)$/i;
+// What a sign-in puts on a request. Another name may hold what an address says.
+const SIGNED_IN = /^_?(?:user|session|currentUser|authUser|claims|auth|principal|user_?id|uid)$/i;
 // The column that names a row of its own table.
 const OWN_ID = /^(?:_?id|uuid|slug|key|pk|public_?id)$/i;
 const ADMIN = /admin|staff|super_?user|moderator/i;
@@ -84,7 +96,7 @@ const NO_PLACE = new Map();
 // own: the ids shown to be the caller's where the value holds; not: those
 // where it doesn't. some: ids of a list of which only one is shown to be. mine:
 // read from rows that were asked for as the caller's. A value that is one of several keeps them apart in alts.
-const label = (more = {}) => ({ from: EMPTY, me: false, own: NO_PLACE, not: NO_PLACE, some: NO_PLACE, many: EMPTY, mine: false, list: false, of: null, acc: EMPTY, whole: null, props: null, truth: null, alts: null, ...more });
+const label = (more = {}) => ({ from: EMPTY, me: false, own: NO_PLACE, not: NO_PLACE, some: NO_PLACE, many: EMPTY, mine: false, list: false, of: null, part: null, ext: false, pair: false, acc: EMPTY, whole: null, props: null, truth: null, alts: null, ...more });
 const NONE = label();
 // An id whose row is not there has no place: nothing to protect, and no tie.
 const better = (x, y) => (!x ? y : !y ? x : x.read && !y.read ? y : x);
@@ -97,7 +109,7 @@ const plus = (a, b) => {
   return out;
 };
 const ordinary = (text) => [...text.matchAll(/['"`]([\w-]+)['"`]/g)].some((m) => ORDINARY.test(m[1]));
-const both = (a, b) => (a === NONE ? b : b === NONE ? a : label({ from: plus(a.from, b.from), me: a.me || b.me, own: plus(a.own, b.own), some: plus(a.some, b.some), many: plus(a.many, b.many), mine: a.from.size && b.from.size ? a.mine && b.mine : a.mine || b.mine, list: a.list || b.list, of: a.of ?? b.of, acc: plus(a.acc, b.acc), maybe: a.maybe ?? b.maybe, whole: a.whole ?? b.whole, props: a.props ?? b.props, req: a.req ?? b.req }));
+const both = (a, b) => (a === NONE ? b : b === NONE ? a : label({ from: plus(a.from, b.from), me: a.me || b.me, own: plus(a.own, b.own), some: plus(a.some, b.some), many: plus(a.many, b.many), mine: a.from.size && b.from.size ? a.mine && b.mine : a.mine || b.mine, list: a.list || b.list, of: a.of ?? b.of, acc: plus(a.acc, b.acc), maybe: a.maybe ?? b.maybe, part: !a.me ? b.part : !b.me ? a.part : a.part && b.part, ext: a.ext || b.ext, pair: a.pair || b.pair, whole: a.whole ?? b.whole, props: a.props ?? b.props, req: a.req ?? b.req }));
 const inEach = (maps) => {
   const rest = maps.filter((m) => !m.has(ANY));
   if (!maps.length) return NO_PLACE;
@@ -109,18 +121,20 @@ const readOnly = (keys) => new Map([...keys].map(([k, at]) => [k, at && { ...at,
 const asked = (v) => (v.list ? { ...v, own: NO_PLACE } : v);
 const oneOf = (list) => {
   const sum = list.map((x) => x.v).reduce(both, NONE);
-  return label({ from: sum.from, me: sum.me, acc: sum.acc, many: sum.many, mine: sum.mine, list: sum.list, of: sum.of, maybe: sum.maybe, whole: list.length === 1 ? sum.whole : null,
+  return label({ from: sum.from, me: sum.me, acc: sum.acc, many: sum.many, mine: sum.mine, list: sum.list, of: sum.of, part: sum.part, ext: sum.ext, pair: sum.pair, maybe: sum.maybe, whole: list.length === 1 ? sum.whole : null,
     own: inEach(list.filter((x) => x.v.truth !== false).map((x) => plus(x.v.own, x.keys))), not: inEach(list.filter((x) => x.v.truth !== true).map((x) => plus(x.v.not, x.keys))),
     truth: list.length && list.every((x) => x.v.truth === list[0].v.truth) ? list[0].v.truth : null, alts: list });
 };
 const all = (list) => list.reduce(both, NONE);
+// Of several rows in one value, what is shown is shown of each.
+const mixed = (list) => { const v = all(list); const rows = list.filter((x) => x.acc.size); return rows.length > 1 ? { ...v, own: inEach(rows.map((x) => x.own)) } : v; };
 const sent = (name) => label({ from: new Set([name]), whole: name });
 const lineOf = (f, n) => ({ file: f.file, line: n.loc.start.line });
 
 // What a condition asks: me where it holds the row to the caller, via where only
 // a row that is public does without; each: ids of which every one has to be shown.
 const ASKED = { me: false, via: false, ids: EMPTY, self: EMPTY, any: EMPTY, many: EMPTY, each: null };
-const merged = (list) => list.reduce((x, y) => ({ ...x, ids: plus(x.ids, y.ids), self: plus(x.self, y.self), any: plus(x.any, y.any), many: plus(x.many, y.many), each: x.each ?? y.each, open: x.open || y.open }), ASKED);
+const merged = (list) => list.reduce((x, y) => ({ ...x, ids: plus(x.ids, y.ids), self: plus(x.self, y.self), any: plus(x.any, y.any), many: plus(x.many, y.many), each: x.each ?? y.each, open: x.open || y.open, why: x.why ?? y.why }), ASKED);
 const join = (list) => ({ ...merged(list), me: list.some((x) => x.me), via: list.some((x) => x.me) && list.every((x) => !x.me || x.via) });
 // One of several: it is the caller's only where each of them is.
 const either = (list) => {
@@ -154,7 +168,7 @@ const blanked = (text) => { let deep = 0; let out = ''; for (const c of text) { 
 
 // A policy without the questions that have nothing to do with the row: a
 // profile of the caller's is there for every row alike.
-function tiedToRow(text, t) {
+function tiedToRow(text, t, tables) {
   let out = text;
   for (let at = 0; ;) {
     const m = /\(\s*select\b/i.exec(out.slice(at));
@@ -167,7 +181,9 @@ function tiedToRow(text, t) {
     const lead = out.slice(0, from).match(/(?:\bexists|auth\s*\.\s*uid\s*\(\s*\)\s*(?:in|=\s*any|=)|\(\s*select\s+auth\s*\.\s*uid\s*\(\s*\)\s*\)\s*(?:in|=\s*any|=))\s*$/i);
     if (!lead || new RegExp(`\\b${t.name}\\s*\\.`, 'i').test(inner)) continue;
     const bareWords = [...inner.matchAll(/(?<![\w.])([a-z_]\w*)(?!\s*[.(\w])/gi)].map((w) => w[1].toLowerCase());
-    if ([...t.columns].some((c) => !/^(?:id|user_id|created_at|updated_at|role|name|email)$/.test(c) && bareWords.includes(c))) continue;
+    // A bare name is the inner table's where that has it, or can't be read.
+    const near = [...inner.matchAll(/\b(?:from|join)\s+(?:(\w+)\s*\.\s*)?(\w+)/gi)].map((m) => tables.get(m[2].toLowerCase()) ?? [...tables.values()].find((x) => x.name === m[2].toLowerCase()));
+    if (near.every(Boolean) && [...t.columns].some((c) => bareWords.includes(c) && !near.some((x) => [...x.columns].includes(c)))) continue;
     out = `${out.slice(0, lead.index)}true${out.slice(to + 1)}`;
     at = 0;
   }
@@ -175,6 +191,10 @@ function tiedToRow(text, t) {
 
 // Where the condition after a where ends.
 const partsEnd = (text, where) => { let deep = 0; for (let i = where; i < text.length; i++) { if (text[i] === '(') deep++; if (text[i] === ')' && --deep < 0) return i; if (!deep && /^\s(?:group\s+by|order\s+by|limit|returning|union|offset|for\s+update|on\s+conflict)\b/i.test(text.slice(i, i + 14))) return i; } return text.length; };
+
+const UNLIKE = /<>|!=|\bnot\b|\bis\s+distinct\s+from\b/i;
+// Whether a query inside another names a table of the outer one.
+const outward = (text) => { const own = new Set([...text.matchAll(/\b(?:from|join)\s+(?:\w+\.)?["`]?(\w+)["`]?(?:\s+(?:as\s+)?(?!on\b|where\b|join\b|inner\b|left\b)(\w+))?/gi)].flatMap((m) => [m[1], m[2]]).filter(Boolean).map((x) => x.toLowerCase())); return [...text.matchAll(/["`]?(\w+)["`]?\.["`]?\w+/g)].some((m) => !own.has(m[1].toLowerCase()) && !/^(?:auth|public)$/i.test(m[1])); };
 
 // What a condition in SQL asks, told from what each of its values does.
 function askedIn(text, from, to, of) {
@@ -185,13 +205,21 @@ function askedIn(text, from, to, of) {
     const parts = partsAt(text, from, to, word);
     if (parts.length > 1) return make(parts.map(([a, b]) => askedIn(text, a, b, of)));
   }
+  if (/^not\b/i.test(text.slice(from, to))) { const x = askedIn(text, from + 3, to, of); return { ...ASKED, any: x.any }; }
+  const atom = (a, b) => { const x = of(a, b); return UNLIKE.test(text.slice(a, b).replace(/\bis\s+not\s+(?:distinct\s+from|null|true|false)\b/gi, '')) ? { ...ASKED, any: x.any, why: x.why } : x; };
   const inner = text.slice(from, to).search(/\(\s*select\b/i);
   if (inner >= 0) {
     const end = closes(text, from + inner, to);
     const where = text.slice(from, end).search(/\bwhere\b/i);
-    if (where >= 0) return join([of(from, from + where), askedIn(text, from + where + 5, end, of), of(end, to)]);
+    if (where >= 0) {
+      const lead = text.slice(from, from + inner);
+      const got = join([atom(from, from + where), askedIn(text, from + where + 5, end, of), of(end, to)]);
+      if (UNLIKE.test(lead)) return { ...ASKED, any: got.any };
+      // A row of the caller's own is there for every row alike.
+      return got.me && !got.ids.size && /\bexists\s*$/i.test(lead) && !outward(text.slice(from + inner, end)) ? { ...got, me: false, via: false, why: got.why ?? 'what its query asks of the caller has no tie to the row that could be read' } : got;
+    }
   }
-  return { ...of(from, to), open: OPEN.test(text.slice(from, to)) };
+  return { ...atom(from, to), open: isOpen(text.slice(from, to)) };
 }
 
 const plainName = (c) => c.replaceAll('_', '').toLowerCase();
@@ -222,8 +250,10 @@ export class Whose {
     if (cols.some(([k, c]) => person(c.to) || says(k) || c.as && says(c.as))) return { says: 'owned' };
     if (rels.some(([k, r]) => (r.ofId ? person(r.ref) || TEAM.test(k) || says(k) : !r.many && person(r.to?.name)))) return { says: 'owned' };
     if (rels.some(([, r]) => r.many && person(r.to?.name) && [...r.to.rels.values()].some((b) => b.many && b.to === t))) return { says: 'owned' };
+    const tied = t.kind === 'sequelize' ? this.associated(t) : [];
+    if (tied.some(person)) return { says: 'owned' };
     const at = (c) => ({ says: 'unclear', at: `${t.name}.${c}` });
-    let unclear = GROUP.test(tableName(t.name)) ? { says: 'unclear', at: t.name } : null;
+    let unclear = tied.length ? { says: 'unclear', at: `${t.name}, which ${tied[0]} is associated with` } : GROUP.test(tableName(t.name)) ? { says: 'unclear', at: t.name } : null;
     for (const p of this.parentsOf(t)) {
       const got = person(p.name) ? { says: 'owned' } : deep ? this.leads(p, deep - 1, seen) : { says: 'unclear', at: p.name };
       if (got.says === 'owned') return got;
@@ -235,7 +265,19 @@ export class Whose {
       if (OWNER.test(k) || OWNS.test(k) || OWNER.test(name) || OWNS.test(name) || MAY_OWN.test(name) || !this.parentBy(t, k) && !namesNobody(name, c)) unclear = at(k);
     }
     for (const [k, r] of rels) if (!unclear && r.ofId && !this.rows.to(r)) unclear = at(k);
+    if (!unclear && t.spread) unclear = { says: 'unclear', at: `${t.name}, which takes in columns from elsewhere` };
+    if (!unclear && !CATALOGUE.test(t.name)) {
+      const child = this.declared().find((o) => o !== t && [...o.cols.keys(), ...o.rels.keys()].some((c) => this.parentBy(o, c) === t) && (person(o.name) || [...o.cols].some(([k, c]) => person(c.to) || says(k) || c.as && says(c.as))));
+      if (child) unclear = { says: 'unclear', at: `${child.name}, which points to it` };
+    }
     return unclear ?? { says: 'nobody' };
+  }
+
+  // Note.belongsTo(User), User.hasMany(Note), this.belongsTo(models.User).
+  associated(t) {
+    this.pairs ??= this.rows.files.flatMap((file) => [...(this.flow.text(file) ?? '').matchAll(/\b(\w+)\s*\.\s*(belongsTo|belongsToMany|hasMany|hasOne)\s*\(\s*(?:\w+\s*\.\s*)?(\w+)/g)].map((m) => ({ file, a: m[1], b: m[3] })));
+    const is = (x) => tableName(x) === tableName(t.name);
+    return this.pairs.flatMap((p) => (is(p.a) || p.a === 'this' && p.file === t.file ? [p.b] : is(p.b) ? [p.a] : []));
   }
 
   // A table of members that holds an id of this one beside one of a person.
@@ -288,15 +330,28 @@ export class Whose {
     const caller = String.raw`(?:auth\s*\.\s*(?:uid|jwt|email)|current_setting)\s*\([^()]*\)`;
     const compared = new RegExp(`(?:=|<@|@>|\\bin\\b|\\bany\\b)\\s*\\(*\\s*(?:select\\s+)?\\(*\\s*${caller}|${caller}[^=<>]*(?:=|\\bin\\b|<@|@>)(?!\\s*null)`, 'i');
     const through = [...state.functions.values()].filter((fn) => compared.test(typeof fn.body === 'string' ? fn.body : JSON.stringify(fn.body ?? '')));
+    // A function is asked about the row where it is handed a column of it, or
+    // its answer is compared with one that holds an id.
+    const ofRow = (fn, part) => {
+      const m = part.match(new RegExp(`\\b${fn.name}\\s*\\(([^()]*)\\)`, 'i'));
+      const has = (s, only) => [...t.columns].some((c) => only.test(c) && new RegExp(`\\b${c}\\b`, 'i').test(s));
+      return !!m && (has(m[1], /./) || /=|\bin\b|\bany\b/i.test(part) && has(part.replace(m[0], ''), /id$|_by$|owner|email/i));
+    };
     const names = (p) => {
       const half = cmd === 'insert' ? p.check ?? p.using : p.using;
       if (!half) return false;
-      const text = tiedToRow(render(half), t);
-      const got = askedIn(text, 0, text.length, (from, to) => { const part = text.slice(from, to); return { ...ASKED, me: compared.test(part) || through.some((fn) => new RegExp(`\\b${fn.name}\\s*\\(`, 'i').test(part)) }; });
+      const text = tiedToRow(render(half), t, state.tables);
+      const got = askedIn(text, 0, text.length, (from, to) => { const part = text.slice(from, to); return { ...ASKED, me: compared.test(part) || through.some((fn) => ofRow(fn, part)) }; });
       return got.me && !(got.via && cmd !== 'select');
     };
     const held = mine.find((p) => !p.permissive && names(p)) ?? (let_.every(names) ? let_[0] : null);
     return held ? { place: held.at } : { why: `a policy of ${name} lets by more than the caller's own rows` };
+  }
+
+  // What stands behind the names that a client is made with.
+  keyIn(n, f) {
+    const made = [...f.calls.values()].flat().filter((c) => c.start >= n.start && c.end <= n.end && /^create\w*Client$/.test(linksOf(c).links.at(-1)?.name ?? ''));
+    return made.flatMap((c) => c.arguments).map((a) => { const x = bare(a); const d = x?.type === 'Identifier' ? this.rows.madeAt(x, f) : null; return d?.node ? d.f.text.slice(d.node.start, d.node.end) : ''; }).join(' ');
   }
 
   // Whether a client asks the database as the caller, as the service, or null.
@@ -305,7 +360,10 @@ export class Whose {
     if (!n || deep > 4) return null;
     const text = f.text.slice(n.start, n.end);
     if (/service_?role|SECRET_KEY|SERVICE_KEY/i.test(text)) return 'service';
-    if (/\b(?:createServerClient|createRouteHandlerClient|createServerComponentClient|createServerActionClient|createPagesServerClient|createMiddlewareClient|createSSRClient)\s*[(<]/.test(text) || /createClient[\s\S]*(?:Authorization|accessToken)/.test(text)) return 'caller';
+    if (/\b(?:createServerClient|createRouteHandlerClient|createServerComponentClient|createServerActionClient|createPagesServerClient|createMiddlewareClient|createSSRClient)\s*[(<]/.test(text) || /createClient[\s\S]*(?:Authorization|accessToken)/.test(text)) {
+      const key = this.keyIn(n, f);
+      return /service_?role|SECRET_KEY|SERVICE_KEY/i.test(key) ? 'service' : !/\bcreate(?:Server|SSR)?Client\s*[(<]/.test(text) || /anon|publishable|NEXT_PUBLIC\w*KEY|PUBLIC_\w*KEY/i.test(`${text} ${key}`) ? 'caller' : null;
+    }
     if (n.type === 'Identifier') {
       const b = this.flow.lookup(this.flow.scopeOf(f, n), n.name);
       if (b?.kind === 'var' && b.init) return this.clientKind(b.init, f, deep + 1);
@@ -340,6 +398,7 @@ export class Whose {
     this.stack = [];
     this.cut = false;
     this.lost = null;
+    this.unread = [];
     this.ends = new Map();
     this.labels = new Map();
     const top = { id: 0, fn: null, f: null, fns: new Set(), params: new Map(), up: null };
@@ -360,9 +419,11 @@ export class Whose {
       if (!a.write && !shown.length) continue;
       judged.push(this.one(a, shown));
     }
+    // What was not read may do to another row what the rest does not.
+    if (judged.length) for (const u of this.unread) if (!this.one({ ...u, write: true, me: false, each: null, table: null, name: null }, []).seen?.held) judged.push({ says: 'unsure', why: `the id goes to ${u.to}, whose code was not found`, seen: u.at });
     const worst = ['loose', 'unsure', 'tied', 'nobody'].map((s) => judged.find((j) => j.says === s)).find(Boolean);
     if (!worst && judged.length) return null;
-    if (worst) return worst.says === 'loose' && this.cut ? { says: 'unsure', why: 'the code behind it is too long to follow' } : worst;
+    if (worst) return this.cut ? { says: 'unsure', why: 'the code behind it is too long to follow' } : worst;
     if (this.cut) return { says: 'unsure', why: 'the code behind it is too long to follow' };
     return !writes && this.lost ? { says: 'unsure', why: `the id goes to ${this.lost}, whose code was not found` } : null;
   }
@@ -384,9 +445,12 @@ export class Whose {
     const tie = every(this.ties, true);
     if (tie) {
       const at = [...tie.keys].find(([k, x]) => x && a.ids.has(k))?.[1];
-      return at ? { says: 'tied', seen: { file: at.file, line: at.line } } : { says: 'run' };
+      return at ? { says: 'tied', seen: { file: at.file, line: at.line, ...(a.to ? { held: true } : {}) } } : { says: 'run', seen: { held: true } };
     }
+    if (a.to) return { says: 'unsure' };
     const owner = this.ownerOf(a.table, a.name);
+    const brings = owner?.says === 'nobody' && a.brings?.find((x) => this.ownerOf(x.table, x.name)?.says !== 'nobody');
+    if (brings) return { says: 'unsure', why: `rows of ${brings.name} come with it, and they may belong to somebody`, seen: a.at };
     if (owner?.says === 'nobody') return { says: 'nobody', seen: a.at, table: a.table.name };
     if (a.client) {
       if (a.client.kind === 'caller') {
@@ -395,6 +459,7 @@ export class Whose {
         if (h.why) return { says: 'unsure', why: h.why, seen: a.at };
       } else if (!a.client.kind) return { says: 'unsure', why: `whether the database is asked as the caller or as the service could not be told (${a.at.file}:${a.at.line})`, seen: a.at };
     }
+    if (a.why) return { says: 'unsure', why: `${a.why} (${a.at.file}:${a.at.line})`, seen: a.at };
     const doubt = every(this.doubts);
     if (doubt) return { says: 'unsure', why: doubt.why, seen: a.at };
     if (!owner) return { says: 'unsure', why: `${a.name ? `the table ${/_?id$/i.test(a.name) ? `that ${a.name} leads to` : a.name}` : 'the table'} is not declared in the repository, so whether its rows belong to anybody is not known`, seen: a.at };
@@ -527,7 +592,7 @@ export class Whose {
       const c = bare(n.expression);
       if (!isCall(c)) return false;
       const { root, links } = linksOf(c);
-      if (LEAVES.test(links.at(-1).name ?? '') && root?.type === 'Identifier') return true;
+      if (LEAVES.test(links.at(-1).name ?? '') && links.length === 1 && links[0].first && root?.type === 'Identifier') return true;
       const d = links.length === 1 ? this.flow.def(c.callee, frame.f) : null;
       const fn = d?.node && bare(d.node);
       if (isFn(fn) && fn.body.type === 'BlockStatement' && fn.body.body.at(-1)?.type === 'ThrowStatement') return true;
@@ -571,18 +636,21 @@ export class Whose {
       const shown = each.filter((v) => v.acc.size);
       return label({ ...this.flat(all(each)), own: inEach(shown.map((v) => v.own)), list: true, row: each });
     }
-    if (n.type === 'ArrayExpression') return this.flat(all(n.elements.map((e) => (e ? this.eval(e.type === 'SpreadElement' ? e.argument : e, frame) : NONE))));
-    if (n.type === 'TemplateLiteral') return this.flat(all(n.expressions.map((e) => this.eval(e, frame))));
+    if (n.type === 'ArrayExpression') return this.flat({ ...mixed(n.elements.map((e) => (e ? this.eval(e.type === 'SpreadElement' ? e.argument : e, frame) : NONE))), list: true });
+    if (n.type === 'TemplateLiteral') return this.flat(mixed(n.expressions.map((e) => this.eval(e, frame))));
     if (n.type === 'BinaryExpression') return this.compared(n, frame);
     if (n.type === 'LogicalExpression') {
-      if (n.operator === '??') return both(this.eval(n.left, frame), this.eval(n.right, frame));
+      if (n.operator === '??') {
+        const [a, b] = [this.eval(n.left, frame), this.eval(n.right, frame)];
+        return this.orElse(n, a, b, label({ ...both(a, b), own: inEach([a, b].filter((x) => x.acc.size).map((x) => x.own)) }));
+      }
       const [a, b] = [asked(this.eval(n.left, frame)), asked(this.eval(n.right, frame))];
       const sum = both(a, b);
       const and = n.operator === '&&';
       const side = and ? 'not' : 'own';
       const other = and ? 'own' : 'not';
       const kept = this.unless(n, a, b, side, frame);
-      return label({ ...sum, truth: null, alts: null, [other]: plus(a[other], b[other]), [side]: kept.keys, maybe: sum.maybe ?? kept.maybe });
+      return this.orElse(n, a, b, { ...sum, truth: null, alts: null, [other]: plus(a[other], b[other]), [side]: kept.keys, maybe: sum.maybe ?? kept.maybe });
     }
     if (n.type === 'ConditionalExpression') {
       const t = asked(this.eval(n.test, frame));
@@ -596,13 +664,20 @@ export class Whose {
     return NONE;
   }
 
-  flat(v) { return label({ from: v.from, me: v.me, own: v.own, many: v.many, mine: v.mine, list: v.list, of: v.of, acc: v.acc, maybe: v.maybe }); }
+  // a ?? b, a || b: the caller only where neither may be somebody else.
+  orElse(n, a, b, v) {
+    const empty = (x, node) => x.me || x.truth !== null || x.from.size || /^(?:Null|String|Numeric|Boolean)Literal$|^NewExpression$/.test(bare(node).type) || bare(node).name === 'undefined';
+    return label(n.operator !== '&&' && v.me && !(empty(a, n.left) && empty(b, n.right)) ? { ...v, part: 'maybe' } : v);
+  }
+
+  flat(v) { return label({ part: v.part, ext: v.ext, from: v.from, me: v.me, own: v.own, many: v.many, mine: v.mine, list: v.list, of: v.of, acc: v.acc, maybe: v.maybe }); }
 
   // The ids that are shown where a value is the caller's.
   same(a, b, n, f) {
     const at = lineOf(f, n);
-    if (a.me && !a.from.size && b.from.size) return new Map([...b.from].map((k) => [k, at]));
-    if (b.me && !b.from.size && a.from.size) return new Map([...a.from].map((k) => [k, at]));
+    const sure = (x) => x.me && !x.from.size && !x.ext && !x.part;
+    if (sure(a) && b.from.size) return new Map([...b.from].map((k) => [k, at]));
+    if (sure(b) && a.from.size) return new Map([...a.from].map((k) => [k, at]));
     return NO_PLACE;
   }
 
@@ -625,10 +700,12 @@ export class Whose {
     if (eq) {
       const gone = a.me && this.missing(n.right, frame) || b.me && this.missing(n.left, frame);
       if (gone) return label({ from: sum.from, me: sum.me, maybe: { keys: sum.from, why: `it is compared with ${gone}, which the table does not have (${frame.f.file}:${n.loc.start.line})` } });
+      const half = [[a, b], [b, a]].some(([x, y]) => x.me && !x.from.size && !x.ext && x.part === 'maybe' && y.from.size) ? { keys: sum.from, why: `it is compared with something of the caller's that may not be theirs alone (${frame.f.file}:${n.loc.start.line})` } : null;
       const many = [[a, b], [b, a]].flatMap(([x, y]) => [...x.some].filter(([k]) => y.from.has(k)));
       const runs = a.me && admin({ me: true, of: a.of ?? b.of, from: b.from }, n.right) || b.me && admin({ me: true, of: a.of ?? b.of, from: a.from }, n.left) ? new Map([[ANY, lineOf(frame.f, n)]]) : NO_PLACE;
       const keys = [plus(asked(a).own, asked(b).own), new Map(many), runs].reduce(plus, this.same(a, b, n, frame.f));
-      return n.operator[0] === '!' ? say(NO_PLACE, keys) : say(keys, NO_PLACE);
+      const v = n.operator[0] === '!' ? say(NO_PLACE, keys) : say(keys, NO_PLACE);
+      return half && !keys.size ? { ...v, maybe: v.maybe ?? half } : v;
     }
     if (/^<=?$/.test(n.operator) && a.some.size) return say(NO_PLACE, new Map([...a.some].filter(([k]) => b.from.has(k))));
     return /^[<>]/.test(n.operator) ? say(sum.own, NO_PLACE) : say(NO_PLACE, NO_PLACE);
@@ -669,8 +746,8 @@ export class Whose {
     if (this.there(n, frame)) return true;
     if (n.type === 'BinaryExpression' && v.me && !v.from.size && /^[!=]==?$/.test(n.operator) && [n.left, n.right].some((x) => /^(?:NullLiteral)$/.test(bare(x).type) || bare(x).name === 'undefined') && [n.left, n.right].some((x) => this.there(bare(x), frame))) return true;
     const row = n.type === 'BinaryExpression' ? both(this.eval(n.left, frame), this.eval(n.right, frame)) : this.eval(n, frame);
-    if (OPEN.test(text) && row.acc.size) return 'open';
-    return ADMIN.test(text) && !ordinary(text) && !row.from.size && !this.ofTeam(row);
+    if (isOpen(text) && row.acc.size) return 'open';
+    return ADMIN.test(text) && !row.ext && !ordinary(text) && !row.from.size && !this.ofTeam(row);
   }
 
   unless(n, a, b, side, frame) {
@@ -717,23 +794,25 @@ export class Whose {
     if (v.req) {
       if (/^(?:params|query|body)$/.test(key)) return sent(key);
       if (/^(?:url|originalUrl|nextUrl)$/.test(key)) return label({ url: true });
-      if (key === 'headers') return label({ head: true });
+      if (key === 'headers' || key === 'cookies') return label({ head: true });
       if (this.put.has(key)) return this.put.get(key);
-      return CALLERISH.test(key) && !REQUEST_OWN.test(key) ? label({ me: true }) : NONE;
+      return CALLERISH.test(key) && !REQUEST_OWN.test(key) ? label({ me: true, part: SIGNED_IN.test(key) ? null : 'maybe' }) : NONE;
     }
     if (v.ctx) return key === 'params' ? sent('params') : key === 'searchParams' ? sent('query') : CALLERISH.test(key) ? label({ me: true }) : key === 'ctx' || key === 'context' ? v : NONE;
-    if (v.url) return key === 'searchParams' ? sent('query') : /^(?:pathname|href|path)$/.test(key) ? label({ from: new Set(['path']) }) : NONE;
-    if (v.head) return NAMES_GROUP.test(key) ? sent(`headers.${key}`) : NONE;
+    if (v.url) return key === 'searchParams' ? sent('query') : /^(?:pathname|href|path)$/.test(key) ? sent('path') : NONE;
+    if (v.head) return NAMES_GROUP.test(key) ? sent(`headers.${key}`) : label({ ext: true });
     if (v.action && /^(?:ctx|context|user|session|auth|userId)$/.test(key)) return key === 'ctx' || key === 'context' ? label({ ctx: true }) : label({ me: true });
     if (v.alts?.length > 1 || v.alts?.[0]?.v.props) return oneOf(v.alts.map((x) => ({ ...x, v: x.v === NONE ? NONE : x.v.truth === false ? label({ truth: false }) : this.field(x.v, key) })));
     if (v.props) return v.props.get(key) ?? (v.more ? this.flat({ ...v, own: NO_PLACE }) : label({ truth: false }));
     if (v.whole !== null) return /^(?:length|size)$/.test(key) ? this.flat(v) : /^(?:data|success|error)$/.test(key) ? v : sent(`${v.whole}.${key}`);
     const kept = this.flat(v);
-    return /^(?:rows|data|docs)$/.test(key) ? label({ ...kept, not: v.not, some: v.some }) : COUNTS.test(key) ? label({ ...kept, not: v.not, some: v.some, list: false }) : label({ ...kept, list: false });
+    if (v.me && !v.from.size) kept.part = v.part === 'known' || IN_COMMON.test(key) ? 'known' : NAMES_CALLER.test(key) ? (v.part === 'maybe' && !v.odd ? 'maybe' : null) : LEADS_ON.test(key) || CALLERISH.test(key) || GROUP.test(key) || COUNTS.test(key) ? v.part : 'maybe';
+    if (kept.part === 'maybe' && v.part !== 'maybe') kept.odd = true;
+    return /^(?:rows|data|docs)$/.test(key) ? label({ ...kept, not: v.not, some: v.some }) : COUNTS.test(key) ? label({ ...kept, not: v.not, some: v.some, list: false }) : label({ ...kept, list: false, ...(v.list ? { own: NO_PLACE } : {}) });
   }
 
   // One of a list. Of a list of ids, one that is found says nothing of the others.
-  nth(v, i = null) { if (v.whole !== null && i !== null) return sent(`${v.whole}.${i}`); return v.row ? (i === null ? this.flat({ ...v, list: false }) : v.row[i] ?? NONE) : label({ ...this.flat(v), not: v.not, list: false }); }
+  nth(v, i = null) { if (v.whole !== null && i !== null) return sent(`${v.whole}.${i}`); if (v.whole !== null) return label({ ...this.flat(v), whole: v.whole, list: false }); if (v.pair && i !== null) return label({ ...this.flat(v), not: v.not, list: true }); return v.row ? (i === null ? this.flat({ ...v, list: false }) : v.row[i] ?? NONE) : label({ ...this.flat(v), not: v.not, list: false }); }
 
   member(n, frame) {
     const o = this.eval(n.object, frame);
@@ -803,18 +882,21 @@ export class Whose {
     const plain = n.arguments.filter((a) => !isFn(bare(a)));
     for (const a of plain) this.walk(a.type === 'SpreadElement' ? a.argument : a, frame);
     const given = n.arguments.map((a) => (isFn(bare(a)) ? NONE : this.eval(a.type === 'SpreadElement' ? a.argument : a, frame)));
-    const sum = all(given);
+    const sum = mixed(given);
 
     if (name === 'Promise' && n.type === 'NewExpression') for (const a of n.arguments) if (isFn(bare(a))) this.inline(bare(a), frame, []);
     if (n.type === 'NewExpression') return name === 'URL' && given[0]?.url ? label({ url: true }) : label({ ...this.flat(sum), truth: true });
     if (/^(?:Next)?Response$/.test(root?.name ?? '')) return label({ ...this.flat(sum), truth: true });
+    if (last.first && /^(?:cookies|headers)$/.test(name) && !given.length) return label({ head: true });
     if (on.req) {
+      if (/^(?:get|header)$/.test(name) && isText(bare(n.arguments[0]))) return this.field(label({ head: true }), bare(n.arguments[0]).value ?? '');
       if (/^(?:json|formData|text)$/.test(name)) return sent('body');
       if (/^(?:param|query)$/.test(name) && isText(bare(n.arguments[0]))) return sent(`${name === 'param' ? 'params' : 'query'}.${bare(n.arguments[0]).value}`);
       return this.put.get(name) ?? (ASKS.test(name) ? label({ me: true }) : NONE);
     }
     if (on.head) return name === 'get' && isText(bare(n.arguments[0])) ? this.field(on, bare(n.arguments[0]).value ?? '') : NONE;
-    if (on.url) return label({ from: new Set(['path']) });
+    if (on.url) return sent('path');
+    if (on.whole !== null && /^(?:pop|shift|at)$/.test(name)) return sent(`${on.whole}.${name}${n.start}`);
     if (on.whole !== null && /^(?:get|getAll)$/.test(name) && isText(bare(n.arguments[0]))) return sent(`${on.whole}.${bare(n.arguments[0]).value}`);
     if (ANSWERS.test(name) && !last.first && /^(?:res|response|reply)$/i.test(root?.name ?? '')) this.answers.push({ acc: sum.acc, own: sum.own, sites: this.sites(n, f) });
     if (frame.then && last.first && name === frame.then && !given.length) frame.next.push(this.site(n, frame, NONE));
@@ -836,7 +918,7 @@ export class Whose {
       const list = f.text.slice(bare(n.callee).object.start, bare(n.callee).object.end);
       const role = f.text.slice(n.arguments[0]?.start ?? 0, n.arguments[0]?.end ?? 0);
       if (!on.of && !sum.of && (on.me && sum.truth && ADMIN.test(role) || sum.me && !sum.from.size && ADMIN.test(list) && !ordinary(list))) return label({ own: new Map([[ANY, lineOf(f, n)]]) });
-      if (name === 'every') return label({ own: seen.own, maybe: seen.maybe });
+      if (name === 'every') return label({ own: this.ofRows(on, seen.own), maybe: seen.maybe });
       const one = new Map([...seen.own].filter(([k]) => !on.many.has(k)));
       const held = { own: plus(one, this.same(on, sum, n, f)), not: this.ofRows(on, seen.not), maybe: seen.maybe };
       if (ROWS_LEFT.test(name)) return label({ ...this.flat(on), own: plus(on.own, held.own), mine: on.mine || held.own.size > 0, list: name === 'filter' });
@@ -845,7 +927,7 @@ export class Whose {
 
     const d = this.flow.def(n.callee, f);
     const fn = d?.node && bare(d.node);
-    const byId = sum.from.size && (BY_ID.test(name) || /^(?:get|fetch|load|read)/i.test(name) && !/token|jwt|session|claims/i.test(name) && [...sum.from].some((k) => IDISH.test(k)));
+    const byId = sum.from.size && (BY_ID.test(name) || /^(?:get|fetch|load|read)/i.test(name) && !/token|jwt|session|claims/i.test(name) && ![...sum.from].every((k) => /token|jwt|session|code|authorization|cookie/i.test(k)));
     const asks = ASKS.test(name) && !byId || OF_TOKEN.test(name) && /jwt|jose|token/i.test(root?.name ?? '');
     if (isFn(fn)) {
       if (this.stack.length > DEEP || this.stack.some((x) => x.fn === fn)) { if (sum.from.size) this.cut = true; return asks ? label({ me: true }) : NONE; }
@@ -855,7 +937,7 @@ export class Whose {
       const got = this.enter(fn, d.f, args, { up, call: n, from: frame, waited });
       if (!waited) return asks ? label({ me: true, truth: true }) : label({ from: got.ret.from, acc: got.ret.acc, truth: true });
       if (ASKS_ADMIN.test(name) && !sum.from.size) return this.runsIt(n, name, got.ret, frame, fn, d.f);
-      return asks && !sum.from.size ? { ...got.ret, me: true, alts: got.ret.alts?.map((x) => ({ ...x, v: { ...x.v, me: true } })) ?? null } : got.ret;
+      return asks && !sum.from.size ? { ...got.ret, me: true, ext: false, alts: got.ret.alts?.map((x) => ({ ...x, v: { ...x.v, me: true } })) ?? null } : got.ret;
     }
     if (ASKS_ADMIN.test(name) && !sum.from.size) return this.runsIt(n, name, label({ me: asks }), frame);
     if (asks) return label({ me: true });
@@ -864,9 +946,14 @@ export class Whose {
       this.doubts.push({ frame, block: this.blockOf(n, f), keys: new Map([...sum.from].map((k) => [k, null])), why: maybe.why, time: ++this.time });
       return label({ maybe, from: sum.from });
     }
-    if (!d && last.first && root?.type === 'Identifier' && !BUILT_IN.test(name) && [...sum.from].some((k) => IDISH.test(k))) this.lost ??= name;
+    const ids = new Set([...sum.from].filter((k) => IDISH.test(k)));
+    const asksDb = !last.first && name === 'rpc';
+    if (ids.size && (!d && last.first && root?.type === 'Identifier' && !BUILT_IN.test(name) || asksDb)) {
+      this.lost ??= name;
+      if (asksDb || DOES.test(name)) this.unread.push({ to: name, ids, at: lineOf(f, n), time: ++this.time, sites: this.sites(n, f) });
+    }
     // What a package makes of a value is still that value: z.parse(body).
-    const kept = both(on.props && !given.length ? on : { ...both(on, sum) }, this.flat(seen));
+    const kept = both(on.props && !given.length ? on : { ...mixed([on, sum]) }, this.flat(seen));
     return kept === NONE ? NONE : label({ ...kept, req: undefined });
   }
 
@@ -876,7 +963,8 @@ export class Whose {
     const { f } = frame;
     const c = join(op.conds);
     const at = { ...lineOf(f, op.node ?? n), ...(c.via ? { read: true } : {}) };
-    const a = { ...op, me: c.me && !(c.via && op.write), ids: c.ids, self: c.self, each: c.each, at: lineOf(f, op.node ?? n), time: ++this.time, sites: this.sites(n, f) };
+    const a = { ...op, me: c.me && !(c.via && op.write), ids: c.ids, self: c.self, each: c.each, why: c.me ? null : c.why ?? null, at: lineOf(f, op.node ?? n), time: ++this.time, sites: this.sites(n, f) };
+    for (const u of op.takes ?? []) if (u.v.from.size) this.accesses.push({ ...a, me: u.v.mine, ids: u.v.from, self: EMPTY, each: null, why: null, brings: null, table: u.table, name: u.name, write: true });
     const parents = (op.under ?? []).filter((u) => u.v.from.size);
     if (parents.length) for (const u of parents) this.accesses.push({ ...a, me: u.v.mine, ids: u.v.from, each: null, table: u.table, name: u.name, write: true, client: a.client && { ...a.client } });
     else if (!op.adds) this.accesses.push(a);
@@ -886,8 +974,11 @@ export class Whose {
     const verbs = linksOf(n.type === 'TaggedTemplateExpression' ? n.tag : n).links.map((l) => l.name ?? '');
     if (own.size && (verbs.some((v) => /OrThrow$|^orFail$/.test(v)) || op.lib === 'prisma' && /^(?:update|delete)$/.test(op.verb))) this.shows(frame, this.blockOf(n, f), own);
     const list = !verbs.some((v) => ONE_ROW.test(v)) && (!!op.said || !!op.returns || LISTED.test(op.verb)) || !!op.lib && !this.waited(n, f);
-    return label({ from: c.any, own, some: c.me ? keys(true) : NO_PLACE, many: c.many, mine: c.me && !c.via, list, not: c.me ? NO_PLACE : new Map([...c.self].map((k) => [k, null])), acc: new Set([a]) });
+    return label({ from: c.any, own, some: c.me ? keys(true) : NO_PLACE, pair: !!op.said && this.mysql() && /^(?:query|execute)$/.test(verbs.at(-1) ?? ''), many: c.many, mine: c.me && !c.via, list, not: c.me ? NO_PLACE : new Map([...c.self].map((k) => [k, null])), acc: new Set([a]) });
   }
+
+  // mysql2 answers [rows, fields], and rows is there without a row.
+  mysql() { return this.isMysql ??= /"(?:mysql2?|mariadb)"/.test(this.flow.text('package.json') ?? ''); }
 
   // A row of members, which says of the caller what they are in one team.
   team(op) { const t = op.table; if (/^(?:user|account|profile|customer)$/.test(tableName(op.name ?? ''))) return null; return !!t && [...t.cols.keys(), ...t.rels.keys()].some((c) => GROUP.test(c)) || MEMBERS.test(op.name ?? '') || null; }
@@ -906,14 +997,17 @@ export class Whose {
     const none = ASKED;
     if (!n) return none;
     const f = frame.f;
-    if (n.type === 'ObjectExpression') return join(n.properties.map((p) => {
+    if (n.type === 'ObjectExpression') return join(n.properties.map((p, i) => {
       if (p.type === 'SpreadElement') return this.cond(p.argument, frame);
+      // What is spread in after it and was sent may say another.
+      const over = n.properties.slice(i + 1).some((q) => { const v = q.type === 'SpreadElement' ? this.eval(q.argument, frame) : null; return !!v && v.from.size > 0 && !v.acc.size && !v.props; });
+      if (over) { const got = this.cond({ ...n, properties: [p] }, frame); return { ...got, me: false, via: false }; }
       const key = keyOf(p) ?? '';
       const v = bare(p.value);
       if (/^\$?or$/i.test(key)) return either((v?.type === 'ArrayExpression' ? v.elements : [v]).map((e) => this.cond(e, frame)));
       if (NOT.test(key)) return { ...ASKED, any: this.eval(v, frame).from };
       const got = this.cond(v, frame, /^(?:\$?and|\$?in|\$?eq|equals|some|is|every|\$elemMatch|has|where|[a-z]+_[a-z]+_[a-z]+)$/i.test(key) && !IDISH.test(key) ? column : key);
-      return { ...got, open: OPEN.test(key), ...(/^\$?in$/i.test(key) ? { many: got.any } : {}) };
+      return { ...got, open: isOpen(f.text.slice(p.start, p.end)) && (/^(?:String|Boolean)Literal$/.test(v?.type) || /^(?:is|has)?_?publi/i.test(key) && !v?.name), ...(/^\$?in$/i.test(key) ? { many: got.any } : {}) };
     }));
     if (n.type === 'ArrayExpression') return (column ? either : join)(n.elements.map((e) => this.cond(e, frame, column)));
     if (isFn(n)) { frame.fns.add(n); return join(returnsOf(n).map((r) => this.cond(r, frame, column))); }
@@ -928,19 +1022,32 @@ export class Whose {
         const c = bare(n.arguments[0]);
         const col = c?.property?.name ?? c?.value ?? null;
         const got = join(n.arguments.map((a) => this.cond(a, frame, col)));
-        return { ...got, open: OPEN.test(col ?? ''), ...(name === 'inArray' ? { many: got.any } : {}) };
+        return { ...got, open: isOpen(f.text.slice(n.start, n.end)), ...(name === 'inArray' ? { many: got.any } : {}) };
       }
+    }
+    if (n.type === 'TaggedTemplateExpression') {
+      const text = n.quasi.quasis.map((q) => q.value.cooked ?? '').join(' $ ');
+      const parts = n.quasi.expressions;
+      const got = join(parts.map((e) => this.cond(e, frame, parts.map(bare).find((x) => isMember(x) && !this.eval(x, frame).me && !this.eval(x, frame).from.size)?.property?.name ?? text.match(/(\w+)["`]?\s*(?:=|\bin\b)/i)?.[1] ?? column)));
+      return /=|\bin\b|\bany\b/i.test(text) && !UNLIKE.test(text) && !/[<>]|\bor\b/i.test(text) ? got : { ...ASKED, any: got.any, why: got.me ? 'what its SQL asks of the caller could not be read' : null };
     }
     if (n.type === 'Identifier') {
       const b = this.flow.lookup(this.flow.scopeOf(f, n), n.name);
       const init = b?.kind === 'var' && !b.path.length && !b.writes.length ? bare(b.init) : null;
       const home = init && this.frameOf(b, f, frame);
-      if (home && (init.type === 'ObjectExpression' || init.type === 'ArrayExpression' || isCall(init) && /^(?:and|or|eq)$/.test(linksOf(init).links.at(-1).name ?? ''))) return join([this.cond(init, home, column), ...b.puts.filter((p) => !this.within(p.node, home)).map((p) => this.cond(p.node, home, p.path.at(-1) === '*' ? column : p.path.at(-1)))]);
+      if (home && (init.type === 'ObjectExpression' || init.type === 'ArrayExpression' || isCall(init) && /^(?:and|or|eq)$/.test(linksOf(init).links.at(-1).name ?? ''))) {
+        const first = this.cond(init, home, column);
+        const rest = b.puts.filter((p) => !this.within(p.node, home)).map((p) => this.cond(p.node, home, p.path.at(-1) === '*' ? column : p.path.at(-1)));
+        const said = new Set((init.properties ?? []).map(keyOf));
+        const over = b.puts.some((p) => (p.path.length ? said.has(p.path[0]) && !this.cond(p.node, home, p.path[0]).me : this.eval(p.node, home).from.size && !this.eval(p.node, home).props)) || new RegExp(`\\bdelete\\s+${n.name}\\s*[.[]`).test(f.text);
+        return over && first.me ? { ...join([first, ...rest]), me: false, via: false, why: `${n.name} is changed before it is asked` } : join([first, ...rest]);
+      }
     }
     const v = this.eval(n, frame);
     const ids = new Set([...v.from].filter((k) => IDISH.test(column ?? '') || IDISH.test(k)));
     const open = !v.mine && v.from.size > 0 && [...v.from].every((k) => v.own.get(k)?.read);
-    return { ...ASKED, me: v.me && !v.from.size || v.mine || open, via: open, ids, self: OWN_ID.test(column ?? '') ? ids : EMPTY, any: v.from };
+    const mine = v.me && !v.from.size && !v.ext;
+    return { ...ASKED, why: mine && v.part === 'maybe' ? "it is held to something of the caller's that may not be theirs alone" : null, me: mine && !v.part || v.mine || open, via: open, ids, self: OWN_ID.test(column ?? '') ? ids : EMPTY, any: v.from };
   }
 
   // Whether a condition is added only sometimes, and not for who the caller is.
@@ -982,7 +1089,7 @@ export class Whose {
         const verb = kinds(links[i].name);
         const where = this.rows.prop(o, 'where');
         const conds = where ? [this.cond(where, frame)] : arg(links[i]) && !o ? [this.cond(arg(links[i]), frame)] : [];
-        return { ...verb, lib: asked ? 'drizzle' : 'prisma', table: t ?? null, name: t?.name ?? model, conds, under: verb.adds ? under(t, this.rows.prop(o, 'data')) : [], node: links[i].node };
+        return { ...verb, lib: asked ? 'drizzle' : 'prisma', table: t ?? null, name: t?.name ?? model, conds, under: verb.adds ? under(t, this.rows.prop(o, 'data')) : [], takes: this.taken(t, this.rows.object(this.rows.prop(o, 'data'), f), verb.adds, frame), brings: this.brought(t, o, f), node: links[i].node };
       }
     }
     // Drizzle's builder.
@@ -1006,7 +1113,12 @@ export class Whose {
       const verb = links.slice(i + 1).find((l) => /^(?:select|insert|update|upsert|delete)$/.test(l.name ?? ''))?.name;
       if (verb) {
         const t = this.rows.sql.get(tableName(name)) ?? null;
+        const selected = links.slice(i + 1).filter((l) => l.name === 'select' && l.args?.[0]).map((l) => f.text.slice(l.args[0].start, l.args[0].end)).join(' ');
         const conds = links.slice(i + 1).filter((l) => l.args && /^(?:eq|in|match|filter|contains|or)$/.test(l.name ?? '')).map((l) => {
+          // Without !inner a filter on what is embedded leaves the row itself.
+          const on = bare(arg(l))?.value ?? '';
+          const inside = typeof on === 'string' && l.name !== 'or' && on.includes('.') && !new RegExp(`\\b${on.split('.')[0]}\\s*!\\s*inner`).test(selected);
+          if (inside || l.name === 'filter' && !/^(?:eq|in|is|cs)$/.test(bare(l.args[1])?.value ?? '')) return { ...ASKED, any: this.eval(l.args.at(-1), frame).from };
           if (l.name === 'match') return this.cond(arg(l), frame);
           const v = this.cond(l.args.at(-1), frame, bare(arg(l))?.value ?? null);
           return l.name === 'or' ? { ...v, me: false } : l.name === 'in' ? { ...v, many: v.any } : v;
@@ -1014,7 +1126,7 @@ export class Whose {
         if (verb === 'upsert') conds.push(this.written(arg(links.find((l) => l.name === 'upsert')), frame));
         const node = links[i].node;
         const callee = bare(node.callee);
-        return { ...kinds(verb), returns: true, table: t, name, conds, under: verb === 'insert' ? under(t, arg(links.find((l) => l.name === 'insert'))) : [], node, cmd: verb === 'upsert' ? 'update' : verb, client: { kind: this.clientKind(isMember(callee) ? callee.object : callee, f) } };
+        return { ...kinds(verb), returns: true, table: t, name, conds, under: verb === 'insert' ? under(t, arg(links.find((l) => l.name === 'insert'))) : [], node, cmd: verb === 'upsert' ? 'update' : verb, brings: [...selected.matchAll(/(\w+)\s*(?:!\w+\s*)?\(/g)].map((m) => ({ name: m[1], table: this.tableNamed(m[1]) })), client: { kind: this.clientKind(isMember(callee) ? callee.object : callee, f) } };
       }
     }
     // MongoDB's driver: db.collection('notes').findOne({ ... }), and Knex's db('notes').where({ ... }).
@@ -1024,10 +1136,18 @@ export class Whose {
       const verb = kinds(links[i + 1].name);
       return { ...verb, table: this.tableNamed(name || '?'), name, conds: verb.adds ? [] : [this.cond(arg(links[i + 1]), frame)], node: links[i + 1].node };
     }
-    if (links[0]?.first && isText(bare(arg(links[0]))) && w.length) {
+    const k = links.filter((l) => l.args && /^(?:or|and)?_?where(?:In|Not|NotIn|Raw|Null|NotNull|Between|Exists)?$/i.test(l.name ?? ''));
+    if (links[0]?.first && isText(bare(arg(links[0]))) && k.length) {
       const name = bare(arg(links[0])).value ?? '';
       const verb = links.slice(1).find((l) => l.args && (CHANGES.test(l.name ?? '') || l.name === 'first' || l.name === 'select'))?.name ?? 'select';
-      return { ...kinds(verb), table: this.tableNamed(name || '?'), name, conds: w.map((l) => (l.args.length > 1 ? this.cond(l.args.at(-1), frame, bare(l.args[0])?.value?.split('.').at(-1) ?? null) : this.cond(arg(l), frame))), node: links[0].node };
+      return { ...kinds(verb), table: this.tableNamed(name || '?'), name, conds: [either(k.reduce((sides, l) => {
+        const col = bare(l.args[0])?.value?.split?.('.').at(-1) ?? null;
+        const plain = /^(?:and|or)?_?where(?:In)?$/i.test(l.name) && (l.args.length < 3 || /^(?:=|in)$/i.test(bare(l.args[1])?.value ?? ''));
+        const got = !plain ? { ...ASKED, any: all(l.args.map((a) => this.eval(a, frame))).from, why: 'part of what it asks could not be read' } : l.args.length > 1 ? this.cond(l.args.at(-1), frame, col) : this.cond(arg(l), frame);
+        if (/^or/i.test(l.name) && sides.at(-1).length) sides.push([]);
+        sides.at(-1).push(/In$/.test(l.name) ? { ...got, many: got.any } : got);
+        return sides;
+      }, [[]]).map(join))], node: links[0].node };
     }
     // Mongoose and Sequelize.
     i = at(/^(?:find|findOne|findById|findAll|findByPk|findAndCountAll|findOneAnd\w+|findByIdAnd\w+|updateOne|updateMany|update|deleteOne|deleteMany|destroy|countDocuments|exists|create|insertMany)$/);
@@ -1042,7 +1162,7 @@ export class Whose {
         const first = bare(arg(links[i]));
         const byArg = !t && !!first && first.type !== 'ObjectExpression' && links[i].args.length > 1;
         const conds = verb.adds ? [] : byId || byArg ? [this.cond(arg(links[i]), frame, 'id')] : own ? [this.cond(this.rows.prop(options, 'where'), frame)] : [this.cond(arg(links[i]), frame)];
-        return { ...verb, table: t ?? this.tableNamed(called), name: t?.name ?? called, conds, under: verb.adds ? under(t, arg(links[i])) : [], node: links[i].node };
+        return { ...verb, table: t ?? this.tableNamed(called), name: t?.name ?? called, conds, under: verb.adds ? under(t, arg(links[i])) : [], returns: links[i].name === 'update', node: links[i].node };
       }
     }
     // SQL as text, with its values beside it or in the call that runs it.
@@ -1050,15 +1170,33 @@ export class Whose {
     if (i >= 0) {
       let text = bare(arg(links[i]));
       let from = f;
+      const steps = text?.type === 'Identifier' && this.flow.lookup(this.flow.scopeOf(f, text), text.name)?.writes.length > 0;
       if (text?.type === 'Identifier') { const m = this.rows.madeAt(text, f); text = m?.node; from = m?.f ?? f; }
       let values = links[i].args.slice(1);
       if (text?.type === 'ObjectExpression') { values = [this.rows.prop(text, 'values')].filter(Boolean); text = bare(this.rows.prop(text, 'text') ?? this.rows.prop(text, 'sql')); }
       if (text?.type === 'TaggedTemplateExpression') text = text.quasi;
       if (!isText(text) || from !== f && text.type === 'TemplateLiteral' && text.expressions.length) return null;
       if (links[i].name === 'prepare') values = links.slice(i + 1).flatMap((l) => (l.args && /^(?:get|all|run|bind|first|values|iterate)$/.test(l.name ?? '') ? l.args : []));
-      return this.ofSql(text, values.flatMap((v) => { const x = bare(v); const y = x?.type === 'ArrayExpression' ? x : bare(this.rows.madeAt(x, f)?.node); return y?.type === 'ArrayExpression' && y.elements.every((e) => e && f.parent.has(e)) ? y.elements : [v]; }), frame, links[i].node);
+      const got = this.ofSql(text, values.flatMap((v) => { const x = bare(v); const y = x?.type === 'ArrayExpression' ? x : bare(this.rows.madeAt(x, f)?.node); return y?.type === 'ArrayExpression' && y.elements.every((e) => e && f.parent.has(e)) ? y.elements : [v]; }), frame, links[i].node);
+      return got && steps ? { ...got, conds: [{ ...join(got.conds), me: false, via: false, why: 'its SQL is written in steps' }] } : got;
     }
     return null;
+  }
+
+  // Rows of others that a change takes in: data: { lines: { connect: { id } } }.
+  taken(t, data, adds, frame) {
+    const out = [];
+    for (const p of data?.properties ?? []) {
+      const r = t?.rels.get(keyOf(p));
+      const o = r && !r.ofId && (r.many || adds) ? bare(p.value) : null;
+      for (const q of o?.type === 'ObjectExpression' ? o.properties : []) if (/^(?:connect|set|connectOrCreate)$/.test(keyOf(q) ?? '')) out.push({ v: this.eval(q.value, frame), table: r.to, name: r.to?.name ?? keyOf(p) });
+    }
+    return out;
+  }
+
+  // The tables whose rows come back with it: include: { orders: true }.
+  brought(t, o, f) {
+    return ['include', 'select', 'with'].flatMap((k) => this.rows.object(this.rows.prop(o, k), f)?.properties ?? []).map((p) => t?.rels.get(keyOf(p))).filter((r) => r?.to).map((r) => ({ name: r.to.name, table: r.to }));
   }
 
   // The id that a row is written over by.
@@ -1102,7 +1240,9 @@ export class Whose {
     }));
     const end = where < 0 ? said.length : partsEnd(said, where);
     const conds = where < 0 ? [] : [askedIn(said, where + 5, end, of), join(params.filter((p) => p.q.index < where && /\bon\b/i.test(main.slice(0, p.q.index)) && /(?:^|\s)(?:inner\s+)?join\b(?!.*\bjoin\b)/is.test(main.slice(0, p.q.index)) && !/\b(?:left|right|full|cross)\s+(?:outer\s+)?join\b(?!.*\bjoin\b)/is.test(main.slice(0, p.q.index))).map((p) => this.cond(p.node, frame, columnBefore(p.q.index))))];
-    return { ...base, conds };
+    const brings = [...said.matchAll(/\bjoin\s+["`]?(?:\w+["`]?\.["`]?)?(\w+)/gi)].map((q) => ({ name: q[1], table: this.tableNamed(q[1]) }));
+    if (/\b(?:union|except|intersect)\b/i.test(main)) return { ...base, brings, conds: [{ ...join(conds), me: false, via: false, why: 'only the first half of its query was read' }] };
+    return { ...base, brings, conds };
   }
 }
 

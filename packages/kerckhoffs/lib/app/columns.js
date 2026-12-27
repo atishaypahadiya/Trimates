@@ -85,6 +85,9 @@ export function randomlyFilled(root) {
   return out;
 }
 
+// The same length, so that a place in it is the file's.
+const noComments = (text) => text.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "'" ? m : m.replace(/[^\n]/g, ' ')));
+
 // The SQL files under root, each with the tables it creates and their
 // columns: [{ dir, tables: Map(name -> columns) }], dir being the file's
 // directory. A column added later stands in added: the token reader's routes
@@ -92,7 +95,7 @@ export function randomlyFilled(root) {
 export function sqlFilesOf(root, gaps) {
   const out = [];
   for (const file of walk(root, (n) => n.endsWith('.sql'))) perFile(gaps, file, () => {
-    const text = decode(readFileSync(join(root, file)));
+    const text = noComments(decode(readFileSync(join(root, file))));
     const tables = new Map();
     for (const m of text.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?([A-Za-z_][\w$]*)"?\.)?"?([A-Za-z_][\w$]*)"?\s*\(([\s\S]*?)\);/gi)) {
       const cols = m[3].split(/,(?![^(]*\))/).map((c) => c.trim().match(/^"?([A-Za-z_][\w$]*)"?/)?.[1]).filter(Boolean);
@@ -100,7 +103,10 @@ export function sqlFilesOf(root, gaps) {
       placed(cols, file, text, m);
       tables.set(m[2].toLowerCase(), cols);
     }
-    const added = [...text.matchAll(/alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:["`]?\w+["`]?\.)?["`]?(\w+)["`]?\s+add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?["`]?(?!(?:constraint|primary|foreign|unique|check|index)\b)(\w+)["`]?([^;]*)/gi)].map((m) => [m[1].toLowerCase(), m[2], m[3]]);
+    const added = [...text.matchAll(/alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:["`]?\w+["`]?\.)?["`]?(\w+)["`]?\s+add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?["`]?(?!(?:constraint|primary|foreign|unique|check|index)\b)(\w+)["`]?([^;]*)/gi)].flatMap((m) => {
+      const [first, ...more] = m[3].split(/,(?![^(]*\))/);
+      return [[m[2], first], ...more.map((c) => c.match(/^\s*add\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?["`]?(?!(?:constraint|primary|foreign|unique|check|index)\b)(\w+)["`]?([\s\S]*)/i)?.slice(1)).filter(Boolean)].map(([c, rest]) => [m[1].toLowerCase(), c, rest]);
+    });
     out.push({ file, tables, added });
   });
   return out;
