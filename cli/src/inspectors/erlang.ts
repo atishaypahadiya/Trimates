@@ -1,4 +1,4 @@
-import { readReport } from './report.js';
+import { knownChecks, readReport } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
 // Erlang 0.5.0, read at its v0.5.0 commit (c48948b) in packages/erlang (bin/erlang.js, lib/erlang.js,
@@ -63,6 +63,7 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
   if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
+  const known = knownChecks(run.report!, 'erlang');
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
@@ -70,5 +71,6 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
     counts: countOf(report.findings),
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
+    ...(known.length ? { known } : {}),
   };
 }

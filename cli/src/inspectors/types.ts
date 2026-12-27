@@ -52,7 +52,13 @@ export type InspectorResult = {
   located?: Located[];
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
+  // The kinds of problem its checks judge, when the report lists them.
+  known?: KnownCheck[];
 };
+
+// One check, or several that ran as one, by the rules it reports. quiet: the places it judged and found fine,
+// each with its reason; judgedNothing: it had nothing of its kind to judge, so its silence says nothing.
+export type KnownCheck = { rules: string[]; quiet: { file: string; line?: number; route?: string; reason: string }[]; judgedNothing?: true };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
 export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string };
