@@ -3169,6 +3169,9 @@ const fileOf = (f) => f.where.locations[0].file;
   const UPLOAD = (guard, storage = "multer.diskStorage({ destination: 'uploads/' })") => `import express from 'express';\nimport multer from 'multer';\nimport { checkToken } from '../token';\nconst router = express.Router();\nconst upload = multer({ storage: ${storage} });\nrouter.post('/', ${guard}upload.single('image'), (req, res) => { res.send(req.file.path); });\nexport default router;\n`;
   caught('unauthenticated-write', 'an upload that is kept on the disk for whoever sends it', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': UPLOAD('') }, { 'routes/hospitals.ts': UPLOAD('checkToken, ') });
   caught('unauthenticated-write', 'an upload kept on the disk, beside one held in memory for the handler', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': UPLOAD('') }, { 'routes/hospitals.ts': UPLOAD('', 'multer.memoryStorage()') });
+  const CALLED = (guard, storage = "multer.diskStorage({ destination: 'uploads/' })") => `import express from 'express';\nimport multer from 'multer';\nimport { checkToken } from '../token';\nconst router = express.Router();\nconst upload = multer({ storage: ${storage} }).array('file');\nrouter.post('/', ${guard}(req, res) => { upload(req, res, (err) => { if (err) return res.status(500).json(err); res.json(req.files); }); });\nexport default router;\n`;
+  caught('unauthenticated-write', 'an upload the handler itself calls, kept on the disk, beside one held in memory', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': CALLED('') }, { 'routes/hospitals.ts': CALLED('', 'multer.memoryStorage()') });
+  caught('unauthenticated-write', 'an upload the handler itself calls, beside one behind a check', { 'token.ts': TOKEN, 'index.ts': MOUNT(''), 'routes/hospitals.ts': CALLED('') }, { 'routes/hospitals.ts': CALLED('checkToken, ') });
   const PAYEE = (value) => `import express from 'express';\nimport jwt from 'jsonwebtoken';\nconst app = express();\nconst payees = new Map();\napp.get('/payee/:name', (req, res) => res.json(payees.get(req.params.name)));\napp.post('/payee', async (req, res) => {\n  const { name, wallet } = req.body;\n  ${value}\n  res.json({});\n});\n`;
   caught('unauthenticated-write', 'a row for whoever sends it, beside one of that name in memory, which a person has to judge', { 'server.js': PAYEE('await prisma.payee.create({ data: { name, wallet } });') }, { 'server.js': PAYEE('payees.set(name, { name, wallet });') }, 'by hand');
   caught('unauthenticated-write', 'a row for whoever sends it, beside a cache of what the server worked out', { 'server.js': PAYEE('await prisma.payee.create({ data: { name, wallet } });') }, { 'server.js': PAYEE('payees.set(name, { at: Date.now() });') });
@@ -3545,6 +3548,23 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'nothing');
   says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'nothing');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
+}
+
+// mail-relay: a mail for anybody, to anybody, in the words of the request.
+{
+  const C = 'mail-relay';
+  const app = (body, layer = '', more = '') => ({ 'src/app.js': `import express from 'express';\nimport nodemailer from 'nodemailer';\n${more}\nconst app = express();\napp.use(express.json());\nconst mailer = nodemailer.createTransport(process.env.SMTP_URL);\napp.post('/mail', ${layer}async (req, res) => { ${body} res.json({ ok: true }); });\napp.listen(3000);\n` });
+  says(C, 'to, subject and text from the body', app('const { to, subject, text } = req.body; await mailer.sendMail({ from: "a@example.com", to, subject, text });'), 'problem');
+  says(C, 'the mail made first, and the text inside a template', app('const msg = { to: req.body.to, subject: "Hello", html: `<p>${req.body.content}</p>` }; await mailer.sendMail(msg);'), 'problem');
+  says(C, 'through a helper of the app', app('await sendEmail(req.body.to, req.body.subject, req.body.html);', '', 'async function sendEmail(to, subject, html) { await mailer.sendMail({ to, subject, html }); }'), 'problem');
+  says(C, 'a contact form, to its owner', app('await mailer.sendMail({ to: process.env.OWNER, replyTo: req.body.email, subject: "Contact", text: req.body.message });'), 'nothing');
+  says(C, 'the words of the app, with a name in them', app('const { email, name } = req.body; await mailer.sendMail({ to: email, subject: "Welcome", html: `<p>Hi ${name}</p>` });'), 'nothing');
+  says(C, 'a caller who is signed in', app('const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });', 'requireAuth, '), 'nothing');
+  says(C, 'refused first without a session', app('if (!req.session.user) return res.status(401).end(); const { to, subject, text } = req.body; await mailer.sendMail({ to, subject, text });'), 'nothing');
+  says(C, 'a socket and not a mail', app('ws.send({ to: req.body.to, message: req.body.message });'), 'nothing');
+  const next = (body) => ({ 'package.json': '{"dependencies":{"next":"15.1.0","resend":"4.0.0"}}', 'app/api/send/route.ts': `import { Resend } from 'resend';\nconst resend = new Resend(process.env.RESEND_API_KEY);\nexport async function POST(request: Request) {\n  const { to, subject, message } = await request.json();\n  ${body}\n  await resend.emails.send({ from: 'a@example.com', to, subject, html: message });\n  return Response.json({ ok: true });\n}\n` });
+  says(C, 'a route of Next.js with Resend', next(''), 'problem');
+  says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'nothing');
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).

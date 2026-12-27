@@ -121,7 +121,7 @@ const indexAt = (tokens, start) => tokens.findIndex((t) => t.start >= start);
 
 // Why nobody can say that the route is open, or null where it is; false where
 // it is not open at all.
-function closedBy(follow, ctx, r, uses, h, node) {
+export function closedBy(follow, ctx, r, uses, h, node) {
   const own = h.f.file === ctx.file ? ctx : follow.at(h.f.file);
   if (!own) return 'the file of its handler was not read';
   // auth.required says it in its first word.
