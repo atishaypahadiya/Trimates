@@ -35,7 +35,7 @@ import { tokenize } from '../lib/js.js';
 import { classifyNamed, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
-import { madeUpKey, MADE_UP } from '../lib/made-up.js';
+import { hiding, madeUpKey, MADE_UP } from '../lib/made-up.js';
 import { aside } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
@@ -134,7 +134,7 @@ export function run(root) {
     }
     const { frameworks } = projects.get(dir);
     const vars = read(root, file);
-    const forbidden = vars.map((v) => v.value);
+    const forbidden = vars.flatMap((v) => hiding(v.value, file, ...vars.map((x) => x.name)));
     for (const v of vars) {
       const exposedBy = frameworks.filter((f) => f.prefixes.some((p) => v.name.startsWith(p)));
       if (!exposedBy.length) continue;

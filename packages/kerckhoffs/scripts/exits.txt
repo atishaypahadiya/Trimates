@@ -135,6 +135,7 @@ errors-and-logs.js	subject	!to
 errors-and-logs.js	scope	!within(root, join(root, to))
 errors-and-logs.js	subject	!ofThese(root, found, file)
 errors-and-logs.js	elsewhere	place(f).file !== file
+errors-and-logs.js	subject	!isName(tokens[i], ['const', 'let'])
 errors-and-logs.js	subject	t.type !== 'name'
 errors-and-logs.js	subject	!isPunct(tokens[i + 1], '(')
 errors-and-logs.js	subject	!response
@@ -147,6 +148,7 @@ errors-and-logs.js	subject	pe < 0
 errors-and-logs.js	subject	!isPunct(tokens[pe + 1], '{')
 errors-and-logs.js	subject	!isName(tokens[k], 'return')
 errors-and-logs.js	elsewhere	leak && packed?.(tokens[k])
+errors-and-logs.js	elsewhere	taken && !found.some((f) => f.t.line === tokens[k].line)
 errors-and-logs.js	subject	!LOG_METHOD.test(t.value)
 errors-and-logs.js	subject	!isPunct(tokens[i - 1], '.')
 errors-and-logs.js	subject	!LOG_OWNER.test(tokens[i - 2]?.value ?? '')
@@ -182,14 +184,16 @@ injection.js	subject	!args.length
 injection.js	subject	args.length !== 1
 injection.js	subject	!WHOLE_REQUEST.test(whole)
 injection.js	elsewhere	name === 'match'
-injection.js	subject	!runs && !(option && canBeOn(option.value))
+injection.js	subject	!runs && !option
 injection.js	subject	runs && !built(args[0])
-injection.js	subject	!(!owner && name === 'eval') && !isFunction && !isTimer && !isVm
+injection.js	subject	name !== 'eval' && !isFunction && !isTimer && !isVm
 injection.js	subject	!owner && isLocal(name, n)
 injection.js	subject	isTimer && !built(args[0])?.here
 injection.js	subject	v?.level !== 'problem'
 injection.js	subject	!passed.length
 injection.js	subject	!to
+injection.js	subject	/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index))
+injection.js	subject	!here(m.index + 1)
 input-bounds.js	subject	t.type !== 'name'
 input-bounds.js	subject	t.value !== value.name
 input-bounds.js	subject	value.local
@@ -328,7 +332,6 @@ secret-in-url.js	scope	TESTY.test(file)
 secret-in-url.js	gap	text.length > MAX
 secret-in-url.js	gap	(always)
 secret-in-url.js	subject	!PARAM.test(q.param)
-secret-in-url.js	subject	q.reach === 'body'
 secret-in-url.js	subject	!v
 secret-public-prefix.js	subject	!isProject(dir)
 secret-public-prefix.js	subject	!exposedBy.length
@@ -336,6 +339,7 @@ secret-public-prefix.js	subject	key?.public
 secret-public-prefix.js	subject	!key && !token
 secret-public-prefix.js	subject	!frameworks.length
 secret-public-prefix.js	subject	!token
+security-headers.js	elsewhere	said.has(f.fingerprint)
 security-headers.js	subject	!anchor
 security-headers.js	subject	h.value === null
 service-key-in-request.js	subject	!isName(tokens[i], 'createClient')

@@ -1074,6 +1074,7 @@ export function run(root, { only = null } = {}) {
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       const costly = isAuth ? null : costlyIn(tokens, from, to);
+      quiet.about.check = isAuth ? 'auth-rate-limit' : 'costly-unlimited';
       if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(limitIn(follow, ctx, from, costly?.at ?? firstTry(tokens, from, to))))) continue;
       const counted = (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
       const first = counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null);

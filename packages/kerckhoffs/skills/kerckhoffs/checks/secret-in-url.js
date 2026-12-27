@@ -43,7 +43,7 @@ import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { keysInErrors } from '../lib/key-in-error.js';
-import { MADE_UP, saysFake } from '../lib/made-up.js';
+import { hiding, MADE_UP, saysFake } from '../lib/made-up.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { byHand } from '../lib/by-hand.js';
@@ -342,7 +342,7 @@ export function* paramsIn(tokens, root = tokens, afterQuery = false) {
         const name = k?.type === 'name' || k?.type === 'str' ? k.value : null;
         if (!name) continue;
         // params: { email: string; ... } is the type of a parameter, and sends nothing.
-        if (axios && isPunct(tokens[a + 1], ':') && isName(tokens[a + 2], TYPES)) continue;
+        if (axios && isPunct(tokens[a + 1], ':') && isName(tokens[a + 2], TYPES)) { yield { at: k, param: name, toks: [], type: true }; continue; }
         yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name) } : { grant }), how: axios ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
       }
     }
@@ -354,6 +354,7 @@ export function indexOf(tokens, at) {
   let k = tokens.findLastIndex((t) => t.start <= at.start);
   return k < 0 ? 0 : k;
 }
+export const IN_TYPE = 'it stands in a type, which puts nothing anywhere';
 export const NOT_SEEN_SENT = 'it is in an object called params, and no HTTP call was seen to take that object, so whether it ends in an address was not seen';
 
 // The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
@@ -427,11 +428,13 @@ export function run(root) {
           ...(v.name && /^[A-Z][A-Z0-9_]*$/.test(v.name) ? { variable: v.name } : {}),
           fix: { kind: 'guided', locations, note: 'Move the secret out of the URL: into the Authorization header or the header the API documents for keys, or into the body of a POST. For a session, use a cookie (HttpOnly, Secure, SameSite) instead of a token in a link. If the URL was ever logged, rotate the secret.' },
         }, file),
-      }, { forbidden: v.value ? [v.value] : [] });
+      }, { forbidden: hiding(v.value) });
       findings.push(sign ? aside(said, sign) : why ? byHand(said, why) : said);
     };
     for (const q of paramsIn(tokens)) {
-      if (!PARAM.test(q.param) || q.reach === 'body') continue;
+      if (!PARAM.test(q.param)) continue;
+      if (q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
+      if (q.reach === 'body' && proved({ check: CHECK, file, line: q.at.line }, 'it is sent as the body of a request, and not in its address', { file, line: q.at.line })) continue;
       const v = secretValue(q.toks, resolve, { file, text });
       const so = v && settled(q, v, tokens, text, file);
       if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;

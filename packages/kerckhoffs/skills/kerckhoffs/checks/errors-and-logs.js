@@ -779,6 +779,20 @@ function leakIn(args, names, app = false) {
 // Where the error that leakIn() named stands.
 const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start;
 
+// The names that a catch fills from what its error carries.
+function takenFrom(tokens, from, to, names) {
+  const out = [];
+  for (let i = from; i < to; i++) {
+    if (!isName(tokens[i], ['const', 'let'])) continue;
+    let e = i + 1;
+    while (e < to && !isPunct(tokens[e], '=')) e++;
+    let v = e + 1;
+    while (isName(tokens[v], 'await') || isPunct(tokens[v], '(')) v++;
+    if (names.has(tokens[v]?.value) && isPunct(tokens[v + 1], '.') && !PLAINLY.test(tokens[v + 2]?.value) && !CLIENT_SAFE.has(tokens[v + 2]?.value)) out.push(...tokens.slice(i + 1, e).filter((t, k, all) => t.type === 'name' && !isPunct(all[k + 1], ':')).map((t) => t.value));
+  }
+  return out;
+}
+
 // Whether the file holds Next.js server actions: what they return is sent
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
@@ -850,11 +864,14 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         const part = !quiet && standsFor(said, tokens[k].start);
         const leak = leakIn(said, names) ?? (part ? `${part.err}.${part.field}` : null);
         if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
+        // const { message } = await error.response.json(), and message returned.
+        const taken = !leak && !quiet && takenFrom(tokens, pe + 2, k, names).find((n) => said.some((u, q) => isName(u, n) && !isPunct(said[q - 1], '.') && !isPunct(said[q - 1], '?.') && !isPunct(said[q + 1], ':')));
+        if (taken && !found.some((f) => f.t.line === tokens[k].line)) { found.push({ t: tokens[k], leak: taken, verb: 'returns, from a server action,', carried: true, span: [tokens[k].start, tokens[Math.min(e, be)].start] }); continue; }
         if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,', span: [tokens[k].start, tokens[Math.min(e, be)].start] });
       }
     }
   }
-  for (const { t, leak, verb, told = 'caller', at = t.start, span } of found) {
+  for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
     let doubt = null;
@@ -881,6 +898,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       if (said === true && proved({ check: 'error-detail', file, line: t.line }, 'the answer holds no text of the error, only what the code says of it', { file, line })) continue;
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
+    if (carried) doubt ??= 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
   }
   return left;
@@ -942,6 +960,7 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
     if (close < 0) continue;
     let what = null;
     let unsure = null;
+    let shownOnly = null;
     for (const [a, b] of parts(tokens, i + 1, close)) {
       const arg = flat(tokens, a, b);
       for (let k = 0; k < arg.length && !what; k++) {
@@ -956,7 +975,7 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
           if (isPunct(arg[q], ')')) depth++;
           else if (isPunct(arg[q], '(')) { if (depth === 0) { const callee = arg[q - 1]; if (callee?.type === 'name') { if (callee.value === 'Boolean' || hides(tokens, callee.value)) masked = true; else if (MASK.test(callee.value)) by ??= callee.value; else if (!REWRITES.test(callee.value)) into = callee.value; } } else depth--; }
         }
-        if (masked) continue;
+        if (masked) { if (SECRET_NAME.test(x.value)) shownOnly ??= x; continue; }
         let end = k;
         const optional = () => isPunct(arg[end + 1], '?.') && isPunct(arg[end + 2], '[') && arg[end + 3]?.type === 'str' && isPunct(arg[end + 4], ']');
         while (isPunct(arg[end + 1], '.') || isPunct(arg[end + 1], '?.') || (isPunct(arg[end + 1], '[') && arg[end + 2]?.type === 'str' && isPunct(arg[end + 3], ']'))) end += optional() ? 4 : isPunct(arg[end + 1], '[') ? 3 : 2;
@@ -988,7 +1007,7 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
       }
       if (what) break;
     }
-    if (!what && !unsure) continue;
+    if (!what && !unsure) { if (shownOnly) proved({ check: 'secret-in-log', file, line: t.line }, 'only whether it is there is written', { file, line: shownOnly.line }); continue; }
     const dev = onlyInDevelopment(tokens, i);
     if (dev?.proof && proved({ check: 'secret-in-log', file, line: t.line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
     let person = what ? null : unsure.why;
@@ -1082,6 +1101,7 @@ function debugConfig(root, push, gaps) {
       const dev = typeof start === 'string' ? start.match(DEV_START)?.[0].trim() : null;
       const siteOnly = /^vite$|^vite\s+(?:dev|serve)$/.test(dev ?? '') && /\bvite\s+build\b/.test(pkg.scripts.build ?? '') && !startIsRun(posix.dirname(file));
       const unsure = !dev ? null : siteOnly ? 'the site is what the build script writes, and nothing that was read runs start where it is served' : WATCHER.test(dev) ? WATCHES : null;
+      if (/^vite\s+preview\b/.test(start ?? '')) proved({ check: 'debug-mode', file, line: lineOf(/"start"\s*:/) }, 'vite preview serves what was built, and is not the development server', { file, line: lineOf(/"start"\s*:/) });
       if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
       const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
@@ -1099,7 +1119,8 @@ function debugConfig(root, push, gaps) {
     }
     if (base.startsWith('Dockerfile')) {
       const i = saidLast(lines).find((k) => ((l) => (/^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l)) || (/^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(plain(l)))))(lines[k])) ?? -1;
-      if (i < 0) return;
+      const runs = (l) => /^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l) || /^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm|bun)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(plain(l)));
+      if (i < 0) { for (const [k, l] of lines.entries()) if (runs(l)) proved({ check: 'debug-mode', file, line: k + 1 }, 'the image is made of a later stage, which sets this otherwise or is not built on it', { file, line: lines.findLastIndex((q) => /^\s*FROM\b/i.test(q)) + 1 }); return; }
       const dir = posix.dirname(file);
       const beside = files.filter((f) => f !== file && posix.dirname(f) === dir && /^Dockerfile/.test(posix.basename(f)) && !DEV_NAME.test(posix.basename(f)));
       const { mounted, by } = composed(root, posix.normalize(file));

@@ -13,6 +13,8 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
 - **`secret-in-repo` is to check by hand** where only a name says the value is a secret, or where the key is in a test, an example, a script or a document.
 - **A name no longer keeps a report back.** Where the code only looks safe, by a word, a path or a call whose answer was not followed, the report is now to check by hand with that reason. This makes the by-hand list longer. What a followed piece of code does prove is listed in `kerckhoffs.proved`, with its line.
+- **Svelte and Vue pages are read whole.** A value with braces inside it, a link whose address stands on a line of its own, and a value the page is handed from outside are now reported to check by hand. So are a page held as text, what the browser kept, and what another module gives.
+- **A committed file is no longer skipped when a secret's value is also a word in its name**, such as a password `production` in `.env.production`.
 
 ### Added
 

@@ -32,7 +32,7 @@ import { findKeys, keyPhrase } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
-import { MADE_UP, readable, madeUpKey } from '../lib/made-up.js';
+import { hiding, MADE_UP, readable, madeUpKey } from '../lib/made-up.js';
 import { around, refusals, callsAlways, onlyInDevelopment, isScript, isTestSetup } from '../lib/runs-when.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
 import { byHand } from '../lib/by-hand.js';
@@ -262,7 +262,7 @@ export function run(root) {
             note: `Remove the fallback and check at start-up: const value = process.env.${f.name}; if (!value) { console.error('${f.name} is not set'); process.exit(1); }. For local development, set the variable in an .env file that .gitignore covers. If the literal was ever deployed, rotate the secret: tokens signed with it can be forged.`,
           },
         }, file),
-      }, { forbidden: f.literal.length >= 8 ? [f.literal] : [] });
+      }, { forbidden: hiding(f.literal) });
       findings.push(so.sign ? aside(said, so.sign) : so.why ? byHand(said, so.why) : said);
     }
   });

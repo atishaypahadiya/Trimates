@@ -48,7 +48,7 @@ import { resolver } from '../lib/issuers.js';
 import { excludedBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
-import { databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, MADE_UP, readable, saysFake } from '../lib/made-up.js';
+import { hiding, databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, MADE_UP, readable, saysFake } from '../lib/made-up.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -197,7 +197,7 @@ export function run(root) {
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
           fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
-      }, { forbidden: [k.value] });
+      }, { forbidden: hiding(k.value, file, variable) });
       findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : said);
     }
     if (!(env || compose) || EXAMPLE.test(file)) return;
@@ -210,8 +210,13 @@ export function run(root) {
       // \$, so it is skipped only when both readings agree.
       const notWritten = (text) => text === null || EMPTY.test(text) || urlOnly(text);
       const dialects = compose ? [] : envNamed.has(file) ? ['compose', 'dotenv'] : ['dotenv'];
-      if (keyLines.has(v.line) || (compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote }))))) continue;
+      if (keyLines.has(v.line)) continue;
+      if (compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote })))) {
+        if (secretToken(v.name, 'x')) proved({ check: CHECK, file, line: v.line }, 'nothing is written there, or only what another variable fills in', { file, line: v.line });
+        continue;
+      }
       const token = secretToken(v.name, v.value);
+      if (!token && secretToken(v.name, 'x')) proved({ check: CHECK, file, line: v.line }, 'the value is a yes or a no, or one its issuer documents as no secret', { file, line: v.line });
       if (!token || holdsNoPassword(v.value) && proved({ check: CHECK, file, line: v.line }, 'the address has no password in it', { file, line: v.line })) continue;
       const why = local ? null : compose ? doubtInCompose(file, text, v, token) : doubtInEnv(file, v.value);
       names[v.name] = (names[v.name] ?? 0) + 1;
@@ -235,7 +240,7 @@ export function run(root) {
           basis: 'name',
           fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
-      }, { forbidden: v.value.length >= 8 ? [v.value] : [] });
+      }, { forbidden: hiding(v.value, file, v.name) });
       findings.push(PLACEHOLDER.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why ? byHand(said, why) : said);
     }
   });

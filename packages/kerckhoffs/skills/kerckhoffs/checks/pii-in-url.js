@@ -25,7 +25,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
-import { indexOf, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { indexOf, IN_TYPE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -65,7 +65,9 @@ export function run(root) {
       // URLSearchParams sent as a request body never reaches a URL.
       if (q.reach === 'body') continue;
       const kind = kindOf(q.param);
+      if (kind && q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
       const expr = kind && expression(q.toks);
+      if (!expr && kind) proved({ check: CHECK, file, line: q.at.line }, 'what is put there is written in the code', { file, line: q.at.line });
       if (!expr) continue;
       // The one-time email link: the flow is named in the URL's own text.
       const dev = onlyInDevelopment(tokens, indexOf(tokens, q.at));

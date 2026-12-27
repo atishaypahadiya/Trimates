@@ -202,8 +202,8 @@ function serverCode(p, file, tokens, nodeHttp) {
     if (t.value === 'secureHeaders' && !isPunct(tokens[i - 1], '.')) {
       const close = closing(tokens, i + 1);
       const said = (opt) => { for (let k = i + 2; k < close; k++) if (isName(tokens[k], opt) && isPunct(tokens[k + 1], ':')) return tokens[k + 2]; return null; };
-      for (const [opt, name, value] of [['xContentTypeOptions', 'x-content-type-options', 'nosniff'], ['referrerPolicy', 'referrer-policy', 'no-referrer']]) if (!isName(said(opt), 'false')) p.headers.push({ name, value: said(opt) ? literal(said(opt)) : value, file, line: t.line, via: 'secureHeaders()', scope: '' });
-      if (said('contentSecurityPolicy')) p.headers.push({ name: 'content-security-policy', value: null, file, line: t.line, via: 'secureHeaders()', scope: '' });
+      for (const [opt, name, value] of [['xContentTypeOptions', 'x-content-type-options', 'nosniff'], ['referrerPolicy', 'referrer-policy', 'no-referrer']]) if (!isName(said(opt), 'false')) p.headers.push({ name, value: said(opt) && !isName(said(opt), 'true') ? literal(said(opt)) : value, file, line: t.line, via: 'secureHeaders()', scope: '' });
+      if (said('contentSecurityPolicy')) p.headers.push({ name: 'content-security-policy', value: isPunct(said('contentSecurityPolicy'), '{') && isPunct(tokens[tokens.indexOf(said('contentSecurityPolicy')) + 1], '}') ? '' : null, file, line: t.line, via: 'secureHeaders()', scope: '' });
       continue;
     }
     if (!isPunct(tokens[i - 1], '.')) continue;

@@ -34,6 +34,7 @@ const buy = (body) => `app.post('/buy', auth, async (req, res) => {\n  const { q
 const me = (body, data) => `app.post('/me', auth, async (req, res) => {\n${body}\n  await prisma.profile.create({ data: ${data} });\n  res.json({ ok: true });\n});`;
 const SEND = "await mail.emails.send({ to: req.body.email, subject: 'Hi', text: 'Join' })";
 const invite = (body) => `app.post('/invite', async (req, res) => {\n${body}\n  res.json({ ok: true });\n});`;
+const draw = (value) => `export function draw(el, x) { el.innerHTML = ${value}; }`;
 const ASKED = '(await invites.limit(req.ip)).success';
 
 // [check, what the code does, code, whether the check may be quiet]
@@ -64,14 +65,33 @@ const CASES = [
   ['costly-unlimited', 'sent where the caller asks for it as well', invite(`  if (${ASKED} || req.body.now) ${SEND};`)],
   ['costly-unlimited', 'the answer itself is asked, which always holds', invite(`  if (await invites.limit(req.ip)) ${SEND};`)],
   ['costly-unlimited', 'too many are only written to the log', invite(`  const { success } = await invites.limit(req.ip);\n  if (!success) console.log('many');\n  ${SEND};`)],
+  ['html-sink', 'the markup is written in the code', draw("'<b>new</b>'"), true],
+  ['html-sink', 'true or false of a pattern', draw('/a/.test(x)'), true],
+  ['html-sink', 'fixed markup around a value that is handed in', draw('`<b>${x.html}</b>`')],
+  ['html-sink', 'what the browser kept', draw("localStorage.getItem('draft')")],
+  ['html-sink', 'what the page holds', draw("document.getElementById('t').innerHTML")],
+  ['html-sink', 'what a method called test gives back', draw('x.test(1)')],
+  ['html-sink', 'a page that is held as text', "export const page = `<script>const box = document.body; fetch('/x').then((r) => r.text()).then((t) => { box.innerHTML = t; });</script>`;"],
+  ['html-sink', 'fixed markup in a Svelte page', '{@html `<b>new</b>`}', true, 'A.svelte'],
+  ['html-sink', 'braces around a value in a Svelte page', '<script>export let data;</script>\n{@html `<b>${data.html}</b>`}', false, 'A.svelte'],
+  ['unsafe-url-scheme', 'an address that starts in the code', '<script>export let id;</script>\n<a href={`/x/${id}`}>x</a>', true, 'A.svelte'],
+  ['unsafe-url-scheme', 'an address that the page is handed', '<script>export let url;</script>\n<a href="{url}">x</a>', false, 'A.svelte'],
+  ['unsafe-url-scheme', 'an address on a line of its own', "<script setup>const props = defineProps(['p']);</script>\n<template><a\n  :href=\"props.p.url\">x</a></template>", false, 'A.vue'],
+  ['unsafe-url-scheme', 'an address handed to a filter', "<script setup>const props = defineProps(['p']);</script>\n<template><a :href=\"props.p.url | fix\">x</a></template>", false, 'A.vue'],
+  ['dynamic-eval', 'eval() of a Redis client', "export const run = (redis, s) => redis.eval(s, 0);", true],
+  ['dynamic-eval', 'eval() of the window', 'export const run = (s) => window.eval(s);'],
+  ['nosniff', "Hono's headers, turned on by name", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ xContentTypeOptions: true }));", true],
+  ['nosniff', "Hono's headers, turned off by name", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ xContentTypeOptions: false }));"],
+  ['shell-exec', 'spawn with no shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn('ls', [req.body.d], { shell: false }); res.end(); });", true],
+  ['shell-exec', 'spawn with a shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn(`ls ${req.body.d}`, { shell: true }); res.end(); });"],
 ];
 
 let failed = 0;
-CASES.forEach(([check, name, code, quiet], i) => {
+CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'quiet', private: true, type: 'module', dependencies: DEPS }));
-  writeFileSync(join(dir, 'server.js'), APP + code);
+  writeFileSync(join(dir, page ?? 'server.js'), page ? code : APP + code);
   const out = join(dir, '..', `${i}.json`);
   const p = spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), dir, '--out', out], { encoding: 'utf8' });
   let got;

@@ -128,7 +128,7 @@ export class Flow {
         const loop = parent && /^For(?:Of|In)Statement$/.test(parent.type) && parent.left === n ? parent : null;
         let at = here;
         if (n.kind === 'var') while (at.up && at.fn === at.up.fn) at = at.up;
-        for (const d of n.declarations) pattern(at, d.id, { kind: 'var', init: loop ? loop.right : d.init, decl: d }, loop ? [loop.type === 'ForInStatement' ? '#' : '*'] : []);
+        for (const d of n.declarations) pattern(at, d.id, { kind: 'var', init: loop ? loop.right : d.init, decl: d, declared: !!n.declare }, loop ? [loop.type === 'ForInStatement' ? '#' : '*'] : []);
       } else if (n.type === 'ImportDeclaration') {
         for (const s of n.specifiers) declare(scope, s.local.name, { kind: 'import', from: n.source.value, want: s.type === 'ImportDefaultSpecifier' ? 'default' : s.type === 'ImportNamespaceSpecifier' ? '*' : s.imported.name ?? s.imported.value });
       } else if (n.type === 'CatchClause' && n.param) pattern(here, n.param, { kind: 'caught' });
@@ -395,7 +395,7 @@ export class Flow {
     for (const w of b.puts) { if (this.sink.scheme && /^(?:searchParams|search|hash|pathname)$/.test(w.path[0] ?? '')) continue; const [short, long] = w.path.length < path.length ? [w.path, path] : [path, w.path]; if (short.every((p, i) => p === long[i] || p === '*' || long[i] === '*')) this.at(w.node, f, ctx, path.slice(w.path.length), depth); }
     if (b.other) this.at(b.other, f, ctx, path, depth);
     if (b.kind === 'param') return this.param(b, n, f, ctx, full, depth);
-    if (!b.init) return b.writes.length || b.puts.length ? undefined : this.start(b.loop ? 'unknown' : 'fixed', n, f, path, 'it is set outside the code that was read');
+    if (!b.init) return b.writes.length || b.puts.length ? undefined : b.loop || f.markup || b.declared ? this.start('unknown', n, f, path, 'it is set outside the code that was read') : this.start('fixed', n, f, path, 'a name that nothing gives a value');
     if (this.typed(b, path, f)) return this.onItsType(this.aside(() => this.at(b.init, f, ctx, full, depth)), n, f);
     const init = bare(b.init);
     if (isCall(init) && /^(?:useState|useReducer|createSignal|useRef|signal)$/.test(nameOf(init.callee) ?? '')) return this.state(b, init, f, ctx, path, depth);
@@ -438,7 +438,9 @@ export class Flow {
     if (/^process\.(?:env|argv|cwd|platform|pid|execPath|version|stdin)|^(?:Bun|Deno)\.(?:env|argv|args)/.test(all)) return this.start('own', n, f, path);
     if (/^(?:(?:window|document|self|globalThis)\.)?location\b/.test(all)) return this.start(/\.(?:origin|host|hostname|protocol|port)\b/.test(all) || this.sink.scheme && /\blocation(?:\.(?:href|pathname))?$/.test(all) ? 'host' : /\.(?:search|hash|href)\b/.test(all) ? 'request' : 'host', n, f, path, "the page's address");
     if (/^(?:window|document)\.(?:referrer|name)\b/.test(all)) return this.start('request', n, f, path, "the page's address");
-    if (/^(?:document|(?:window\.)?(?:localStorage|sessionStorage|inner|outer|scroll|screen|devicePixelRatio))/.test(all) && !/^document\.(?:URL|documentURI|baseURI)\b/.test(all)) return this.start('own', n, f, path);
+    if (/^(?:window\.)?(?:localStorage|sessionStorage)\b/.test(all)) return this.start('unknown', n, f, path, 'it was kept in this browser, and what put it there was not followed');
+    if (/^document\b/.test(all) && /\.(?:value|innerHTML|outerHTML|textContent|innerText|cookie|dataset|href|src|getAttribute)\b/.test(all)) return this.start('unknown', n, f, path, 'it is read from the page, and what put it there was not followed');
+    if (/^(?:document|(?:window\.)?(?:inner|outer|scroll|screen|devicePixelRatio))/.test(all) && !/^document\.(?:URL|documentURI|baseURI)\b/.test(all)) return this.start('own', n, f, path);
     if (/^document\./.test(all)) return this.start('request', n, f, path, "the page's address");
     const each = f.each?.get(n.name);
     if (each) return this.at(each.node, each.f, null, ['*', ...path], 0);
@@ -705,6 +707,12 @@ export class Flow {
     return undefined;
   }
 
+  // Whether test() or has() of this is JavaScript's own, which gives true or false.
+  tells(on, f) {
+    const from = bare(this.def(on, f)?.node ?? on);
+    return from?.type === 'RegExpLiteral' || from?.type === 'NewExpression' && /^(?:RegExp|Set|Map|WeakSet|WeakMap|URLSearchParams|Headers|FormData)$/.test(nameOf(bare(from.callee)) ?? '') || isMember(on) && keyOf(on) === 'searchParams';
+  }
+
   call(n, f, ctx, path, depth) {
     const callee = bare(n.callee);
     const name = nameOf(callee) ?? '';
@@ -736,13 +744,18 @@ export class Flow {
       return this.many([args[0]], f, ctx, inner, depth);
     }
     if (name === 'keys') return this.at(args[0] ?? on, f, ctx, ['#'], depth);
+    if (on && !d?.ext && /^(?:test|has)$/.test(name) && !this.tells(on, f)) return this.start('unknown', n, f, path, `what ${name}() gives back there was not followed`);
     if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
     if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
     if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');
     if (/^(?:useSearchParams|useParams|useLocation|useRoute|headers|cookies|getQuery|getRouterParams?|readBody)$/.test(name)) return this.start('request', n, f, path, "the page's address");
     if (name === 'useRouter') return this.start(/^(?:query|asPath)$/.test(path[0] ?? '') ? 'request' : 'unknown', n, f, path, "the page's address");
-    if (name === 'require' || n.callee.type === 'Import') return this.start('fixed', n, f);
+    if (name === 'require' || n.callee.type === 'Import') {
+      const m = path.length && typeof args[0]?.value === 'string' ? this.module(f.file, args[0].value) : null;
+      if (m?.f) return this.export(m.f, path[0], n, f, path.slice(1), depth, new Set());
+      return !path.length || m?.own ? this.start('fixed', n, f) : this.start('unknown', n, f, path, 'it is what another module gives, which was not followed');
+    }
     if (name === 'new' || n.type === 'NewExpression' && name === 'URL') {
       if (path[0] === 'protocol' || !args[0]) return this.start('host', n, f);
       // Where it leads is what a redirect turns on; a link or a page can take a host's name as text.

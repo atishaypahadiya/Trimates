@@ -3807,6 +3807,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok(`${C}: one note for a project, a line for each file, and what its name says is for everyone apart`, many.notes.length === 1 && many.notes[0].where.locations.length === 3 && /2 routes never ask who is calling:\n {2}src\/app\.js: POST \/items \(line 6\), POST \/orders \(line 7\)/.test(many.notes[0].message) && /1 route asks nobody, and sounds by name like one for everyone:\n {2}src\/app\.js: POST \/login/.test(many.notes[0].message), many.notes[0]?.message);
 }
 
+{
+  const { hiding } = await import('../lib/made-up.js');
+  ok('a value that the file\'s own name gives stops no finding', !hiding('ducklake', 'docker-compose.ducklake.yml', 'DB_PASSWORD').length && !hiding('postgres').length);
+  ok('any other value is kept out of a finding', hiding('Tr0ub4dor', 'docker-compose.yml', 'DB_PASSWORD').length === 1);
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

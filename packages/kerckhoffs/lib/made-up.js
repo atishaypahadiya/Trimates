@@ -12,6 +12,12 @@ const PART = /^(?:[A-Z]?[a-z]+|[A-Z]+)?\d*$/;
 export const MADE_UP = 'the value is made of words, or says itself that it is none, as one that was thought up does; an issued key is random letters and digits';
 const IN_A_TEST = 'it is the address of a database in a test, short or on a host of no public network, and whether such a database is there was not tried';
 
+// What a finding may not hold of a value: nothing, where the value is a word
+// of the finding's own text (password, postgres) or stands in the file's path
+// or the variable's name, which the finding has to give and which say nothing of it.
+const OWN_WORDS = /^(?:password|postgres(?:ql)?|changeme|change[-_ ]me|undefined|placeholder|database|container|production|development|localhost)$/i;
+export const hiding = (value, ...given) => (typeof value === 'string' && value && !OWN_WORDS.test(value) && !given.some((x) => x?.includes(value)) ? [value] : []);
+
 // Whole words, each in one case, with digits only behind them.
 export function readable(value) {
   // A ${NAME} still in it is filled in elsewhere, or is what a quote keeps from being filled in.

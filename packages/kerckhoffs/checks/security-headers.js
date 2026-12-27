@@ -90,7 +90,9 @@ export function run(root) {
   const said = new Set(findings.map((f) => f.fingerprint));
   judge(root, headersOf(root, [], perFile, true), [], (f) => {
     const { file } = f.where.locations[0];
-    if (!said.has(f.fingerprint) && (isTest(file) || isTool(file))) findings.push(aside(f, 'it stands in a test, a fixture or a tool that the repository carries, and whether anything serves people from there was not seen'));
+    if (said.has(f.fingerprint)) return;
+    if (isTest(file) || isTool(file)) findings.push(aside(f, 'it stands in a test, a fixture or a tool that the repository carries, and whether anything serves people from there was not seen'));
+    else findings.push(byHand(f, 'the only server that was read here is that of a test or a tool, so which answers carry this was not seen'));
   });
   return { findings, run: { projects: projects.length, notes }, incomplete: gaps };
 }
@@ -135,7 +137,9 @@ function judge(root, projects, notes, tell) {
     const fromHeaders = header.filter((h) => h.via !== 'meta');
     const tables = p.anchors.some((a) => a.via !== 'server');
     // csp-missing
+    const isSet = (check, name, all) => { const h = all.find((x) => x.value !== null); if (h) proved({ check, file: anchor.file, line: anchor.line }, `${name} is set`, { file: h.file, line: h.line }); };
     if (p.html) {
+      isSet('csp-missing', 'a Content-Security-Policy', header);
       if (!header.length) push('csp-missing', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} serves HTML, and its header configuration sets no Content-Security-Policy (looked in ${where} and the rest of the project). With none, an injected script runs with the page's full power. Add a policy for HTML responses with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, "Add Content-Security-Policy to the catch-all rule, starting from: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'. Tighten script-src to nonces or hashes where the host can add them.", maybeSent(p, 'content-security-policy', anchor) ?? (tables || sendsPages(p, anchor) ? null : `the server at ${anchor.file}:${anchor.line} was seen to send no page, and what serves the project's HTML was not seen`));
       for (const h of header) {
         if (h.value === null) { unread('csp-missing', p, h, 'the Content-Security-Policy'); continue; }
@@ -170,11 +174,13 @@ function judge(root, projects, notes, tell) {
     const sniff = valuesOf(p, 'x-content-type-options');
     const byHost = anchor.via === '_headers' && onPages(root, p);
     const hosted = byHost ? 'a script here deploys to Cloudflare Pages, which sends one with every file itself, and whether this is where the site is served from was not seen' : null;
+    isSet('nosniff', 'X-Content-Type-Options', sniff);
     if (!sniff.length) push('nosniff', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no X-Content-Type-Options (looked in ${where} and the rest of the project), so a browser may run an uploaded or mis-typed response as a script or a page. Send X-Content-Type-Options: nosniff on every response.`, 'Add X-Content-Type-Options: nosniff to the catch-all rule (or the server\'s headers for every response).', maybeSent(p, 'x-content-type-options', anchor) ?? hosted);
     else for (const h of sniff) if (h.value === null) unread('nosniff', p, h, 'X-Content-Type-Options'); else if (h.value.trim().toLowerCase() !== 'nosniff') push('nosniff', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets X-Content-Type-Options to something other than nosniff, which browsers ignore.`, 'Set the value to nosniff.');
     // referrer-policy
     const refs = valuesOf(p, 'referrer-policy');
     const pageless = !tables && !p.html && !p.pages.length ? 'no page that it serves was seen, and the policy matters only for pages' : null;
+    isSet('referrer-policy', 'Referrer-Policy', refs);
     if (!refs.length) push('referrer-policy', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no Referrer-Policy (looked in ${where} and the rest of the project). Browsers default to strict-origin-when-cross-origin today, but older ones send full URLs, paths and query strings included, to every site a page links to. Send Referrer-Policy: strict-origin-when-cross-origin or stricter.`, 'Add Referrer-Policy: strict-origin-when-cross-origin (or no-referrer, same-origin, strict-origin).', maybeSent(p, 'referrer-policy', anchor) ?? hosted ?? pageless);
     else for (const h of refs) {
       if (h.value === null) { unread('referrer-policy', p, h, 'Referrer-Policy'); continue; }
