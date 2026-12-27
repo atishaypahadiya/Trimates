@@ -72,6 +72,8 @@ export const pots = pgTable('pots', { id: uuid('id').primaryKey(), name: text('n
 @@ shared g17
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 export const holds = pgTable('holds', { userId: text('user_id').notNull(), quantity: integer('quantity').notNull() })
+@@ shared g18
+{"name":"x","type":"module","dependencies":{"hono":"4.13.28","pg":"8.0.0"}}
 @@ app gf-switch-off-by-a-setting | unauthenticated-write, by hand
 @@ file package.json = g2
 @@ file src/index.ts
@@ -1538,3 +1540,23 @@ app.use('*', jwt({ secret: process.env.KEY!, alg: 'HS256' }))
 app.post('/holds', zValidator('json', process.env.STRICT ? near : near), async (c) => { const { quantity } = c.req.valid('json'); await db.insert(holds).values({ userId: (c.get('jwtPayload') as any).sub, quantity }); return c.json({ ok: true }, 201) })
 export default app
 @@ file src/schema.ts = g15
+@@ app gf-a-list-missing-in-one | unauthenticated-write, problem
+@@ file package.json = g18
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+const mw = async (c: any, next: any) => { const f = () => { if (c.req.query('a')) return { ok: true, l: [] }; return { ok: false } }; const g: any = f(); if (!g.ok) return c.json({ e: 1 }, 401);for (const k of g.l) console.log(k); await next() }
+app.delete('/pots/:id', mw, async (c) => { await pool.query('delete from pots where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
+@@ app gf-a-list-missing-any | unauthenticated-write, problem
+@@ file package.json = g18
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { Pool } from 'pg'
+const pool = new Pool()
+const app = new Hono()
+const mw = async (c: any, next: any) => { const f = () => { if (c.req.query('a')) return { ok: true, l: [c.req.query('z')] }; if (c.req.query('b')) return { ok: true, l: [] }; return { ok: false, status: 401 } }; const g: any = f(); if (!g.ok) return c.json({ e: 1 }, 401);for (const k of g.l) console.log(k); await next() }
+app.delete('/pots/:id', mw, async (c) => { await pool.query('delete from pots where id = $1', [c.req.param('id')]); return c.json({ ok: true }) })
+export default app
