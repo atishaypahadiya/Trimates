@@ -100,7 +100,7 @@ function elsewhere(root, files, named) {
     const migrations = (numbered.get(dir) ?? schema).sort(byBytes);
     if (!migrations.some((f) => SUPABASE_SQL.test(code(f)))) continue;
     const base = posix.dirname(dir) === '.' ? '' : posix.dirname(dir);
-    out.push({ dir, base, migrationsDir: dir, migrations, skipped: [], config: { schemas: DEFAULT_SCHEMAS, signup: true, found: false }, exposed: [...new Set([...DEFAULT_SCHEMAS, ...ALWAYS_EXPOSED])], notes: [`${dir}: SQL written for Supabase, read as if all of it were applied in the order of the names; no config.toml, so the Supabase defaults are assumed (schemas ${DEFAULT_SCHEMAS.join(', ')}; sign-ups on)`], gaps: [] });
+    out.push({ dir, base, migrationsDir: dir, elsewhere: true, migrations, skipped: [], config: { schemas: DEFAULT_SCHEMAS, signup: true, found: false }, exposed: [...new Set([...DEFAULT_SCHEMAS, ...ALWAYS_EXPOSED])], notes: [`${dir}: SQL written for Supabase, read as if all of it were applied in the order of the names; no config.toml, so the Supabase defaults are assumed (schemas ${DEFAULT_SCHEMAS.join(', ')}; sign-ups on)`], gaps: [] });
   }
   return out.sort((a, b) => byBytes(a.dir, b.dir));
 }

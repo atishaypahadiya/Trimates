@@ -2712,6 +2712,15 @@ const fileOf = (f) => f.where.locations[0].file;
   }
   const found = functionsIn(dirOf('a-schema-sql-with-nothing-numbered-by-it')).findings.map((f) => `${f.severity} ${f.kerckhoffs.function}`).join();
   ok('supabase: a function that anyone may call there is a problem', /^error /.test(found), found);
+  const { run: policiesIn } = await import('../checks/rls-permissive.js');
+  const form = "insert into storage.buckets (id, name, public) values ('docs', 'docs', false);\ncreate table public.signups (id uuid primary key, email text);\nalter table public.signups enable row level security;\ncreate policy join_in on public.signups for insert to anon with check (true);\ncreate policy fix_it on public.signups for update to anon using (true);\n";
+  const forms = (name, files) => { make(name, { 'package.json': client, ...files }); return policiesIn(dirOf(name)).findings.map((f) => `${f.severity} ${f.check}${f.kerckhoffs.commands ? ` ${f.kerckhoffs.commands}` : ''}`).sort().join(', '); };
+  let got = forms('form', { 'db/schema.sql': sql.split('create policy')[0] + form });
+  ok('supabase: there, a form open to all and a table no brief names are by hand; an update open to all is a problem', got === 'error rls-permissive update, info brief-missing, info brief-missing, info brief-missing, info rls-permissive insert', got);
+  got = forms('form-briefed', { 'db/schema.sql': form, 'kerckhoffs.brief.json': JSON.stringify({ brief: 1, tables: {} }) });
+  ok('supabase: where there is a brief, what it leaves out is a warning there too', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
+  got = forms('form-cli', { 'supabase/migrations/20260101000000_a.sql': form });
+  ok('supabase: and in the CLI\'s own migrations nothing changes', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
 }
 
 // ---- dependency-advisory: a lockfile of a test's own app ----
