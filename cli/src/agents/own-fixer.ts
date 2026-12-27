@@ -47,7 +47,7 @@ const TOOLS: ToolSpec[] = [
 ];
 
 // A refusal the model reads as the tool's answer.
-class Refused extends Error {}
+export class Refused extends Error {}
 
 type Fence = { root: string; git?: Stats; beforeCreate?: () => void };
 type Place = { rel: string; parts: string[]; full: string };
@@ -241,6 +241,21 @@ function search(fence: Fence, text: unknown, at: Place, signal: AbortSignal): st
   if (!hits.length) return 'No lines found.';
   const more = hits.length >= SEARCH_HITS || files >= SEARCH_FILES ? '\n(stopped early; narrow the search with path)' : '';
   return hits.join('\n') + more;
+}
+
+// The reading half of the fence alone, for a model that may look and change nothing.
+export function readOnly(checkout: string) {
+  const root = realpathSync(checkout);
+  const fence: Fence = { root, git: lstatSync(join(root, '.git'), { throwIfNoEntry: false }) };
+  return {
+    list: (path: unknown) => listDir(fence, place(fence, path, true)),
+    search: (text: unknown, path: unknown, signal: AbortSignal) => search(fence, text, place(fence, path ?? '.', true), signal),
+    read: (path: unknown) => {
+      const at = place(fence, path, false);
+      const { text, size } = readAll(fence, at, READ_CAP);
+      return { file: at.rel, text, whole: size <= READ_CAP };
+    },
+  };
 }
 
 const shown = (raw: unknown) => oneLine(typeof raw === 'string' ? (raw.length > 120 ? `${raw.slice(0, 120)}…` : raw) : '?');

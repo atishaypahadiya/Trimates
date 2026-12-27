@@ -1,0 +1,85 @@
+import { countsText } from '../inspectors/types.js';
+import { INSPECTORS } from '../ui/theme.js';
+import { type Entry, type Level, levelOf } from './board.js';
+import type { CaseReport } from './case.js';
+import type { Ended } from './converse.js';
+import { HARNESSES } from './harness.js';
+import type { Said, Story } from './stories.js';
+
+export const LEVEL_SAID: Record<Level, string> = { proved: 'Proved', likely: 'Likely', look: 'Worth a look' };
+const SHOWN = 5;
+const OPEN_SHOWN = 15;
+
+const some = (list: string[], max: number) => `${list.slice(0, max).join(', ')}${list.length > max ? ` and ${list.length - max} more` : ''}`;
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const placesOf = (e: Entry) => (e.places.length ? e.places.map((p) => `${p.file}:${p.from}`) : e.finding ? [e.finding.file] : []);
+
+function storyText(s: Story, r: CaseReport): string {
+  const entries = [...new Set([...s.wrong, s.means, s.fix].flatMap((x: Said) => x.entries))].map((n) => r.board.get(n)!);
+  const places = [...new Set(entries.flatMap(placesOf))];
+  const checks = [...new Set(entries.flatMap((e) => (e.kind === 'check' ? [`${INSPECTORS[e.trade!].name} ${e.rule}`] : [])))];
+  const disputed = entries.some((e) => e.back === 'disputed' || r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => x.text), s.means.text, `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(disputed ? ['The evidence is split: a check or a reading of the code says otherwise.'] : [])].join('\n');
+}
+
+function restText(entries: Entry[]): string[] {
+  const by = new Map<string, Entry[]>();
+  for (const e of entries) {
+    const key = e.kind === 'check' ? `${INSPECTORS[e.trade!].name} ${e.rule}` : e.says;
+    by.set(key, [...(by.get(key) ?? []), e]);
+  }
+  return [...by].map(([key, same]) => `- ${key}${same.length > 1 ? ` (${same.length})` : ''}: ${some([...new Set(same.flatMap(placesOf))], SHOWN) || 'no place named'}`);
+}
+
+const endedSaid = (e: Ended): string | undefined => {
+  switch (e.why) {
+    case 'done':
+      return undefined;
+    case 'tokens':
+      return 'stopped at the token limit';
+    case 'minutes':
+      return 'stopped at the time limit';
+    case 'rounds':
+      return 'stopped at the limit on rounds';
+    case 'stopped':
+      return 'was stopped';
+    case 'error':
+      return `stopped: ${e.error}`;
+  }
+};
+
+export function reportText(r: CaseReport): string {
+  const out: string[] = [];
+  const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
+  const main = r.stories.filter((s) => s.level !== 'look');
+  const order: Level[] = ['proved', 'likely'];
+  const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level);
+  if (main.length) out.push(order.flatMap((l) => main.filter((s) => s.level === l)).map((s) => storyText(s, r)).join('\n\n'));
+  add(main.length ? 'Also likely, and in no story above' : 'Likely', [...rest('proved'), ...rest('likely')].length ? restText([...rest('proved'), ...rest('likely')]) : []);
+  const looks = r.stories.filter((s) => s.level === 'look').map((s) => storyText(s, r));
+  const lookRest = restText(rest('look'));
+  if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
+  if (!out.length) out.push('Nothing was found. That is not a promise that nothing is there; what was not looked at is below.');
+
+  const trades = (list: readonly (keyof typeof HARNESSES)[]) => list.map((t) => HARNESSES[t].trade.toLowerCase()).join(', ');
+  add('Not looked at', [
+    ...(r.open.length ? [`${r.open.length} of ${count(r.items.length, 'place')} on the list: ${some(r.open.map((i) => `${i.what} (${HARNESSES[i.trade].trade.toLowerCase()})`), OPEN_SHOWN)}`] : []),
+    ...(r.notListed ? [`${count(r.notListed, 'more place')} did not fit on the list`] : []),
+    ...r.away.map((a) => `${INSPECTORS[a.inspector].name}: ${a.why}`),
+    ...r.checks.flatMap((c) => (c.result.error ? [`${INSPECTORS[c.inspector].name} judged nothing: ${c.result.error}`] : c.result.partial ? [`${INSPECTORS[c.inspector].name} could not judge everything: ${c.result.partial}`] : [])),
+    ...(r.credentials.length ? [`${count(r.credentials.length, 'credential file')} that git does not track, there and not read: ${some(r.credentials, 10)}`] : []),
+    ...(r.skipped ? [`${count(r.skipped, 'link or nested repository', 'links or nested repositories')} left out`] : []),
+    ...r.conversations.flatMap((c) => (endedSaid(c.ended) ? [`The look at ${trades(c.trades)} ${endedSaid(c.ended)}`] : [])),
+    ...(r.storyEnd && endedSaid(r.storyEnd) ? [`The writing of the stories ${endedSaid(r.storyEnd)}`] : []),
+    ...(r.noBrain ? [`No model looked through the code: ${r.noBrain}`] : []),
+  ]);
+  const checks = r.checks.filter((c) => !c.result.error).map((c) => `${INSPECTORS[c.inspector].name} ${countsText(c.result.counts)}`);
+  const looked = r.items.length - r.open.length;
+  add('How it was checked', [
+    `Read: ${r.base}. Nothing was run, so nothing is proved.`,
+    ...(checks.length ? [`Checks: ${checks.join('; ')}`] : []),
+    ...(r.noBrain ? [] : [`The model looked at ${looked} of ${count(r.items.length, 'place')}; ${count(r.refusedPosts, 'claim')} and ${count(r.refusedSentences, 'sentence')} of its own did not stand and were refused`, `${r.tokensGuessed ? 'About ' : ''}${r.tokens.toLocaleString('en-US')} tokens, ${(r.ms / 60_000).toFixed(1)} minutes`]),
+  ]);
+  return out.join('\n\n');
+}
