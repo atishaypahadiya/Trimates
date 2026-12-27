@@ -339,6 +339,18 @@ const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => 
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
 // A route that only reads: a search sent as a POST.
 const looksOnly = (trace) => !trace.opaque && accesses(trace).length > 0 && operations(trace).every(({ e, op }) => (op ? !op.write : !e.own || /^drizzle-orm(?:\/|$)/.test(specOf(e.v) ?? '')));
+// GET /orders/:id that marks what has run out, renews a token or makes the
+// tables on the first visit: whoever forges it decides nothing. What a path
+// calls an action, what is written of the request, and what it picks to be
+// deleted, are for a forger to decide.
+const DOES = /(?:^|[/._-])(?:accept|activate|add|approve|archive|assign|ban|block|buy|cancel|change|charge|clear|clone|close|complete|confirm|connect|create|deactivate|decline|delete|demote|deny|destroy|disable|disconnect|dismiss|do|edit|enable|execute|finish|follow|generate|grant|import|insert|invite|join|kick|leave|like|link|lock|log-?out|mark|merge|move|mute|open|pause|pay|promote|publish|purchase|purge|read-?all|redeem|refund|regenerate|register|reject|release|remove|rename|reopen|reset|resolve|restart|restore|resume|revoke|rotate|run|save|send|set|share|sign-?out|skip|star|start|stop|submit|subscribe|switch|toggle|transfer|trigger|unban|unblock|unfollow|unlink|unlock|unpublish|unsubscribe|update|upgrade|use|verify|vote|withdraw)(?:$|[/._-])/i;
+const sent = (v) => !!find(v, (w) => ['param', 'query', 'body', 'url'].includes(w.src?.in));
+function decides(r, op) {
+  if (DOES.test(r.path.replace(/\/:\w+/g, ''))) return true;
+  if (/^(?:delete|remove|destroy|truncate|drop)/i.test(op.verb ?? '') || /^\s*delete\b/i.test(op.sql ?? '')) return [...op.given, ...op.rows, ...op.links.flatMap((l) => l.args ?? [])].some(sent);
+  if (op.sql && /^\s*update\b/i.test(op.sql) && !/\$|\?/.test(op.sql.replace(/\bwhere\b[\s\S]*$/i, ''))) return false;
+  return (op.sql ? op.given : op.rows).some(sent);
+}
 // (c) => c.json('create a book', 201): a stub changes nothing whoever sends it.
 // Read off the handler itself, since a change made in memory leaves no event.
 function stub(r) {
@@ -408,7 +420,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const reads = (r, at, locations) => {
+  const reads = (r, at, locations, doubt = null) => {
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
@@ -416,7 +428,7 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-    })));
+    }), doubt));
   };
   const unguarded = (file, open, certain = false, doubt = null) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
@@ -553,6 +565,7 @@ export function run(root) {
     const known = (auth) => (!auth.ok ? on.safe('nobody-known', r) : on.safe('no-cookie', shownBy(trace, auth)));
     if (r.method === 'GET') {
       const writes = ownWrites(trace);
+      let idle = null;
       for (const { e, i, op } of on.each(writes)) {
         const auth = authAt(trace, e.facts, i);
         if (auth.maybe) { on.unsure(auth.maybe); continue; }
@@ -564,10 +577,12 @@ export function run(root) {
           if (signsIn(trace.events)) on.safe('signs-in', e); else on.unsure(`it changes ${op.table ?? 'something'} on a GET (${e.file}:${e.line}): whether that is a part of signing in could not be told`);
           continue;
         }
+        if (!decides(r, op)) { idle ??= e; continue; }
         on.hit(e);
         reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
         return true;
       }
+      if (idle) { on.hit(idle); reads(r, idle, [{ file: r.file, line: r.line }, ...(idle.line !== r.line || idle.file !== r.file ? [placeOf(idle)] : [])], 'nothing the request sends is written and the path names no action, so it may only keep up with what was due anyway'); return true; }
       if (!writes.length) on.safe('changes-nothing', r);
       return false;
     }

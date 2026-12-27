@@ -43,8 +43,15 @@ export function wrappers(programs, named = NOTHING) {
   }
   // if (err instanceof BadAddress) throw new Refused(err.message): the text is
   // still the project's, unless BadAddress is given another's itself.
-  const out = new Set();
-  for (let had = -1; had !== out.size;) { had = out.size; for (const { p, n, name } of sites) if (!out.has(name) && !ofOwn(p, n, out, named)) out.add(name); }
+  const out = new Map();
+  // class DbSlow { constructor(detail) { super('Try again.') } }: the other's
+  // text is kept on it, and is not what its message says.
+  const kept = new Map();
+  for (let had = -1; had !== out.size + kept.size;) {
+    had = out.size + kept.size;
+    for (const { p, n, name } of sites) if (!out.has(name) && !ofOwn(p, n, out, named)) (inMessage(n, classOf(named, p, n.callee)) ? out : kept).set(name, { program: p, node: n });
+  }
+  out.kept = kept;
   return out;
 }
 // Fault.refused(err.message), refused(err.message): the class of what a
@@ -93,7 +100,7 @@ function ofOwn(program, n, wraps, named) {
     return isCall(call) && call.arguments[0] === b.fn && /^(?:map|flatMap)$/.test(nameIn(bare(call.callee)) ?? '') ? rootOf(bare(call.callee).object) : root;
   };
   for (const a of n.arguments) some(a, (w) => { const m = bare(w); if (m.type === 'MemberExpression' && m.property.name === 'message' && !ofInput(m)) { const said = bare(m.object); const from = rootOf(said); const root = whole(from); const on = said === from ? root : said; const b = root?.type === 'Identifier' ? bound(root.name, pathTo(program, n.start)) : null; if (b?.how === 'var' && asked(bare(b.init))) fetched = true; names.add(on === root || b?.how === 'catch' ? root?.name : undefined); } else if (m.type === 'Identifier' && ERR.test(m.name)) names.add(m.name); return false; });
-  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named) === true;
+  return !fetched && names.size === 1 && !names.has(undefined) && ownError(program, n.start, [...names][0], wraps, [], null, named, n.arguments.some((a) => some(a, (w) => isMember(w) && bare(w.object)?.name === [...names][0] && !/^(?:message|name|code|status|statusCode)$/.test(nameIn(w) ?? ''))) ? 'field' : 'message') === true;
 }
 
 // A text of the app's own errors that no library's error has too: 'not
@@ -164,7 +171,7 @@ export function ownError(program, at, name, wraps, texts = [], thrown = null, na
       return doubt !== null;
     }
     const cls = v?.k === 'cls' ? v : null;
-    const q = given(thrown, cls?.name ?? called, wraps, cls);
+    const q = given(thrown, cls?.name ?? called, wraps, cls, part);
     if (typeof q === 'string') unsure = q;
     if (q === true) return false;
     const words = thrown ? wordsOf(thrown, cls ?? called, part) : safe('own-words', c);
@@ -262,6 +269,25 @@ const carries = (n, held, named = ERR) => {
 };
 // In a class's constructor, only what it was given: constructor(error: string).
 const NONE_NAMED = /^$/;
+
+// What an error of a class is given another's text in, where the class says:
+// its message, or a field of its own.
+const texted = (cls, args, held) => {
+  for (let c = cls; c; c = c.sup) {
+    const { ctor } = c;
+    if (!ctor) continue;
+    const got = new Set(handed(ctor.node.params, args).filter(([, a]) => carries(a, held)).map(([n]) => n));
+    const has = (n) => carries(n, got, NONE_NAMED);
+    some(ctor.node.body, (w) => { if (w.type === 'VariableDeclarator' && w.init && has(w.init)) for (const n of names(w.id)) got.add(n); return false; });
+    const set = (w) => w.type === 'AssignmentExpression' && isMember(w.left) && has(w.right);
+    return {
+      message: some(ctor.node.body, (w) => isCall(w) && w.callee.type === 'Super' && w.arguments.some(has) || set(w) && nameIn(w.left) === 'message') || ctor.node.params.some((p) => p.type === 'TSParameterProperty' && names(p).includes('message') && got.has('message')),
+      field: ctor.node.params.some((p) => p.type === 'TSParameterProperty' && names(p).some((n) => got.has(n))) || some(ctor.node.body, (w) => set(w) && !['message', 'cause', 'stack'].includes(nameIn(w.left))),
+    };
+  }
+  return { message: args.some((a) => carries(a, held)), field: false };
+};
+const inMessage = (n, cls) => n.type !== 'NewExpression' || !cls || !n.arguments.some((a) => carries(a, NONE_HELD)) || texted(cls, n.arguments, NONE_HELD).message;
 
 // The path from a program down to one of its nodes.
 function pathOf(program, node) { const path = pathTo(program, node.start); const i = path.indexOf(node); return i < 0 ? [...path, node] : path.slice(0, i + 1); }
@@ -599,23 +625,6 @@ export function throwsOf(ev, mod, node, wraps = new Set(), named = NOTHING, foll
     walk(f.node.body, f.mod, [...at, f.node.body], ctx);
     // A text kept on one turn of a loop is thrown on another.
     if (ctx.held.size > known) walk(f.node.body, f.mod, [...at, f.node.body], ctx);
-  };
-  // What an error of a class is given another's text in, where the class says:
-  // its message, or a field of its own.
-  const texted = (cls, args, held) => {
-    for (let c = cls; c; c = c.sup) {
-      const { ctor } = c;
-      if (!ctor) continue;
-      const got = new Set(handed(ctor.node.params, args).filter(([, a]) => carries(a, held)).map(([n]) => n));
-      const has = (n) => carries(n, got, NONE_NAMED);
-      some(ctor.node.body, (w) => { if (w.type === 'VariableDeclarator' && w.init && has(w.init)) for (const n of names(w.id)) got.add(n); return false; });
-      const set = (w) => w.type === 'AssignmentExpression' && isMember(w.left) && has(w.right);
-      return {
-        message: some(ctor.node.body, (w) => isCall(w) && w.callee.type === 'Super' && w.arguments.some(has) || set(w) && nameIn(w.left) === 'message'),
-        field: ctor.node.params.some((p) => p.type === 'TSParameterProperty' && names(p).some((n) => got.has(n))) || some(ctor.node.body, (w) => set(w) && !['message', 'cause', 'stack'].includes(nameIn(w.left))),
-      };
-    }
-    return { message: args.some((a) => carries(a, held)), field: false };
   };
   // Whose texts an error of the project's own is made of, in its message and in
   // its other fields.
@@ -1064,10 +1073,11 @@ export function tryAround(program, at, name) {
 
 // Whether an error of a class, caught after what was read, may have been given
 // another's text: true, null, or a text saying why that is not known.
-export function given(thrown, name, wraps, cls = null) {
-  if (!thrown) return wraps.has(name) || null;
+export function given(thrown, name, wraps, cls = null, part = 'message') {
+  const has = wraps.has(name) || part !== 'message' && !!wraps.kept?.has(name);
+  if (!thrown) return has || null;
   for (const c of thrown.made) for (let at = c; at; at = at.sup) if (cls ? at.node === cls.node : at.name === name) return true;
-  return thrown.lost.size && wraps.has(name) ? `some ${name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : null;
+  return thrown.lost.size && has ? `some ${name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : null;
 }
 
 // Whether what is named at an offset stands by itself as a value of the JSON
