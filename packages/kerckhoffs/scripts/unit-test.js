@@ -2429,6 +2429,9 @@ const fileOf = (f) => f.where.locations[0].file;
   guarded('client-derived-value', 'an owner held to the caller first', 'none', { 'app/api/posts/route.js': POSTS('  if (session.user.id !== userId) return new Response(null, { status: 403 });\n') }, { 'app/api/posts/route.js': POSTS('') });
   const STATE = (table) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id, status } = await req.json();\n  await db.${table}.update({ where: { id, userId: session.user.id }, data: { status } });\n  return Response.json({});\n}\n`;
   guarded('client-derived-value', 'the state of something nobody pays for is left to a person', 'by hand', { 'app/api/x/route.js': STATE('task') }, { 'app/api/x/route.js': STATE('order') });
+
+  const FIND = (call) => `import express from 'express';\nconst app = express();\napp.use(express.json());\napp.post('/tasks', requireUser, async (req, res) => {\n  const taskId = req.body;\n  await db.task.${call};\n  res.json({});\n});\n`;
+  guarded('mass-assignment', 'the body as one value of a where', 'none', { 'server.js': FIND("update({ where: { id: taskId }, data: { done: true } })") }, { 'server.js': FIND('update({ where: { id: 1 }, data: taskId })') });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
