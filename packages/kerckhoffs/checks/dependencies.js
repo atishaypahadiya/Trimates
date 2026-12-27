@@ -26,7 +26,7 @@
 //                             Google Fonts, tag managers) cannot be pinned
 //                             and are not judged.
 // An application is a package that is private, or publishes nothing (no
-// main, module, exports, bin or files). Dependencies counted: dependencies,
+// main, module, exports, bin, files or publishConfig). Dependencies counted: dependencies,
 // devDependencies and optionalDependencies, except workspace:, file:,
 // link:, portal:, git and URL specs, and npm: aliases.
 
@@ -45,6 +45,8 @@ const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnp
 const UNREAD = new Set(['bun.lockb', 'vlt-lock.json']);
 const LOCAL_SPEC = /^(?:workspace:|file:|link:|portal:|npm:|git\+|git:|github:|gitlab:|bitbucket:|https?:|\.{0,2}\/)|^[\w.-]+\/[\w.-]+(?:#.*)?$/;
 const CDN = /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|code\.jquery\.com|stackpath\.bootstrapcdn\.com|maxcdn\.bootstrapcdn\.com|cdn\.skypack\.dev|esm\.sh|ajax\.googleapis\.com|cdn\.datatables\.net)\//i;
+const TRIAL = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|(?:__)?fixtures?(?:__)?|(?:__)?mocks?(?:__)?|examples?|samples?|benchmarks?)(?:\/|$)/i;
+const SCAFFOLD = /(?:^|\/)(?:templates?|scaffolds?)(?:\/|$)/i;
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 
 // What a lockfile resolved: has(name), and scope(s), whether it has any
@@ -137,6 +139,16 @@ export function run(root) {
   const exists = (f) => within(root, join(root, f));
   const readLock = (l) => decode(readFileSync(join(root, l)));
   const resolvers = new Map();
+  // Why a manifest with no lockfile may be one that nobody installs to serve
+  // anyone, or null.
+  const seldomInstalled = (dir, pkg, deps) => {
+    if (deps.every(([name]) => name.startsWith('@types/'))) return 'all it declares is type declarations, which no program runs';
+    const inPackage = manifests.some((m) => m !== `${dir}/package.json` && (m === 'package.json' || dir.startsWith(`${posix.dirname(m)}/`)));
+    if (dir && inPackage && TRIAL.test(dir)) return 'it stands among the tests, fixtures or examples of another package, and whether it is ever installed to serve anyone is not known';
+    if (dir && inPackage && SCAFFOLD.test(dir)) return 'it stands among the templates of another package, and a template is copied into a new project, whose own first install writes the lockfile';
+    if (dir && !Object.keys(pkg.scripts ?? {}).length && !walk(join(root, dir)).some((f) => f !== 'package.json')) return 'there is no script in it and no code beside it, so nothing here shows that it is ever installed';
+    return null;
+  };
   for (const file of manifests) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     const pkg = JSON.parse(text);
@@ -155,14 +167,16 @@ export function run(root) {
       const member = memberOf(root, d, dir);
       locks.push(...found.filter((l) => member || !UNREAD.has(posix.basename(l)) && perFile(gaps, l, () => installs(l, readLock(l), d ? dir.slice(d.length + 1) : dir), false)));
     }
-    const app = pkg.private === true || !['main', 'module', 'exports', 'bin', 'files'].some((k) => k in pkg);
+    const app = pkg.private === true || !['main', 'module', 'exports', 'bin', 'files', 'publishConfig'].some((k) => k in pkg);
     const keptOut = locks.length && locks.every((l) => !(index.paths?.has(l) ?? false) && ignored(l)) ? locks[0] : null;
     if (app && (!locks.length || keptOut)) {
-      push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
+      const said = push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
         keptOut
           ? `${keptOut} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
           : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above). Each install takes whatever versions the registry serves that day, so production can run code nobody tested, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
         keptOut ? `Delete the .gitignore rule that matches ${posix.basename(keptOut)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : 'Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.');
+      const why = seldomInstalled(dir, pkg, deps);
+      if (why) byHand(said, why);
     }
     if (!locks.length) return;
     const read = [];
