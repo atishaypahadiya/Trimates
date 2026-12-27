@@ -189,11 +189,12 @@ function readsItself(tokens, t) {
   });
 }
 
+export const isTenanted = (columns) => [...columns].some((c) => TENANT.test(c));
+
 // What only the migrations say of a table: tenanted(table), whether its rows
 // are an organisation's, undefined when it is not there; values(table, column),
 // what the column may hold; copied(table, column), why it may be a copy of a
 // power kept elsewhere, or null.
-export const isTenanted = (columns) => [...columns].some((c) => TENANT.test(c));
 export function aboutOf(state) {
   const constraints = (t) => [...(t.constraints?.values() ?? [])];
   const unique = (t) => constraints(t).filter((c) => ['primary', 'unique'].includes(c.kind));
