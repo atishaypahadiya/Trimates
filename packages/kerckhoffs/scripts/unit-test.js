@@ -2539,6 +2539,8 @@ const fileOf = (f) => f.where.locations[0].file;
   got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
   ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
   const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
+  got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
+  ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);
   got = [crash(), crash(' unique'), `${crash()}create function public.may() returns boolean language sql as $$ select exists (select 1 from public.crashes where user_id = auth.uid() and role = 'admin') $$;`].map((x, k) => judge(`copy-${k}`, x)).join(' / ');
   ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
 }

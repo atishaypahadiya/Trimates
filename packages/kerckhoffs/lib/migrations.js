@@ -396,6 +396,8 @@ function alterTable(state, c, at) {
 
 // create type name as enum ('a', 'b'), and alter type name add value 'c'.
 function enumType(state, c) {
+  // Postgres has no such form, but a schema kept for reference may be written so.
+  c.words('if', 'not', 'exists');
   const n = c.name();
   if (!n) return;
   if (c.words('as', 'enum')) { state.enums.set(n.name, (c.group() ?? []).filter((t) => t.type === 'string').map((t) => t.value)); return; }
