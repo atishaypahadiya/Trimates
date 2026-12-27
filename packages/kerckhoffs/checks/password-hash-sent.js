@@ -15,13 +15,13 @@
 // Not seen: a table that is not declared in the repository, a page rendered
 // on the server, and Hono and Fastify.
 
-import { jsFiles, readJs, routesIn } from '../lib/routes.js';
+import { jsFiles, readJs } from '../lib/routes.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { Flow } from '../lib/flow.js';
-import { Rows, answersOf, handlerOf } from '../lib/rows.js';
+import { Rows, answersOf, handlerOf, ownRoutes } from '../lib/rows.js';
 import { keepsAccounts, kindOf } from '../lib/personal.js';
 import { TESTY } from './secret-in-url.js';
 
@@ -42,7 +42,7 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { tokens } = read;
-    for (const r of routesIn(file, read.text, tokens).routes) {
+    for (const r of ownRoutes(root, file, read.text, tokens).routes) {
       const h = handlerOf(r, file, tokens, flow);
       if (!h) continue;
       judged++;

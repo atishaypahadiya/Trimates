@@ -3182,6 +3182,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a password the schema hides and the query asks for', app("res.json(await User.find().select('+password'));", ', select: false'), 'problem');
   const prisma = (client) => ({ 'prisma/schema.prisma': 'model User {\n  id Int @id\n  email String\n  password String\n}\n', 'src/app.js': `import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient(${client});\nconst app = express();\napp.get('/users', auth, async (req, res) => { res.json(await prisma.user.findMany()); });\napp.listen(3000);\n` });
   says(C, 'every account from Prisma', prisma(''), 'problem');
+  const plugged = (imports, made) => ({ ...prisma(''), 'package.json': '{"dependencies":{"fastify":"5.6.0","express":"4.18.2","@prisma/client":"6.0.0"}}', 'src/app.js': `import fastify from 'fastify';\nexport const server = fastify();\nserver.get('/health', async () => 'ok');\n`, 'src/people.js': `${imports}import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n${made}` });
+  const people = "app.get('/users', auth, async (req, res) => { res.send(await prisma.user.findMany()); });";
+  says(C, 'a plugin nothing was seen to register, in a package that uses Fastify', plugged('', `export default async function plugin(app) { ${people} }\n`), 'nothing');
+  says(C, 'a file that imports Express, in the same package', plugged("import express from 'express';\n", `const app = express();\n${people}\napp.listen(3000);\n`), 'problem');
   says(C, 'where the client leaves the password out of every answer', prisma('{ omit: { user: { password: true } } }'), 'nothing');
   says(C, 'the author of a post, whole', app("res.json(await Post.find().populate('author'));"), 'problem');
   says(C, 'the name of the author', app("res.json(await Post.find().populate('author', 'name'));"), 'nothing');

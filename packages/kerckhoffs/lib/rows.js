@@ -14,6 +14,18 @@ import { walk } from './env.js';
 import { decode } from './isolate.js';
 import { bare, children } from './flow.js';
 import { fromText, plain, sqlFilesOf, tableName } from './app/columns.js';
+import { apps } from './app/index.js';
+import { projectOf } from './refs.js';
+import { routesIn } from './routes.js';
+
+// routesIn without what may be Hono's or Fastify's. lib/app/ claims the lines
+// it reads, and a plugin that nothing was seen to register it only names as
+// not read: taken for Express here, its hooks would go unseen.
+export function ownRoutes(root, file, text, tokens) {
+  const read = routesIn(file, text, tokens);
+  if (!apps(root).projects.has(projectOf(root, file) ?? '.') || /['"]express['"]/.test(text)) return read;
+  return { ...read, routes: read.routes.filter((r) => r.kind) };
+}
 
 const FN = /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression|ObjectMethod|ClassMethod|ClassPrivateMethod)$/;
 export const isFn = (n) => !!n && FN.test(n.type);

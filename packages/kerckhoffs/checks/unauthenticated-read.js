@@ -21,13 +21,13 @@
 // Not seen: a page rendered on the server, a table that is not declared in
 // the repository, and a handler that a class or a loader hands over.
 
-import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt, insideCallerIf } from '../lib/routes.js';
+import { jsFiles, readJs, middlewareOf, authMiddleware, guardAt, insideCallerIf } from '../lib/routes.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { Flow, bare } from '../lib/flow.js';
-import { Rows, answersOf, handlerOf, keyOf, linksOf } from '../lib/rows.js';
+import { Rows, answersOf, handlerOf, keyOf, linksOf, ownRoutes } from '../lib/rows.js';
 import { follower, callsIn } from '../lib/follow.js';
 import { asksWho, before, behind, byCookie, callerKnown, isRouter, layersBefore, layersOn, notBuilt, provedByProgram, NOT_BUILT } from '../lib/guards.js';
 import { holdsPeople, isLogin, isRank, kindOf, mayBeShown, ofSomeone } from '../lib/personal.js';
@@ -198,7 +198,7 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    const { routes, uses } = routesIn(file, text, tokens);
+    const { routes, uses } = ownRoutes(root, file, text, tokens);
     const ctx = follow.own(file, text, tokens);
     for (const r of routes) {
       if (r.kind === 'action' ? false : r.method !== 'GET') continue;

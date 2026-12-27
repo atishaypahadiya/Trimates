@@ -14,7 +14,8 @@
 // Not seen: a sign-in made with an authentication library's own callbacks,
 // one a class hands over, and Hono and Fastify.
 
-import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware } from '../lib/routes.js';
+import { ownRoutes } from '../lib/rows.js';
+import { jsFiles, readJs, middlewareOf, authMiddleware } from '../lib/routes.js';
 import { perFile } from '../lib/isolate.js';
 import { bodyIn } from '../lib/body.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -67,7 +68,7 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
-    const { routes, uses } = routesIn(file, text, tokens);
+    const { routes, uses } = ownRoutes(root, file, text, tokens);
     for (const r of routes) {
       if (r.kind === 'action' || r.method !== 'POST' || !r.handler) continue;
       const { from, to, req } = r.handler;
