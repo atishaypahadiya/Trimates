@@ -240,20 +240,22 @@ export function headersOf(root, gaps, perFile) {
   const files = walk(root, (n) => /^(?:vercel\.json|firebase\.json|netlify\.toml|_headers|next\.config\.(?:[cm]?js|ts))$|\.(?:html?|[cm]?[jt]s|[jt]sx)$/.test(n) || SERVER_CONFIG.test(n)).filter((f) => outside(f) && !isTool(f));
   const proxied = [];
   for (const file of files) perFile(gaps, file, () => {
-    const proj = projectOf(root, file);
-    if (proj === null) return;
     const name = posix.basename(file);
-    const p = project(map, proj);
-    if (isTest(file)) {
-      const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
-      if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
-      return;
-    }
+    // A proxy's folder often has no package.json over it.
     if (SERVER_CONFIG.test(name)) {
+      if (isTest(file)) return;
       decode(readFileSync(join(root, file))).split('\n').forEach((line, i) => {
         const m = line.match(/^\s*(?:add_header\s+|(?:header\s+)?[+?>]?)(Content-Security-Policy|X-Content-Type-Options|Referrer-Policy)\s+\S/i);
         if (m) proxied.push({ name: m[1].toLowerCase(), file, line: i + 1 });
       });
+      return;
+    }
+    const proj = projectOf(root, file);
+    if (proj === null) return;
+    const p = project(map, proj);
+    if (isTest(file)) {
+      const text = /\.[cm]?[jt]s$/.test(name) ? decode(readFileSync(join(root, file))) : '';
+      if (/\b(?:express|createServer)\s*\(/.test(text)) p.tested = true;
       return;
     }
     if (/\.html?$/.test(name)) {
