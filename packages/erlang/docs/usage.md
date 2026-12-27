@@ -44,7 +44,7 @@ Errors and warnings fail a run. Info never does.
 
 ## Who it's for
 
-**Someone who maintains a Node.js service** written with Express, Fastify, Hono, `node:http` or Next.js, on PostgreSQL through `pg`, Prisma, supabase-js or Drizzle.
+**Someone who maintains a Node.js service** written with Express, Fastify, Hono, `node:http` or Next.js, on PostgreSQL through `pg`, Prisma, supabase-js or Drizzle, or on Cloudflare D1 or SQLite.
 
 - Today: `erlang <dir>` reads the source and reports what its static checks find, with a suggested fix for every finding and an exit code a pipeline can act on. It runs nothing and sends no request. The verdicts on your code are static only, and their accuracy outside Erlang's own fixtures has not been measured.
 

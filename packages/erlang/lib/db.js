@@ -18,6 +18,9 @@
 //           a project function, a value typed SupabaseClient, or a property
 //           named supabase. The call is the whole chain; steps lists its
 //           calls in order.
+//   D1 and SQLite  prepare('select ...') with bind(...) or not, and the
+//           all, first, get, raw, run or iterate that runs it; in a variable
+//           too. SQLite is better-sqlite3, bun:sqlite or node:sqlite.
 //   Drizzle  db.select().from(table), insert, update and delete, and
 //           db.query.<table>.findMany, on a table the project declares
 //           (lib/drizzle.js). The call is the whole chain, as above.
@@ -62,11 +65,34 @@ export function databases(cx, models = new Map()) {
       return { db: 'prisma', method, model: model.name.text, op: PRISMA_READ.has(method) ? 'read' : 'write', node: n, callee, text: callee.getText() };
     }
     if (method === 'query' && isPg(callee.expression)) return { db: 'pg', method, op: sqlOp(n.arguments[0]), node: n, callee, text: callee.getText() };
+    const p = prepared(n, callee, method);
+    if (p) return p;
     const q = orm.query(n);
     if (q) return { db: 'drizzle', method: q.method, model: q.table.prop, op: q.write ? 'write' : 'read', node: n, callee: q.steps[0].callee, text: q.steps[0].name.startsWith('find') ? q.steps[0].callee.getText() : `${unwrap(q.steps[0].callee.expression)?.getText() ?? 'db'}.${q.method === 'select' ? 'select().from' : q.method}(${q.table.prop})`, steps: q.steps, table: q.table };
     const other = supabaseCall(n);
     if (!other && unknownClient(n, callee, method)) leftOut('client', n);
     return other;
+  }
+  // A prepared statement: prepare(sql), perhaps bind(...), then the call that
+  // runs it. SQLite inside the process answers without a round trip; D1 is a
+  // service of its own.
+  const RUNS = /^(?:all|first|get|raw|run|iterate|values)$/;
+  const inProcess = [...cx.files.values()].some((t) => /['"](?:better-sqlite3|bun:sqlite|node:sqlite)['"]/.test(t));
+  function prepared(n, callee, method) {
+    if (!RUNS.test(method)) return null;
+    let e = unwrap(callee.expression);
+    let bound = null;
+    for (let i = 0; e && i < MAX_DEPTH; i++) {
+      if (ts.isIdentifier(e)) { const d = declOf(cx, e)?.decl; e = d && ts.isVariableDeclaration(d) ? unwrap(d.initializer) : null; continue; }
+      const c = ts.isCallExpression(e) ? unwrap(e.expression) : null;
+      if (!c || !ts.isPropertyAccessExpression(c)) return null;
+      if (c.name.text === 'bind') { bound ??= [...e.arguments]; e = unwrap(c.expression); continue; }
+      if (c.name.text !== 'prepare' && !(c.name.text === 'query' && inProcess) || e.arguments.length !== 1 || functionOf(cx, c)) return null;
+      const op = sqlOp(e.arguments[0]);
+      if (op !== 'read' && op !== 'write') return null;
+      return { db: inProcess ? 'sqlite' : 'd1', method, op, node: n, callee, text: `${c.expression.getText().replace(/\s+/g, ' ').slice(0, 40)}.prepare(...).${method}`, sql: e.arguments[0], params: bound ?? [...n.arguments] };
+    }
+    return null;
   }
   // A query by its shape, whose client was not recognised. A project's own
   // class may name a method findMany: that one is followed instead.

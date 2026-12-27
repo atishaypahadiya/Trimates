@@ -216,7 +216,7 @@ In a timed form, every decoy stays at most half way to the bar it is judged agai
 ## Scope and limits
 
 - Static checks only: Erlang reads source and configuration and judges what they say.
-- Request handlers are found in Express, Fastify, Hono, `node:http`, Next.js, Cloudflare Workers, Bun and Deno. Database access is read through `pg`, Prisma, supabase-js and Drizzle.
+- Request handlers are found in Express, Fastify, Hono, `node:http`, Next.js, Cloudflare Workers, Bun and Deno. Database access is read through `pg`, Prisma, supabase-js, Drizzle, Cloudflare D1 and SQLite.
 - Known false negatives and positives are listed in `fixtures/CATALOGUE.md`, under Known gaps.
 - Erlang is for the owner's own code and services only.
 

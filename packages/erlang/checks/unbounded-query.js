@@ -43,7 +43,7 @@ import { indexCalls, tracer, short } from '../lib/trace.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { replaceNode } from '../lib/fix.js';
 import { leftOut } from '../lib/left-out.js';
-import { readSchema, tableNamed, keyHeld } from '../lib/schema.js';
+import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
 
 export const CHECK = 'unbounded-query';
 const RULES = ['STB-04'];
@@ -95,7 +95,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', d.node); return; }
     const v = d.db === 'supabase-js' ? judgeSupabase(d) : d.db === 'drizzle' ? judgeDrizzle(d) : d.db === 'prisma' && d.model ? judgePrisma(d) : judgeSql(d);
     if (v.skip) { stats.skipped[v.skip]++; return; }
-    const flow = rowsGo(d.node, 0, !!v.packed, d.db === 'supabase-js' ? 'data' : null);
+    const flow = rowsGo(d.node, 0, !!v.packed, d.db === 'supabase-js' ? 'data' : d.db === 'd1' && d.method === 'all' ? 'results' : null);
     const who = symbolAt(d.node) ?? (reach.length ? `The ${reach[0].label} handler` : 'Module code');
     const endpoints = [...new Set(reach.map((h) => h.label))];
     const at = endpoints.length ? ` of ${endpoints.join(' and ')}` : '';
@@ -265,8 +265,10 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   }
 
   function judgeSql(d) {
-    const parts = sqlParts(d.db === 'pg' ? d.node.arguments[0] : d.node.template);
+    if (d.sql && !['all', 'raw', 'values'].includes(d.method)) return { skip: d.method === 'iterate' ? 'streamed' : 'limited' };
+    const parts = sqlParts(d.sql ?? (d.db === 'pg' ? d.node.arguments[0] : d.node.template));
     if (!parts) return { skip: 'unreadable' };
+    if (d.sql) parts.text = numbered(parts.text);
     const text = parts.text.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, ' ').trim();
     const whole = text.toLowerCase();
     // What bounds a query inside this one does not bound this one. Where the
@@ -308,7 +310,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         if (!given && !list) fixed ??= m[2];
       }
     }
-    if (pinned.size && oneRowEach(low, pinned, from, tables)) return { skip: 'boundedByKey' };
+    if (pinned.size && oneRowEach(low, pinned, from[2] ?? from[1], tables, uniqueColumns)) return { skip: 'boundedByKey' };
     // json_agg and array_agg pack every row into one: its first row is all of them.
     return { what: 'no LIMIT and no unique key in its WHERE', one, fixed, made: /\bfrom\s+[\w."]+\s*\(\s*(?:\$|__hole|'|\))/.test(low), table: from[1], grouped: /\bgroup\s+by\b/.test(low), packed: /\b(json|jsonb|array)_agg\s*\(/.test(whole.match(/^\(?\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/)?.[1] ?? '') };
   }
@@ -333,24 +335,18 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     }
     return out;
   }
-  // Whether every table of the join gives one row: a key of its own is held to
-  // a value, or to a column of a table that gives one row.
-  function oneRowEach(low, pinned, from, tables) {
-    const joins = [...low.matchAll(/\bjoin\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on\b|using\b)(\w+))?/g)].map((j) => j[2] ?? j[1]);
-    const one = new Set(pinned);
-    const same = [...low.matchAll(/"?(\w+)"?\."?(\w+)"?\s*=\s*"?(\w+)"?\."?(\w+)"?/g)].flatMap((m) => [[m[1], m[2], m[3]], [m[3], m[4], m[1]]]);
-    for (let grew = true; grew;) {
-      grew = false;
-      for (const [a, col, b] of same) if (!one.has(a) && one.has(b) && uniqueColumns(tables.get(a)).has(col)) { one.add(a); grew = true; }
-    }
-    return [from[2] ?? from[1], ...joins].every((t) => one.has(t));
-  }
   function uniqueColumns(table) {
     const out = new Set(['id']);
     if (!table) return out;
     for (const [t, cols] of sql.unique) if (t === table) for (const c of cols) out.add(c);
     for (const [accessor, model] of prisma.models) if (model.toLowerCase() === table) for (const c of prisma.unique.get(accessor) ?? []) out.add(c.toLowerCase());
     return out;
+  }
+  // The ? of SQLite as the $1 the rest reads. A named one has no place in the
+  // order, and gets a number no value has.
+  function numbered(text) {
+    let n = 0;
+    return text.replace(/'(?:[^']|'')*'|\?(\d+)?|(?<![:\w])[:@$][a-z_]\w*/gi, (m, i) => (m[0] === "'" ? m : m[0] === '?' ? `$${i ?? ++n}` : '$9999'));
   }
   // A statement's text with interpolations as __holeN__ markers.
   function sqlParts(a, depth = 0) {
@@ -373,6 +369,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   }
   // The value bound to $n: the nth element of the values array.
   function paramValue(d, n) {
+    if (d.sql) return d.params[n - 1] ?? null;
     const values = unwrap(d.node.arguments?.[1]);
     if (values && ts.isArrayLiteralExpression(values)) return values.elements[n - 1] ?? null;
     const obj = unwrap(d.node.arguments?.[0]);

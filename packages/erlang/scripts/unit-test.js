@@ -1196,6 +1196,14 @@ console.log('\nretry-policy: libraries and loops');
   const tryLoop = (header, wait, extra = '') => `  ${extra}${header} {\n    try {\n      return (await axios.get('http://up.test/a', { timeout: 2000 })).data;\n    } catch (err) {\n      if (attempt >= 3 || err.response?.status < 500) throw err;\n      ${wait}\n    }\n  }`;
   expectFindings('A doubling delay variable with no jitter: error, wrapped in Math.random()', { 'app.js': lp('', tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await new Promise((r) => setTimeout(r, delay)); delay *= 2;', 'let delay = 100;\n  ')) }, [['error', 'app.js', 7, 'auto']], RP);
   expectAutoFixHolds('  Math.random() * Math.min(10_000, delay) holds', { 'app.js': lp('', tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await new Promise((r) => setTimeout(r, delay)); delay *= 2;', 'let delay = 100;\n  ')) }, RP);
+  const goes = (name, body, want) => { const r = scanOf(subject({ 'app.js': lp('', body) }), RP); ok(name, r.status === 'complete' && r.findings.some((f) => f.erlang.issue === 'backoff' || /with no wait/.test(f.message)) === want, summary(r)); };
+  const asks = (first, call, onFail = '') => `  const parts = req.query.host.split('.');\n  ${first}\n    try {\n      const r = await axios.get(${call}, { timeout: 2000 });\n      if (r.data.length) return r.data[0];\n    } catch (err) { ${onFail} }\n  }`;
+  goes('A loop that asks for another name each pass is no retry', asks('for (let i = 0; i < parts.length; i++) {\n    const name = parts.slice(i).join(".");', '`http://up.test/zones?name=${name}`'), false);
+  goes('  one that takes the next address when one fails is none', asks('let at = parts[0];\n  for (let i = 1; i < 4; i++) {', 'at', 'at = parts[i];'), false);
+  goes('  one that only counts its attempts in the address is a retry', asks('for (let i = 0; i < 4; i++) {', '`http://up.test/zones?try=${i}`'), true);
+  goes('  one that goes round a short list of hosts again and again is a retry', asks('for (let i = 0; i < 9; i++) {', 'parts[i % parts.length]'), true);
+  goes('  one whose address changes only on success is a retry', "  let at = req.query.at;\n  for (let i = 0; i < 4; i++) {\n    try {\n      const r = await axios.get(at, { timeout: 2000 });\n      if (!r.data.next) return r.data;\n      at = r.data.next;\n    } catch (err) {}\n  }", true);
+  goes('  one that asks two things, one of them the same each pass, is a retry', asks('for (let i = 0; i < 4; i++) {\n    const name = parts[i];', "'http://up.test/a').then(() => axios.get(name)", ''), true);
   expectFindings('A jittered wait that does not grow: warning', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';", tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await sleep(Math.random() * 1000);')) }, [['warning', 'app.js', 6, 'auto']], RP);
   expectFindings('A do-while with a counter capped in its condition and jittered backoff: nothing', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';", "  let attempt = 0;\n  do {\n    try {\n      return (await axios.get('http://up.test/a', { timeout: 2000 })).data;\n    } catch (err) {\n      if (err.response?.status < 500) throw err;\n      await sleep(Math.random() * Math.min(10_000, 100 * 2 ** attempt));\n    }\n    attempt++;\n  } while (attempt < 3);\n  throw new Error('down');") }, [], RP);
   expectFindings('A retry loop around a project function that calls fetch is a retry', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';\nasync function up() { const r = await fetch('http://up.test/a', { signal: AbortSignal.timeout(2000) }); if (r.status >= 400 && r.status < 500) throw Object.assign(new Error('4xx'), { status: r.status }); if (!r.ok) throw new Error('5xx'); return r.json(); }", "  for (let attempt = 0; attempt < 3; attempt++) {\n    try {\n      return await up();\n    } catch (err) {\n      if (err.status) throw err;\n      await sleep(250);\n    }\n  }") }, [['error', 'app.js', 7, 'auto']], RP);
@@ -2076,6 +2084,19 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('SQL: a limit in a subquery does not bound the query around it', asked('select body from comments where post_id in (select id from posts limit 5)'), U, 'error unbounded-query');
   is('SQL: a limit on the query itself does', asked('select body from comments where post_id in (select id from posts) limit 5'), U, '');
 
+  // Prepared statements: Cloudflare's D1, and SQLite inside the process.
+  const worker = (body, more = {}) => ({ ...Q, ...more, 'w.js': `import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/o', async (c) => { ${body} });\nexport default app;\n` });
+  is('D1: every row of a table', worker("const { results } = await c.env.DB.prepare('select body from comments').all(); return c.json(results);"), U, 'error unbounded-query');
+  is('D1: a page size the client chooses, through bind', worker("const { results } = await c.env.DB.prepare('select body from comments order by id limit ?').bind(c.req.query('n')).all(); return c.json(results);"), U, 'error unbounded-query');
+  is('D1: a limit written down', worker("const { results } = await c.env.DB.prepare('select body from comments limit 50').all(); return c.json(results);"), U, '');
+  is('D1: first gives one row', worker("return c.json(await c.env.DB.prepare('select body from comments').first());"), U, '');
+  is('D1: a column with no index', worker("return c.json(await c.env.DB.prepare('select body from comments where body = ? limit 5').bind('x').all());"), ['missing-index'], 'warning missing-index');
+  is('D1: a query for each row', worker("const { results } = await c.env.DB.prepare('select id from posts limit 90').all(); for (const p of results) await c.env.DB.prepare('select body from comments where post_id = ? limit 9').bind(p.id).all(); return c.json({});"), ['n-plus-one'], 'error n-plus-one');
+  const lite = (body) => ({ ...Q, 'a.js': `import express from 'express';\nimport Database from 'better-sqlite3';\nconst db = new Database('x.db');\nconst every = db.prepare('select body from comments');\nconst one = db.prepare('select body from comments where id = ?');\nconst app = express();\napp.get('/o', (q, r) => { ${body} });\n` });
+  is('SQLite: a statement kept in a variable', lite('r.json(every.all());'), U, 'error unbounded-query');
+  is('SQLite: no round trip, so a query for each row is not reported', lite('r.json(Object.keys(q.query).map((k) => one.get(k)));'), ['n-plus-one'], '');
+  is('What is prepared and is no SQL is no query', worker("const kit = { prepare: (x) => ({ all: () => [x] }) }; return c.json(kit.prepare('select a colour from the list').all());"), U, '');
+
   // Imports by a name of the project's own.
   const lib = (at, names) => ({ [`${at}db.js`]: PRISMA, ...names });
   const list = (dir, spec) => ({ [`${dir}a.js`]: `import express from 'express';\nimport { prisma } from '${spec}';\nconst app = express();\n${route}\n` });
@@ -2099,7 +2120,10 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('Prisma: a key of two columns, both given, is one row', of('{ kind: q.query.k, chat_id: Number(q.query.id) }'), U, '');
   const T2 = { 'm/2.sql': 'create table envs (app_id int not null, name text not null, val text, unique (app_id, name));\n' };
   is('SQL: a key of two columns, both given, is one row', { ...asked('select val from envs where app_id = $1 and name = $2'), ...T2 }, U, '');
+  // One warning in each is the app's own: it compresses nothing.
   is('SQL: every column of the one row a key of two names is no pile of them', { ...asked('select * from envs where app_id = $1 and name = $2'), ...T2 }, ['oversized-payload'], 'warning oversized-payload');
+  is('SQL: every column of one row, joined to one by its key', asked('select c.*, p.title from comments c join posts p on p.id = c.post_id where c.id = $1'), ['oversized-payload'], 'warning oversized-payload');
+  is('SQL: every column of one row, joined to the many that point at it', asked('select p.*, c.body from posts p join comments c on c.post_id = p.id where p.id = $1'), ['oversized-payload'], 'warning oversized-payload,warning oversized-payload');
   is('SQL: one of the two is not', { ...asked('select val from envs where app_id = $1'), ...T2 }, U, 'error unbounded-query');
   is('SQL: sums with a case around them give one row', asked('select count(*) as n, case when count(*) = 0 then 0 else sum(id)::float / count(*) end as r from comments where id > $1'), U, '');
   is('SQL: a count over a window gives every row', asked('select body, count(*) over () as n from comments where body > $1'), U, 'error unbounded-query');

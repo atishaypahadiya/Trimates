@@ -26,7 +26,7 @@ A commit is tagged only when its last <!--n:gate-runs-->5<!--/n--> CI runs are g
 
 ## Choices that shape what it reads
 
-- **Four database clients.** The checks read database access through `pg`, Prisma, from 0.4.0 supabase-js, and Drizzle. Scope was frozen at the first two on 17 November 2026 and widened to supabase-js on 15 December 2026. Drizzle was added on 27 December 2026, after 40 of 141 projects read were found to use it.
+- **Database clients.** The checks read database access through `pg`, Prisma, from 0.4.0 supabase-js, Drizzle, and statements prepared for Cloudflare D1 or SQLite. Scope was frozen at the first two on 17 November 2026 and widened to supabase-js on 15 December 2026. Drizzle was added on 27 December 2026, after 40 of 141 projects read were found to use it. D1 and SQLite followed the same day, for 24 of 282.
 - **Fixes suggested, never applied.** Every finding carries a fix, either complete edits or the places to change with a note. Applying one is the caller's step, and every automatic fix in the fixtures is applied and re-checked by the test suite.
 - **k6 kept apart.** k6 is under AGPL-3.0, so Erlang runs the `k6` that the user or CI installed as a separate program and never bundles it (`research/load-harness.md`). CI installs k6 <!--n:k6-->v2.3.0<!--/n-->, checked by its SHA-256.
 - **A shared format.** Findings and reports follow finding/1 and report/1, shared with Itten and Kerckhoffs. Erlang keeps a pinned copy of the shared code in `core/`, and a test fails if any copied file changes, so the format is changed where it is shared and copied again.

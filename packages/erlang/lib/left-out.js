@@ -70,7 +70,7 @@ export function unreadFolder(root, rel, isSource) {
 
 export const UNREAD_KIND = /\.(?:vue|svelte|astro)$/;
 
-const STORES = /^(?:mongoose|mongodb|mysql2?(?:\/promise)?|postgres|knex|kysely|typeorm|sequelize|sequelize-typescript|objection|@mikro-orm\/.+|better-sqlite3|sqlite3?|@libsql\/client.*|@neondatabase\/serverless|@planetscale\/database|bun:sqlite|node:sqlite|firebase-admin(?:\/firestore)?|@aws-sdk\/(?:client|lib)-dynamodb)$/;
+const STORES = /^(?:mongoose|mongodb|mysql2?(?:\/promise)?|postgres|knex|kysely|typeorm|sequelize|sequelize-typescript|objection|@mikro-orm\/.+|sqlite3?|@libsql\/client.*|@neondatabase\/serverless|@planetscale\/database|firebase-admin(?:\/firestore)?|@aws-sdk\/(?:client|lib)-dynamodb)$/;
 const SERVERS = /^(?:koa|@koa\/router|koa-router|@nestjs\/common|@hapi\/hapi|restify|elysia|h3|@trpc\/server|polka|@feathersjs\/feathers|graphql-yoga|@apollo\/server)$/;
 // Drizzle and Prisma's adapters send the queries Erlang reads through these.
 const THROUGH = /^(?:drizzle-orm|@prisma\/adapter)/;

@@ -36,7 +36,7 @@ import { proxyFiles } from '../lib/proxies.js';
 import { findHandlers } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
 import { leftOut } from '../lib/left-out.js';
-import { readSchema, tableNamed, keyHeld } from '../lib/schema.js';
+import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -100,12 +100,18 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (/\blimit\s+1\b/.test(low)) { stats.skipped.boundedByKey++; return null; }
     const where = low.match(/\bwhere\b([\s\S]*?)(?:\border\s+by\b|\bgroup\s+by\b|\blimit\b|\bfor\s+update\b|$)/);
     // A key of one table does not bound the rows joined to it.
-    if (where && !/\bor\b/.test(where[1]) && !/\bjoin\b/.test(low)) {
-      const held = [];
-      for (const m of where[1].matchAll(/(?:"?\w+"?\.)?"?(\w+)"?\s*=\s*(\$\d+|''|\d+)/g)) {
-        held.push(m[1]);
-        if (uniqueColumns(table).has(m[1]) || keyHeld(tableNamed(schema, table), held)) { stats.skipped.boundedByKey++; return null; }
+    if (where && !/\bor\b/.test(where[1])) {
+      const tables = new Map();
+      for (const j of low.matchAll(/\b(?:from|join)\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|join\b|left\b|right\b|inner\b|outer\b|full\b|cross\b|natural\b|order\b|group\b|limit\b)(\w+))?/g)) { tables.set(j[2] ?? j[1], j[1]); }
+      const lead = [...tables.keys()][0];
+      const held = new Map();
+      const pinned = new Set();
+      for (const m of where[1].matchAll(/(?:"?(\w+)"?\.)?"?(\w+)"?\s*=\s*(\$\d+|''|\d+)/g)) {
+        const name = m[1] ?? lead;
+        held.set(name, [...held.get(name) ?? [], m[2]]);
+        if (uniqueColumns(tables.get(name)).has(m[2]) || keyHeld(tableNamed(schema, tables.get(name)), held.get(name))) pinned.add(name);
       }
+      if (pinned.size && oneRowEach(low, pinned, lead, tables, uniqueColumns)) { stats.skipped.boundedByKey++; return null; }
     }
     return { table };
   }

@@ -198,7 +198,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   // SQL: the statement's text, then its tables, filters, joins and sort.
   function sqlNeeds(d) {
-    const raw = d.db === 'pg' ? textOf(d.node.arguments[0], 0) : textOf(d.node.template, 0);
+    const raw = d.sql ? textOf(d.sql, 0) : d.db === 'pg' ? textOf(d.node.arguments[0], 0) : textOf(d.node.template, 0);
     if (raw === null) return null;
     const s = raw.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, ' ').trim().toLowerCase();
     if (!/^(select|update|delete)\b/.test(s)) return /^(insert|with|merge|copy|begin|commit|rollback|set)\b/.test(s) ? (s.startsWith('with') ? null : []) : null;
@@ -337,7 +337,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     findings.push({
       doubt, severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
       keyParts: [t.kind, t.name, g.col],
-      extension: { strength: STRENGTH, client: t.kind !== 'sql' ? t.kind : uses.some((u) => u.db === 'supabase-js') ? 'supabase-js' : 'pg', table: tableName, index: cols, ...(unsure ? { unresolved: true } : {}), fix: fixFor(t, cols) },
+      extension: { strength: STRENGTH, client: t.kind !== 'sql' ? t.kind : uses.map((u) => u.db).find((x) => ['supabase-js', 'd1', 'sqlite'].includes(x)) ?? 'pg', table: tableName, index: cols, ...(unsure ? { unresolved: true } : {}), fix: fixFor(t, cols) },
     });
   }
 

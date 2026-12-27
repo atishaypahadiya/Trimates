@@ -80,6 +80,20 @@ export const tableNamed = (schema, name) => (name ? schema.sql.get(name) ?? [...
 // Whether values for these columns name one row: a unique key of t has no other.
 export const keyHeld = (t, cols) => !!t?.indexes.some((ix) => ix.unique && ix.cols.length && ix.cols.every((c) => cols.includes(c)));
 
+// Whether every table of a statement's join gives one row: a key of its own is
+// held to a value, or to a column of a table that gives one row. `pinned` has
+// the names held to a value, `tables` the table of each name.
+export function oneRowEach(low, pinned, lead, tables, uniqueColumns) {
+  const joins = [...low.matchAll(/\bjoin\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on\b|using\b)(\w+))?/g)].map((j) => j[2] ?? j[1]);
+  const one = new Set(pinned);
+  const same = [...low.matchAll(/"?(\w+)"?\."?(\w+)"?\s*=\s*"?(\w+)"?\."?(\w+)"?/g)].flatMap((m) => [[m[1], m[2], m[3]], [m[3], m[4], m[1]]]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [a, col, b] of same) if (!one.has(a) && one.has(b) && uniqueColumns(tables.get(a)).has(col)) { one.add(a); grew = true; }
+  }
+  return [lead, ...joins].every((t) => one.has(t));
+}
+
 // ---- SQL ----
 
 // Comments and string contents become spaces, so offsets and lines stay.
