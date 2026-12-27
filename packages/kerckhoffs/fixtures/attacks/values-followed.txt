@@ -1535,3 +1535,77 @@ export async function send(form: FormData) {
 @@ file lib/invite.ts
 import ky from 'ky'
 export const invite = (email: string) => ky.post('https://api.millrace.example/invites', { json: { email } })
+@@ app refund-held-to-what-is-left | silent, input-bounds
+@@ file package.json
+{"name": "fernhold", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "@hono/zod-validator": "^0.4.0", "postgres": "^3.4.0"}}
+@@ file src/ledger.ts
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+export async function refund(id: string, amount: number) {
+  const [paid] = await sql`select amount, refunded from payments where id = ${id}`
+  const left = Math.max(0, paid.amount - paid.refunded)
+  await sql`update payments set refunded = refunded + ${Math.min(amount, left)} where id = ${id}`
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { refund } from './ledger'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('*', async (c, next) => { if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'no' }, 403); await next() })
+const Refund = z.object({ amount: z.number().int().positive() })
+app.post('/payments/:id/refund', zValidator('json', Refund), async (c) => {
+  const { amount } = c.req.valid('json')
+  await refund(c.req.param('id'), amount)
+  return c.json({ ok: true })
+})
+export default app
+@@ app refund-held-to-nothing | input-bounds, problem
+@@ file package.json
+{"name": "fernhold", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "@hono/zod-validator": "^0.4.0", "postgres": "^3.4.0"}}
+@@ file src/ledger.ts
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+export async function refund(id: string, amount: number) {
+  await sql`update payments set refunded = refunded + ${amount} where id = ${id}`
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { refund } from './ledger'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('*', async (c, next) => { if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'no' }, 403); await next() })
+const Refund = z.object({ amount: z.number().int().positive() })
+app.post('/payments/:id/refund', zValidator('json', Refund), async (c) => {
+  const { amount } = c.req.valid('json')
+  await refund(c.req.param('id'), amount)
+  return c.json({ ok: true })
+})
+export default app
+@@ app refund-handed-to-a-package | input-bounds, by hand
+@@ file package.json
+{"name": "fernhold", "type": "module", "dependencies": {"hono": "^4.6.0", "zod": "^3.23.0", "@hono/zod-validator": "^0.4.0", "fernhold-ledger": "^1.0.0"}}
+@@ file src/ledger.ts
+import { ledger } from 'fernhold-ledger'
+export const refund = (id: string, amount: number) => ledger.refund(id, amount)
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { jwt } from 'hono/jwt'
+import { zValidator } from '@hono/zod-validator'
+import { z } from 'zod'
+import { refund } from './ledger'
+const app = new Hono<any>()
+app.use('*', jwt({ secret: process.env.JWT_SECRET!, alg: 'HS256' }))
+app.use('*', async (c, next) => { if (c.get('jwtPayload').role !== 'admin') return c.json({ error: 'no' }, 403); await next() })
+const Refund = z.object({ amount: z.number().int().positive() })
+app.post('/payments/:id/refund', zValidator('json', Refund), async (c) => {
+  const { amount } = c.req.valid('json')
+  await refund(c.req.param('id'), amount)
+  return c.json({ ok: true })
+})
+export default app
