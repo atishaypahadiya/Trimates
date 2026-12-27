@@ -759,15 +759,19 @@ for (const signup of [true, false]) {
   ok('injection: SQL joined with + is reported', got === 'sql-concat|server.js|1', got);
   got = variant('shell-true', 'server.js', "execFile('zip', ['-j', `exports/${name}.zip`, `invoices/${name}.pdf`], ", "execFile(`zip -j exports/${name}.zip invoices/${name}.pdf`, [], { shell: true }, ");
   ok('injection: execFile with shell: true and a built command is reported', got === 'shell-exec|server.js|1', got);
-  got = variant('redirect', 'server.js', "res.redirect(new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/');", 'res.redirect(next);');
+  got = variant('redirect', 'server.js', "res.redirect(URL.canParse(next, 'https://shop.example.test') && new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/');", 'res.redirect(next);');
   ok('injection: a redirect to the request\'s next with no check is reported', got === 'unsafe-url-scheme|server.js|1', got);
   // The fix it names, run as it is written: it must stop what a browser reads
   // as another site, let a path of this one through, and leave nothing to report.
   const line = /(if \(typeof next .*? next = '\/')/.exec(scan(join(OUT, IJ, 'redirect'), { only: ['unsafe-url-scheme'] }).findings[0]?.kerckhoffs.fix.note ?? '')?.[1];
-  const led = (next) => { try { return new Function('next', 'origin', `${line}; return next;`)(next, 'https://shop.example'); } catch (e) { return line && e.code === 'ERR_INVALID_URL' ? '/' : 'no line'; } };
-  const out = ['//other.example', '/\\other.example', '\\\\other.example', '/\t/other.example', 'https://other.example', 'javascript:alert(1)', 'http://[', undefined, ['/a']].filter((n) => led(n) !== '/');
-  ok('injection: the fix it names for a redirect lets no other site through', !!line && !out.length, JSON.stringify([line, out]));
+  const led = (next) => { try { return new Function('next', 'origin', `${line}; return next;`)(next, 'https://shop.example'); } catch (e) { return `throws ${e.code ?? e.name}`; } };
+  const out = ['//other.example', '/\\other.example', '\\\\other.example', '/\t/other.example', 'https://other.example', 'javascript:alert(1)', 'http://[', 'http://%5B', undefined, ['/a']];
+  const passed = out.filter((n) => led(n) !== '/');
+  ok('injection: the fix it names for a redirect lets no other site through, and never throws', !!line && !passed.length, JSON.stringify([line, passed.map((n) => [n, led(n)])]));
   ok('injection: and still lets a path of the site itself through', !!line && led('/orders?page=2#top') === '/orders?page=2#top');
+  const example = /res\.redirect\((.*new URL\(next.*? : '\/')\);/.exec(readFileSync(join(ROOT, 'fixtures', IJ, 'clean', 'server.js'), 'utf8'))?.[1];
+  const shown = (next) => { try { return new Function('next', `return ${example};`)(next); } catch (e) { return `throws ${e.code ?? e.name}`; } };
+  ok('injection: and the example app does as it says', !!example && out.every((n) => typeof n !== 'string' || shown(n) === '/') && shown('/orders?page=2#top') === '/orders?page=2#top', JSON.stringify([example, out.map(shown)]));
   got = variant('timer', 'server.js', "setTimeout(() => console.log('warm'), 100);", "app.post('/api/later', async (req, res) => { setTimeout(`notify(${req.body.id})`, 100); res.json(202, {}); });");
   ok('injection: setTimeout given a built string is reported', got === 'dynamic-eval|server.js|1', got);
   got = variant('vhtml', 'src/reviews.js', "list.innerHTML = '';", "list.insertAdjacentHTML('beforeend', reviews.map((r) => r.text).join(''));");

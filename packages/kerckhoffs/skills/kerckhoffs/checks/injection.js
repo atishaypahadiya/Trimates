@@ -40,6 +40,7 @@ import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { Flow, bare, children } from '../lib/flow.js';
 
+const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || !URL.canParse(next, origin) || new URL(next, origin).origin !== origin) next = '/'. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
 export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter', 'redirect-filter'];
 const META = {
   'sql-concat': { rule: 'INJ-01', cwe: ['CWE-89'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
@@ -413,7 +414,7 @@ function judge(f, flow, kinds, push) {
     if (lets !== '//' && isCall(n) && escapesBackslash(n)) return;
     const r = routeAt(n);
     push('redirect-filter', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} sends the visitor to a path taken from the request (${file}:${line}), and the filter in front lets ${lets}other.example through, which a browser reads as ${lets === '//' ? 'an address on that site' : '//other.example, an address on that site'}. A link to your site can send people on to a look-alike sign-in page.`,
-      "Compare where it leads with your own site: new URL(next, origin).origin === origin; otherwise go to '/'. Or refuse a path whose second character is / or \\.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+      OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
   const away = (n, line) => {
     const to = n.arguments.map(bare).find((a) => a.type !== 'NumericLiteral' && a.type !== 'ObjectExpression');
@@ -422,8 +423,8 @@ function judge(f, flow, kinds, push) {
     if (v?.level !== 'problem') filtered(n, to, line);
     if (!v || v.level === 'problem' && PERSON_URL.test(v.from.split(',')[0]) || v.level === 'hand' && !v.checked) return;
     const r = routeAt(n);
-    push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not with // or /\\), or to an allow-list of hosts.`,
-      "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+    push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site, or to an allow-list of hosts.`,
+      OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
 
   const visit = (n) => {
