@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### Fewer wrong problems
+
+Trimates now runs Kerckhoffs 0.9.0, which follows a value or a request through your code before it calls something a problem. What it can't be sure of is listed to check by hand, with the reason.
+
+### Who can call your routes
+
+The report has one note with every route whose code never asks who is calling, so you can say which are meant for everyone.
+
 ## 0.5.0
 
 ### Whole repositories

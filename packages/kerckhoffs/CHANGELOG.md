@@ -2,6 +2,31 @@
 
 Each section is the release's notes, as published.
 
+## 0.9.0 (unreleased)
+
+When Kerckhoffs says there is a problem, it is right more often, because it follows a value or a request through the code first. On 96 projects it had never seen, about 3 in 10 of the problems read were still wrong.
+
+### Baseline-affecting
+
+- **Most checks read more before they speak.** Some findings go away, some are now to check by hand with the reason, and some are new. Findings that stay keep their fingerprints.
+- **`cookie-flags` is to check by hand**, like the 19 checks before it ([how often it was wrong](docs/explanation/how-sure.md)).
+- **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
+- **`secret-in-repo` is to check by hand** where only a name says the value is a secret, or where the key is in a test, an example, a script or a document.
+
+### Added
+
+- **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
+- **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
+
+### Fixed
+
+- In a Next.js route, a function handed `await request.json()` or `await params` is followed. Such a call was not read as one.
+
+### Exit codes on existing projects
+
+- **1 to 0** where only findings that are now info or gone made it fail.
+- **0 to 1** where one of the new checks finds a problem.
+
 ## 0.8.0 (2026-12-27)
 
 The route checks now read apps built on Hono and Fastify. What they find there is something to check by hand and not an error, because on 99 projects they had never seen, about 1 in 3 of the problems they reported was wrong ([how sure a finding is](docs/explanation/how-sure.md)).
