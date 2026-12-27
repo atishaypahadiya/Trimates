@@ -738,6 +738,13 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     // nothing done between the two stands half a step before what was last done.
     const answered = new Set(answers(r.trace));
     for (const [i, e] of r.trace.events.entries()) if (answered.has(e)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.25)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, from: restsOn(l.at) ? l.at : e, facts: e.facts }); else if (l.lost) on.unsure(l.lost); }
+    // A lock on whoever sent too many wrong keys, answered 403: the count is on
+    // the way to the refusal, and the guesses that it stops are the point, so
+    // it matters most where only an administrator gets past.
+    if (!keys.length) for (const e of r.trace.events) if (e.type === 'respond' && e.v.status && [403, 423, 429].includes(settled(e.v.status).v)) for (const f of e.facts) {
+      const n = f.t && /^>=?$/.test(f.v?.op ?? '') ? find(f.v, (w) => !!w.call && /^(?:incr|incrby|hincrby)$/i.test(w.name ?? '') && !!w.args?.[0]) : null;
+      if (n && find(n.args[0], (w) => w.src?.in === 'header' && SPOOFABLE.test(String(w.src.path[0] ?? ''))) && !keys.length) keys.push({ key: n.args[0], name: 'its own lock', at: { file: n.file ?? e.file, line: n.line ?? e.line, facts: [] }, facts: [], lock: true });
+    }
     const anyone = !isAuth(r);
     // An address nobody can choose is counted too, and before.
     const bill = r.trace.events.findIndex((e) => e.type === 'call' && !!costs(e.v));
@@ -764,7 +771,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       const once = `${at.file}:${at.line}:${h.name}`;
       // A fresh allowance is worth nothing to somebody who runs the place.
       const good = answers(r.trace).filter((a) => !refusesWith(a.v.status));
-      if (!isAuth(r) && good.length && adminAt(meetAll(good.map((a) => a.facts)))) { desk.push({ r, k, h, at, once }); return on.hit(true); }
+      if (!k.lock && !isAuth(r) && good.length && adminAt(meetAll(good.map((a) => a.facts)))) { desk.push({ r, k, h, at, once }); return on.hit(true); }
       // One limiter is one finding, which names each route it runs on.
       if (told.has(once)) { const { endpoints } = told.get(once).where; const to = endpointOf(r); if (!endpoints.some((q) => q.method === to.method && q.route === to.route)) endpoints.push(to); return on.hit(true); }
       tell({ r, k, h, at, once });
