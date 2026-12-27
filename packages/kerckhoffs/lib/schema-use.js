@@ -23,7 +23,7 @@ const ASKS_MODEL = /^(?:generateObject|streamObject|structured|withStructuredOut
 // What writes documentation of a schema, and reads nothing with it.
 const DESCRIBES = /^(?:createDocument|zodToJsonSchema|toJSONSchema|resolver|registerComponent|generateSchema|generateOpenApi\w*)$/;
 const REQUEST = /^(?:req|request|body|rawBody|payload|formData|query|searchParams|params|input|event|raw)$/;
-const OWN = /^(?:env|config(?:uration)?|readFileSync|readFile)$/;
+const OWN = /^(?:env|config(?:uration)?)$/;
 const opens = (t) => isPunct(t, '(') || isPunct(t, '{') || isPunct(t, '[');
 const closes = (t) => isPunct(t, ')') || isPunct(t, '}') || isPunct(t, ']');
 
@@ -98,10 +98,10 @@ function handedTo(index, name, n, depth) {
 // Where the value read by a parse comes from.
 function readFrom(index, tokens, a, b, depth = 0) {
   const names = tokens.slice(a, b + 1).filter((t) => t.type === 'name');
+  const has = (re) => names.some((t) => re.test(t.value));
   // const raw = await call(): what a lone name was given says more than the name.
-  if (names.length > 1 && names.some((t) => REQUEST.test(t.value))) return 'caller';
-  if (names.some((t) => OWN.test(t.value))) return 'answer';
-  if (names.some((t) => t.value === 'fetch' || /^res(?:p|ponse)?$/.test(t.value))) return 'answer';
+  if (names.length > 1 && has(REQUEST) || has(/^locals$/)) return 'caller';
+  if (has(/^(?:readFileSync|readFile|fetch)$/) || names[0]?.value === 'process' && has(/^env$/)) return 'answer';
   const root = tokens.slice(a, b + 1).find((t) => t.type === 'name' && t.value !== 'await');
   if (opens(tokens[a]) && !isPunct(tokens[a], '(')) return 'built';
   if (!root || depth > 2) return 'caller';
@@ -122,7 +122,8 @@ function readFrom(index, tokens, a, b, depth = 0) {
     if (called.some((n) => REQUEST.test(n)) || called.length === 1 && /body|json|form|input|request/i.test(called[0])) return 'caller';
     return called.includes('fetch') ? 'answer' : 'given';
   }
-  return 'caller';
+  if (/^res(?:p|ponse)?$/.test(root.value)) return names.length > 1 && has(/^(?:json|data|text|rows)$/) ? 'answer' : 'given';
+  return OWN.test(root.value) ? 'given' : 'caller';
 }
 
 // One use of the schema at token i: a kind, or the next name to follow.

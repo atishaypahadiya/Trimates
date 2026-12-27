@@ -35,8 +35,10 @@ const FILLS = /^(?:push|unshift|add|set|append|assign)$/;
 function onlyAsked(path, from = 0) {
   for (let i = path.length - 1; i > from; i--) {
     const [n, up] = [path[i], path[i - 1]];
+    // What stands around the function it is in asks about that, not about it.
+    if (isFn(up)) return false;
     if (isMember(up) && up.object === n && LITTLE.test(up.property.name ?? '')) return true;
-    if (up.type === 'BinaryExpression' && up.operator !== '+' || up.type === 'UnaryExpression') return true;
+    if (up.type === 'BinaryExpression' && up.operator !== '+' || up.type === 'UnaryExpression' && up.operator !== 'void') return true;
     if (up.type === 'ConditionalExpression' && up.test === n || up.type === 'IfStatement' && up.test === n || up.type === 'LogicalExpression' && up.operator === '&&' && up.left === n) return true;
     if (isCall(up) && isMember(up.callee) && up.callee === n && /^(?:test|includes|startsWith|endsWith|has)$/.test(n.property.name ?? '')) return true;
     if (isCall(up) && up.arguments.includes(n) && isMember(up.callee) && /^(?:test|includes|has)$/.test(up.callee.property.name ?? '')) return true;
@@ -178,7 +180,7 @@ export class ErrorText {
     const { file, program, caught, seen } = asked;
     const n = path.at(-1);
     const b = this.bound(n.name, path, from);
-    if (b?.how === 'inner') return caught.has(n.name) ? true : undefined;
+    if (b?.how === 'inner') return caught.has(n.name) && !onlyAsked(path) ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : undefined;
     if (b?.how === 'var') {
       if (seen.has(b.d)) return undefined;
       seen.add(b.d);
@@ -191,7 +193,8 @@ export class ErrorText {
       }
       const set = some(program, (w) => w.type === 'AssignmentExpression' && w.left.name === n.name && uses(w.right, caught).length > 0);
       const given = b.d.init ? uses(b.d.init, new Set([...caught].filter((c) => c !== n.name))) : [];
-      if (!set && !given.length) return caught.has(n.name) ? true : undefined;
+      if (!set && !given.length) return !caught.has(n.name) ? undefined
+        : b.d.init && some(b.d.init, isCall) ? `${n.name} is what a call gave back, and whether the project wrote that text was not seen` : true;
       if (onlyAsked(path)) return undefined;
       if (set) return null;
       const said = given.map((u) => this.one(asked, [...pathTo(program, b.d.start).filter((q) => q !== b.d.id), ...u.filter((q) => q !== b.d)], b.d.init.start)).filter((v) => v !== undefined);
