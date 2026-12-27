@@ -90,7 +90,7 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | Key | Type | Required | Description |
 |---|---|---|---|
 | `byHand` | `object` | no | On an info finding on a Hono or Fastify app: something to check by hand and not a problem yet, because its check, or the way this one was found, is wrong too often to say more. docs/explanation/how-sure.md has what was measured for each check. |
-| `byHand.framework` | `"Hono"`, `"Fastify"` | yes |  |
+| `byHand.framework` | `"Hono"`, `"Fastify"` | no |  |
 | `byHand.why` | `string` | yes | What it is unsure of. |
 | `byHand.seen` | `string` | no | Where the code of the route has something that looks like what the report says is missing. Look there first: such a report is wrong more often than not. |
 | `word` | `object` | no | On an owner-word finding: what kerckhoffs.config.json says that the code does not prove. |
