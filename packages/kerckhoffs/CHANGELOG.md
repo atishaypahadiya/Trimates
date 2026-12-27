@@ -12,15 +12,19 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - **`cookie-flags` is to check by hand**, like the 19 checks before it ([how often it was wrong](docs/explanation/how-sure.md)).
 - **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
 - **`secret-in-repo` is to check by hand** where only a name says the value is a secret, or where the key is in a test, an example, a script or a document.
+- **Hono and Fastify routes are followed further**: through a guard to its end, a limiter to where it is made, and a URL to the worker that fetches it. What they find there is still to check by hand.
+- **Calls in a browser app are no longer read as routes.** The report names the files.
 
 ### Added
 
 - **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
 - **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
+- **Where to look first.** On Hono and Fastify, a finding to check by hand names the line that looks like what it says is missing, in its message and as `kerckhoffs.byHand.seen`.
 
 ### Fixed
 
 - In a Next.js route, a function handed `await request.json()` or `await params` is followed. Such a call was not read as one.
+- `csrf` and the rate-limit checks could run without end on a route with thousands of answers.
 
 ### Exit codes on existing projects
 
