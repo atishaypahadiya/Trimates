@@ -7,12 +7,21 @@ import { scan } from '../erlang.js';
 import { apply } from '../fix.js';
 import { rehearse } from './run.js';
 
+// What each check's fix gives back. One for something else may stand on the
+// same line, and would leave the wall where it is.
+const ABOUT = {
+  'event loop': ['blocking-work', 'oversized-payload', 'unbounded-query'],
+  pool: ['pool-sizing', 'pool-exhaustion', 'n-plus-one', 'per-row-writes'],
+  database: ['missing-index', 'unbounded-query', 'n-plus-one', 'per-row-writes', 'no-cache', 'rls-cost'],
+  memory: ['memory-growth', 'unbounded-query', 'oversized-payload'],
+};
+
 // The finding whose own fix can be applied as it stands and that is about the
 // line the load named. A fix that takes judgement is a person's to make.
 export function knownFix(root, wall) {
   if (!wall?.line) return { fix: null, why: 'no line was named, so there is nothing to fix' };
   const at = [wall.line, wall.through].filter(Boolean);
-  const there = scan(root).findings.filter((f) => f.where.locations.some((l) => at.includes(`${l.file}:${l.line}`)));
+  const there = scan(root).findings.filter((f) => ABOUT[wall.resource]?.includes(f.check) && f.where.locations.some((l) => at.includes(`${l.file}:${l.line}`)));
   const auto = there.find((f) => f.erlang.fix.kind === 'auto');
   if (auto) return { fix: auto.erlang.fix, check: auto.check };
   const guided = there.find((f) => f.erlang.fix.kind === 'guided');

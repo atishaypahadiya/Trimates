@@ -10,7 +10,7 @@ import { climb, judge } from '../lib/rehearse/climb.js';
 import { step } from '../lib/rehearse/step.js';
 import { startApp } from '../lib/rehearse/app.js';
 import { bySite, settle, whatRanOut, whoseLine } from '../lib/rehearse/blame.js';
-import { compare, fixedCopy, improve } from '../lib/rehearse/improve.js';
+import { compare, fixedCopy, improve, knownFix } from '../lib/rehearse/improve.js';
 import { framesOf } from '../lib/rehearse/probes.js';
 import { fenceHolds } from '../lib/rehearse/fence.js';
 import { standIn } from '../lib/rehearse/stand-in.js';
@@ -141,6 +141,13 @@ console.log(JSON.stringify({ db: db.pid, dir: db.dir, app: a.app.pid, home: a.di
   ok('fix: the copy finds packages installed in a folder above the app', existsSync(join(copy.dir, 'node_modules', 'pkg', 'index.js')));
   copy.remove();
   ok('fix: taking the copy away leaves the packages', existsSync(join(DIR, 'many', 'node_modules', 'pkg', 'index.js')));
+}
+{
+  const root = join(DIR, 'fewer'); mkdirSync(root);
+  writeFileSync(join(root, 'package.json'), '{"type":"module","dependencies":{"pg":"8.23.1"}}');
+  writeFileSync(join(root, 's.mjs'), "import pg from 'pg';\nimport http from 'node:http';\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });\nhttp.createServer(async (q, r) => { await pool.query('SELECT 1'); r.end('x'); }).listen(process.env.PORT);\n");
+  const k = knownFix(root, { resource: 'pool', line: 's.mjs:3' });
+  ok('fix: one for something else on the same line is not taken for the wall\'s', k.fix === null, JSON.stringify(k));
 }
 {
   const told = await improve(DIR, { wall: { line: 's.mjs:1' } }, { fixed: join(DIR, 'not-there') }).catch((e) => e);
