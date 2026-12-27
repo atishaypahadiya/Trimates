@@ -2452,6 +2452,35 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('jwt: code only a routes file nothing loads uses is by hand', judge('dead', { ...parts, 'src/server.js': "import x from './x.js';\napp.listen(1);\n" }) === 'info src/controller.js:3');
   ok('jwt: and a problem once the server loads that file', judge('alive', { ...parts, 'src/server.js': "import { routes } from './routes/auth.js';\nroutes(app);\napp.listen(1);\n" }) === 'error src/controller.js:3');
   ok('jwt: or loads its directory', judge('autoload', { ...parts, 'src/server.js': "for (const f of readdirSync(join(here, 'routes'))) app.register(await import(f));\napp.listen(1);\n" }) === 'error src/controller.js:3');
+  // One controller with a skipped expiry check, and what else is in the project.
+  const kept = (name, files) => judge(`kept-${name}`, { 'src/controller.js': late('refresh'), 'src/server.js': "import x from './x.js';\napp.listen(1);\n", ...files }).split(' ')[0];
+  const auth = (more = '') => `import { refresh } from '../controller.js';\n${more}export async function routes(app) { app.post('/refresh', refresh); }\n`;
+  let got = kept('cycle', { 'src/server.js': "import { routes } from './routes/auth.js';\nexport const app = make();\nroutes(app);\napp.listen(1);\n", 'src/routes/auth.js': auth("import { app } from '../server.js';\n") });
+  ok('loaded: a server and its routes that import each other are loaded', got === 'error', got);
+  got = kept('closed-cycle', { 'src/routes/auth.js': auth("import { b } from './b.js';\n"), 'src/routes/b.js': "import { routes } from './auth.js';\nexport const b = () => routes;\n" });
+  ok('loaded: files that only import each other show no end that is dead, so they count as loaded', got === 'error', got);
+  const dynamic = (load) => ({ 'src/routes/auth.js': auth(), 'src/server.js': `import path from 'node:path';\nconst dir = path.join(__dirname, 'modules');\nconst load = async (n) => ${load};\napp.listen(1);\n` });
+  for (const [how, load, want] of [
+    ['a template', 'import(`./routes/${n}.js`)', 'error'], ['a sum', "require('./routes/' + n)", 'error'], ['a variable', 'import(n)', 'error'], ['path.join with a fixed part', "require(path.join(__dirname, 'routes', n))", 'error'],
+    ['path.join with nothing fixed', 'require(path.join(n, n))', 'error'], ['an alias', 'import(`@/routes/${n}`)', 'error'],
+    ['a template of another directory', 'import(`./modules/${n}.js`)', 'info'], ['path.join of another directory by its name', 'require(path.join(dir, n))', 'info'],
+  ]) {
+    got = kept(`dynamic-${how.replace(/\W/g, '-')}`, dynamic(load));
+    ok(`loaded: a path made at run time from ${how} ${want === 'error' ? 'may load the file' : 'does not load this one'}`, got === want, got);
+  }
+  for (const [how, files] of [
+    ['a script in package.json', { 'package.json': '{"name":"a","private":true,"scripts":{"job":"node src/job.js"}}' }],
+    ['a serverless handler', { 'serverless.yml': 'functions:\n  a:\n    handler: job.main\n' }],
+    ['a SAM template', { 'template.yaml': 'Resources:\n  A:\n    Properties:\n      CodeUri: src/\n      Handler: job.main\n' }],
+    ['a bare name in quotes', { 'fly.toml': '[processes]\napp = "job"\n' }],
+  ]) {
+    got = kept(`manifest-${how.replace(/\W/g, '-')}`, { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", ...files });
+    ok(`loaded: a file named by ${how} is loaded`, got === 'error', got);
+  }
+  got = kept('manifest-root', { 'job.js': "import { refresh } from './src/controller.js';\nexport const main = refresh;\n", 'package.json': '{"name":"a","private":true,"scripts":{"job":"node job.js"}}' });
+  ok('loaded: a file at the root, named without a directory, is loaded', got === 'error', got);
+  got = kept('manifest-other', { 'src/job.js': "import { refresh } from './controller.js';\nexport const main = refresh;\n", 'serverless.yml': 'functions:\n  a:\n    handler: cronjob.main\n    description: jobless\n' });
+  ok('loaded: a longer name that holds the file\'s is not it', got === 'info', got);
 }
 
 {
