@@ -51,8 +51,25 @@ is('redirect: the host compared with this one', { 'src/a.ts': "const to = new UR
 is('redirect: a host that only begins like this one', { 'src/a.ts': "const to = new URL(new URLSearchParams(location.search).get('to')); const host = to.hostname;\nconst ok = host.startsWith('acme'); if (ok)\n location.replace(to.toString());" }, 'unsafe-url-scheme problem src/a.ts:3');
 is('redirect: a row the token names', { 'src/a.ts': "app.get('/c/:token', async (req, res) => { const [row] = await sql`SELECT url FROM links WHERE token = ${req.params.token}`;\n res.redirect(row.url); });" }, []);
 is('redirect: a helper that means to make it safe', { 'lib/safe.ts': "export function safePath(req, raw) { const u = parse(raw, req); if (u && known(u)) return raw; return raw ? raw : '/'; }", 'app/api/go/route.ts': "import { safePath } from '../../../lib/safe';\nexport async function GET(request) { const to = safePath(request, request.nextUrl.searchParams.get('to'));\n return NextResponse.redirect(new URL(to, request.nextUrl.origin)); }" }, 'unsafe-url-scheme hand app/api/go/route.ts:3');
-is('redirect: only a path on this site', { 'app/auth/confirm/route.ts': ROUTE("redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');") }, []);
-is('redirect: a helper that keeps to this site', { 'lib/next.ts': "export function sitePath(next) { if (!next.startsWith('/') || next.startsWith('//')) return '/'; return next; }", 'app/auth/confirm/route.ts': `import { sitePath } from '../../../lib/next';\n${ROUTE('redirect(sitePath(next));')}` }, []);
+const FILTER = 'redirect-filter problem app/auth/confirm/route.ts:5';
+const OWN = (body) => ({ 'app/auth/confirm/route.ts': `${ROUTE('redirect(safeRedirect(next));')}\nfunction safeRedirect(to) { ${body} }` });
+is('redirect: a filter that lets a backslash through', { 'app/auth/confirm/route.ts': ROUTE("redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');") }, FILTER);
+is('redirect: the same in a helper named for safety', OWN("if (!to || !to.startsWith('/') || to.startsWith('//')) return '/'; return to;"), FILTER);
+is('redirect: a filter that lets // through too', OWN("return to.startsWith('/') ? to : '/';"), FILTER);
+is('redirect: a pattern that lets a backslash through', OWN("return /^\\/(?!\\/)/.test(to) ? to : '/';"), FILTER);
+is('redirect: both kept out', OWN("if (!to.startsWith('/') || to.startsWith('//') || to.startsWith('/\\\\')) return '/'; return to;"), []);
+is('redirect: any backslash kept out', OWN("if (!to.startsWith('/') || to.startsWith('//') || to.includes('\\\\')) return '/'; return to;"), []);
+is('redirect: both kept out by a pattern', OWN("return /^\\/(?![\\/\\\\])/.test(to) ? to : '/';"), []);
+is('redirect: the address it makes has this origin', OWN("if (!to.startsWith('/')) return '/'; return new URL(to, SITE).origin === SITE ? to : '/';"), []);
+is('redirect: a filtered path behind the origin', { 'app/auth/confirm/route.ts': ROUTE("return NextResponse.redirect(`${new URL(request.url).origin}${next.startsWith('/') ? next : '/'}`);") }, []);
+is('redirect: a filtered path resolved against the origin', { 'app/auth/confirm/route.ts': ROUTE("return NextResponse.redirect(new URL(next.startsWith('/') && !next.startsWith('//') ? next : '/', request.url));") }, FILTER);
+is('redirect: a filtered path in the page', { 'src/a.ts': "const next = new URLSearchParams(location.search).get('next');\nif (next.startsWith('/') && !next.startsWith('//')) location.href = next;" }, 'redirect-filter problem src/a.ts:2');
+const EXPRESS = (v, filter) => ({ 'package.json': `{"dependencies":{"express":"${v}"}}`, 'src/a.js': `app.get('/go', (req, res) => { const next = req.query.next;\n res.redirect(${filter} ? next : '/'); });` });
+const SLASHES = "next.startsWith('/') && !next.startsWith('//')";
+is('redirect: Express 5 sends a backslash as it is', EXPRESS('^5.1.0', SLASHES), 'redirect-filter problem src/a.js:2');
+is('redirect: Express before 4.20 writes a backslash as %5C', EXPRESS('4.18.3', SLASHES), []);
+is('redirect: no Express writes // as anything else', EXPRESS('4.18.3', "next.startsWith('/')"), 'redirect-filter problem src/a.js:2');
+is('redirect: a helper that keeps to this site', { 'lib/next.ts': "export function sitePath(next) { if (!next.startsWith('/') || next.startsWith('//')) return '/'; return next; }", 'app/auth/confirm/route.ts': `import { sitePath } from '../../../lib/next';\n${ROUTE('redirect(sitePath(next));')}` }, 'redirect-filter problem app/auth/confirm/route.ts:6');
 
 is('html: a constant from another file', { 'src/theme.ts': "export const SCRIPT = `document.body.dataset.theme = 'dark'`;", 'src/A.tsx': "import { SCRIPT as script } from './theme';\nexport const A = () => <script dangerouslySetInnerHTML={{ __html: script }} />;" }, []);
 is('html: cleaned some lines above', { 'src/A.tsx': "import DOMPurify from 'dompurify';\nexport function A({ text }) { const html = DOMPurify.sanitize(text);\n return <div dangerouslySetInnerHTML={{ __html: html }} />; }" }, []);

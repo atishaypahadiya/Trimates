@@ -655,7 +655,7 @@ export class Flow {
       if (d.node.generator) return this.start('unknown', n, f, path, `${name} is a generator`);
       const given = args.map((node) => ({ node, f, ctx }));
       // Named for making a value safe, with a decision in it: whether it does is not a thing to guess.
-      if (/safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
+      if (!this.sink.readsHelpers && /safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
         const [found, active] = [this.found, this.active];
         this.found = new Map(); this.active = new Set(active);
         this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given);
@@ -815,9 +815,9 @@ export class Flow {
     const given = t.arguments.some((a) => is(a) || !!this.sink.about?.(a, is, f));
     if (truth && on && given && /^(?:includes|has|hasOwn|hasOwnProperty|call)$/.test(name) && !is(on)) return this.written(name === 'hasOwn' ? t.arguments[0] : on, f);
     if (truth && given && /^(?:isInteger|isSafeInteger|isFinite)$/.test(name)) return true;
-    if (truth && on && given && name === 'test') { const re = bare(on).type === 'RegExpLiteral' ? bare(on) : bare(this.def(on, f)?.node); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re); }
+    if (truth && on && given && name === 'test') { const re = bare(on).type === 'RegExpLiteral' ? bare(on) : bare(this.def(on, f)?.node); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re, t, f); }
     if (truth && on && is(on) && name === 'startsWith') return !!this.sink.begins?.(bare(t.arguments[0]), t, f);
-    if (truth && on && is(on) && name === 'match') { const re = bare(t.arguments[0]); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re); }
+    if (truth && on && is(on) && name === 'match') { const re = bare(t.arguments[0]); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re, t, f); }
     const inside = !given && t.arguments.some((a) => bare(a).type === 'ObjectExpression' && bare(a).properties.some((p) => is(p.value)));
     // A value that goes on because a helper said no was held to a list of bad ones, which lets the rest through.
     if ((given || inside) && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);

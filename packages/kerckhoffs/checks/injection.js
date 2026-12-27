@@ -1,4 +1,4 @@
-// Injection (INJ-01 to INJ-05), static. Six checks over the project's own
+// Injection (INJ-01 to INJ-05), static. Seven checks over the project's own
 // code (tests, fixtures, examples, build output and code of others that the
 // project carries aside):
 //   sql-concat         INJ-01  SQL handed to a query call as a text built
@@ -10,6 +10,9 @@
 //   unsafe-url-scheme  INJ-04  a link, a form, window.open or location given
 //                              an address whose scheme nobody checked; and a
 //                              redirect to an address taken from the request
+//   redirect-filter    INJ-04  a path from the request behind a filter that
+//                              still lets // or /\ through, which a browser
+//                              reads as the start of another site
 //   dynamic-eval       INJ-05  eval, new Function, a timer given a string,
 //                              vm.runIn*Context and new vm.Script
 //   postgrest-filter   INJ-01  a Supabase filter string built with a value,
@@ -37,11 +40,12 @@ import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { Flow, bare, children } from '../lib/flow.js';
 
-export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter'];
+export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter', 'redirect-filter'];
 const META = {
   'sql-concat': { rule: 'INJ-01', cwe: ['CWE-89'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
   'shell-exec': { rule: 'INJ-02', cwe: ['CWE-78'], asvs: ['v5.0.0-1.2.5'], top10: ['A05:2025'] },
   'html-sink': { rule: 'INJ-03', cwe: ['CWE-79'], asvs: ['v5.0.0-3.2.2', 'v5.0.0-1.3.1'], top10: ['A05:2025'] },
+  'redirect-filter': { rule: 'INJ-04', cwe: ['CWE-601'], asvs: ['v5.0.0-1.2.2'], top10: ['A01:2025', 'A05:2025'] },
   'unsafe-url-scheme': { rule: 'INJ-04', cwe: ['CWE-79', 'CWE-601'], asvs: ['v5.0.0-1.2.2'], top10: ['A05:2025', 'A01:2025'] },
   'dynamic-eval': { rule: 'INJ-05', cwe: ['CWE-94', 'CWE-95'], asvs: ['v5.0.0-1.3.2'], top10: ['A05:2025'] },
   'postgrest-filter': { rule: 'INJ-01', cwe: ['CWE-943'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
@@ -128,6 +132,16 @@ function addressOf(x, is, f, flow) {
   const o = bare(m.object);
   return from(o) || o.type === 'Identifier' && from(flow.def(o, f)?.node);
 }
+// What a filter that asks only for a first / still lets out to another site: '//',
+// or '/\\', which a browser reads as the same. null where its code keeps both out.
+function letsOut(t, f) {
+  let fn = t;
+  while (fn && !/Function|^Program$|^ObjectMethod$|^ClassMethod$/.test(fn.type)) fn = f.parent.get(fn) ?? null;
+  const code = fn ? f.text.slice(fn.start, fn.end) : f.text;
+  const near = fn?.type === 'Program' || !fn ? f.text.slice(Math.max(0, t.start - 500), t.end + 500) : code;
+  if (/\\\\|%5c|\.(?:origin|host|hostname)\s*[!=]==?|[!=]==?\s*[\w.()]*\.(?:origin|host|hostname)\b/i.test(near)) return null;
+  return /['"`]\/\/['"`]|\(\?!\\\/|\[1\]|charAt\(1\)|\(\?!\[/.test(near) ? '/\\' : '//';
+}
 const SAFE_LEAD = /^(?:https?:|mailto:|tel:|sms:|blob:|data:image\/|[/#?.]|[\w-]+\/)/i;
 
 function sinks(flow) {
@@ -147,6 +161,16 @@ function sinks(flow) {
   return {
     link: address('scheme'),
     away: address('host'),
+    // The same, where a first / is not enough: which filters let it through is kept in passed.
+    path: (passed) => {
+      const host = address('host');
+      const enough = (t, f) => { const lets = letsOut(t, f); if (lets) passed.push(lets); return !lets; };
+      return { ...host, readsHelpers: true,
+        clean: (n, name, d) => !d?.node && host.clean(n, name, d),
+        begins: (arg, t, f) => (arg?.value === '/' ? enough(t, f) : host.begins(arg)),
+        pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f))),
+        parts: (list) => (typeof list[0] === 'string' ? [] : [list[0]]) };
+    },
     html: { clean: (n, name, d) => cleansHtml(n, name, d) || few(n, name), strips: (re, by) => swaps(re, by, '<', '&lt;') || strippedPlain(re, by), pattern: plain,
       // Taking tags out by a pattern says the markup is not the app's own, and a pattern misses other ways to write them.
       weak: (re, by) => (re?.type === 'RegExpLiteral' && by?.value === '' && /^<\\?\/?(?:\(\?:)?(?:script|iframe|foreignObject)|\bon\[?\\?[\w-]*\]?.*=/i.test(re.pattern) ? 'markup the app takes tags out of with a pattern of its own' : null) },
@@ -179,6 +203,16 @@ function weighed(flow, starts, kind, file, shown = '') {
   return { level: 'hand', checked: s.checked, why: s.k === 'unknown' ? `where the value starts could not be followed: at ${says(s)}, ${s.what}` : `the value is ${s.what} at ${says(s)}, and the code does not say who may write it` };
 }
 
+const manifests = new WeakMap();
+function dependencyOf(flow, file, name) {
+  if (!manifests.has(flow)) manifests.set(flow, new Map());
+  const known = manifests.get(flow);
+  for (let dir = posix.dirname(file); ; dir = posix.dirname(dir)) {
+    if (!known.has(dir)) try { const m = JSON.parse(decode(readFileSync(join(flow.root, dir, 'package.json')))); known.set(dir, { ...m.peerDependencies, ...m.devDependencies, ...m.dependencies }); } catch { known.set(dir, {}); }
+    if (known.get(dir)[name]) return known.get(dir)[name];
+    if (dir === '.') return null;
+  }
+}
 const reactOf = new WeakMap();
 // React 19 puts an error in place of a javascript: address.
 function reactRefuses(flow, file) {
@@ -264,6 +298,7 @@ function judge(f, flow, kinds, push) {
     const value = bare(node);
     if (/Literal$/.test(value.type) && !value.expressions?.length || mail || jsx && reactRefuses(flow, file)) return;
     const v = ask(node, f, 'link');
+    if (v?.level !== 'problem' && what === 'location') filtered(node, node, line);
     if (!v) return;
     const name = isMember(value) ? keyOf(value) : value.type === 'Identifier' ? value.name : null;
     // An address nobody could follow is said only where its name says it is one.
@@ -363,14 +398,32 @@ function judge(f, flow, kinds, push) {
     if (!routes) { routes = []; try { const tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); routes = routesIn(file, text, tokens).routes.filter((r) => r.handler).map((r) => ({ r, from: tokens[r.handler.from].start, to: tokens[r.handler.to].end })); } catch { routes = []; } }
     return routes.find((x) => x.from <= n.start && n.end <= x.to)?.r ?? null;
   };
+  // Whether the Express of this package may be one that writes a backslash in an address as %5C.
+  const escapesBackslash = (n) => {
+    const owner = isMember(bare(n.callee)) ? bare(bare(n.callee).object) : null;
+    if (owner?.type !== 'Identifier' || !/^(?:res|response|reply)$/.test(owner.name)) return false;
+    const [, how, major, minor] = /^([~^]?)(\d+)(?:\.(\d+))?/.exec(dependencyOf(flow, file, 'express') ?? '') ?? [];
+    return major !== undefined && how !== '^' && (Number(major) < 4 || Number(major) === 4 && Number(minor ?? 20) < 20);
+  };
+  const filtered = (n, to, line) => {
+    const passed = [];
+    const v = weighed(flow, flow.starts(to, f, kinds.path(passed)), 'link', file);
+    if (v?.level !== 'problem' || !passed.length || PERSON_URL.test(v.from.split(',')[0])) return;
+    const lets = passed.includes('//') ? '//' : '/\\';
+    if (lets !== '//' && isCall(n) && escapesBackslash(n)) return;
+    const r = routeAt(n);
+    push('redirect-filter', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} sends the visitor to a path taken from the request (${file}:${line}), and the filter in front lets ${lets}other.example through, which a browser reads as ${lets === '//' ? 'an address on that site' : '//other.example, an address on that site'}. A link to your site can send people on to a look-alike sign-in page.`,
+      "Compare where it leads with your own site: new URL(next, origin).origin === origin; otherwise go to '/'. Or refuse a path whose second character is / or \\.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+  };
   const away = (n, line) => {
     const to = n.arguments.map(bare).find((a) => a.type !== 'NumericLiteral' && a.type !== 'ObjectExpression');
     if (!to) return;
     const v = ask(to, f, 'away');
+    if (v?.level !== 'problem') filtered(n, to, line);
     if (!v || v.level === 'problem' && PERSON_URL.test(v.from.split(',')[0]) || v.level === 'hand' && !v.checked) return;
     const r = routeAt(n);
-    push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not //), or to an allow-list of hosts.`,
-      "Accept only same-site paths: if (typeof next !== 'string' || !next.startsWith('/') || next.startsWith('//')) next = '/'; or compare new URL(next, origin).origin with your own origin.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+    push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not with // or /\\), or to an allow-list of hosts.`,
+      "Compare where it leads with your own site: if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\\\ as the start of another site.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
 
   const visit = (n) => {
@@ -381,7 +434,7 @@ function judge(f, flow, kinds, push) {
       const left = bare(n.left);
       const key = isMember(left) ? keyOf(left) : left.type === 'Identifier' && left.name === 'location' && !isLocal('location', n) ? 'location' : null;
       if (key === 'innerHTML' || key === 'outerHTML') html(n.right, lineOf(isMember(left) ? left.property : left), `${key} is set to`, isMember(left) ? left.object : null);
-      else if (n.operator === '=' && key === 'href') link(n.right, lineOf(left), "a link's href");
+      else if (n.operator === '=' && key === 'href') link(n.right, lineOf(left), isMember(left) && /(?:^|\.)location$/.test(text.slice(left.object.start, left.object.end)) ? 'location' : "a link's href");
       else if (n.operator === '=' && key === 'location' && (left.type === 'Identifier' || /^(?:window|document)$/.test(bare(left.object).name ?? ''))) link(n.right, lineOf(left), 'location');
     } else if (n.type === 'JSXAttribute' && n.value?.type === 'JSXExpressionContainer') {
       const name = n.name.type === 'JSXNamespacedName' ? `${n.name.namespace.name}:${n.name.name.name}` : n.name.name;
