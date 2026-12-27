@@ -150,7 +150,11 @@ function useAt(index, tokens, i, dto, depth = 0) {
   for (let o = outer(tokens, at); o >= 0; at = o, o = outer(tokens, o)) {
     const key = (n) => { let k = n; while (k > o && !isPunct(tokens[k], ',')) { if (closes(tokens[k])) { let d = 1; while (--k > o && d) { if (closes(tokens[k])) d++; else if (opens(tokens[k])) d--; } continue; } if (isPunct(tokens[k], ':')) return tokens[k - 1].value; k--; } return null; };
     const k = isPunct(tokens[o], '{') ? key(at - 1) : null;
-    if (k !== null && ANSWERS.test(k)) return 'answer';
+    if (k !== null && ANSWERS.test(k)) {
+      // const shapes = { response: tipSchema }, and then shapes.response.parse(req.body).
+      const kept = isPunct(tokens[o - 1], '=') ? declared(tokens, i) : null;
+      return kept && index.files.some((f) => new RegExp(`\\b${kept.name}\\s*\\??\\.\\s*${k}\\b`).test(f.text)) ? kept : 'answer';
+    }
     if (!isPunct(tokens[o], '(')) {
       // z.object({ body: z.object(...) }) names a field, and no part of a request, unless it is handed to what validates one.
       if (k !== null && TAKEN.test(k) && !isPunct(tokens[o - 1], '(')) return 'caller';
