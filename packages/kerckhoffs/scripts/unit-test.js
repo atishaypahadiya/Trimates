@@ -2714,6 +2714,21 @@ const fileOf = (f) => f.where.locations[0].file;
   }
   got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
   ok('functions: one that compares it in a condition does', got === '', got);
+  const wipe = fn('f', '', 'void', 'delete from public.links') + fn('g', '', 'void', 'delete from public.links');
+  got = judge('revoked-not-from-public', `${table}${wipe}revoke all on function public.f() from anon, authenticated;\nrevoke all on function public.g() from public, anon, authenticated;\n`);
+  ok('functions: one taken from anon and authenticated and not from public is still open to both', got === 'error public.f', got);
+  const loop = (names, what) => `do $$ declare x text; begin foreach x in array array[${names}] loop execute format('${what}', x); end loop; end $$;\n`;
+  const away = 'revoke execute on function %s from public, anon, authenticated';
+  for (const [how, sql, want] of [
+    ['names it is by hand, and the others are not', wipe + loop("'public.f()'", away), 'error public.g, info public.f'],
+    ['takes it from the catalogue is by hand', `${wipe}do $$ declare x record; begin for x in select p.oid::regprocedure as sig from pg_proc p loop execute format('${away}', x.sig); end loop; end $$;\n`, 'info public.f, info public.g'],
+    ['only grants changes nothing', wipe + loop("'public.f()'", 'grant execute on function %s to service_role'), 'error public.f, error public.g'],
+    ['comes before it is made changes nothing', loop("'public.f()'", away) + wipe, 'error public.f, error public.g'],
+    ['is followed by a grant to anyone changes nothing', `${wipe}${loop("'public.f()'", away)}grant execute on function public.f() to anon;\n`, 'error public.f, error public.g'],
+  ]) {
+    got = judge(`block-${how.replace(/\W/g, '-')}`, table + sql);
+    ok(`functions: a do block that revokes and ${how}`, got === want, got);
+  }
   got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
   ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
   got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
@@ -2779,6 +2794,16 @@ const fileOf = (f) => f.where.locations[0].file;
     got = pair(how.replace(/\W/g, '-'), ...policies);
     ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
   }
+  const all = (name, using, check = '') => judge(`all-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy a on public.seats for all to authenticated using (${using})${check && ` with check (${check})`};\n`);
+  got = [all('open', 'user_id = auth.uid()'), all('pinned', "user_id = auth.uid() and role = 'member'"), all('admin', admin), all('checked', 'user_id = auth.uid()', 'false and role = null')].join(' / ');
+  ok('privilege columns: using is the check of a for all policy that has none, for an insert too', got === 'error public.seats insert, error public.seats update /  /  / ', got);
+  const keys = (name, scopes, check) => judge(`keys-${name}`, `${profiles()}create table public.api_keys (id uuid primary key, org_id uuid, key_hash text, scopes text[], constraint c check (scopes <@ array[${scopes}]::text[]));\nalter table public.api_keys enable row level security;\ncreate policy k on public.api_keys for insert to authenticated with check (${check});\n`);
+  got = [keys('admin', "'read:all','admin:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('plain', "'read:all','write:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('gated', "'read:all','admin:all'", admin)].join(' / ');
+  ok('privilege columns: the scopes of a key that may hold admin are by hand, unless the policy asks for an admin', got === 'info public.api_keys insert /  / ', got);
+  const review = (name, seen, check = 'user_id = auth.uid()', grant = '') => judge(`review-${name}`, `${profiles()}${held}create table public.reviews (id uuid primary key, user_id uuid, body text, is_published boolean);\nalter table public.reviews enable row level security;\ncreate policy r on public.reviews for select to authenticated using (${seen});\ncreate policy u on public.reviews for update to authenticated using (user_id = auth.uid()) with check (${check});\n${grant}`).split(', ').filter((x) => x.includes('public.reviews')).join(', ');
+  const past = "is_published or auth.uid() = user_id or public.has_role(auth.uid(), 'admin')";
+  got = [review('hidden', past), review('own-post', 'is_published or auth.uid() = user_id'), review('pinned', past, 'user_id = auth.uid() and is_published = false'), review('columns', past, undefined, 'revoke update on public.reviews from anon, authenticated;\ngrant update (body) on public.reviews to authenticated;\n')].join(' / ');
+  ok('privilege columns: what hides a row from all but its owner and an admin, which the owner may set, is by hand; an author\'s own post is not', got === 'info public.reviews update /  /  / ', got);
   got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
   ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
@@ -2816,9 +2841,9 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
   got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);
-  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users update', got);
+  ok('privilege columns: a policy that reads its own table fails today, and is by hand', got === 'info public.users insert, info public.users update', got);
   got = judge('not-circular', `${people}create policy o on public.users for all using (org = (select org from public.members where id = auth.uid()));`);
-  ok('privilege columns: one that reads another table does not', got === 'error public.users update', got);
+  ok('privilege columns: one that reads another table does not', got === 'error public.users insert, error public.users update', got);
   const crash = (more = '') => `${people}create table public.crashes (id uuid primary key, user_id uuid not null references auth.users (id)${more}, role public.user_role not null, report text);\nalter table public.crashes enable row level security;\ncreate policy o on public.crashes for insert with check (user_id = auth.uid());\n`;
   got = judge('copy-exists', crash().replace('create type', 'create type if not exists'));
   ok('privilege columns: an enum written with if not exists is read too', got === 'info public.crashes insert', got);
@@ -2855,6 +2880,48 @@ const fileOf = (f) => f.where.locations[0].file;
   const unread = await flagged([]);
   ok('live-db: a table whose columns were not read is not known to belong to nobody', unread?.severity === 'info', unread?.severity);
   ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
+}
+
+// SQL written for Supabase and kept outside supabase/, applied by hand or by
+// another tool.
+{
+  const { projects } = await import('../lib/supabase.js');
+  const { run: functionsIn } = await import('../checks/functions.js');
+  const dirOf = (name) => join(UNIT, 'sql-elsewhere', name);
+  const sql = "create table public.orders (id uuid primary key, user_id uuid references auth.users (id));\nalter table public.orders enable row level security;\ncreate policy own on public.orders for select to authenticated using (user_id = auth.uid());\n";
+  const open = "create function public.wipe() returns void language sql security definer set search_path = '' as $$ delete from public.orders $$;\n";
+  const client = JSON.stringify({ name: 'a', dependencies: { '@supabase/supabase-js': '2.0.0' } });
+  const plain = JSON.stringify({ name: 'a', dependencies: { pg: '8.0.0' } });
+  const make = (name, files) => {
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dirOf(name), f)), { recursive: true }); writeFileSync(join(dirOf(name), f), text); }
+    return projects(dirOf(name)).map((p) => `${p.dir}: ${p.migrations.map((f) => f.slice(p.dir.length + 1)).join(' ')}`).join('; ');
+  };
+  for (const [how, want, files] of [
+    ['numbered files in the order of their names, without the way back', 'packages/db/migrations: 001_a.sql 002_b.sql', { 'package.json': client, 'packages/db/migrations/002_b.sql': open, 'packages/db/migrations/001_a.sql': sql, 'packages/db/migrations/002_b.down.sql': 'drop function public.wipe();', 'packages/db/migrations/down/001_a.sql': sql }],
+    ['a schema.sql with nothing numbered by it', 'db: schema.sql', { 'package.json': client, 'db/schema.sql': sql + open, 'db/seed.sql': "insert into auth.users values ('1');" }],
+    ['the numbered files and not a schema.sql that repeats them', 'database/migrations: 001_a.sql', { 'package.json': client, 'database/schema.sql': sql, 'database/migrations/001_a.sql': sql }],
+    ['nothing where no Supabase client is used', '', { 'package.json': plain, 'db/migrations/001_a.sql': sql + open }],
+    ['nothing where the package it is in has no client, though another has', '', { 'package.json': plain, 'web/package.json': client, 'gateway/package.json': plain, 'gateway/sql/schema.sql': sql + open }],
+    ['what a workspace of several packages keeps by them', 'database: schema.sql', { 'package.json': plain, 'web/package.json': client, 'database/schema.sql': sql + open }],
+    ['nothing where only a comment has its names', '', { 'package.json': client, 'db/migrations/001_a.sql': '-- not granted to authenticated\ncreate table orders (id int);' }],
+    ['nothing where the SQL has none of its names', '', { 'package.json': client, 'db/migrations/001_a.sql': 'create table orders (id int);' }],
+    ['nothing in a test or an example', '', { 'package.json': client, 'test/db/migrations/001_a.sql': sql + open, 'examples/shop/schema.sql': sql + open }],
+    ['only the CLI\'s own where it has migrations', 'supabase: migrations/20260101000000_a.sql', { 'package.json': client, 'supabase/migrations/20260101000000_a.sql': sql, 'db/migrations/001_a.sql': sql + open }],
+  ]) {
+    const got = make(how.replace(/\W/g, '-'), files);
+    ok(`supabase: SQL outside supabase/: ${how}`, got === want, got);
+  }
+  const found = functionsIn(dirOf('a-schema-sql-with-nothing-numbered-by-it')).findings.map((f) => `${f.severity} ${f.kerckhoffs.function}`).join();
+  ok('supabase: a function that anyone may call there is a problem', /^error /.test(found), found);
+  const { run: policiesIn } = await import('../checks/rls-permissive.js');
+  const form = "insert into storage.buckets (id, name, public) values ('docs', 'docs', false);\ncreate table public.signups (id uuid primary key, email text);\nalter table public.signups enable row level security;\ncreate policy join_in on public.signups for insert to anon with check (true);\ncreate policy fix_it on public.signups for update to anon using (true);\n";
+  const forms = (name, files) => { make(name, { 'package.json': client, ...files }); return policiesIn(dirOf(name)).findings.map((f) => `${f.severity} ${f.check}${f.kerckhoffs.commands ? ` ${f.kerckhoffs.commands}` : ''}`).sort().join(', '); };
+  let got = forms('form', { 'db/schema.sql': sql.split('create policy')[0] + form });
+  ok('supabase: there, a form open to all and a table no brief names are by hand; an update open to all is a problem', got === 'error rls-permissive update, info brief-missing, info brief-missing, info brief-missing, info rls-permissive insert', got);
+  got = forms('form-briefed', { 'db/schema.sql': form, 'kerckhoffs.brief.json': JSON.stringify({ brief: 1, tables: {} }) });
+  ok('supabase: where there is a brief, what it leaves out is a warning there too', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
+  got = forms('form-cli', { 'supabase/migrations/20260101000000_a.sql': form });
+  ok('supabase: and in the CLI\'s own migrations nothing changes', got === 'error rls-permissive insert, error rls-permissive update, warning brief-missing, warning brief-missing', got);
 }
 
 // ---- dependency-advisory: a lockfile of a test's own app ----

@@ -37,6 +37,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { who } from './rls-disabled.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
 import { scoped, policyFix, nextMigration } from '../lib/fix.js';
 
 export const CHECK = 'rls-permissive';
@@ -108,6 +109,9 @@ export function run(root) {
         if (near) notes.push(`${briefFile}: ${name} has no column ${c}; ${near} differs only by case (an unquoted name is folded to lower case, a quoted one keeps its case), and the brief compares names exactly`);
       }
     }
+    // With no brief, SQL found outside supabase/ shows neither that all of it
+    // is applied nor what is meant: a sign-up form is open to all on purpose.
+    const say = (f, meant) => findings.push(p.elsewhere && !briefFile && meant ? byHand(f, 'it is in SQL kept outside supabase/, and no brief says who it is for') : f);
     let count = 0;
     for (const t of state.tables.values()) perFile(gaps, t.created.file, () => {
       const id = qualified(t);
@@ -115,7 +119,7 @@ export function run(root) {
       if (!roles.length) return;
       const entry = brief?.tables?.[id] ?? null;
       if (!entry && !briefGaps.length) {
-        findings.push(finding({
+        say(finding({
           specialist: 'kerckhoffs',
           check: MISSING,
           severity: 'warning',
@@ -126,7 +130,7 @@ export function run(root) {
           rules: ['AUZ-10'],
           where: { locations: [placeOf({ at: t.created })], resources: [{ kind: 'table', name: id }] },
           extension: checked({ strength: 'MUST', cwe: [], top10: ['A06:2025'], asvs: ['v5.0.0-8.1.1'], supabase: dir, table: id, access: 'undeclared', roles }, id),
-        }));
+        }), true);
       }
       if (!t.rls.on) return;
       count++;
@@ -140,14 +144,14 @@ export function run(root) {
           if (v.hit) hit.push({ role, r: v.hit });
           if (v.closed) closed.push({ role, policies: v.closed });
         }
-        if (hit.length) findings.push(report(p, t, entry, cmd, hit, brief));
+        if (hit.length) say(report(p, t, entry, cmd, hit, brief), cmd === 'insert' && hit.every((h) => h.r.gate === 'check'));
         if (closed.length) {
           const ps = [...new Set(closed.flatMap((c) => c.policies))];
           notes.push(`${id}, ${cmd} (as ${closed.map((c) => c.role).join(' and ')}): policy ${quoteList(ps)} at ${ps.map((x) => `${x.at.file}:${x.at.line}`).join(', ')} reads auth.users and fails closed: no client role can read auth.users, so every request this policy guards errors`);
         }
       }
     });
-    const bucketCount = buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, notes, gaps });
+    const bucketCount = buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, say, notes, gaps });
     judged.push({ supabase: dir, brief: briefFile, tables: count, buckets: bucketCount });
   });
   return { findings, run: { judged, notes }, incomplete: gaps };
@@ -334,7 +338,7 @@ function permissive(p, t, entry, cmd, hit, brief = null, bucket = null) {
 // not declare is a brief-missing warning; a public bucket whose read half
 // is not public is an error, since its files are served by URL to anyone
 // whatever the policies say.
-function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, notes, gaps }) {
+function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, say, notes, gaps }) {
   const objects = state.storage.objects;
   const policies = [...objects.policies.values()].map((x) => {
     const u = bucketOf(x.using);
@@ -360,7 +364,7 @@ function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, no
     const entry = declared[id] ?? null;
     const t = { ...objects, created: b.at, policies: new Map(policies.filter((x) => x.bucket === null || x.bucket === id).map((x) => [x.name, x])) };
     if (!entry && !briefGaps.length) {
-      findings.push(finding({
+      say(finding({
         specialist: 'kerckhoffs',
         check: MISSING,
         severity: 'warning',
@@ -371,7 +375,7 @@ function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, no
         rules: ['AUZ-10'],
         where: { locations: [placeOf({ at: b.at })], resources: [{ kind: 'bucket', name: id }] },
         extension: checked({ strength: 'MUST', cwe: [], top10: ['A06:2025'], asvs: ['v5.0.0-8.1.1'], supabase: dir, table: 'storage.objects', bucket: id, access: 'undeclared', roles: ROLES }, id),
-      }));
+      }), true);
     }
     count++;
     if (b.public && entry && halfFor(entry, true).access !== 'public') findings.push(publicBucket(p, dir, id, b, entry));

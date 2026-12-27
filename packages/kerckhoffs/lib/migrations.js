@@ -192,6 +192,16 @@ function updateStmt(state, c, at) {
   if (b) { b.public = pub; b.at = at; } else state.storage.buckets.set(id, { id, public: pub, at, phantom: true });
 }
 
+// A do block that revokes on functions, each by a statement it puts together:
+// which roles lose what is not followed, so those it names, or all there are
+// when it takes them from the catalogue, may be closed by it.
+function revokedInBlock(state, tokens, at) {
+  const text = tokens.map((t) => t.value).join(' ');
+  if (!/\brevoke\b[^;]*\bfunctions?\b/i.test(text)) return;
+  const all = /\bpg_proc\b|\binformation_schema\s*\.\s*routines\b/i.test(text);
+  for (const f of state.functions.values()) if (all || new RegExp(`(?<![\\w$])${f.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(text)) f.maybeClosed = at;
+}
+
 class Unreadable extends Error {}
 const fail = (msg) => { throw new Unreadable(msg); };
 
@@ -213,6 +223,7 @@ function apply(state, tokens, at) {
   // bodies anywhere, and quoted bodies of do blocks, functions and
   // procedures.
   const lead = tokens.slice(0, 4).map((t) => t.value);
+  if (lead[0] === 'do') revokedInBlock(state, tokens, at);
   const bodied = lead[0] === 'do' || (lead[0] === 'create' && (['function', 'procedure'].includes(lead[1]) || (lead[1] === 'or' && ['function', 'procedure'].includes(lead[3]))));
   if (tokens.some((t) => (t.type === 'dollar' || (bodied && t.type === 'string')) && RLS_TALK.test(t.value))) {
     const kind = tokens[0]?.value === 'do' ? 'a do block' : 'a function body';
@@ -861,6 +872,7 @@ function findFunction(state, n) {
 
 function setExecute(f, roleList, at, grant) {
   for (const r of roleList) (grant ? f.execute.set(r, at) : f.execute.delete(r));
+  if (grant && roleList.some((r) => r === 'public' || API_ROLES.includes(r))) f.maybeClosed = null;
 }
 
 // The options of a function as written, in any order around its body:
