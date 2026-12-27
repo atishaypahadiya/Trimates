@@ -1421,6 +1421,13 @@ const says = (name, check, files, expected) => { const got = saidOf(check, files
   const none = saidOf('csp-missing', csp("default-src 'self'; script-src 'nonce-abc' 'strict-dynamic'; object-src 'none'; frame-ancestors 'none'"));
   ok('csp-missing: a policy with a nonce and no base-uri is still a problem', /^problem vercel\.json:/.test(none), none);
 }
+{
+  const app = (body) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/login.js': body });
+  says('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), '');
+  says('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
+  says('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
+  says('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+}
 
 // Large file versions: searched in 1 MB windows that overlap by 8 KB, each
 // key counted once by its position.

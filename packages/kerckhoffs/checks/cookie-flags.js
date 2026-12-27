@@ -22,16 +22,23 @@
 // but a literal false (secure: process.env.NODE_ENV === 'production')
 // counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
 // declared in the file as an object) leave the cookie unjudged, with a
-// note. A cookie being cleared (maxAge: 0, clearCookie) is not judged.
+// note. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
+// one put on a request that is passed on, in a map or in a client's own jar:
+// no browser gets it. What @fastify/cookie is registered with as parseOptions
+// holds for every cookie of its project. A session cookie with all of Secure,
+// HttpOnly and SameSite and a plain name is to be checked by hand: the prefix
+// only stops a sibling subdomain, and __Host- rules out a Domain or a Path.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
-import { OUTPUT_DIRS } from '../lib/refs.js';
+import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
+import { isTool } from '../lib/aside.js';
 
 export const CHECK = 'cookie-flags';
 const CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
@@ -118,8 +125,26 @@ function parseSetCookie(text) {
 const get = (opts, ...keys) => { for (const k of keys) if (opts.has(k)) return opts.get(k).value; return undefined; };
 const on = (v) => v !== undefined && v !== false && v !== 'false';
 
+// register(cookie, { parseOptions: { httpOnly: true, secure: true } }): what
+// setCookie() starts from, or null.
+function fastifyDefaults(tokens, text) {
+  const name = text.match(/(?:import\s+|(?:const|let|var)\s+)([\w$]+)\s*(?:from\s*|=\s*require\(\s*)['"]@fastify\/cookie['"]/)?.[1];
+  if (!name) return null;
+  const consts = constsOf(tokens);
+  for (let i = 0; i + 4 < tokens.length; i++) {
+    if (!isName(tokens[i], 'register') || !isPunct(tokens[i + 1], '(') || !isName(tokens[i + 2], name)) continue;
+    const close = closing(tokens, i + 1);
+    const opts = close < 0 ? null : optionsOf(tokens, parts(tokens, i + 1, close)[1], consts);
+    const of = opts?.get('parseOptions');
+    const own = of?.value?.object !== undefined ? objectAt(tokens, of.value.object, consts.objects) : null;
+    if (own) return own;
+  }
+  return null;
+}
+const RESPONSE = /^(?:res|response|reply|resp|ctx|c)$/;
+
 // The cookies the file sets: [{ at, name, lib, secure, httpOnly, sameSite, credential, unreadable }].
-function cookiesIn(tokens, text) {
+function cookiesIn(tokens, text, base = null) {
   const consts = constsOf(tokens);
   const out = [];
   const imported = (pkg) => {
@@ -148,6 +173,10 @@ function cookiesIn(tokens, text) {
       credential: credential ?? (name !== null && CREDENTIAL.test(name) && !NOT_CREDENTIAL.test(name)),
     });
   };
+  const start = { secure: on(base?.get('secure')?.value), httpOnly: on(base?.get('httpOnly')?.value), sameSite: ((v) => (v === true ? 'strict' : v || null))(base?.get('sameSite')?.value) };
+  const maps = new Set([...text.matchAll(/\b([A-Za-z_$][\w$]*)\s*(?::\s*Map<[^=;)]*?>?\s*)?=\s*new Map\b/g), ...text.matchAll(/\b([A-Za-z_$][\w$]*)\s*:\s*Map</g)].map((m) => m[1]));
+  // request.cookies.set(name, value): the request handed on to the page.
+  const sent = (at) => isPunct(tokens[at - 1], '.') && isName(tokens[at - 2], ['req', 'request']);
   const NONE = { secure: false, httpOnly: false, sameSite: null };
   // const store = await cookies(); store.set(...)
   const stores = [...text.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?cookies\(\s*\)/g)].map((m) => m[1]);
@@ -170,11 +199,14 @@ function cookiesIn(tokens, text) {
     const dotted = isPunct(tokens[i - 1], '.') || isPunct(tokens[i - 1], '?.');
     // res.cookie(name, value, opts), reply.setCookie(...)
     if (dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2) {
-      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, args[2], consts), NONE);
+      // sessions.setCookie(res, token): a helper, judged where it sets it.
+      if (args[0][0] === args[0][1] && tokens[args[0][0]].type === 'name' && RESPONSE.test(tokens[args[0][0]].value) || /jar$/i.test(tokens[i - 2]?.value ?? '')) continue;
+      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, args[2], consts), t.value === 'setCookie' ? start : NONE);
       continue;
     }
     // cookies().set(...), response.cookies.set(...), cookieStore.set(...)
     if (dotted && t.value === 'set' && (isName(tokens[i - 2], ['cookies', 'cookieStore', 'jar', ...stores]) || callsCookies(i - 2))) {
+      if (sent(i - 2) || maps.has(tokens[i - 2].value)) continue;
       if (args.length === 1 && isPunct(tokens[args[0][0]], '{')) {
         const opts = optionsOf(tokens, args[0], consts);
         const n = opts?.get('name')?.value;
@@ -231,14 +263,21 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let cookies = 0;
-  for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
+  const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)) && !isTool(f));
+  const starts = new Map();
+  for (const file of files) if (!TESTY.test(file)) try {
+    const text = decode(readFileSync(join(root, file)));
+    const own = text.includes('@fastify/cookie') && text.includes('parseOptions') ? fastifyDefaults(tokenize(text), text) : null;
+    if (own) starts.set(projectOf(root, file), own);
+  } catch {}
+  for (const file of files) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
     if (!/cookie|session/i.test(text)) return;
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    for (const c of cookiesIn(tokens, text)) {
+    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null)) {
       cookies++;
       const t = tokens[c.at];
       const label = c.name ?? 'a cookie';
@@ -251,15 +290,16 @@ export function run(root) {
       const same = typeof c.sameSite === 'string' ? c.sameSite.toLowerCase() : null;
       if (!same) { missing.push('SameSite'); rules.add('HDR-12'); } else if (same === 'none' && !c.secure) { missing.push('Secure, which SameSite=None needs'); rules.add('HDR-12'); }
       if (!missing.length) continue;
-      const must = rules.has('HDR-10') || rules.has('HDR-11');
+      const lone = c.credential && c.secure && c.httpOnly && !PREFIXED.test(c.name ?? '__Host-');
+      const must = c.credential && !(c.secure && c.httpOnly) || lone && missing.length === 1;
       const key = c.name ?? 'cookie';
       counts[key] = (counts[key] ?? 0) + 1;
       const locations = [{ file, line: t.line, column: t.column }];
       const ordered = ['HDR-10', 'HDR-11', 'HDR-12'].filter((r) => rules.has(r));
       const why = c.credential
-        ? `It carries the session${c.lib === 'express-session' || c.lib === 'cookie-session' || c.lib === 'iron-session' ? ` (${c.lib}'s cookie)` : ''}: without Secure it is sent over plain HTTP to anyone on the network; without a __Host- prefix a sibling subdomain can set or shadow it; without HttpOnly any injected script reads it.`
+        ? `It carries the session${c.lib === 'express-session' || c.lib === 'cookie-session' || c.lib === 'iron-session' ? ` (${c.lib}'s cookie)` : ''}: ${[!c.secure && 'without Secure it is sent over plain HTTP to anyone on the network', c.name !== null && !PREFIXED.test(c.name) && 'without a __Host- prefix a sibling subdomain can set or shadow it', !c.httpOnly && 'without HttpOnly any injected script reads it', !same && 'without SameSite, older browsers send it with requests from any site'].filter(Boolean).join('; ')}.`
         : 'Without SameSite, older browsers send it with requests from any site.';
-      findings.push(finding({
+      const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: must ? 'error' : 'warning',
         fingerprint: fingerprint(CHECK, file, key, String(counts[key])),
         message: `${file}:${t.line} sets ${c.name ? `the cookie ${c.name}` : 'a cookie'} (${c.lib}) without ${missing.join(', ')}. ${why} Set ${c.credential ? "Secure, HttpOnly, SameSite=Lax and Path=/, and name it __Host-" + (c.name && !PREFIXED.test(c.name) ? c.name.replace(/^[^A-Za-z0-9]+/, '') : 'session') : 'SameSite=Lax (or Strict)'}.`,
@@ -272,7 +312,8 @@ export function run(root) {
           top10: [must ? 'A02:2025' : 'A01:2025'],
           fix: { kind: 'guided', locations, note: c.credential ? `Set { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } and rename the cookie with the __Host- prefix (no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once.` : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
-      }));
+      });
+      findings.push(lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : f);
     }
   });
   return { findings, run: { cookies, notes }, incomplete: gaps };
