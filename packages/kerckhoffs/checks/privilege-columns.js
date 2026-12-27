@@ -193,6 +193,7 @@ function readsItself(tokens, t) {
 // are an organisation's, undefined when it is not there; values(table, column),
 // what the column may hold; copied(table, column), why it may be a copy of a
 // power kept elsewhere, or null.
+export const isTenanted = (columns) => [...columns].some((c) => TENANT.test(c));
 export function aboutOf(state) {
   const constraints = (t) => [...(t.constraints?.values() ?? [])];
   const unique = (t) => constraints(t).filter((c) => ['primary', 'unique'].includes(c.kind));
@@ -203,7 +204,7 @@ export function aboutOf(state) {
     || [...state.functions.values()].some((f) => f.body === null || tokensOf(f.body).some((w) => isId(w) && w.value === t.name))
     || [...state.relations.values()].some((r) => r.reads.some((n) => n.name === t.name));
   return {
-    tenanted: (id) => { const t = state.tables.get(id); return t?.columnsKnown ? [...t.columns].some((c) => TENANT.test(c)) : undefined; },
+    tenanted: (id) => { const t = state.tables.get(id); return t?.columnsKnown ? isTenanted(t.columns) : undefined; },
     values: (id, column) => { const t = state.tables.get(id); return t ? valuesOf(state.enums, t, column) : null; },
     copied: (id, column) => {
       const t = state.tables.get(id);

@@ -2601,6 +2601,33 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('privilege columns: a role that looks like a copy of the one on the person\'s own row is by hand, unless it is one for each person or something reads it', got === 'info public.crashes insert / error public.crashes insert / error public.crashes insert', got);
 }
 
+// --live-db: what only the migrations say may be older than the database, so it
+// lowers a finding there and never drops it.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-older');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_t.sql'), [
+    'create table public.profiles (id uuid primary key, role text);',
+    "create table public.chat (id uuid primary key, role text check (role in ('user', 'assistant')));",
+    "create function public.is_boss() returns boolean language sql as $$ select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin') $$;",
+    'create function private.org() returns text language sql as $$ select id::text from public.profiles where id = auth.uid() $$;',
+  ].join('\n'));
+  const own = '(id = auth.uid())';
+  const direct = "(EXISTS ( SELECT 1 FROM profiles p WHERE ((p.id = auth.uid()) AND (p.role = 'admin'::text))))";
+  const live = { chat: own, helped: 'is_boss()', direct, plain: own };
+  const cols = (n) => ['id', 'role'].map((c) => ['public', n, c, 't', 't', 't', 't']);
+  const probed = (extra = []) => probe(dir, { only: ['privilege-column-writable', 'function-definer-exposed'], db: { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? [] : sql.includes('p.prosecdef')
+    ? [['public', 'mine', 't', 't', 'sql', 'select id from public.profiles where id::text = private.org()', 'f', 't', 't', 't', 't', '']]
+    : sql.includes('pg_policies') ? Object.entries(live).flatMap(([n, q]) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', own, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', q, null]])
+      : sql.includes('has_any_column_privilege') ? [...Object.keys(live), 'profiles'].map((n) => ['public', n, 't', 't', 't', 't', 't', 't', 't']) : sql.includes('has_column_privilege') ? [...[...Object.keys(live), 'profiles'].flatMap(cols), ...extra] : [] }) } });
+  const got = Object.fromEntries((await probed()).findings.map((f) => [f.kerckhoffs.table ?? f.kerckhoffs.function, f.severity]));
+  ok('live-db: a chat role, a policy\'s helper and a function\'s helper known only from the migrations are by hand; a policy that says it all itself is a gate', JSON.stringify(got) === JSON.stringify({ 'public.mine': 'info', 'public.chat': 'info', 'public.helped': 'info', 'public.plain': 'error' }), JSON.stringify(got));
+  const tenant = (await probed([['public', 'profiles', 'org_id', 't', 't', 't', 't']])).findings.find((f) => f.kerckhoffs.table === 'public.direct');
+  ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
+}
+
 // ---- dependency-advisory: a lockfile of a test's own app ----
 {
   const dir = join(UNIT, 'advisory-place');
