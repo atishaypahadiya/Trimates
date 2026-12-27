@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
-import { commitFiles } from './commit-files.js';
+import { type CommitFiles, commitFiles } from './commit-files.js';
 import { dockerPlaces, follow, type Followed, fits } from './dockerfile.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
@@ -134,8 +134,8 @@ const at = (dir: string, rel: string) => (dir ? `${dir}/${rel}` : rel);
 const skipPart = (file: string) => file.split('/').slice(0, -1).find((p) => SKIP_DIRS.has(p) || EXAMPLE_NAME.test(p));
 const isPort = (n: number) => Number.isInteger(n) && n > 0 && n < 65536;
 
-function openRepo(root: string, commit: string): Repo | undefined {
-  const from = commitFiles(root, commit);
+function openRepo(root: string, commit: string | CommitFiles): Repo | undefined {
+  const from = typeof commit === 'string' ? commitFiles(root, commit) : commit;
   if (!from) return undefined;
   // A path that cannot be shown plainly is never shown, and so never part of an app.
   const files = from.files.filter((f) => !UNSAFE.test(f)).slice(0, MAX_TRACKED);
@@ -840,7 +840,7 @@ function examplesIn(repo: Repo, pkgs: Map<string, Pkg | undefined>, owned: Map<s
   return out.sort((a, b) => (a.from < b.from ? -1 : 1)).slice(0, 20);
 }
 
-export function findApps(root: string, scope: string, saved: Record<string, string>, commit = 'HEAD'): AppsFound {
+export function findApps(root: string, scope: string, saved: Record<string, string>, commit: string | CommitFiles = 'HEAD'): AppsFound {
   const found: AppsFound = { apps: [], skipped: [] };
   const repo = openRepo(root, commit);
   const s = posix.normalize(scope || '.').replace(/^\.\/?|\/$/g, '');
