@@ -2516,6 +2516,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the same link to a site', at('location.href = `https://shop.example/callback?token=${accessToken}`;'), 'problem');
   says(C, 'a link of a flow that emails a token', at('const u = `${site}/reset-password?token=${token}`;'), 'by hand');
   says(C, 'the same, said by the function', at("function unsubscribeUrl(token) { const u = new URL('/x', base); u.searchParams.set('token', token); return u; }"), 'by hand');
+  says(C, 'the same, said by the address it is set on', at("function send(token) { const u = new URL('/alerts/verify', base); u.searchParams.set('token', token); return mail(u); }"), 'by hand');
+  says(C, 'a token set on any other address', at("function send(token) { const u = new URL('/auth/callback', base); u.searchParams.set('token', token); return go(u); }"), 'problem');
   says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'problem');
   says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
   says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
@@ -2541,6 +2543,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a drawn password on a container that opens no port', db('', 'k3Jx9QpL2vTz'), 'problem');
   says(C, 'words in a compose file for development', db(open, 'postgres', 'compose.dev.yaml'), 'by hand');
   says(C, 'words in a file with a comment on development further down', db(`${open}  # for development\n  mail:\n    image: mail\n`), 'problem');
+  says(C, 'a value that says it is for development', db(open, 'devpassword'), 'by hand');
   says(C, 'a drawn password in a compose file for development', db(open, 'k3Jx9QpL2vTz', 'compose.dev.yaml'), 'problem');
   says(C, 'a switch', { 'compose.yaml': 'services:\n  db:\n    environment:\n      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"\n' }, 'nothing');
   says(C, 'words that sign tokens, on a service that opens no port', { 'compose.yaml': 'services:\n  api:\n    environment:\n      JWT_SECRET: supersecret\n' }, 'problem');

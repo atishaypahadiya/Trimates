@@ -78,7 +78,7 @@ function doubtInCompose(file, text, v, token) {
   const url = databaseUrl(v.value);
   if (url && v.services.some((s) => s.name.toLowerCase() === url.host)) return 'it is the password of a container in this file, which other machines reach only if that container opens a port, and whether this file is ever used on a server was not seen';
   if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return 'the value is made of words in a file that says it is for development, and whether it is ever used on a server was not seen';
-  if (v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:[^a-z]|$)/i.test(v.value)) return 'the value is made of words for a service that runs in development, and whether it is ever used on a server was not seen';
+  if (v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:elop\w*|pass\w*|secret|only)?(?:[^a-z]|$)/i.test(v.value)) return 'the value is made of words for a service that runs in development, and whether it is ever used on a server was not seen';
   if (/PASS/.test(token) && !v.svc.published) return 'the value is made of words, and the service opens no port to other machines, so only what runs beside it can use it';
   return null;
 }

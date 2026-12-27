@@ -338,6 +338,15 @@ export function indexOf(tokens, at) {
 }
 export const NOT_SEEN_SENT = 'it is in an object called params, and no HTTP call was seen to take that object, so whether it ends in an address was not seen';
 
+// The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
+function madeFrom(tokens, i) {
+  if (!isName(tokens[i], 'searchParams') || tokens[i - 2]?.type !== 'name') return '';
+  const name = tokens[i - 2].value;
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k + 2], 'new') && isName(tokens[k + 3], 'URL') && isPunct(tokens[k + 4], '('));
+  const to = tokens[d + 5];
+  return d >= 0 && (to?.type === 'str' || to?.type === 'tpl') ? to.value : '';
+}
+
 const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
 function settled(q, v, tokens, text) {
@@ -349,7 +358,7 @@ function settled(q, v, tokens, text) {
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
-    if (LINK.test(q.text ?? '') || LINK.test(inside)) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
   if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };
