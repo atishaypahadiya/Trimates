@@ -2519,6 +2519,19 @@ const fileOf = (f) => f.where.locations[0].file;
   }
   got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
   ok('functions: one that compares it in a condition does', got === '', got);
+  const wipe = fn('f', '', 'void', 'delete from public.links') + fn('g', '', 'void', 'delete from public.links');
+  const loop = (names, what) => `do $$ declare x text; begin foreach x in array array[${names}] loop execute format('${what}', x); end loop; end $$;\n`;
+  const away = 'revoke execute on function %s from public, anon, authenticated';
+  for (const [how, sql, want] of [
+    ['names it is by hand, and the others are not', wipe + loop("'public.f()'", away), 'error public.g, info public.f'],
+    ['takes it from the catalogue is by hand', `${wipe}do $$ declare x record; begin for x in select p.oid::regprocedure as sig from pg_proc p loop execute format('${away}', x.sig); end loop; end $$;\n`, 'info public.f, info public.g'],
+    ['only grants changes nothing', wipe + loop("'public.f()'", 'grant execute on function %s to service_role'), 'error public.f, error public.g'],
+    ['comes before it is made changes nothing', loop("'public.f()'", away) + wipe, 'error public.f, error public.g'],
+    ['is followed by a grant to anyone changes nothing', `${wipe}${loop("'public.f()'", away)}grant execute on function public.f() to anon;\n`, 'error public.f, error public.g'],
+  ]) {
+    got = judge(`block-${how.replace(/\W/g, '-')}`, table + sql);
+    ok(`functions: a do block that revokes and ${how}`, got === want, got);
+  }
   got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
   ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
   got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
