@@ -320,7 +320,9 @@ function handed(params, args) {
 // Request may be the one of a database's client.
 const typeName = (p) => { const t = unwrapped(p)?.typeAnnotation?.typeAnnotation; return t ? (t.type === 'TSTypeReference' ? t.typeName.name ?? '.' : '') : null; };
 const importedFrom = (program, name) => (program.body ?? []).find((s) => s.type === 'ImportDeclaration' && s.specifiers.some((q) => q.local.name === name))?.source.value ?? null;
-const typesIn = (n) => (!n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(typesIn) : [...(n.type === 'TSTypeReference' ? [n.typeName.name ?? n.typeName.left?.name] : /^TS(?:ImportType|TypeQuery)$/.test(n.type) ? [null] : /^(?:TSExpressionWithTypeArguments|TSInterfaceHeritage|TSClassImplements)$/.test(n.type) ? [n.expression.name ?? null] : []), ...Object.entries(n).flatMap(([k, v]) => (k === 'loc' ? [] : typesIn(v)))]);
+// What a method takes says nothing of what it is a method of.
+const SIGNATURE = /^TS(?:MethodSignature|FunctionType|CallSignatureDeclaration)$/;
+const typesIn = (n) => (!n || typeof n !== 'object' ? [] : Array.isArray(n) ? n.flatMap(typesIn) : [...(n.type === 'TSTypeReference' ? [n.typeName.name ?? n.typeName.left?.name] : /^TS(?:ImportType|TypeQuery)$/.test(n.type) ? [null] : /^(?:TSExpressionWithTypeArguments|TSInterfaceHeritage|TSClassImplements)$/.test(n.type) ? [n.expression.name ?? null] : []), ...Object.entries(n).flatMap(([k, v]) => (k === 'loc' || SIGNATURE.test(n.type) && /^param/.test(k) ? [] : typesIn(v)))]);
 const PLAIN_TYPES = /^(?:Promise|PromiseLike|Awaited|Date|Record|Partial|Required|Readonly|Pick|Omit|Exclude|Extract|NonNullable|ReturnType|Parameters|Array|ReadonlyArray|Map|ReadonlyMap|Set|ReadonlySet|Iterable|AsyncIterable|Uint8Array|ArrayBuffer|Buffer|URL|AbortSignal|Error)$/;
 // Whether a type leads to a package or a class, whose errors are then known of,
 // or to a name that was not found: only a shape that is all read says nothing.
@@ -335,7 +337,8 @@ function leadsOn(ev, m, type, depth = 0, seen = new Set()) {
     const from = importedFrom(m.program, name);
     if (!from) return !PLAIN_TYPES.test(name);
     const file = ev.modules?.resolve(m.file, from)?.file;
-    const to = file && ev.files.get(file);
+    // import type { Bells } from './kinds': nothing else may have read that file.
+    const to = file && ev.load(file);
     const called = m.program.body.flatMap((s) => (s.type === 'ImportDeclaration' ? s.specifiers : [])).find((q) => q.local.name === name)?.imported?.name;
     return !to?.program || !called || leadsOn(ev, to, { type: 'TSTypeReference', typeName: { name: called } }, depth + 1, seen);
   });

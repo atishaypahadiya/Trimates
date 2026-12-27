@@ -1429,7 +1429,8 @@ export const makeService = (deps: { sender: Loud; clock: any }) => {
 import postgres from 'postgres'
 export const sql = postgres(process.env.DATABASE_URL!)
 @@ file src/kinds.ts
-export interface Loud { ring(id: string, at: Date): Promise<void> }
+import type { Tone } from 'bell-ringer'
+export interface Loud { ring(id: string, at: Date, tone?: Tone): Promise<void> }
 @@ file src/routes.ts
 import { Hono } from 'hono'
 export function routes(service: any) {
