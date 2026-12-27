@@ -90,6 +90,7 @@ const CASES = [
   ['client-derived-value', 'whoever is no customer is refused', price("req.user.role !== 'customer'")],
   ['client-derived-value', 'the owner of a team sets the price', price("req.user.team.role !== 'owner'")],
   ['pii-in-url', 'a folder whose name only ends in e2e', "export const find = (email) => fetch(`https://api.example.com/users?email=${encodeURIComponent(email)}`);", false, 'web-e2e/db.ts'],
+  ['csp-missing', "a policy of Hono's with nothing in it", "import { Hono } from 'hono';\nimport { secureHeaders } from 'hono/secure-headers';\nconst site = new Hono();\nsite.use(secureHeaders({ contentSecurityPolicy: {} }));\nsite.get('/', (c) => c.render('Hi'));"],
   ['shell-exec', 'spawn with no shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn('ls', [req.body.d], { shell: false }); res.end(); });", true],
   ['shell-exec', 'spawn with a shell', "import { spawn } from 'node:child_process';\napp.post('/r', (req, res) => { spawn(`ls ${req.body.d}`, { shell: true }); res.end(); });"],
 ];
@@ -106,8 +107,10 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   let got;
   try { got = JSON.parse(readFileSync(out, 'utf8')); } catch { got = { status: p.stderr.slice(0, 200), findings: [] }; }
   const said = got.findings.filter((f) => f.check === check).length;
-  const good = got.status === 'complete' && !said === !!quiet;
-  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings)`}`);
+  // What is reported must not stand in the ledger as settled too.
+  const settled = quiet ? [] : (got.kerckhoffs?.proved ?? []).filter((x) => x.check === check);
+  const good = got.status === 'complete' && !said === !!quiet && !settled.length;
+  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ''})`}`);
   if (!good) failed++;
 });
 rmSync(TMP, { recursive: true, force: true });
