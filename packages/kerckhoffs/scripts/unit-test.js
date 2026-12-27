@@ -2565,6 +2565,37 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(P, 'the address of any other', vite('export const s = import.meta.env.VITE_DATABASE_URL;'), 'problem');
 }
 
+// secret-in-log: a credential the name of what is logged does not give away.
+{
+  const C = 'secret-in-log';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  says(C, 'a longer name for a token', at('console.log(`${email}: ${resetToken}`);'), 'problem');
+  says(C, 'a name that counts tokens or finds a page', at('console.log(maxTokens, nextPageToken, hasPassword, passwordHash);'), 'nothing');
+  says(C, 'a secret variable of the environment', at('console.log(process.env.STRIPE_SECRET_KEY);'), 'problem');
+  says(C, 'a plain variable of the environment', at('console.log(process.env.PORT, process.env.STRIPE_PUBLISHABLE_KEY);'), 'nothing');
+  says(C, 'every variable of the environment', at('console.log(process.env);'), 'problem');
+  says(C, 'whether a secret variable is set', at("console.log(process.env.STRIPE_SECRET_KEY ? 'set' : 'unset');"), 'nothing');
+  says(C, "a database's address", at("const url = process.env.DATABASE_URL;\nconnect(url);\nconsole.log('db', url);"), 'problem');
+  says(C, "the address of a database that is a file", at("const DATABASE_URL = process.env.DATABASE_URL ?? './shop.db';\nconnect(DATABASE_URL);\nconsole.log('db', DATABASE_URL);"), 'nothing');
+  says(C, 'a link with the token to reset a password', at('const link = `${site}/reset-password?token=${token}`;\nawait mail(link);\nconsole.log(link);'), 'problem');
+  says(C, 'a link with the number of an order', at('const link = `${site}/orders?id=${order.id}`;\nawait mail(link);\nconsole.log(link);'), 'nothing');
+  says(C, 'the link a sign-in library hands over to be emailed', at('export const o = { sendMagicLink: async ({ email, url }) => { console.log(email, url); } };'), 'problem');
+  says(C, 'any other url', at('export const o = { onVisit: async ({ email, url }) => { console.log(email, url); } };'), 'nothing');
+  says(C, 'an object that holds a key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nsend(config);\nconsole.log(config);'), 'problem');
+  says(C, 'the one part of it that is no key', at('const config = { port, apiKey: process.env.MAIL_API_KEY };\nconsole.log(config.port);'), 'nothing');
+  says(C, "Firebase's web config", at('const config = { apiKey: process.env.WEB_API_KEY, authDomain, projectId };\nconsole.log(config);'), 'nothing');
+  says(C, 'the body of a sign-in', at("app.post('/login', (req, res) => {\n  console.log(req.body);\n  const { email, password } = req.body;\n  check(email, password);\n});"), 'problem');
+  says(C, 'the body of an order', at("app.post('/orders', (req, res) => {\n  console.log(req.body);\n  const { sku, count } = req.body;\n  order(sku, count);\n});"), 'nothing');
+  const hook = "app.addHook('preHandler', (request, reply, done) => {\n  request.log.info({ body: request.body }, 'body');\n  done();\n});";
+  says(C, 'the body of every request, where one takes a password', { 'src/a.js': hook, 'src/login.js': 'export const login = (req) => { const { email, password } = req.body; return check(email, password); };\n' }, 'problem');
+  says(C, 'the body of every request, where none does', { 'src/a.js': hook, 'src/order.js': 'export const order = (req) => { const { sku } = req.body; return place(sku); };\n' }, 'nothing');
+  says(C, 'the header that signs in, asked for by name', at("console.log(c.req.header('Authorization'));"), 'problem');
+  says(C, 'another header asked for by name', at("console.log(c.req.header('X-Request-Id'));"), 'nothing');
+  says(C, 'not in production, asked of a function', at("if (!isProd(env)) { console.log(resetToken); return; }"), 'nothing');
+  says(C, 'a secret made only to be read off the screen', at("const sessionSecret = make();\nlogger.info('secret', sessionSecret);"), 'by hand');
+  says(C, 'a count called pass beside failN', at('console.log(`pass=${pass} fail=${failN}`);'), 'nothing');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
