@@ -312,6 +312,8 @@ export function aboutOf(state) {
     || [...state.functions.values()].some((f) => f.body === null || tokensOf(f.body).some((w) => isId(w) && w.value === t.name))
     || [...state.relations.values()].some((r) => r.reads.some((n) => n.name === t.name));
   return {
+    // Whether what the column may hold, by its own checks, names an admin.
+    mayHoldAdmin: (id, column) => constraints(state.tables.get(id) ?? {}).some((c) => c.check?.some((x) => isId(x) && x.value === column) && c.check.some((x) => x.type === 'string' && /(?:^|[:._-])(?:admin|owner|root|superuser)(?:$|[:._-])/i.test(x.value))),
     columns: (id) => { const t = state.tables.get(id); return t?.columnsKnown ? t.columns : undefined; },
     values: (id, column) => { const t = state.tables.get(id); return t ? valuesOf(state.enums, t, column) : null; },
     copied: (id, column) => {
@@ -521,7 +523,8 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
     for (const role of ROLES) {
       if (!reach(role, cmd)) continue;
       const may = writable(role, cmd);
-      const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
+      const named = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
+      const cols = named.length ? named : [...t.columns].filter((c) => /^(?:scopes?|permissions?)$/.test(c) && (may === '*' || may.has(c)) && about?.mayHoldAdmin(id, c));
       if (!cols.length) continue;
       const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
       const checkOf = (x) => x.check ?? (cmd === 'update' || x.cmd === 'all' ? x.using : null);
@@ -558,10 +561,12 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       // Postgres refuses a query whose policies lead back to the table they
       // are on, and an update of chosen rows takes the select policies too.
       const shown = t.policies.filter((x) => (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')));
+      const scopes = !named.length;
       const circular = shown.some((x) => readsItself(x.using, t)) && t.policies.some((x) => applies(x) && (readsItself(x.using, t) || readsItself(x.check, t)));
       const copies = open.map((c) => about?.copied(id, c) ?? null);
       const partly = letting.map(asks);
       if (circular) doubts.add('its policies read the table they are on, which Postgres refuses as infinite recursion, so today every such write fails; it opens as soon as that is repaired');
+      else if (scopes) doubts.add('its own check lets the column hold an admin\'s rights, and whether that is more than whoever writes the row already has was not followed');
       else if (copies.every(Boolean)) doubts.add(copies[0]);
       else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add('by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read');
       else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
@@ -589,7 +594,7 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       check: CHECK,
       severity: trig.length && reset ? 'info' : unseen ? 'warning' : 'error',
       fingerprint: fingerprint(CHECK, p.dir || '.', id, cmd),
-      message: `${id} lets ${roles.join(' and ')} ${verb} rows that ${pols.map((x) => `policy "${x.name}"`).join(' and ')} allow, and the ${verb} privilege covers ${cols.join(', ')}, which ${listFrom} names as granting power: ${who(p, roles)} can send ${example} and set ${cols.length === 1 ? 'it' : 'them'} on their own row, since the policy checks which row, not which columns.${unseenNote}${trigger} Revoke ${verb} on the table and grant it on the columns users may change; or pin ${cols.length === 1 ? 'the column' : 'each column'} in the policy's with check.`,
+      message: `${id} lets ${roles.join(' and ')} ${verb} rows that ${pols.map((x) => `policy "${x.name}"`).join(' and ')} allow, and the ${verb} privilege covers ${cols.join(', ')}, which ${cols.some((c) => protectedCols.includes(c)) ? `${listFrom} names as granting power` : 'may hold an admin\'s rights'}: ${who(p, roles)} can send ${example} and set ${cols.length === 1 ? 'it' : 'them'} on their own row, since the policy checks which row, not which columns.${unseenNote}${trigger} Revoke ${verb} on the table and grant it on the columns users may change; or pin ${cols.length === 1 ? 'the column' : 'each column'} in the policy's with check.`,
       floor: 'security',
       detection,
       rules: ['INP-03', 'AUZ-06'],

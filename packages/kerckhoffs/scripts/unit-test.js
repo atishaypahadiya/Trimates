@@ -2600,6 +2600,9 @@ const fileOf = (f) => f.where.locations[0].file;
   const all = (name, using, check = '') => judge(`all-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy a on public.seats for all to authenticated using (${using})${check && ` with check (${check})`};\n`);
   got = [all('open', 'user_id = auth.uid()'), all('pinned', "user_id = auth.uid() and role = 'member'"), all('admin', admin), all('checked', 'user_id = auth.uid()', 'false and role = null')].join(' / ');
   ok('privilege columns: using is the check of a for all policy that has none, for an insert too', got === 'error public.seats insert, error public.seats update /  /  / ', got);
+  const keys = (name, scopes, check) => judge(`keys-${name}`, `${profiles()}create table public.api_keys (id uuid primary key, org_id uuid, key_hash text, scopes text[], constraint c check (scopes <@ array[${scopes}]::text[]));\nalter table public.api_keys enable row level security;\ncreate policy k on public.api_keys for insert to authenticated with check (${check});\n`);
+  got = [keys('admin', "'read:all','admin:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('plain', "'read:all','write:all'", "org_id::text = (auth.jwt() ->> 'org_id')"), keys('gated', "'read:all','admin:all'", admin)].join(' / ');
+  ok('privilege columns: the scopes of a key that may hold admin are by hand, unless the policy asks for an admin', got === 'info public.api_keys insert /  / ', got);
   got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
   ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
@@ -2678,22 +2681,6 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: a table that belongs to organisations in the database, and not in the migrations, makes its admin no gate', tenant?.severity === 'info', tenant?.severity);
 }
 
-// ---- dependency-advisory: a lockfile of a test's own app ----
-{
-  const dir = join(UNIT, 'advisory-place');
-  const lock = JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/next': { version: '14.1.0' } } });
-  for (const at of ['', 'builder/test/shop/', 'latest/']) { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'package.json'), '{"name":"a","private":true}'); writeFileSync(join(dir, at, 'package-lock.json'), lock); }
-  const by = new Map();
-  for (const f of scan(dir, { only: ['dependency-advisory'] }).findings) by.set(fileOf(f), (by.get(fileOf(f)) ?? new Set()).add(f.severity));
-  const got = [...by].map(([f, s]) => `${f} ${[...s]}`).sort().join(', ');
-  ok('dependency-advisory: a version pinned only for a test\'s own app is by hand, anywhere else a problem', got === 'builder/test/shop/package-lock.json info, latest/package-lock.json error, package-lock.json error', got);
-}
-
-{
-  const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
-  checked(said.kerckhoffs, 'a.js');
-  ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
-}
 // SQL written for Supabase and kept outside supabase/, applied by hand or by
 // another tool.
 {
@@ -2727,6 +2714,22 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('supabase: a function that anyone may call there is a problem', /^error /.test(found), found);
 }
 
+// ---- dependency-advisory: a lockfile of a test's own app ----
+{
+  const dir = join(UNIT, 'advisory-place');
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/next': { version: '14.1.0' } } });
+  for (const at of ['', 'builder/test/shop/', 'latest/']) { mkdirSync(join(dir, at), { recursive: true }); writeFileSync(join(dir, at, 'package.json'), '{"name":"a","private":true}'); writeFileSync(join(dir, at, 'package-lock.json'), lock); }
+  const by = new Map();
+  for (const f of scan(dir, { only: ['dependency-advisory'] }).findings) by.set(fileOf(f), (by.get(fileOf(f)) ?? new Set()).add(f.severity));
+  const got = [...by].map(([f, s]) => `${f} ${[...s]}`).sort().join(', ');
+  ok('dependency-advisory: a version pinned only for a test\'s own app is by hand, anywhere else a problem', got === 'builder/test/shop/package-lock.json info, latest/package-lock.json error, package-lock.json error', got);
+}
+
+{
+  const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
+  checked(said.kerckhoffs, 'a.js');
+  ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
+}
 
 rmSync(UNIT, { recursive: true, force: true });
 
