@@ -47,6 +47,7 @@ const LOCAL_SPEC = /^(?:workspace:|file:|link:|portal:|npm:|git\+|git:|github:|g
 const CDN = /^(?:https?:)?\/\/(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|code\.jquery\.com|stackpath\.bootstrapcdn\.com|maxcdn\.bootstrapcdn\.com|cdn\.skypack\.dev|esm\.sh|ajax\.googleapis\.com|cdn\.datatables\.net)\//i;
 const TRIAL = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|(?:__)?fixtures?(?:__)?|(?:__)?mocks?(?:__)?|examples?|samples?|benchmarks?)(?:\/|$)/i;
 const SCAFFOLD = /(?:^|\/)(?:templates?|scaffolds?)(?:\/|$)/i;
+const isApp = (pkg) => pkg.private === true || !['main', 'module', 'exports', 'bin', 'files', 'publishConfig'].some((k) => k in pkg);
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 
 // What a lockfile resolved: has(name), and scope(s), whether it has any
@@ -137,8 +138,9 @@ export function run(root) {
   const manifests = walk(root, (n) => n === 'package.json').filter(outside);
   // A regular file inside the root with no symlink on the way, as walk() reads.
   const exists = (f) => within(root, join(root, f));
-  const readLock = (l) => decode(readFileSync(join(root, l)));
+  const readText = (l) => decode(readFileSync(join(root, l)));
   const resolvers = new Map();
+  let samples = null;
   // Why a manifest with no lockfile may be one that nobody installs to serve
   // anyone, or null.
   const seldomInstalled = (dir, pkg, deps) => {
@@ -146,7 +148,11 @@ export function run(root) {
     const inPackage = manifests.some((m) => m !== `${dir}/package.json` && (m === 'package.json' || dir.startsWith(`${posix.dirname(m)}/`)));
     if (dir && inPackage && TRIAL.test(dir)) return 'it stands among the tests, fixtures or examples of another package, and whether it is ever installed to serve anyone is not known';
     if (dir && inPackage && SCAFFOLD.test(dir)) return 'it stands among the templates of another package, and a template is copied into a new project, whose own first install writes the lockfile';
-    if (dir && !Object.keys(pkg.scripts ?? {}).length && !walk(join(root, dir)).some((f) => f !== 'package.json')) return 'there is no script in it and no code beside it, so nothing here shows that it is ever installed';
+    // One alone may be all that a server is given; samples come in sets.
+    samples ??= new Set(manifests.map((m) => posix.dirname(m)).filter((d) => {
+      try { const p = JSON.parse(readText(`${d}/package.json`)); return d !== '.' && isApp(p) && !Object.keys(p.scripts ?? {}).length && (p.dependencies || p.devDependencies) && !walk(join(root, d)).some((f) => f !== 'package.json'); } catch { return false; }
+    }));
+    if (samples.has(dir) && samples.size > 1) return `it has no script and no code beside it, like ${samples.size - 1} more here, so these may be samples that nobody installs`;
     return null;
   };
   for (const file of manifests) perFile(gaps, file, () => {
@@ -165,11 +171,10 @@ export function run(root) {
       const found = inDir(d);
       if (!found.length) continue;
       const member = memberOf(root, d, dir);
-      locks.push(...found.filter((l) => member || !UNREAD.has(posix.basename(l)) && perFile(gaps, l, () => installs(l, readLock(l), d ? dir.slice(d.length + 1) : dir), false)));
+      locks.push(...found.filter((l) => member || !UNREAD.has(posix.basename(l)) && perFile(gaps, l, () => installs(l, readText(l), d ? dir.slice(d.length + 1) : dir), false)));
     }
-    const app = pkg.private === true || !['main', 'module', 'exports', 'bin', 'files', 'publishConfig'].some((k) => k in pkg);
     const keptOut = locks.length && locks.every((l) => !(index.paths?.has(l) ?? false) && ignored(l)) ? locks[0] : null;
-    if (app && (!locks.length || keptOut)) {
+    if (isApp(pkg) && (!locks.length || keptOut)) {
       const said = push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
         keptOut
           ? `${keptOut} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
@@ -183,7 +188,7 @@ export function run(root) {
     let unread = 0;
     for (const l of locks) {
       if (UNREAD.has(posix.basename(l))) { unread++; notes.push(`${l}: ${posix.basename(l) === 'bun.lockb' ? 'binary, ' : ''}not read; ${file}'s dependencies are not compared with it`); continue; }
-      if (!resolvers.has(l)) resolvers.set(l, perFile(gaps, l, () => resolvedBy(l, readLock(l)), null));
+      if (!resolvers.has(l)) resolvers.set(l, perFile(gaps, l, () => resolvedBy(l, readText(l)), null));
       if (resolvers.get(l)) read.push({ file: l, ...resolvers.get(l) }); else unread++;
     }
     if (!read.length) return;

@@ -2409,14 +2409,16 @@ const fileOf = (f) => f.where.locations[0].file;
   p = project('aube', { 'package.json': both, 'aube-lock.yaml': pnpm('zod@3.0.0') });
   ok('dependencies: aube\'s lockfile, which is in pnpm\'s format, counts and is read', p.said === 'warning missing-package|package.json|stripe', p.said);
   const lone = app({ jest: '^29.0.0' }, { scripts: undefined });
+  p = project('lone', { 'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old, 'admin/package.json': lone, 'lib/package.json': { name: 'l', main: 'a.js', dependencies: { ms: '2.0.0' } } });
+  ok('dependencies: one manifest with nothing beside it may be all that a server is given, and is a problem', p.said === 'warning lockfile-missing|admin', p.said);
   p = project('places', {
     'package.json': app({ zod: '3.0.0' }), 'package-lock.json': old,
     'test/fixture/web/package.json': lone, 'examples/vite/package.json': app({ vite: '^8.0.0' }), 'packages/cli/templates/next/package.json': app({ next: '^15.0.0' }),
-    'rules/no-jest/package.json': lone, 'scripts/i18n/package.json': app({ '@types/node': '^25.0.0' }),
+    'rules/no-jest/package.json': lone, 'rules/no-radix/package.json': lone, 'scripts/i18n/package.json': app({ '@types/node': '^25.0.0' }),
     'deploy/api/package.json': app({ fastify: '^5.0.0' }), 'runner/package.json': lone, 'runner/run.js': '', 'templates-service/package.json': app({ next: '^15.0.0' }),
     'ui/package.json': { name: 'ui', publishConfig: { access: 'public' }, dependencies: { zod: '^3.0.0' } },
   });
-  ok('dependencies: fixtures, examples, templates, type declarations and a manifest with nothing beside it are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
+  ok('dependencies: fixtures, examples, templates, type declarations and a set of manifests with nothing beside them are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'rules/no-radix', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
 }
 
 // ---- jwt-unverified: whose token it is, and whether the code runs ----
