@@ -27,7 +27,9 @@
         "pg",
         "prisma",
         "supabase-js",
-        "drizzle"
+        "drizzle",
+        "nodemailer",
+        "resend"
       ],
       "description": "The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client."
     },
