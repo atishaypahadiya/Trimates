@@ -235,7 +235,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         if (m.index > 0 && /[\w(."$]/.test(whereText[m.index - 1])) continue;
         const t = colOf(m[1], m[2]);
         const c = t?.columns.get(m[2]);
-        if (!t || c.low) continue;
+        if (!t || c.low || c.flag && /=\s*$/.test(m[0]) && /^\s*[01]\b/.test(whereText.slice(m.index + m[0].length))) continue;
         if (!filters.has(t)) filters.set(t, []);
         if (!filters.get(t).includes(m[2])) filters.get(t).push(m[2]);
       }

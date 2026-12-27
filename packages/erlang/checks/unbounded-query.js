@@ -298,12 +298,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const where = low.match(/\bwhere\b([\s\S]*?)(?:\border\s+by\b|\bgroup\s+by\b|\bfor\s+update\b|$)/);
     const pinned = new Set();
     if (where && !/\bor\b/.test(where[1])) {
-      for (const m of where[1].matchAll(/(?:"?(\w+)"?\.)?"?(\w+)"?\s*=\s*(any\s*\(|\$\d+|__hole\d+__|''|\d+)/g)) {
+      for (const m of where[1].matchAll(/(?:"?(\w+)"?\.)?"?(\w+)"?(?:\s*=\s*(any\s*\(|\$\d+|__hole\d+__|''|\d+)|\s+(in)\s*\(\s*\$?(?:\d|__hole))/g)) {
         const table = m[1] ? tables.get(m[1]) : from[1];
         const alias = m[1] ?? from[2] ?? from[1];
         if (!held.has(alias)) held.set(alias, new Set());
-        const given = /^(?:\$|__hole)/.test(m[3]);
-        const list = /^any/.test(m[3]);
+        const given = /^(?:\$|__hole)/.test(m[3] ?? '');
+        const list = !!m[4] || /^any/.test(m[3]);
         if (!list) held.get(alias).add(m[2]);
         if (uniqueColumns(table).has(m[2]) || keyHeld(tableNamed(schema, table), [...held.get(alias)])) pinned.add(alias);
         if ((given || list) && (OWNER.test(m[2]) || list || tableNamed(schema, table)?.fks.some((fk) => fk.cols.length === 1 && fk.cols[0] === m[2]))) one ??= m[2];

@@ -160,7 +160,10 @@ function parseSql(raw, file, tables) {
     const col = ident(m[1]);
     const type = m[2].toLowerCase().replace(/"/g, '');
     const s = item.toLowerCase();
-    t.columns.set(col, { type, ...at(pos), low: LOW_SELECTIVITY_SQL.test(type) });
+    // SQLite keeps yes and no as numbers. A counter starts at 0 too, so the
+    // query has to compare with 0 or 1 as well before it is taken for one.
+    const flag = /int/.test(type) && /\bdefault\s+\(?[01]\)?(?![\d.])/.test(s);
+    t.columns.set(col, { type, ...at(pos), low: LOW_SELECTIVITY_SQL.test(type), ...(flag ? { flag } : {}) });
     if (/\bprimary\s+key\b/.test(s)) t.indexes.push({ cols: [col], unique: true, file, line: at(pos).line });
     else if (/\bunique\b/.test(s)) t.indexes.push({ cols: [col], unique: true, file, line: at(pos).line });
     const r = s.match(/\breferences\s+(?:"?\w+"?\.)?"?(\w+)"?/);
