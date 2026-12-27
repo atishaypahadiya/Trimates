@@ -45,6 +45,7 @@ import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { byHand } from '../lib/by-hand.js';
+import { SESSION, signsIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { around, onlyInDevelopment } from '../lib/runs-when.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, hasInput, judgeApps, opens, opposite, place, find } from '../lib/app/judge.js';
@@ -92,9 +93,6 @@ const CLIENT_SAFE = new Set(['issues', 'flatten', 'format', 'errors', 'status', 
 const SECRET_NAME = /^(?:password|passwd|pwd|pass|token|accessToken|access_token|refreshToken|refresh_token|idToken|secret|clientSecret|apiKey|api_key|apikey|authorization|cookie|cookies|session|sessionId|session_id|sid|jwt|otp|privateKey|private_key)$/i;
 const MASK = /mask|redact|hash|scrub|truncate|censor|obfuscate|present/i;
 const LOG_OWNER = /^(?:console|logger|log|winston|pino)$/;
-const SESSION = /^(?:session|session_?id|sid)$/i;
-// What a file that has the visitor's own session in hand reads it from.
-const SIGNED_IN = /\bcookies?\b|\breq(?:uest)?\.session|\bget(?:Server)?Session\b|\bjwt\b|\bauth\s*\(|(?:express|iron)-session/i;
 const COMMAND = /(?:^|\/)(?:scripts?|cli|commands)\/|(?:^|[/.-])cli\.[cm]?[jt]s$/;
 const IN_BROWSER = /^\s*['"]use client['"]|\buse(?:State|Effect|Ref|Callback|Memo|Reducer)\s*[<(]|\bwindow\.|\bdocument\./m;
 // Calls that give back what they are given, in another form.
@@ -887,7 +885,7 @@ function secretInLog(file, tokens, push, text) {
           // Beside a count of those that failed, pass is a count too.
           if (last === 'pass' && arg.some((y) => y.type === 'name' && /^fail(?:ed|s|ures)?$/.test(y.value))) { k = end; continue; }
           const why = into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
-            : SESSION.test(last) && !SIGNED_IN.test(text) ? 'nothing in this file reads a cookie or a sign-in, so it may be the id of a record that is called a session and opens nothing'
+            : SESSION.test(last) && !signsIn(text) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
           if (why) unsure ??= { what: name, why }; else what = name;

@@ -2495,6 +2495,35 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the value written out', at('console.log(JSON.stringify({ password }));'), 'problem');
 }
 
+// secret-in-url and pii-in-url: what becomes part of an address.
+{
+  const C = 'secret-in-url';
+  const at = (text, file = 'src/a.js') => ({ [file]: `${text}\n` });
+  const form = 'new URLSearchParams({ client_id: id, client_secret: clientSecret })';
+  says(C, 'a form given to a post as its data', at(`await CapacitorHttp.post({ url: 'https://idp.example/token', data: ${form}.toString() });`), 'nothing');
+  says(C, 'a form given to a post as its second argument', at(`await axios.post('https://idp.example/token', ${form});`), 'nothing');
+  says(C, 'a form written to a request', at(`const body = ${form}.toString();\nconst req = https.request({ headers: { 'Content-Length': Buffer.byteLength(body) } });\nreq.write(body);`), 'nothing');
+  says(C, 'the same form behind a ?', at(`await fetch(\`https://idp.example/token?\${${form}}\`);`), 'problem');
+  says(C, 'the form of an OAuth token request, handed on', at("await postToken(new URLSearchParams({ client_secret: clientSecret, grant_type: 'authorization_code' }));"), 'by hand');
+  says(C, 'a form handed on that names no grant', at(`await postToken(${form});`), 'problem');
+  says(C, 'the address an authenticator app reads', at('const u = `otpauth://totp/Shop?secret=${secret}`;'), 'nothing');
+  says(C, 'a link that opens an app', at('location.href = `shop://callback?token=${accessToken}`;'), 'by hand');
+  says(C, 'the same link to a site', at('location.href = `https://shop.example/callback?token=${accessToken}`;'), 'problem');
+  says(C, 'a link of a flow that emails a token', at('const u = `${site}/reset-password?token=${token}`;'), 'by hand');
+  says(C, 'the same, said by the function', at("function unsubscribeUrl(token) { const u = new URL('/x', base); u.searchParams.set('token', token); return u; }"), 'by hand');
+  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'problem');
+  says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
+  says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
+  says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'nothing');
+  const P = 'pii-in-url';
+  says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
+  says(P, 'params of a call that is not HTTP', at("api.proxy({ action: 'find', params: { type: 'customer', email } });"), 'by hand');
+  says(P, 'params of a get', at("axios.get('/api/me', { params: { email: user.email } });"), 'problem');
+  says(P, 'params of a get with a type argument', at("api.get<Me>('/api/me', { ...more, params: { email: user.email } });", 'src/a.ts'), 'problem');
+  says(P, 'after production has left', at("app.get('/dev', (req, reply) => {\n  if (process.env.NODE_ENV === 'production') return reply.code(404).send();\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'nothing');
+  says(P, 'the same with no such line', at("app.get('/dev', (req, reply) => {\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
