@@ -2419,6 +2419,36 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('dependencies: fixtures, examples, templates, type declarations and a manifest with nothing beside it are by hand; what is deployed is a problem', p.said === [...['examples/vite', 'packages/cli/templates/next', 'rules/no-jest', 'scripts/i18n', 'test/fixture/web'].map((d) => `info lockfile-missing|${d}`), ...['deploy/api', 'runner', 'templates-service'].map((d) => `warning lockfile-missing|${d}`)].join(', '), p.said);
 }
 
+// ---- jwt-unverified: whose token it is, and whether the code runs ----
+{
+  const judge = (name, files) => {
+    const dir = join(UNIT, `jwt-${name}`);
+    for (const [f, body] of Object.entries({ 'package.json': '{"name":"a","private":true}', ...files })) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), body); }
+    return scan(dir, { only: ['jwt-unverified'] }).findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).join(', ');
+  };
+  const page = "import { jwtDecode } from 'jwt-decode';\nimport { api } from '@/lib/api';\nexport default function Page() {\n  const token = localStorage.getItem('token') || '';\n  const id = jwtDecode(token).sub;\n  return () => api.post('/salons', { id });\n}\n";
+  ok('jwt: a page marked use client is the client, whatever it posts', judge('use-client', { 'app/page.jsx': `'use client';\n${page.replace("localStorage.getItem('token') || ''", 'readToken()')}` }) === '');
+  ok('jwt: a token read from the device\'s own storage is not a caller\'s', judge('storage', { 'src/a.js': page }) === '');
+  const store = (from) => `import * as SecureStore from 'expo-secure-store';\nimport { jwtDecode } from 'jwt-decode';\nexport const useAuth = create((set) => ({\n  restore: async () => {\n    try {\n      const stored = ${from};\n      if (stored) { const d = jwtDecode(stored); if (d.exp > 1) return; }\n    } catch (e) { console.error(e); }\n  },\n  login: async (c) => { await api.post('/auth/login', c); },\n}));\n`;
+  ok('jwt: nor one a phone app stored', judge('phone', { 'src/a.js': store("await SecureStore.getItemAsync('token')") }) === '');
+  const action = (body) => `'use server';\nimport { decodeJwt } from 'jose';\nimport { cookies, headers } from 'next/headers';\nexport async function login(state, form) {\n${body}\n}\n`;
+  const answer = "  const res = await fetch('https://api.example/login', { method: 'POST', headers: { a: 'b' }, body: form });\n  const result = await res.json();\n  const role = decodeJwt(result.data.token).role;\n  request.headers.get('x');\n  return role;";
+  ok('jwt: a token this server was just answered with is not the caller\'s', judge('answer', { 'app/actions.js': action(answer) }) === '', judge('answer', { 'app/actions.js': action(answer) }));
+  const asked = (from) => judge('asked', { 'server.js': `import { jwtDecode } from 'jwt-decode';\nimport http from 'node:http';\nconst cached = localStorage.getItem('t');\nhttp.createServer(async (req, res) => {\n${from}\n  res.end(jwtDecode(token).sub);\n}).listen(1);\n` });
+  ok('jwt: a token from the request is the caller\'s', asked('  const token = req.headers.authorization;') === 'error server.js:6', asked('  const token = req.headers.authorization;'));
+  ok('jwt: and so is one from the body of the request, read as an answer is', asked('  const request = req;\n  const { token } = await request.json();\n  req.headers.a;') === 'error server.js:8');
+  ok('jwt: and one that falls back from storage to the request', asked("  const token = localStorage.getItem('t') ?? req.headers.authorization;") === 'error server.js:6');
+  ok('jwt: and one that is given another value later', asked("  let token = localStorage.getItem('t');\n  if (!token) { token = req.headers.authorization; }") === 'error server.js:7');
+  const param = "import { jwtDecode } from 'jwt-decode';\nconst token = localStorage.getItem('t');\nexport function who(token) {\n  return jwtDecode(token).sub;\n}\nexport const h = (req) => who(req.headers.authorization);\n";
+  ok('jwt: a parameter is not the stored value of the same name', judge('param', { 'server.js': param }) === 'error server.js:4', judge('param', { 'server.js': param }));
+  const decodes = "const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());\nrequest.headers.a;\n";
+  ok('jwt: a test that reads a token it was given is not judged', judge('spec', { 'e2e/login.spec.ts': decodes, 'tests/a.ts': `import { it } from 'vitest';\n${decodes}` }) === '');
+  ok('jwt: a route in a directory named test is', judge('test-route', { 'app/api/test/route.ts': `export async function GET(request) {\n  const token = request.headers.get('authorization');\n  ${decodes}}\n` }) === 'error app/api/test/route.ts:3');
+  const late = (name) => `import jwt from 'jsonwebtoken';\nexport const ${name} = async (req, res) => {\n  const u = jwt.verify(req.headers.authorization, process.env.K, { ignoreExpiration: true });\n  res.json(await end(u.sid));\n};\n`;
+  const served = (name) => ({ 'controller.js': late(name), 'server.js': `import { ${name} } from './controller.js';\napp.post('/x', ${name});\napp.listen(1);\n` });
+  ok('jwt: an expired token let into a sign-out is by hand, and into a refresh a problem', judge('logout', served('logout')) === 'info controller.js:3' && judge('refresh', served('refresh')) === 'error controller.js:3', `${judge('logout', served('logout'))} ${judge('refresh', served('refresh'))}`);
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');

@@ -12,7 +12,12 @@
 // and anywhere: a verify told to skip the expiry check
 // (ignoreExpiration: true) or allowing the none algorithm.
 // Client code decoding a token to show a name is not judged: the server is
-// the one that must verify.
+// the one that must verify. Client code is a file marked 'use client', one
+// that handles no requests, or a token read from the device's own storage. A
+// token this code has just been answered with, by a fetch of its own, is not
+// the caller's either. Tests are not judged.
+//
+// To check by hand: a skipped expiry check in a sign-out.
 //
 // Not seen: a decode wrapped in a helper in another module, and a verify
 // of a copy of the token under another name (which suppresses nothing, so
@@ -23,6 +28,7 @@ import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { byHand } from '../lib/by-hand.js';
 
 export const CHECK = 'jwt-unverified';
 const DECODERS = new Set(['jwtDecode', 'jwt_decode', 'decodeJwt']);
@@ -45,6 +51,104 @@ function honos(tokens) {
   if (from < 0) return null;
   for (let i = from - 1; i >= 0 && !isName(tokens[i], 'import'); i--) if (isName(tokens[i], 'decode')) return isName(tokens[i + 1], 'as') ? tokens[i + 2].value : 'decode';
   return null;
+}
+
+const TEST_NAME = /[._-](?:test|spec)\.[cm]?[jt]sx?$/i;
+const TEST_PLACE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|cypress)\//i;
+const RUNNER = /['"](?:vitest|@?jest(?:\/globals)?|@playwright\/test|node:test|mocha|chai|cypress|ava|tap|supertest)['"]/;
+// A directory named test alone may be a route that is served.
+const isTest = (file, text) => TEST_NAME.test(file) || (TEST_PLACE.test(file) && RUNNER.test(text));
+
+const STORES = ['localStorage', 'sessionStorage', 'SecureStore', 'AsyncStorage'];
+const REQUESTS = ['fetch', '$fetch', 'ofetch', 'axios', 'ky', 'got'];
+const CONTROL = ['if', 'while', 'for', 'switch', 'catch'];
+
+// The index of the bracket that opens what tokens[i] closes, or -1.
+function opening(tokens, i) {
+  const from = { ')': '(', ']': '[', '}': '{' }[tokens[i].value];
+  let depth = 0;
+  for (let j = i; j >= 0; j--) {
+    if (isPunct(tokens[j], tokens[i].value)) depth++;
+    else if (isPunct(tokens[j], from) && --depth === 0) return j;
+  }
+  return -1;
+}
+
+// What stands before the block opened at i: async function refresh(req, res),
+// or const refresh = async (req, res) =>. Empty for a condition.
+function header(tokens, i) {
+  if (isPunct(tokens[i - 1], ')') && isName(tokens[opening(tokens, i - 1) - 1], CONTROL)) return [];
+  let j = i - 1;
+  for (; j >= 0; j--) {
+    const t = tokens[j];
+    if (t.type !== 'punct') continue;
+    if (t.value === ')' || t.value === ']') { const o = opening(tokens, j); if (o < 0) break; j = o; continue; }
+    if (['(', '[', '{', '}', ';'].includes(t.value)) break;
+  }
+  return tokens.slice(j + 1, i);
+}
+
+// Whether the value read into a name comes from this device's own storage or
+// from the answer to a request this code made: true or false.
+function ownExpression(tokens, from, depth) {
+  let i = from;
+  while (isName(tokens[i], 'await') || isPunct(tokens[i], '(')) i++;
+  const head = tokens[i];
+  if (head?.type !== 'name') return false;
+  if (REQUESTS.includes(head.value)) return isPunct(tokens[i + 1], '(') || isPunct(tokens[i + 1], '.');
+  if (!['.', '?.', '['].some((p) => isPunct(tokens[i + 1], p)) && tokens[i + 1] && !isPunct(tokens[i + 1], ';') && tokens[i + 1].line === head.line) return false;
+  if (!isOwn(tokens, i, head.value, depth + 1)) return false;
+  // localStorage.getItem('token') ?? req.query.token is not only its own.
+  for (let k = i + 1, open = 0; k < tokens.length && tokens[k].line - head.line < 4; k++) {
+    if (isPunct(tokens[k], '(')) open++;
+    else if (isPunct(tokens[k], ')') && --open < 0) break;
+    else if (isPunct(tokens[k], ';')) break;
+    else if (open === 0 && tokens[k].line !== tokens[k - 1].line && tokens[k].type === 'name') break;
+    else if (['??', '||', '?', ':'].some((p) => isPunct(tokens[k], p)) && open === 0 && tokens[k + 1]?.type === 'name' && !['null', 'undefined'].includes(tokens[k + 1].value)) return false;
+  }
+  return true;
+}
+
+// Follows a name back from tokens[at] to the last value it was given in a
+// block around it. A parameter, or anything not understood, is not its own.
+function isOwn(tokens, at, name, depth = 0) {
+  if (STORES.includes(name)) return true;
+  if (depth > 4) return false;
+  let closed = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    const t = tokens[i];
+    if (isPunct(t, '}')) {
+      const o = isPunct(tokens[i + 1], '=') ? opening(tokens, i) : -1;
+      if (o >= 0) {
+        if (tokens.slice(o, i).some((x) => isName(x, name))) return closed === 0 && ownExpression(tokens, i + 2, depth);
+        i = o;
+      } else closed++;
+    } else if (isPunct(t, '{')) {
+      if (closed) closed--;
+      else if (header(tokens, i).some((x) => isName(x, name))) return false;
+    } else if (closed === 0 && isPunct(t, '=>')) {
+      const params = isPunct(tokens[i - 1], ')') ? tokens.slice(opening(tokens, i - 1), i) : [tokens[i - 1]];
+      if (params.some((x) => isName(x, name))) return false;
+    } else if (isName(t, name) && isPunct(tokens[i + 1], '=') && !isPunct(tokens[i - 1], '.')) {
+      const own = ownExpression(tokens, i + 2, depth);
+      if (closed === 0 || !own) return own;
+    }
+  }
+  return false;
+}
+
+// Whether tokens[at] stands in a function or a route for signing out.
+function signsOut(tokens, at) {
+  let closed = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (isPunct(tokens[i], '}')) closed++;
+    else if (isPunct(tokens[i], '{') && closed) closed--;
+    else if (isPunct(tokens[i], '{')) {
+      const named = [...header(tokens, i), ...(isPunct(tokens[i - 1], '=>') ? tokens.slice(Math.max(0, i - 14), i) : [])];
+      if (named.some((x) => (x.type === 'name' || x.type === 'str') && /^\/?(?:[\w/-]*\/)?(?:handle|do|user)?_?(?:log|sign)[-_]?out(?:User|Handler|Action|Controller)?$/i.test(x.value))) return true;
+    }
+  }
+  return false;
 }
 
 // Decodes in a file: { at, line, column, kind, token }.
@@ -107,7 +211,8 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const push = (file, kind, n, locations, message, note) => findings.push(finding({
+  const push = (file, kind, n, locations, message, note, doubt = null) => {
+    const f = finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -124,12 +229,16 @@ export function run(root) {
       top10: ['A04:2025'],
       fix: { kind: 'guided', locations, note },
     }, file),
-  }));
+    });
+    const why = doubt;
+    findings.push(why ? byHand(f, why) : f);
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
     const vs = verifies(tokens);
+    if (isTest(file, text)) { if (decodes(tokens).length || vs.some((v) => weakened(tokens, v.options))) notes.push(`${file}: a test, not judged`); return; }
     const counts = {};
     for (const v of vs) {
       const weak = weakened(tokens, v.options);
@@ -140,15 +249,18 @@ export function run(root) {
         weak === 'exp'
           ? `${file}:${v.line} verifies a token with ignoreExpiration: true, so a token that has expired, or was stolen long ago, is still accepted. Remove the option: the verify call checks exp (and nbf) by default.`
           : `${file}:${v.line} verifies a token with an algorithm list that allows none, so a token with no signature at all is accepted. List only the algorithm your keys use (such as ['HS256'] or ['RS256']).`,
-        'Verify with an allow-list of the one algorithm your key uses, never none, and leave the exp and nbf checks on.');
+        'Verify with an allow-list of the one algorithm your key uses, never none, and leave the exp and nbf checks on.',
+        weak === 'exp' && signsOut(tokens, v.at) ? 'it stands in a sign-out, where a token that has expired may be taken only to end its own session' : null);
     }
     const ds = decodes(tokens);
     if (!ds.length) return;
+    if (tokens[0]?.type === 'str' && tokens[0].value === 'use client') { notes.push(`${file}: decodes a token in a file marked 'use client' (client code): not judged`); return; }
     const handles = routesIn(file, text, tokens).routes.length > 0 || /\b(?:req|request)\.headers\b|\w\.req\.header\(|\bheaders\.get\(\s*['"`]authorization/i.test(text);
     if (!handles) { notes.push(`${file}: decodes a token but handles no requests (client code): not judged`); return; }
     for (const d of ds) {
       judged++;
       if (d.token && vs.some((v) => v.token === d.token)) continue;
+      if (d.token && isOwn(tokens, d.at, d.token)) { notes.push(`${file}:${d.line}: decodes a token from this device's own storage or from the answer to its own request, not one a caller sent: not judged`); continue; }
       counts.decode = (counts.decode ?? 0) + 1;
       const locations = [{ file, line: d.line, column: d.column }];
       push(file, 'decode', counts.decode, locations,
