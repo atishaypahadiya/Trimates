@@ -16,7 +16,7 @@ import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { scan } from '../bin/kerckhoffs.js';
-import { weigh } from '../lib/app/weigh.js';
+import { UNSURE, weigh } from '../lib/app/weigh.js';
 import { con, could, fact, quick, text, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -291,6 +291,13 @@ for (const [name, line] of [
   const levels = (framework, check) => { const f = weigh(framework, { check, severity: 'error', message: 'Said.', where: {}, kerckhoffs: {} }); return [f.severity, f.message === 'Said.', f.kerckhoffs.byHand?.framework ?? null]; };
   const measured = ['auth-rate-limit', 'client-derived-value', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'object-ownership', 'ssrf', 'unauthenticated-write'];
   ok('levels: every check measured on Hono and Fastify is by hand there, and an error elsewhere', measured.every((c) => same(levels('Hono', c), ['info', false, 'Hono']) && same(levels(null, c), ['error', true, null])), JSON.stringify(measured.filter((c) => !same(levels('Hono', c), ['info', false, 'Hono']))));
+  const looks = (body, only) => { build({ 'src/index.ts': `${H}${D}const app = new Hono()\n${body}\nexport default app\n` }); return again([only]).filter((f) => !f.kerckhoffs.notJudged).map((f) => [f.kerckhoffs.byHand.why === UNSURE[only], f.kerckhoffs.byHand.seen ?? null, /Look first at src\/index\.ts:\d+/.test(f.message)]); };
+  const wiping = "app.delete('/notes/:id', async (c) => { await prisma.note.delete({ where: { id: c.req.param('id') } }); return c.json({ ok: true }) })";
+  const plainly = looks(wiping, 'unauthenticated-write');
+  const mentions = looks(`const requireAuth = (c) => c.req.header('x-any') !== undefined\n${wiping.replace('await prisma', 'requireAuth(c); await prisma')}`, 'unauthenticated-write');
+  const remarked = looks(`// requireAuth stands in front\n/* 401\n Unauthorized */\n${wiping}`, 'unauthenticated-write');
+  ok('levels: a route whose own code names a check of the caller says where, and keeps its reason', same(plainly, [[true, null, false]]) && mentions.length === 1 && mentions[0][0] && /^src\/index\.ts:\d+$/.test(mentions[0][1]) && mentions[0][2], JSON.stringify([plainly, mentions]));
+  ok('levels: a comment names nothing', same(remarked, [[true, null, false]]), JSON.stringify(remarked));
   const stray = (deps) => {
     n++;
     mkdirSync(join(DIR, String(n), 'src'), { recursive: true });

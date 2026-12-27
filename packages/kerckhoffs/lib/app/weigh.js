@@ -62,6 +62,49 @@ function unreached(f) {
   return framework && !hasOthers(scan, projectOf(scan.root, file) ?? '.') ? framework : null;
 }
 
+// What a report says is missing, and words for it. Where a route's own code has
+// such a word, 24 of 40 reports were wrong and 10 right on projects the rule was
+// not made from: something is there, and often it was misread.
+const CALLER = /\b(?:401|403)\b|unauthori[sz]ed|forbidden/i;
+const LIMIT = /rate.?limit|limiter|throttle|too many|\b429\b|lockout|attempts/i;
+const LOOKS = {
+  'unauthenticated-write': [new RegExp(`${CALLER.source}|(?:require|check|verify|ensure|assert|is)_?(?:auth|admin|session|user|token|role|signed)|auth(?:enticate|Middleware|Guard)|jwt|bearer`, 'i'), 'a check of who is calling'],
+  'client-derived-value': [CALLER, 'a check of who is calling'],
+  'auth-rate-limit': [LIMIT, 'a limit'],
+  'costly-unlimited': [LIMIT, 'a limit'],
+  'input-bounds': [/Math\.(?:min|max)|clamp|\.(?:min|max|positive|nonnegative)\(|minimum|maximum|isSafeInteger/i, 'a bound'],
+};
+const blank = (s) => s.replace(/[^\n]/g, ' ');
+const texts = new WeakMap();
+function lineWith(scan, file, words) {
+  if (!texts.has(scan)) texts.set(scan, new Map());
+  const known = texts.get(scan);
+  if (!known.has(file)) {
+    let text = '';
+    try { text = readFileSync(join(scan.root, file), 'utf8'); } catch { /* a file made up while reading */ }
+    known.set(file, { lines: text.replace(/\/\*[^]*?\*\//g, blank).replace(/(^|\s)\/\/.*$/gm, blank).replace(/^\s*import[^;]*?(?:from\s*)?['"][^'"\n]*['"];?/gm, blank).split('\n'), at: new Map() });
+  }
+  const { lines, at } = known.get(file);
+  if (!at.has(words)) at.set(words, lines.findIndex((l) => words.test(l)) + 1);
+  return at.get(words) ? `${file}:${at.get(words)}` : null;
+}
+// { at, what } where every route a report names has such a word in its own code.
+function looksThere(f) {
+  const scan = currentScan();
+  const [words, what] = LOOKS[f.check] ?? [];
+  const ends = f.where.endpoints ?? [];
+  if (!scan || !words || !ends.length) return null;
+  const all = apps(scan.root).routes;
+  const seen = ends.map((e) => {
+    const r = all.filter((q) => q.path === e.route && (q.method === e.method || q.method === 'ALL'));
+    const near = r.find((q) => f.where.locations?.some((l) => l.file === q.file)) ?? r[0];
+    if (!near) return null;
+    for (const file of new Set([near.file, ...near.trace.events.map((q) => q.file)])) { const at = file && lineWith(scan, file, words); if (at) return at; }
+    return null;
+  });
+  return seen.every(Boolean) ? { at: seen[0], what } : null;
+}
+
 // framework: null for a finding on a framework that is not read here.
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
@@ -71,8 +114,9 @@ export function weigh(framework, f, doubt = null) {
   const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
   if (!why) return f;
   f.severity = 'info';
-  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
-  f.kerckhoffs.byHand = { framework: framework ?? stray, why };
+  const there = stray ? null : looksThere(f);
+  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.${there ? ` Look first at ${there.at}, which is on the way of this route and looks like ${there.what}.` : ''}`;
+  f.kerckhoffs.byHand = { framework: framework ?? stray, why, ...(there ? { seen: there.at } : {}) };
   return f;
 }
 
