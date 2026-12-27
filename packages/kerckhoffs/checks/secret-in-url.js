@@ -353,12 +353,13 @@ function madeFrom(tokens, i) {
 
 const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
-function settled(q, v, tokens, text) {
+function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
   if (schemeOf(q.text) === 'otpauth' || onlyInDevelopment(tokens, i)) return { safe: true };
   if (v.name && tokens.some((t, k) => isName(t, v.name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { safe: true };
   if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
+  if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
@@ -414,7 +415,7 @@ export function run(root) {
     for (const q of paramsIn(tokens)) {
       if (!PARAM.test(q.param) || q.reach === 'body') continue;
       const v = secretValue(q.toks, resolve, { file, text });
-      const so = v && settled(q, v, tokens, text);
+      const so = v && settled(q, v, tokens, text, file);
       if (v && !so.safe) report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why);
     }
   });

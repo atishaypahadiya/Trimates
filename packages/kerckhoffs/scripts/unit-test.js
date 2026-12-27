@@ -2522,6 +2522,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
   says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
   says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
+  says(C, 'a server in a folder for development', at('done.searchParams.set("token", tokens.accessToken);', 'web/dev/preview/api.js'), 'by hand');
+  says(C, 'the same in the app', at('done.searchParams.set("token", tokens.accessToken);', 'web/devices/api.js'), 'problem');
   says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'nothing');
   const P = 'pii-in-url';
   says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
