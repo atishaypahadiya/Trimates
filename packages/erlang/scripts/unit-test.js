@@ -1901,6 +1901,17 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   ok('A file over 1 MiB is not read as source: partial, with the reason in Erlang\'s own words', r.status === 'partial' && /big\.js: not read, an error stopped it \(larger than \d+ bytes/.test(r.reason), r.reason);
 }
 
+// The project's own tests (lib/tests.js).
+{
+  const server = "import express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/' + q.query.id)).json()); });\napp.listen(3000);\n";
+  const at = (files) => scanOf(subject(files)).findings.filter((f) => f.check === 'no-timeout').map((f) => f.where.locations[0].file).sort().join();
+  ok('A test is known by its name, its runner, its suite, or its folder, and nothing in it is reported', at({ 'src/app.js': server, 'src/app.test.js': server, 'src/__tests__/a.js': server, 'src/check.js': `import { test } from 'vitest';\n${server}`, 'src/old.js': `${server}describe('a', () => {\n  it('b', () => {});\n});\n`, 'test/stub.mjs': server, 'e2e/mock-pay.mjs': server }) === 'src/app.js');
+  ok('A folder called tests is the app where the app imports it, routes live there, or it is what is started',
+    at({ 'package.json': JSON.stringify({ scripts: { start: 'node test/serve.js' } }), 'src/app.js': "import '../tests/exams.js';\n", 'tests/exams.js': server, 'tests/unused.js': server, 'src/routes/tests/index.js': server, 'test/serve.js': server }) === 'src/routes/tests/index.js,test/serve.js,tests/exams.js');
+  ok('What the app says of testing makes it no test', at({ 'src/quiz.js': `${server}export const kinds = { describe: 'a', it: 'b' };\nexport const test = (a) => a;\n`, 'src/latest.js': server }) === 'src/latest.js,src/quiz.js');
+  ok('The report says how many files were tests', scanOf(subject({ 'a.js': server, 'a.test.js': server })).erlang.scope.tests === 1);
+}
+
 // Fit quality (scripts/fit-margin.js; the owner, 21 November 2026).
 {
   const FM = await import('./fit-margin.js');

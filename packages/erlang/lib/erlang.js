@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
+import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
@@ -141,6 +142,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   const run = { scope: { config: scope.config, exclude: scope.exclude, ...(scope.handlers.length ? { handlers: scope.handlers } : {}), ...(scope.smallTables.length ? { smallTables: scope.smallTables } : {}), ...(scope.database ? { database: scope.database } : {}), notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
   try {
+    run.scope.tests = readSources(root).tests.length;
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
       let r;
       try { r = c.run(root, { started, handlers: scope.handlers, smallTables: scope.smallTables, database: scope.database }); } catch (e) {

@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { excluded } from './scope.js';
 import { perFile, decode, Plain } from './isolate.js';
+import { testFiles } from './tests.js';
 
 export const OUTPUT_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit', '.output', '.vercel', '.netlify', '.astro', '.turbo', '.cache', 'coverage']);
 export const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -17,7 +18,8 @@ export const MAX_BYTES = 1024 * 1024;
 
 const posixRel = (root, abs) => relative(root, abs).split(sep).join('/');
 
-// { files: Map(relative path -> text), gaps: [...] }.
+// { files: Map(relative path -> text), gaps: [...], tests: [...] }: the
+// project's own tests are named and not read as the app (lib/tests.js).
 export function readSources(root) {
   const files = new Map();
   const gaps = [];
@@ -40,5 +42,7 @@ export function readSources(root) {
     }
   };
   visit(root);
-  return { files, gaps };
+  const tests = [...testFiles(root, files)];
+  for (const f of tests) files.delete(f);
+  return { files, gaps, tests };
 }
