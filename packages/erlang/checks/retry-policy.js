@@ -43,6 +43,7 @@ import { perFile } from '../lib/isolate.js';
 import { findHandlers, functionOf } from '../lib/handlers.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { replaceNode, insertProperty, appendArgument } from '../lib/fix.js';
+import { leftOut } from '../lib/left-out.js';
 
 export const CHECK = 'retry-policy';
 export const CHECKS = [CHECK, 'retry-budget'];
@@ -100,7 +101,7 @@ export function analyse(root, { handlers: brief = [] } = {}) {
     retriers.push(s);
     if (!issues.length) return;
     const reach = reachOf(s);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', s.node); return; }
     for (const i of issues) report(s, i, reach);
   });
 
@@ -706,7 +707,7 @@ export function analyse(root, { handlers: brief = [] } = {}) {
       if (!inner) return;
       stats.layered = (stats.layered ?? 0) + 1;
       const reach = reachOf(s);
-      if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+      if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', s.node); return; }
       const outer = attemptsOf(s);
       const total = typeof outer === 'number' && typeof inner.attempts === 'number' ? outer * inner.attempts : outer === 'unbounded' || inner.attempts === 'unbounded' ? 'unbounded' : undefined;
       const call = (inner.via ?? inner.node).getText().replace(/\s+/g, ' ');

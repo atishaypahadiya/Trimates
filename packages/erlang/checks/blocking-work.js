@@ -72,9 +72,10 @@ import { readSources } from '../lib/sources.js';
 import { repeated } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
 import { indexCalls, tracer } from '../lib/trace.js';
 import { superLinear, MAX_PATTERN } from '../lib/regex.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'blocking-work';
@@ -199,7 +200,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   const H = findHandlers(cx, rels, gaps, brief);
   const stats = { files: files.size, handlers: H.handlers.length, calls: 0, skipped: { outsideRequests: 0, smallRandom: 0, noHandlers: 0 }, notes: [...H.notes] };
   const findings = [];
-  const { dbCall } = databases(cx);
+  const { dbCall } = databases(cx, prismaFacts(root, gaps).models);
   const { callers } = indexCalls(cx, rels, gaps);
   const { sizeOf } = tracer(cx, { H, callers, dbCall });
   stats.regexes = 0;
@@ -294,7 +295,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     }
     if (!from) { stats.skipped.regexBuiltNotRequestInput = (stats.skipped.regexBuiltNotRequestInput ?? 0) + 1; return; }
     const reach = H.reach(n);
-    if (!reach.length) { stats.skipped.outsideRequests++; return; }
+    if (!reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); return; }
     let named;
     for (let f = n.parent; f && !named; f = f.parent) if (ts.isFunctionLike(f)) named = functionName(f);
     const who = named ?? `The ${reach[0].label} handler`;
@@ -360,7 +361,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     const from = sizeOf(m.input);
     if (from.kind !== 'request') { stats.skipped.regexNotRequestInput = (stats.skipped.regexNotRequestInput ?? 0) + 1; return; }
     const reach = H.reach(n);
-    if (!reach.length) { stats.skipped.outsideRequests++; return; }
+    if (!reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); return; }
     const cut = cutOf(m.input, n);
     if (slow.degree && cut !== null && cut <= safeLength(slow.degree)) { stats.skipped.regexInputCut = (stats.skipped.regexInputCut ?? 0) + 1; return; }
     let named;
@@ -563,8 +564,7 @@ export function run(root, { handlers: brief = [] } = {}) {
           else if (b && !quick(b, n)) {
             stats.calls++;
             const reach = H.reach(n);
-            if (!H.handlers.length) stats.skipped.noHandlers++;
-            else if (!reach.length) stats.skipped.outsideRequests++;
+            if (!reach.length) { stats.skipped[H.handlers.length ? 'outsideRequests' : 'noHandlers']++; leftOut('no-handler', n); }
             else {
               let named;
               for (let m = n.parent; m && !named; m = m.parent) if (ts.isFunctionLike(m)) named = functionName(m);
@@ -618,5 +618,5 @@ export function run(root, { handlers: brief = [] } = {}) {
     if (f.doubt) doubts.set(made.fingerprint, f.doubt);
     return made;
   });
-  return { findings: out, doubts, run: stats };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

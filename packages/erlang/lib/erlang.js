@@ -33,6 +33,7 @@ import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
 import * as unboundedQuery from '../checks/unbounded-query.js';
@@ -144,6 +145,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, ...(scope.handlers.length ? { handlers: scope.handlers } : {}), ...(scope.smallTables.length ? { smallTables: scope.smallTables } : {}), ...(scope.database ? { database: scope.database } : {}), notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
+  startLeftOut();
   try {
     run.scope.tests = readSources(root).tests.length;
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
@@ -158,6 +160,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       incomplete.push(...(r.incomplete ?? []));
     }
   } finally { leave(); }
+  const notJudged = taken();
+  if (notJudged.length) run.notJudged = notJudged;
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
 }
@@ -212,6 +216,7 @@ export function main(args = process.argv.slice(2)) {
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
   }
+  if (r.erlang?.notJudged) console.log(sentence(r.erlang.notJudged));
   console.log(`${summaryOf(r)}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
   process.exit(exitCode(r));
 }

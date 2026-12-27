@@ -4,7 +4,7 @@
 
 import { ts } from './program.js';
 import { unwrap, nameOf } from './resolve.js';
-import { functionOf, reachFrom } from './handlers.js';
+import { functionOf, isClient } from './handlers.js';
 import { relOf } from './program.js';
 
 export function byHand(f, why) {
@@ -22,8 +22,6 @@ export const TURNED_DOWN = {
   'cold-start': 'only the first request after a start waits, and the code does not show for how long',
 };
 
-const isClient = (sf) => sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use client');
-const hasModifier = (st, kind) => ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === kind);
 
 // What runs where no request waits for it: a visitor's browser, or a script
 // that somebody starts. Null where the code does not say so.
@@ -33,31 +31,6 @@ export function notServed(cx, rel, H) {
   if (isClient(sf) || /\.(?:vue|svelte)$/.test(rel) || /(?:^|\/)(?:hooks|components|stores?|composables|client|frontend|public)\//.test(rel) && !H.handlers.some((h) => relOf(h.fn.getSourceFile().fileName) === rel)) return 'code of the browser\'s';
   if (/\bfrom\s+['"](?:react-dom|react-native|expo[\w-]*|@tanstack\/react-query|swr|zustand)\b|\b(?:use(?:State|Effect|Query|Mutation)|localStorage\.|document\.|window\.)/.test(sf.text)) return 'code of the browser\'s';
   return null;
-}
-
-// Whether a request waits for the code at a node: a handler reaches it, or a
-// page Next.js renders on the server does. A component of the browser's does
-// not count: what it waits for holds up one visitor.
-export function waitedFor(cx, rels, H) {
-  const starts = [];
-  for (const rel of rels) {
-    const app = /(?:^|\/)app\/(?:.*\/)?(?:page|layout|template|default|not-found)\.[jt]sx?$/.test(rel);
-    const pages = /(?:^|\/)pages\/.*\.[jt]sx?$/.test(rel);
-    const sf = cx.sourceFile(rel);
-    const actions = sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use server');
-    if (!app && !pages && !actions || isClient(sf)) continue;
-    for (const st of sf.statements) {
-      const exported = hasModifier(st, ts.SyntaxKind.ExportKeyword);
-      const named = (n) => actions || app && n === 'generateMetadata' || pages && n === 'getServerSideProps';
-      if (ts.isExportAssignment(st)) { if (app) starts.push(functionOf(cx, st.expression)); } else if (exported && ts.isFunctionDeclaration(st)) { if (app && hasModifier(st, ts.SyntaxKind.DefaultKeyword) || named(st.name?.text)) starts.push(st); } else if (exported && ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (named(nameOf(d.name))) starts.push(functionOf(cx, d.initializer));
-    }
-  }
-  const rendered = reachFrom(cx, starts.filter(Boolean).map((fn) => [fn, 'page']), (fn) => !isClient(fn.getSourceFile()));
-  return (node) => {
-    if (H.reach(node).length) return true;
-    for (let n = node; n; n = n.parent) if (rendered.has(n)) return true;
-    return false;
-  };
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

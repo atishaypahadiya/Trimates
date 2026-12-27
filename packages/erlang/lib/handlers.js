@@ -34,6 +34,7 @@
 import { ts, relOf } from './program.js';
 import { unwrap, declOf, origin, isLib, nameOf } from './resolve.js';
 import { perFile } from './isolate.js';
+import { unreadPackages } from './left-out.js';
 
 const VERBS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'all']);
 const NEXT_VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
@@ -101,6 +102,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
         ts.forEachChild(n, visit);
       };
       visit(cx.sourceFile(rel));
+      unreadPackages(cx.sourceFile(rel));
     });
   }
   const handlers = [];
@@ -208,6 +210,18 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     for (const p of obj.properties) if (ts.isPropertyAssignment(p) && nameOf(p.name) === key && ts.isStringLiteralLike(unwrap(p.initializer))) return unwrap(p.initializer).text.replace(/\/$/, '');
     return '';
   };
+  // A path as text: written out, or put together from constants. A part that
+  // is not known stands as a parameter of its name.
+  const pathOf = (e, depth = 0) => {
+    e = unwrap(e);
+    if (!e || depth > 4) return null;
+    if (ts.isStringLiteralLike(e)) return e.text;
+    const part = (x) => pathOf(x, depth + 1) ?? `:${x.getText().replace(/\W+/g, '_')}`;
+    if (ts.isTemplateExpression(e)) { const t = e.head.text + e.templateSpans.map((s) => part(s.expression) + s.literal.text).join(''); return t.startsWith(':') ? `/${t}` : t; }
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) { const t = part(e.left) + part(e.right); return t.startsWith(':') ? `/${t}` : t; }
+    const d = ts.isIdentifier(e) ? declOf(cx, e)?.decl : null;
+    return d && ts.isVariableDeclaration(d) && d.parent.flags & ts.NodeFlags.Const && d.initializer ? pathOf(d.initializer, depth + 1) : null;
+  };
   const routedApp = (recv) => {
     const app = appOf(recv);
     const decl = app?.kind === 'hono' && !ts.isIdentifier(unwrap(recv)) ? declaredBy(recv) : null;
@@ -289,11 +303,12 @@ export function findHandlers(cx, rels, gaps, brief = []) {
       fns = c.arguments;
     } else {
       const first = unwrap(c.arguments[0]);
-      const bare = first && !ts.isStringLiteralLike(first) ? routedApp(recv) : null;
-      if (bare?.kind === 'hono') { for (const a of c.arguments) for (const f of functionsOf(cx, a)) add(f, 'hono', name === 'all' ? null : name.toUpperCase(), bare.prefix || '/', 'a Hono route'); continue; }
-      if (!first || !ts.isStringLiteralLike(first) || !/^[/*]/.test(first.text)) continue;
+      const known = pathOf(first);
+      const bare = first && known === null ? routedApp(recv) : null;
+      if (bare?.kind === 'hono' && !(c.arguments.length > 1 && !functionsOf(cx, first).length)) { for (const a of c.arguments) for (const f of functionsOf(cx, a)) add(f, 'hono', name === 'all' ? null : name.toUpperCase(), bare.prefix || '/', 'a Hono route'); continue; }
+      if (!first || known === null && c.arguments.length < 2 || known !== null && !/^[/*]/.test(known)) continue;
       app = routedApp(recv);
-      path = first.text;
+      path = known ?? `/:${first.getText().replace(/\W+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'path'}`;
       fns = c.arguments.slice(1);
     }
     if (!app) continue;
@@ -337,10 +352,31 @@ export function findHandlers(cx, rels, gaps, brief = []) {
         const isDefault = ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
         if (appRoute && exported && ts.isFunctionDeclaration(st) && st.name && NEXT_VERBS.has(st.name.text)) add(st, 'next', st.name.text, route, null);
         if (appRoute && exported && ts.isVariableStatement(st)) {
-          for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && NEXT_VERBS.has(d.name.text)) add(functionOf(cx, d.initializer), 'next', d.name.text, route, null);
+          for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && NEXT_VERBS.has(d.name.text)) for (const f of functionsOf(cx, d.initializer)) add(f, 'next', d.name.text, route, null);
+        }
+        // export { handler as GET }
+        if (appRoute && ts.isExportDeclaration(st) && st.exportClause && ts.isNamedExports(st.exportClause)) {
+          for (const x of st.exportClause.elements) {
+            if (!NEXT_VERBS.has(x.name.text)) continue;
+            const s = cx.checker.getExportSpecifierLocalTargetSymbol(x);
+            const d = (s && s.flags & ts.SymbolFlags.Alias ? cx.checker.getAliasedSymbol(s) : s)?.valueDeclaration;
+            for (const f of !d ? [] : isFunction(d) ? [d] : ts.isVariableDeclaration(d) ? functionsOf(cx, d.initializer) : []) add(f, 'next', x.name.text, route, null);
+          }
         }
         if (pagesApi && isDefault && ts.isFunctionDeclaration(st)) add(st, 'next', null, null, `the Next.js API route ${route}`);
-        if (pagesApi && ts.isExportAssignment(st) && !st.isExportEquals) add(functionOf(cx, st.expression), 'next', null, null, `the Next.js API route ${route}`);
+        if (pagesApi && ts.isExportAssignment(st) && !st.isExportEquals) for (const f of functionsOf(cx, st.expression)) add(f, 'next', null, null, `the Next.js API route ${route}`);
+      }
+    });
+  }
+
+  // What Next.js renders on the server for a visit, and its server actions.
+  const rendered = new Set();
+  for (const rel of rels) {
+    perFile(gaps, rel, () => {
+      for (const { fn, label } of nextStarts(cx, rel)) {
+        const before = handlers.length;
+        add(fn, 'next', null, null, label);
+        if (handlers.length > before) rendered.add(handlers.at(-1));
       }
     });
   }
@@ -363,7 +399,9 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     add(fn, 'brief', b.method ?? null, b.route ?? null, `${b.function} (erlang.config.json)`);
   }
 
-  const reached = reachFrom(cx, handlers.map((h) => [h.fn, h]));
+  const reached = reachFrom(cx, handlers.filter((h) => !rendered.has(h)).map((h) => [h.fn, h]));
+  // A component of the browser's is no part of what a page costs the server.
+  for (const [fn, by] of reachFrom(cx, [...rendered].map((h) => [h.fn, h]), (fn) => !isClient(fn.getSourceFile()))) reached.set(fn, new Set([...(reached.get(fn) ?? []), ...by]));
   const reach = (node) => {
     const out = new Set();
     for (let n = node; n; n = n.parent) {
@@ -378,6 +416,31 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   // middleware set are the app's own.
   const requestPart = (decl, name) => !handlers.some((h) => h.framework === 'hono' && h.fn.parameters?.[0] === decl) || name === 'req';
   return { handlers, reach, requestParam, requestPart, notes };
+}
+
+export const isClient = (sf) => sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use client');
+
+// The functions of a file that Next.js runs for a visit: the page or layout,
+// its metadata, getServerSideProps, and every export of a 'use server' file.
+function nextStarts(cx, rel) {
+  const app = /(?:^|\/)app\/(?:.*\/)?(?:page|layout|template|default|not-found)\.[jt]sx?$/.test(rel);
+  const pages = /(?:^|\/)pages\/(?!api\/).*\.[jt]sx?$/.test(rel);
+  const sf = cx.sourceFile(rel);
+  const actions = sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use server');
+  if (!app && !pages && !actions || isClient(sf)) return [];
+  const page = `the page ${nextRoute(rel.replace(/^.*?(?:^|\/)(?:app|pages)\//, '').replace(/(?:^|\/)[^/]*$/, pages ? `/${rel.split('/').at(-1).replace(/\.[jt]sx?$/, '').replace(/^index$/, '')}` : ''))}`;
+  const out = [];
+  const has = (st, kind) => ts.canHaveModifiers(st) && !!ts.getModifiers(st)?.some((m) => m.kind === kind);
+  const named = (n) => actions || app && n === 'generateMetadata' || pages && n === 'getServerSideProps';
+  const labelOf = (n) => (actions ? `the server action ${n}` : page);
+  for (const st of sf.statements) {
+    if (ts.isExportAssignment(st)) { if (app) for (const fn of functionsOf(cx, st.expression)) out.push({ fn, label: page }); continue; }
+    if (!has(st, ts.SyntaxKind.ExportKeyword)) continue;
+    if (ts.isFunctionDeclaration(st)) { if (app && has(st, ts.SyntaxKind.DefaultKeyword) || named(st.name?.text)) out.push({ fn: st, label: labelOf(st.name?.text ?? 'default') }); } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && named(d.name.text)) for (const fn of functionsOf(cx, d.initializer)) out.push({ fn, label: labelOf(d.name.text) });
+    }
+  }
+  return out;
 }
 
 const ON_A_CLOCK = /^(?:setInterval|(?:cron|nodeCron|schedule|scheduler)\.(?:schedule|scheduleJob|every)|CronJob|(?:new )?Cron|scheduleJob)$/;

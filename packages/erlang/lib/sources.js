@@ -10,6 +10,8 @@ import { join, relative, sep } from 'node:path';
 import { excluded } from './scope.js';
 import { perFile, decode, Plain } from './isolate.js';
 import { testFiles } from './tests.js';
+import { remember } from './aliases.js';
+import { unreadFolder, leftOut, UNREAD_KIND } from './left-out.js';
 
 export const OUTPUT_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit', '.output', '.vercel', '.netlify', '.astro', '.turbo', '.cache', 'coverage']);
 export const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
@@ -32,7 +34,8 @@ export function readSources(root) {
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const abs = join(dir, e.name);
       if (e.isSymbolicLink() || excluded(abs)) continue;
-      if (e.isDirectory()) { if (!OUTPUT_DIRS.has(e.name)) visit(abs); continue; }
+      if (e.isDirectory()) { if (!OUTPUT_DIRS.has(e.name)) visit(abs); else unreadFolder(root, posixRel(root, abs), (f) => SOURCE.test(f)); continue; }
+      if (e.isFile() && UNREAD_KIND.test(e.name)) leftOut('file-type', posixRel(root, abs));
       if (!e.isFile() || !SOURCE.test(e.name) || /\.d\.[cm]?ts$/.test(e.name)) continue;
       const rel = posixRel(root, abs);
       perFile(gaps, rel, () => {
@@ -44,5 +47,5 @@ export function readSources(root) {
   visit(root);
   const tests = [...testFiles(root, files)];
   for (const f of tests) files.delete(f);
-  return { files, gaps, tests };
+  return { files: remember(files, root), gaps, tests };
 }

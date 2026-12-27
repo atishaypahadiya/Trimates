@@ -41,7 +41,8 @@ import { ts, position, relOf } from '../lib/program.js';
 import { unwrap, declOf, origin, isLib, isGlobal, evalObject, lookup, symbolAt } from '../lib/resolve.js';
 import { perFile } from '../lib/isolate.js';
 import { analyse } from './retry-policy.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'deadline-order';
@@ -53,7 +54,7 @@ const seconds = (ms) => (ms >= 1000 && ms % 100 === 0 ? `${ms / 1000} s` : `${ms
 
 export function run(root, { handlers: brief = [] } = {}) {
   const { cx, H, rels, gaps, policyOf } = analyse(root, { handlers: brief });
-  const { dbCall } = databases(cx);
+  const { dbCall } = databases(cx, prismaFacts(root, gaps).models);
   const stats = { files: rels.length, handlers: H.handlers.length, deadlines: 0, timeouts: 0, retried: 0, skipped: { noDeadline: 0, outsideRequests: 0 } };
 
   // A number of milliseconds written in the code, or null.
@@ -184,7 +185,7 @@ export function run(root, { handlers: brief = [] } = {}) {
             stats.timeouts++;
             const reach = H.reach(n);
             const judged = reach.map((h) => ({ h, d: deadlineOf(h) })).filter((x) => x.d);
-            if (!reach.length) stats.skipped.outsideRequests++;
+            if (!reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); }
             else if (!judged.length) stats.skipped.noDeadline++;
             else {
               const all = totalOf(t.ms, policyOf(n));

@@ -37,7 +37,7 @@ After cloning, run `scripts/setup.sh` once to enable the commit hooks.
 
 Errors and warnings fail a run. Info never does.
 
-- **Standard output** has one line per finding, with its severity, check, file and line, and message, and a last line with the status, the counts and the report's path. It is for people.
+- **Standard output** has one line per finding, with its severity, check, file and line, and message, a line for what was not judged where there is any, and a last line with the status, the counts and the report's path. It is for people.
 - **The report** is the interface. It is one JSON file in report/1, written to `<file>` when `--out` is given and otherwise to `dist/reports/<dir name>/report.json` inside the Erlang directory. A refused or partial report is still written.
 - **Each finding** is finding/1, with its check, severity, fingerprint, message, rules and locations, and a suggested fix in `erlang.fix`.
 - **The schemas** are in `core/schema/` for report/1 and finding/1, and in `schema/` for the config and Erlang's own finding fields.

@@ -40,8 +40,9 @@ import { readSources } from '../lib/sources.js';
 import { looksUp } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
 import { readSchema, leads } from '../lib/schema.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'missing-index';
@@ -59,7 +60,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const H = findHandlers(cx, rels, gaps, brief);
   const schema = readSchema(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
-  const { dbCall, drizzle } = databases(cx);
+  const { dbCall, drizzle } = databases(cx, prismaFacts(root, gaps).models);
   // drizzle-kit writes its migrations from the tables in the code. Where both
   // are there an index in either counts, as one may be newer.
   const twins = new Map();
@@ -86,7 +87,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (!needs.length) return;
     stats.queries++;
     const reach = H.reach(d.node);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', d.node); return; }
     for (const need of resolveJoins(needs)) {
       const t = need.table;
       if (isSmall(t)) { stats.skipped.smallTable++; continue; }

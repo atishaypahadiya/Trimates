@@ -37,7 +37,7 @@ import { ts, build, position, relOf } from '../lib/program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, isGlobal, mutated, evalObject, lookup, isZero, symbolAt, nameOfFunction } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { findHandlers } from '../lib/handlers.js';
-import { notServed, waitedFor } from '../lib/doubt.js';
+import { notServed } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { insertProperty, appendArgument, insertAfter } from '../lib/fix.js';
@@ -140,7 +140,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   const findings = [];
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
-  const waited = waitedFor(cx, rels, H);
+  const waited = (node) => H.reach(node).length > 0;
   const stats = { files: files.size, calls: { fetch: 0, axios: 0, got: 0, 'node:http': 0, pg: 0, nodemailer: 0, resend: 0 }, bounded: 0, deferred: 0 };
 
   // Every call in the program, by the function it calls, for helpers whose

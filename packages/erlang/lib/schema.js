@@ -75,6 +75,11 @@ export function leads(t, cols) {
   return t.indexes.some((ix) => cols.includes(ix.cols[0]));
 }
 
+// The table SQL calls name (lower case), in the SQL files or as a model's own.
+export const tableNamed = (schema, name) => (name ? schema.sql.get(name) ?? [...schema.prisma.models.values()].find((m) => (m.map ?? m.name).toLowerCase() === name) ?? null : null);
+// Whether values for these columns name one row: a unique key of t has no other.
+export const keyHeld = (t, cols) => !!t?.indexes.some((ix) => ix.unique && ix.cols.length && ix.cols.every((c) => cols.includes(c)));
+
 // ---- SQL ----
 
 // Comments and string contents become spaces, so offsets and lines stay.

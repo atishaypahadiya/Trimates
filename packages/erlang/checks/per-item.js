@@ -49,6 +49,7 @@ import { indexCalls, tracer, short, FIXED_MAX } from '../lib/trace.js';
 import { findHandlers } from '../lib/handlers.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { replaceNode } from '../lib/fix.js';
+import { leftOut } from '../lib/left-out.js';
 
 export const CHECKS = ['n-plus-one', 'per-row-writes'];
 const RULE = { 'n-plus-one': ['DAT-01'], 'per-row-writes': ['DAT-02'] };
@@ -74,7 +75,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     notes: H.notes,
   };
   const findings = [];
-  const { dbCall, isPrisma } = databases(cx);
+  const { dbCall, isPrisma } = databases(cx, prisma.models);
   const dbCalls = [];
   const { callers, passes } = indexCalls(cx, rels, gaps, (n) => {
     if (ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
@@ -184,7 +185,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     const used = cs.slice(0, upto + 1);
     const site = chain[0];
     const reach = H.reach(site);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', site); return; }
     stats.perItem++;
     const check = d.op === 'write' ? 'per-row-writes' : 'n-plus-one';
     const t = timing(chain, used);

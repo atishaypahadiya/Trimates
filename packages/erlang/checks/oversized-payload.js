@@ -34,7 +34,9 @@ import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { proxyFiles } from '../lib/proxies.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases, sqlFacts, splitTop } from '../lib/db.js';
+import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
+import { leftOut } from '../lib/left-out.js';
+import { readSchema, tableNamed, keyHeld } from '../lib/schema.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -54,8 +56,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
-  const db = databases(cx);
+  const db = databases(cx, prismaFacts(root, gaps).models);
   const sql = sqlFacts(root, gaps);
+  const schema = readSchema(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
   const stats = { files: files.size, handlers: H.handlers.length, selects: 0, apps: 0, pageLoops: 0, proxyCompresses: [], skipped: { boundedByKey: 0, smallTable: 0, outsideRequests: 0, fixedList: 0, compressed: 0 }, notes: [...H.notes] };
   const findings = [];
@@ -96,9 +99,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (table && small.has(table)) { stats.skipped.smallTable++; return null; }
     if (/\blimit\s+1\b/.test(low)) { stats.skipped.boundedByKey++; return null; }
     const where = low.match(/\bwhere\b([\s\S]*?)(?:\border\s+by\b|\bgroup\s+by\b|\blimit\b|\bfor\s+update\b|$)/);
-    if (where && !/\bor\b/.test(where[1])) {
+    // A key of one table does not bound the rows joined to it.
+    if (where && !/\bor\b/.test(where[1]) && !/\bjoin\b/.test(low)) {
+      const held = [];
       for (const m of where[1].matchAll(/(?:"?\w+"?\.)?"?(\w+)"?\s*=\s*(\$\d+|''|\d+)/g)) {
-        if (uniqueColumns(table).has(m[1])) { stats.skipped.boundedByKey++; return null; }
+        held.push(m[1]);
+        if (uniqueColumns(table).has(m[1]) || keyHeld(tableNamed(schema, table), held)) { stats.skipped.boundedByKey++; return null; }
       }
     }
     return { table };
@@ -228,7 +234,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
             const star = d.db === 'pg' ? selectStar(d) : supabaseStar(d);
             if (star) {
               const reach = H.reach(n);
-              if (H.handlers.length && !reach.length) stats.skipped.outsideRequests++;
+              if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); }
               else findings.push({ rule: 'DAT-04', kind: 'select-star', node: n, reach, keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'select-star'],
                 message: `${who(n, reach)} selects every column${star.table ? ` of ${star.table}` : ''} (${d.db === 'pg' ? 'SELECT *' : "select('*')"}) in a statement that can return many rows${reach.length ? `, for ${[...new Set(reach.map((h) => h.label))].join(' and ')}` : ''}. Each column the caller does not use is sent once per row, from the database and in the response (DAT-04).`,
                 fix: { kind: 'guided', locations: [{ file: fileOf(n), line: lineOf(n) }], note: SELECT_NOTE } });
@@ -295,5 +301,5 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
   });
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

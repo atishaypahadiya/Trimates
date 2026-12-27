@@ -64,13 +64,13 @@ export function run(root) {
   const pages = rels.filter((r) => /^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/.test(r));
   const layouts = rels.filter((r) => /^(?:src\/)?app\/(?:.*\/)?layout\.[cm]?[jt]sx?$/.test(r));
   const stats = { files: files.size, pages: pages.length, layouts: layouts.length, skipped: {} };
-  if (!pages.length) return { findings: [], run: stats };
+  if (!pages.length) return { findings: [], run: stats, incomplete: gaps };
   for (const c of CONFIGS) {
     const at = join(root, c);
     if (existsSync(at) && /\bcacheComponents\s*:\s*true\b/.test(readFileSync(at, 'utf8'))) {
       stats.skipped.cacheComponents = pages.length;
       stats.notes = [`${c} enables cacheComponents: under that model a request read no longer makes a whole route dynamic, and the dynamic and revalidate exports are removed, so dynamic-page judges nothing here.`];
-      return { findings: [], run: stats };
+      return { findings: [], run: stats, incomplete: gaps };
     }
   }
   const cx = { ...build(files), files };

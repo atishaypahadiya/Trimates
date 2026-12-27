@@ -26,6 +26,7 @@ import { unwrap, declOf, origin, isGlobal, symbolAt } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'memory-growth';
@@ -135,9 +136,9 @@ export function run(root, { handlers: brief = [] } = {}) {
   for (const c of collections.values()) {
     if (c.bounded) { stats.skipped.bounded++; continue; }
     if (!c.adds.length) { if (c.literal) stats.skipped.literalKeys++; continue; }
-    if (!H.handlers.length) { stats.skipped.noHandlers++; continue; }
+    if (!H.handlers.length) { stats.skipped.noHandlers++; leftOut('no-handler', c.adds[0]); continue; }
     const reached = c.adds.map((a) => ({ a, reach: H.reach(a) })).filter((x) => x.reach.length);
-    if (!reached.length) { stats.skipped.outsideRequests++; continue; }
+    if (!reached.length) { stats.skipped.outsideRequests++; leftOut('no-handler', c.adds[0]); continue; }
     stats.growing++;
     const { a: add, reach } = reached[0];
     const name = c.decl.name.text;
@@ -196,5 +197,5 @@ export function run(root, { handlers: brief = [] } = {}) {
     });
   });
   if (!H.handlers.length && stats.skipped.noHandlers) stats.notes.push('No request handler was found, so growing collections were not judged. Name entry points under handlers in erlang.config.json to judge them.');
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

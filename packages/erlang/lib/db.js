@@ -28,6 +28,8 @@ import { ts } from './program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, nameOf } from './resolve.js';
 import { drizzle } from './drizzle.js';
 import { functionOf } from './handlers.js';
+import { follower } from './follow.js';
+import { leftOut } from './left-out.js';
 import { perFile, decode } from './isolate.js';
 import { OUTPUT_DIRS } from './sources.js';
 import { excluded } from './scope.js';
@@ -43,7 +45,10 @@ export const SUPABASE_WRITE = new Set(['insert', 'update', 'upsert', 'delete']);
 // { dbCall, isPrisma, isPg, sqlText, sqlOp } over one program. dbCall(node)
 // gives { db, method, model?, op, node, callee, text } for a database call,
 // or null; op is read, write, tx or unknown.
-export function databases(cx) {
+// models are the accessors of the project's Prisma schema (prismaFacts): a
+// client that comes from a package of its own cannot be followed, and a
+// Prisma method on a model the schema has is no other library's.
+export function databases(cx, models = new Map()) {
   const orm = drizzle(cx, [...cx.files.keys()]);
   function dbCall(n) {
     const tagged = ts.isTaggedTemplateExpression(n);
@@ -53,13 +58,23 @@ export function databases(cx) {
     if (PRISMA_RAW[method] && isPrisma(callee.expression)) return { db: 'prisma', method, op: PRISMA_RAW[method], node: n, callee, text: callee.getText() };
     if (tagged) return null;
     const model = unwrap(callee.expression);
-    if ((PRISMA_READ.has(method) || PRISMA_WRITE.has(method)) && ts.isPropertyAccessExpression(model) && isPrisma(model.expression)) {
+    if ((PRISMA_READ.has(method) || PRISMA_WRITE.has(method)) && ts.isPropertyAccessExpression(model) && (isPrisma(model.expression) || models.has(model.name.text) && !functionOf(cx, callee) && !/^query$/.test(unwrap(model.expression).name?.text ?? ''))) {
       return { db: 'prisma', method, model: model.name.text, op: PRISMA_READ.has(method) ? 'read' : 'write', node: n, callee, text: callee.getText() };
     }
     if (method === 'query' && isPg(callee.expression)) return { db: 'pg', method, op: sqlOp(n.arguments[0]), node: n, callee, text: callee.getText() };
     const q = orm.query(n);
     if (q) return { db: 'drizzle', method: q.method, model: q.table.prop, op: q.write ? 'write' : 'read', node: n, callee: q.steps[0].callee, text: q.steps[0].name.startsWith('find') ? q.steps[0].callee.getText() : `${unwrap(q.steps[0].callee.expression)?.getText() ?? 'db'}.${q.method === 'select' ? 'select().from' : q.method}(${q.table.prop})`, steps: q.steps, table: q.table };
-    return supabaseCall(n);
+    const other = supabaseCall(n);
+    if (!other && unknownClient(n, callee, method)) leftOut('client', n);
+    return other;
+  }
+  // A query by its shape, whose client was not recognised. A project's own
+  // class may name a method findMany: that one is followed instead.
+  const ONLY_A_CLIENTS = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|createMany)$/;
+  function unknownClient(n, callee, method) {
+    if (functionOf(cx, callee)) return false;
+    if (ONLY_A_CLIENTS.test(method)) return ts.isPropertyAccessExpression(unwrap(callee.expression));
+    return /^(?:query|execute)$/.test(method) && /^\s*(?:select\b[\s\S]*\bfrom\b|insert\s+into\b|update\b[\s\S]*\bset\b|delete\s+from\b)/i.test(sqlText(n.arguments[0]) ?? '');
   }
 
   // A whole supabase-js chain, matched at its last call only, so one chain
@@ -110,47 +125,38 @@ export function databases(cx) {
     return !!(d && ts.isParameter(d) && d.type && /\bSupabaseClient\b/.test(d.type.getText()));
   }
 
-  function isPrisma(e, depth = 0) {
-    e = unwrap(e);
-    if (!e || depth > MAX_DEPTH) return false;
-    if (ts.isAwaitExpression(e)) return isPrisma(e.expression, depth + 1);
-    if (ts.isNewExpression(e)) {
-      const c = unwrap(e.expression);
-      const o = origin(cx, c);
-      return (ts.isIdentifier(c) && c.text === 'PrismaClient') || (o.k === 'import' && o.path.at(-1) === 'PrismaClient') || (o.k === 'member' && o.name === 'PrismaClient');
-    }
-    if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) return isPrisma(e.left, depth + 1) || isPrisma(e.right, depth + 1);
-    if (ts.isCallExpression(e)) { const c = unwrap(e.expression); return ts.isPropertyAccessExpression(c) && c.name.text === '$extends' && isPrisma(c.expression, depth + 1); }
-    if (!ts.isIdentifier(e)) return false;
-    const d = declOf(cx, e)?.decl;
-    if (!d) return false;
-    if (ts.isVariableDeclaration(d) && d.initializer) return isPrisma(d.initializer, depth + 1);
-    if (ts.isParameter(d)) {
-      if (d.type && /\b(PrismaClient|TransactionClient)\b/.test(d.type.getText())) return true;
-      const fn = d.parent;
-      const call = fn.parent;
-      if (call && ts.isCallExpression(call) && call.arguments.some((a) => unwrap(a) === fn)) {
-        const c = unwrap(call.expression);
-        return ts.isPropertyAccessExpression(c) && c.name.text === '$transaction' && isPrisma(c.expression, depth + 1);
+  const prismaClient = follower(cx, {
+    made: (e) => {
+      if (ts.isNewExpression(e)) {
+        const c = unwrap(e.expression);
+        const o = origin(cx, c);
+        return (ts.isIdentifier(c) && c.text === 'PrismaClient') || (o.k === 'import' && o.path.at(-1) === 'PrismaClient') || (o.k === 'member' && o.name === 'PrismaClient') || null;
       }
-    }
-    return false;
-  }
+      if (ts.isCallExpression(e)) { const c = unwrap(e.expression); return ts.isPropertyAccessExpression(c) && c.name.text === '$extends' && isPrisma(c.expression) || null; }
+      // The client a $transaction callback receives.
+      const d = ts.isIdentifier(e) ? declOf(cx, e)?.decl : null;
+      const call = d && ts.isParameter(d) ? d.parent.parent : null;
+      if (!call || !ts.isCallExpression(call) || !call.arguments.some((a) => unwrap(a) === d.parent)) return null;
+      const c = unwrap(call.expression);
+      return ts.isPropertyAccessExpression(c) && c.name.text === '$transaction' && isPrisma(c.expression) || null;
+    },
+    typed: (t) => /\b(?:PrismaClient|TransactionClient)\b/.test(t) || null,
+  });
+  const isPrisma = (e) => !!prismaClient(e);
 
-  function isPg(e, depth = 0) {
-    e = unwrap(e);
-    if (!e || depth > MAX_DEPTH) return false;
-    if (ts.isAwaitExpression(e)) return isPg(e.expression, depth + 1);
-    if (ts.isNewExpression(e)) {
-      const o = origin(cx, e.expression);
-      return isLib(o, 'pg', 'Pool') || isLib(o, 'pg', 'Client') || (o.k === 'import' && o.module === 'pg' && ['Pool', 'Client'].includes(o.path.join('.'))) || isLib(o, 'pg-pool');
-    }
-    if (ts.isCallExpression(e)) { const c = unwrap(e.expression); return ts.isPropertyAccessExpression(c) && c.name.text === 'connect' && isPg(c.expression, depth + 1); }
-    if (!ts.isIdentifier(e)) return false;
-    const d = declOf(cx, e)?.decl;
-    if (d && ts.isVariableDeclaration(d) && d.initializer) return isPg(d.initializer, depth + 1);
-    return !!(d && ts.isParameter(d) && d.type && /\b(Pool|PoolClient|Client)\b/.test(d.type.getText()));
-  }
+  const pgClient = follower(cx, {
+    made: (e) => {
+      if (ts.isNewExpression(e)) {
+        const o = origin(cx, e.expression);
+        return isLib(o, 'pg', 'Pool') || isLib(o, 'pg', 'Client') || (o.k === 'import' && o.module === 'pg' && ['Pool', 'Client'].includes(o.path.join('.'))) || isLib(o, 'pg-pool') || null;
+      }
+      if (!ts.isCallExpression(e)) return null;
+      const c = unwrap(e.expression);
+      return ts.isPropertyAccessExpression(c) && c.name.text === 'connect' && isPg(c.expression) || null;
+    },
+    typed: (t) => /\b(?:Pool|PoolClient|Client)\b/.test(t) || null,
+  });
+  const isPg = (e) => !!pgClient(e);
 
   // The statement a pg query sends, as far as its text can be read.
   function sqlText(a, depth = 0) {

@@ -24,7 +24,8 @@ import { unwrap, declOf, symbolAt, functionName } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'no-cache';
@@ -39,7 +40,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
-  const db = databases(cx);
+  const db = databases(cx, prismaFacts(root, gaps).models);
   const stats = { files: files.size, handlers: H.handlers.length, reads: 0, inLoops: 0, aggregates: 0, skipped: { dependsOnLoop: 0, outsideRequests: 0, writeBetween: 0, cached: 0, notGet: 0 }, notes: [...H.notes] };
   const findings = [];
   const unsure = H.handlers.length ? null : ' Erlang found no request handler, so whether a request runs this is unknown (name entry points under handlers in erlang.config.json).';
@@ -112,7 +113,7 @@ export function run(root, { handlers: brief = [] } = {}) {
       if (ts.isAwaitExpression(n)) dep = true;
       ts.forEachChild(n, visit);
     };
-    for (const a of partsOf(d)) visit(a);
+    for (const a of [d.callee.expression, ...partsOf(d)]) visit(a);
     return dep;
   }
 
@@ -178,7 +179,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   for (const d of reads) {
     stats.reads++;
     const reach = H.reach(d.node);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; continue; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', d.node); continue; }
     const labels = [...new Set(reach.map((h) => h.label))];
     const key = `${fileOf(d.node)}#${symbolAt(d.node) ?? '<module>'}`;
     const call = d.callee.getText();
@@ -284,5 +285,5 @@ export function run(root, { handlers: brief = [] } = {}) {
       extension: { strength: 'SHOULD', ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
   });
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

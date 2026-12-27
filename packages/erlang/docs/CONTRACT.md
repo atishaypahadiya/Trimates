@@ -44,7 +44,7 @@ One file, a report/1 in JSON (UTF-8, two-space indent, trailing newline):
 - at `<file>` when `--out` is given.
 - otherwise at `dist/reports/<name of dir>/report.json` inside the Erlang directory, not the working directory.
 
-Each finding is also printed to standard output, one line per finding. A last line gives the status, the failing findings (errors and warnings) and the info findings counted apart, and the report's path: `complete: 2 failing (1 error, 1 warning), 3 info. Report: ...`. Standard output is for people; the report is the interface.
+Each finding is also printed to standard output, one line per finding. Where something was not judged, one line starting `Not judged:` says what, how many places and the first three. A last line gives the status, the failing findings (errors and warnings) and the info findings counted apart, and the report's path: `complete: 2 failing (1 error, 1 warning), 3 info. Report: ...`. Standard output is for people; the report is the interface.
 
 **report/1** (`core/schema/report.schema.json`, a copy of Itten's at release v0.3.5):
 
@@ -55,7 +55,7 @@ Each finding is also printed to standard output, one line per finding. A last li
   - `partial`: something could not be read, and `reason` names each file and why.
   - `refused`: nothing was judged, and `reason` says why.
 - `findings`: a list of finding/1.
-- `erlang`: the run data. `scope` holds the config, the excluded paths and notes. `checks` holds, per check, the counts of files, handlers and queries read, and of what was skipped and why.
+- `erlang`: the run data. `scope` holds the config, the excluded paths and notes. `checks` holds, per check, the counts of files, handlers and queries read, and of what was skipped and why. `notJudged` is there only when a whole piece was not read or could not be judged: a list of `{ kind, what, count, places }`, `places` the first three. `kind` is `folder`, `file-type`, `no-handler`, `client` or `package`. A piece in it is no finding and does not change the exit code; a report with no findings and a `notJudged` is no all-clear.
 
 **finding/1** (`core/schema/finding.schema.json`, Itten's at v0.3.5):
 
