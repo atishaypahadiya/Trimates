@@ -2424,6 +2424,11 @@ const fileOf = (f) => f.where.locations[0].file;
   const NOTE = (guard) => `import { getServerSession } from 'next-auth';\nimport { assertOwner } from '../../../../lib/own';\nexport async function DELETE(req, { params }) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id } = await params;\n${guard}  await db.note.delete({ where: { id } });\n  return Response.json({});\n}\n`;
   const OWN = "export async function assertOwner(session, noteId) { const note = await db.note.findUnique({ where: { id: noteId } }); if (note.ownerId !== session.user.id) throw new Error('no'); }\n";
   guarded('object-ownership', 'a helper is handed the id and the caller, and refuses', 'none', { 'lib/own.js': OWN, 'app/api/notes/[id]/route.js': NOTE('  await assertOwner(session, id);\n') }, { 'app/api/notes/[id]/route.js': NOTE('') });
+
+  const POSTS = (guard) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { userId, title } = await req.json();\n${guard}  await db.post.create({ data: { userId, title } });\n  return Response.json({});\n}\n`;
+  guarded('client-derived-value', 'an owner held to the caller first', 'none', { 'app/api/posts/route.js': POSTS('  if (session.user.id !== userId) return new Response(null, { status: 403 });\n') }, { 'app/api/posts/route.js': POSTS('') });
+  const STATE = (table) => `import { getServerSession } from 'next-auth';\nexport async function POST(req) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id, status } = await req.json();\n  await db.${table}.update({ where: { id, userId: session.user.id }, data: { status } });\n  return Response.json({});\n}\n`;
+  guarded('client-derived-value', 'the state of something nobody pays for is left to a person', 'by hand', { 'app/api/x/route.js': STATE('task') }, { 'app/api/x/route.js': STATE('order') });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
