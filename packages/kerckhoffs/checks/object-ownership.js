@@ -18,9 +18,12 @@
 // project's (the directory with its package.json) and those in the
 // directories above it; a sibling project's never count.
 //
-// The commonest shape only: ownership checked in a helper, in middleware
-// that loads the record, or by row-level security is not seen, and a
-// handler that names the caller for another purpose passes. lib/routes.js
+// A helper that is handed the id and the caller, and refuses, is followed
+// (lib/guards.js); one whose code is not here leaves it to a person.
+//
+// The commonest shape only: ownership checked in middleware that loads the
+// record, or by row-level security, is not seen, and a handler that names
+// the caller for another purpose passes. lib/routes.js
 // says which routes are not read.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
@@ -40,6 +43,9 @@ import { OWNER, OWNS, PEOPLE, columnsIn, declared, plain, randomlyFilled, sqlFil
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
+import { byHand } from '../lib/by-hand.js';
+import { follower } from '../lib/follow.js';
+import { NOT_BUILT, notBuilt, settledFor } from '../lib/guards.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -113,6 +119,8 @@ function namesCaller(tokens, from, to, req) {
     const [chain] = dottedFrom(all, i);
     if (!chain) continue;
     const rest = chain[0] === req ? chain.slice(1) : chain;
+    // req.userId, which the auth middleware puts there.
+    if (chain[0] === req && /^(?:userId|user_id|uid|ownerId|accountId|currentUserId)$/.test(rest[0] ?? '')) return true;
     if (rest.length >= 2 && CALLER_ROOT.test(rest[0]) && rest.slice(1).some((p) => CALLER_ID.test(p))) return true;
   }
   return false;
@@ -1099,6 +1107,14 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
   return { judged };
 }
 
+const CHANGES = /^(?:insert|create|update|upsert|delete|destroy|remove|save|set)/i;
+// A row may be read first to see whose it is: a check counts until something
+// is changed, or for a route that only reads until its end.
+function firstChange(tokens, at, to) {
+  for (let i = at; i <= to; i++) if (tokens[i].type === 'name' && isPunct(tokens[i + 1], '(') && isPunct(tokens[i - 1], '.') && (CHANGES.test(tokens[i].value) || ['query', 'execute', 'run'].includes(tokens[i].value) && /^\s*(?:insert|update|delete)\b/i.test(tokens[i + 2]?.value ?? ''))) return i;
+  return to + 1;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -1106,6 +1122,7 @@ export function run(root) {
   let judged = 0;
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
+  const follow = follower(root);
   const report = (r, { read, verb, table, column }, access, locations) => {
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -1151,11 +1168,17 @@ export function run(root) {
       const cols = table ? tables.get(table) : null;
       if (cols && !cols.some((c) => OWNER.test(c))) continue;
       if (namesCaller(tokens, from, to, req)) continue;
+      const ctx = follow.own(file, text, tokens);
+      const isId = (t, k, all) => (access.id.includes('.') ? isName(t, req) && access.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, access.id) && !isPunct(all[k - 1], '.'));
+      const asked = settledFor(follow, ctx, from, firstChange(tokens, access.at, to), isId);
+      if (asked === 'yes') continue;
       const read = ids.get(access.id);
       const locations = [{ file, line: access.line }];
       if (read.line !== access.line) locations.push({ file, line: read.line, ...(read.column ? { column: read.column } : {}) });
       const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
       report({ method: r.method, path: r.path, file }, { read: { field: read.field, file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file, line: access.line }, locations);
+      if (notBuilt(follow, ctx, r)) byHand(findings.at(-1), NOT_BUILT);
+      else if (asked) byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
     }
   });
   const meta = { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] };

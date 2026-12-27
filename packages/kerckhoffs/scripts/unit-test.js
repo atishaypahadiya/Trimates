@@ -2420,6 +2420,10 @@ const fileOf = (f) => f.where.locations[0].file;
   const ME = "import { getServerSession } from 'next-auth';\nexport async function getCurrentUser() { const session = await getServerSession(); const dbUser = await db.user.findUnique({ where: { id: session?.user?.id } }); return { dbUser }; }\n";
   guarded('unauthenticated-write', 'the caller comes out of a helper and is asked for', 'none', { 'lib/me.js': ME, 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  if (!dbUser) return;\n') }, { 'app/actions.js': RENAME('  const { dbUser } = await getCurrentUser();\n  console.log(dbUser);\n') });
   guarded('unauthenticated-write', 'a cookie taken off the answer is no write', 'none', { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE() {\n  const jar = await cookies();\n  jar.delete('theme');\n  return Response.json({});\n}\n" }, { 'app/api/theme/route.js': "import { cookies } from 'next/headers';\nexport async function DELETE(req) {\n  const jar = await cookies();\n  const theme = jar.get('theme');\n  await db.theme.delete({ where: { id: theme.value } });\n  return Response.json({});\n}\n" });
+
+  const NOTE = (guard) => `import { getServerSession } from 'next-auth';\nimport { assertOwner } from '../../../../lib/own';\nexport async function DELETE(req, { params }) {\n  const session = await getServerSession();\n  if (!session) return new Response(null, { status: 401 });\n  const { id } = await params;\n${guard}  await db.note.delete({ where: { id } });\n  return Response.json({});\n}\n`;
+  const OWN = "export async function assertOwner(session, noteId) { const note = await db.note.findUnique({ where: { id: noteId } }); if (note.ownerId !== session.user.id) throw new Error('no'); }\n";
+  guarded('object-ownership', 'a helper is handed the id and the caller, and refuses', 'none', { 'lib/own.js': OWN, 'app/api/notes/[id]/route.js': NOTE('  await assertOwner(session, id);\n') }, { 'app/api/notes/[id]/route.js': NOTE('') });
 }
 
 rmSync(UNIT, { recursive: true, force: true });
