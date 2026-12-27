@@ -99,7 +99,7 @@ const NO_PLACE = new Map();
 // own: the ids shown to be the caller's where the value holds; not: those
 // where it doesn't. some: ids of a list of which only one is shown to be. mine:
 // read from rows that were asked for as the caller's. A value that is one of several keeps them apart in alts.
-const label = (more = {}) => ({ from: EMPTY, me: false, own: NO_PLACE, not: NO_PLACE, some: NO_PLACE, many: EMPTY, mine: false, list: false, of: null, part: null, ext: false, team: null, pair: false, acc: EMPTY, whole: null, props: null, truth: null, alts: null, ...more });
+const label = (more = {}) => ({ from: EMPTY, me: false, own: NO_PLACE, not: NO_PLACE, some: NO_PLACE, many: EMPTY, mine: false, list: false, of: null, part: null, ext: false, team: null, looked: false, pair: false, acc: EMPTY, whole: null, props: null, truth: null, alts: null, ...more });
 const NONE = label();
 // An id whose row is not there has no place: nothing to protect, and no tie.
 const better = (x, y) => (!x ? y : !y ? x : x.read && !y.read ? y : x);
@@ -112,7 +112,7 @@ const plus = (a, b) => {
   return out;
 };
 const ordinary = (text) => [...text.matchAll(/['"`]([\w-]+)['"`]/g)].some((m) => ORDINARY.test(m[1]));
-const both = (a, b) => (a === NONE ? b : b === NONE ? a : label({ from: plus(a.from, b.from), me: a.me || b.me, own: plus(a.own, b.own), some: plus(a.some, b.some), many: plus(a.many, b.many), mine: a.from.size && b.from.size ? a.mine && b.mine : a.mine || b.mine, list: a.list || b.list, of: a.of ?? b.of, acc: plus(a.acc, b.acc), maybe: a.maybe ?? b.maybe, part: !a.me ? b.part : !b.me ? a.part : a.part && b.part, ext: a.ext === 'id' || b.ext === 'id' ? 'id' : a.ext || b.ext, team: a.team ?? b.team, pair: a.pair || b.pair, whole: a.whole ?? b.whole, props: a.props ?? b.props, req: a.req ?? b.req }));
+const both = (a, b) => (a === NONE ? b : b === NONE ? a : label({ from: plus(a.from, b.from), me: a.me || b.me, own: plus(a.own, b.own), some: plus(a.some, b.some), many: plus(a.many, b.many), mine: a.from.size && b.from.size ? a.mine && b.mine : a.mine || b.mine, list: a.list || b.list, of: a.of ?? b.of, acc: plus(a.acc, b.acc), maybe: a.maybe ?? b.maybe, part: !a.me ? b.part : !b.me ? a.part : a.part && b.part, ext: a.ext === 'id' || b.ext === 'id' ? 'id' : a.ext || b.ext, team: a.team ?? b.team, looked: a.looked || b.looked, pair: a.pair || b.pair, whole: a.whole ?? b.whole, props: a.props ?? b.props, req: a.req ?? b.req }));
 const inEach = (maps) => {
   const rest = maps.filter((m) => !m.has(ANY));
   if (!maps.length) return NO_PLACE;
@@ -124,7 +124,7 @@ const readOnly = (keys) => new Map([...keys].map(([k, at]) => [k, at && { ...at,
 const asked = (v) => (v.list ? { ...v, own: NO_PLACE } : v);
 const oneOf = (list) => {
   const sum = list.map((x) => x.v).reduce(both, NONE);
-  return label({ from: sum.from, me: sum.me, acc: sum.acc, many: sum.many, mine: sum.mine, list: sum.list, of: sum.of, part: sum.part, ext: sum.ext, team: sum.team, pair: sum.pair, maybe: sum.maybe, whole: list.length === 1 ? sum.whole : null,
+  return label({ from: sum.from, me: sum.me, acc: sum.acc, many: sum.many, mine: sum.mine, list: sum.list, of: sum.of, part: sum.part, ext: sum.ext, team: sum.team, looked: sum.looked, pair: sum.pair, maybe: sum.maybe, whole: list.length === 1 ? sum.whole : null,
     own: inEach(list.filter((x) => x.v.truth !== false).map((x) => plus(x.v.own, x.keys))), not: inEach(list.filter((x) => x.v.truth !== true).map((x) => plus(x.v.not, x.keys))),
     truth: list.length && list.every((x) => x.v.truth === list[0].v.truth) ? list[0].v.truth : null, alts: list });
 };
@@ -452,7 +452,7 @@ export class Whose {
     if (tie) {
       // Prisma drops a filter that is undefined, and a body may leave it out.
       const hits = [...tie.keys.keys()].filter((k) => a.ids.has(k));
-      if (a.lib === 'prisma' && a.self.size && hits.length && !hits.some((k) => a.self.has(k) || !/^body\./.test(k) || this.given(k.split('.').at(-1)))) return { says: 'unsure', why: `it is held by ${hits[0].slice(5)}, which the body may leave out (${a.at.file}:${a.at.line})`, seen: a.at };
+      if (a.lib === 'prisma' && a.self.size && hits.length && !hits.some((k) => a.self.has(k) || /^(?:params|path|headers)\b/.test(k) || /^query\b/.test(k) && /searchParams/.test(this.main.f.text) || this.given(k.split('.').at(-1)) || new RegExp(`\\b${k.split('.').at(-1)}\\s*[!=]==|[!=]==\\s*${k.split('.').at(-1)}\\b`).test(this.main.f.text.slice(this.main.fn.start, this.main.fn.end)))) return { says: 'unsure', why: `it is held by ${hits[0].split('.').at(-1)}, which the request may leave out (${a.at.file}:${a.at.line})`, seen: a.at };
       const at = [...tie.keys].find(([k, x]) => x && a.ids.has(k))?.[1];
       return at ? { says: 'tied', seen: { file: at.file, line: at.line, ...(a.to ? { held: true } : {}) } } : { says: 'run', seen: { held: true } };
     }
@@ -477,9 +477,11 @@ export class Whose {
   }
 
   // Whether the handler, or the function a name stands in, asks for a value.
-  given(name, fn = this.main.fn, f = this.main.f) {
+  // own: a name of its own, and not the last part of a path.
+  given(name, fn = this.main.fn, f = this.main.f, own = false) {
+    const path = own ? '' : '(?:[\\w$]+\\??\\.)*';
     const text = f.text.slice(fn.start, fn.end);
-    return new RegExp(`!\\s*(?:[\\w$]+\\??\\.)*${name}\\b|\\b${name}\\s*[!=]==?\\s*(?:null|undefined)|\\bif\\s*\\(\\s*(?:[\\w$]+\\??\\.)*${name}\\s*[)&]`).test(text) || fn === this.main.fn && /\b(?:safeParse|parse|parseAsync|safeParseAsync|validate\w*)\s*\((?!\s*await\s+\w+\.text)/.test(text.replace(/JSON\s*\.\s*parse/g, ''));
+    return new RegExp(`!\\s*${path}${name}\\b|\\b${name}\\s*[!=]==?\\s*(?:null|undefined)|\\bif\\s*\\(\\s*${path}${name}\\s*[)&]`).test(text) || fn === this.main.fn && /\b(?:safeParse|parse|parseAsync|safeParseAsync|validate\w*)\s*\((?!\s*await\s+\w+\.text)/.test(text.replace(/JSON\s*\.\s*parse/g, ''));
   }
 
   // A column that may hold nothing, so far as the schema says.
@@ -686,7 +688,7 @@ export class Whose {
       const got = oneOf([{ v: a, keys: t.own }, { v: b, keys: t.not }]);
       return a.props && !b.props && b.truth === false ? { ...got, props: a.props } : got;
     }
-    if (n.type === 'UnaryExpression') { const v = asked(this.eval(n.argument, frame)); return n.operator === '!' ? label({ own: v.not, not: v.own, maybe: v.maybe, from: v.from, me: v.me, truth: v.truth === null ? null : !v.truth }) : label({ from: v.from, me: v.me }); }
+    if (n.type === 'UnaryExpression') { const v = asked(this.eval(n.argument, frame)); return n.operator === '!' ? label({ own: v.not, not: v.own, maybe: v.maybe, from: v.from, me: v.me, ext: v.ext, of: v.of, truth: v.truth === null ? null : !v.truth }) : label({ from: v.from, me: v.me }); }
     if (n.type === 'AssignmentExpression') return this.eval(n.right, frame);
     if (n.type === 'SequenceExpression') return this.eval(n.expressions.at(-1), frame);
     return NONE;
@@ -698,7 +700,7 @@ export class Whose {
     return label(n.operator !== '&&' && v.me && !(empty(a, n.left) && empty(b, n.right)) ? { ...v, part: 'maybe' } : v);
   }
 
-  flat(v) { return label({ part: v.part, ext: v.ext, team: v.team, from: v.from, me: v.me, own: v.own, many: v.many, mine: v.mine, list: v.list, of: v.of, acc: v.acc, maybe: v.maybe }); }
+  flat(v) { return label({ part: v.part, ext: v.ext, team: v.team, looked: v.looked, from: v.from, me: v.me, own: v.own, many: v.many, mine: v.mine, list: v.list, of: v.of, acc: v.acc, maybe: v.maybe }); }
 
   // The ids that are shown where a value is the caller's.
   same(a, b, n, f) {
@@ -714,7 +716,7 @@ export class Whose {
     const sum = both(a, b);
     const admin = (x, node) => x.me && !x.of && !x.from.size && ADMIN.test(frame.f.text.slice(bare(node).start, bare(node).end));
     const team = (x, node) => admin(x, node) && this.ofOneTeam(frame.f.text.slice(n.start, n.end));
-    const say = (own, not) => label({ from: sum.from, me: sum.me, own, not, maybe: sum.maybe });
+    const say = (own, not) => label({ from: sum.from, me: sum.me, ext: sum.ext, of: sum.of, own, not, maybe: sum.maybe });
     if (n.operator === 'in') { const v = isText(bare(n.left)) ? this.field(b, bare(n.left).value) : NONE; return say(v.own, v.not); }
     if (n.operator === 'instanceof') {
       const answers = (x) => /Response$/.test(linksOf(x.node ?? n).root?.name ?? '') || /^(?:json|jsonError|unauthorized|forbidden|errorResponse)$/i.test(linksOf(x.node ?? n).links.at(-1)?.name ?? '');
@@ -784,7 +786,7 @@ export class Whose {
     const row = n.type === 'BinaryExpression' ? both(this.eval(n.left, frame), this.eval(n.right, frame)) : this.eval(n, frame);
     if (!when) return false;
     if (isOpen(text) && row.acc.size) return 'open';
-    return ADMIN.test(text) && !this.ofOneTeam(text) && !row.ext && !ordinary(text) && !row.from.size && !this.ofTeam(row);
+    return ADMIN.test(text) && !this.ofOneTeam(text) && !row.maybe && !row.ext && !ordinary(text) && !row.from.size && !this.ofTeam(row);
   }
 
   unless(n, a, b, side, frame) {
@@ -884,6 +886,13 @@ export class Whose {
   runsIt(n, name, v, frame, fn = null, f = null) {
     const keys = new Map([[ANY, lineOf(frame.f, n)]]);
     const refuses = fn ? /\bthrow\b|\b(?:redirect|notFound|forbidden|unauthorized)\s*\(|\b(?:require|assert|ensure)\w*\s*\(/.test(f.text.slice(fn.body.start, fn.body.end)) : /require|assert|ensure|must|only/i.test(name);
+    const body = fn ? f.text.slice(fn.body.start, fn.body.end) : name;
+    // A role that users write themselves, or that they have in one team.
+    if (v.ext || v.of || v.maybe || /(?:user|unsafe)_?metadata/i.test(body) || this.ofOneTeam(body)) {
+      const maybe = v.maybe ?? { keys: new Set([ANY]), why: `${name} may let by more than whoever runs the place (${frame.f.file}:${n.loc.start.line})` };
+      if (refuses) this.doubts.push({ frame, block: this.blockOf(n, frame.f), keys: new Map([[ANY, null]]), why: maybe.why, time: ++this.time });
+      return label({ ...v, me: true, truth: null, maybe });
+    }
     if (refuses) this.shows(frame, this.blockOf(n, frame.f), keys);
     else if (!fn && /check|verify|validate|authori[sz]e/i.test(name)) this.doubts.push({ frame, block: this.blockOf(n, frame.f), keys: new Map([[ANY, null]]), why: `${name} may turn away whoever is no administrator, and its code was not found (${frame.f.file}:${n.loc.start.line})`, time: ++this.time });
     return label({ ...v, me: true, own: plus(v.own, keys), truth: null });
@@ -955,7 +964,7 @@ export class Whose {
       return NONE;
     }
     if (SAME.test(name)) {
-      const list = f.text.slice(bare(n.callee).object.start, bare(n.callee).object.end);
+      const list = last.first ? '' : f.text.slice(bare(n.callee).object.start, bare(n.callee).object.end);
       const role = f.text.slice(n.arguments[0]?.start ?? 0, n.arguments[0]?.end ?? 0);
       if (!on.of && !sum.of && (on.me && sum.truth && ADMIN.test(role) || sum.me && !sum.from.size && ADMIN.test(list) && !ordinary(list))) return label({ own: new Map([[ANY, lineOf(f, n)]]) });
       if (name === 'every') return label({ own: this.ofRows(on, seen.own), maybe: seen.maybe });
@@ -978,8 +987,9 @@ export class Whose {
       const got = this.enter(fn, d.f, args, { up, call: n, from: frame, waited });
       if (!waited) return asks ? label({ me: true, truth: true }) : label({ from: got.ret.from, acc: got.ret.acc, truth: true });
       if (ASKS_ADMIN.test(name) && !sum.from.size) return this.runsIt(n, name, got.ret, frame, fn, d.f);
-      // A cookie that says who somebody is proves nothing.
-      const known = (v) => ({ ...v, me: true, ext: false, ...(v.ext === 'id' ? { part: 'maybe' } : {}) });
+      // A cookie or a token proves nothing until something verifies it.
+      const checked = /createHmac|timingSafe|verif|unseal|decrypt|unsign|validat/i.test(d.f.text.slice(fn.start, fn.end));
+      const known = (v) => ({ ...v, me: true, ext: false, ...(v.ext === 'id' || v.ext && !checked ? { part: 'maybe' } : {}) });
       return asks && !sum.from.size ? { ...known(got.ret), alts: got.ret.alts?.map((x) => ({ ...x, v: known(x.v) })) ?? null } : got.ret;
     }
     if (ASKS_ADMIN.test(name) && !sum.from.size) return this.runsIt(n, name, label({ me: asks }), frame);
@@ -1013,7 +1023,7 @@ export class Whose {
     const parents = (op.under ?? []).filter((u) => u.v.from.size);
     if (parents.length) for (const u of parents) this.accesses.push({ ...a, me: u.v.mine, ids: u.v.from, each: null, table: u.table, name: u.name, write: true, client: a.client && { ...a.client }, via: { name: op.name, column: u.column }, why: null, self: EMPTY, brings: null });
     if (!op.adds) this.accesses.push(a);
-    if (c.me && !c.any.size) return label({ me: true, of: this.team(op), part: c.via ? 'maybe' : null });
+    if (c.me && !c.any.size) return label({ me: true, of: this.team(op), part: c.via ? 'maybe' : null, looked: true });
     const keys = (many) => new Map([...c.any].filter((k) => c.many.has(k) === many).map((k) => [k, at]));
     const own = c.me ? keys(false) : NO_PLACE;
     const verbs = linksOf(n.type === 'TaggedTemplateExpression' ? n.tag : n).links.map((l) => l.name ?? '');
@@ -1094,7 +1104,9 @@ export class Whose {
     const open = !v.mine && v.from.size > 0 && [...v.from].every((k) => v.own.get(k)?.read);
     const mine = v.me && !v.from.size && !v.ext;
     const root = linksOf(n).root?.name;
-    const team = v.team && { name: v.team, column, given: this.given(v.team, frame.fn ?? this.main.fn, f), loose: isMember(n) && n.type === 'OptionalMemberExpression' && !PRESENT.test(root ?? '') && !this.given(root, frame.fn ?? this.main.fn, f) };
+    // user?.id, where the caller's own row may not be there.
+    const gone = v.looked && n.type === 'OptionalMemberExpression' && root && !this.given(root, frame.fn ?? this.main.fn, f, true);
+    const team = gone ? { name: root, column, loose: true } : v.team && { name: v.team, column, given: this.given(v.team, frame.fn ?? this.main.fn, f), loose: isMember(n) && n.type === 'OptionalMemberExpression' && !PRESENT.test(root ?? '') && !this.given(root, frame.fn ?? this.main.fn, f) };
     if (half) return { ...ASKED, ids, any: v.from, why: `${f.text.slice(n.start, n.end)} is the caller's on one way through the code, and not on another` };
     return { ...ASKED, team, out: !!v.ext && OWN_ID.test(column ?? ''), why: mine && v.part === 'maybe' ? "it is held to something of the caller's that may not be theirs alone" : null, me: mine && !v.part || v.mine || open, via: open, ids, self: OWN_ID.test(column ?? '') ? ids : EMPTY, any: v.from };
   }
@@ -1232,7 +1244,7 @@ export class Whose {
         const own = t?.kind === 'sequelize' || !t && /^(?:findAll|update|destroy|findAndCountAll)$/.test(links[i].name) || !!options && options.properties.length > 0 && !!this.rows.prop(options, 'where');
         const first = bare(arg(links[i]));
         const byArg = !t && !!first && first.type !== 'ObjectExpression' && links[i].args.length > 1;
-        const conds = verb.adds ? [] : byId || byArg ? [this.cond(arg(links[i]), frame, 'id')] : own ? [this.cond(this.rows.prop(options, 'where'), frame)] : [this.cond(arg(links[i]), frame)];
+        const conds = verb.adds ? [] : byId || byArg ? [this.cond(byId && first?.type === 'ObjectExpression' ? this.rows.prop(first, '_id') ?? this.rows.prop(first, 'id') : arg(links[i]), frame, 'id')] : own ? [this.cond(this.rows.prop(options, 'where'), frame)] : [this.cond(arg(links[i]), frame)];
         return { ...verb, table: t ?? this.tableNamed(called), name: t?.name ?? called, conds, under: verb.adds ? under(t, arg(links[i])) : verb.write && links[i].args.length > 1 ? moved(t, own && t?.kind === 'sequelize' ? arg(links[i]) : this.rows.prop(this.rows.object(arg(links[i], 1), f), '$set') ?? arg(links[i], 1)) : [], returns: links[i].name === 'update', node: links[i].node };
       }
     }

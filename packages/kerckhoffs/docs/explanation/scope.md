@@ -29,3 +29,17 @@ These are not in version 0.9.0, and nothing here promises when they ship.
 - No advisory database is ever fetched. `dependency-advisory` knows only the critical and high advisories in the table that ships with Kerckhoffs, as of the date it was compiled, and `known-vuln-dependency` only what an `npm audit` or `osv-scanner` file you supply says. Neither judges whether your code reaches the vulnerable part.
 - Live mode tests one app on loopback. Its rate-limit measurement is reported as info, not as a failure, when the machine is too busy to time it, as [the live-mode explanation](live-mode.md) describes.
 - The only output is the JSON report and the lines on standard output. There is no SARIF or other format, and no built-in baseline of accepted findings.
+
+### Whose row a route changes
+
+`route-callers` says a route holds a row to its caller where it can read how. It can still take one of these for a hold:
+
+- A server action inside a wrapper of the project's own, where the client sends a field called `user` or `userId`.
+- `req.userId`, where a middleware mounted in another file copies it from a plain header.
+- A user from Supabase's `getSession()`, which believes the cookie, in a query with the service key.
+- SQL that joins the caller's own row without linking it to the one asked for.
+- In Drizzle, two calls of `.where()` on one query, of which only the last counts.
+- Two ids read out of one copy of the request body, of which only one was checked.
+- Text read from somebody else's row and written into the caller's.
+
+A column that may be empty and holds something other than a team, such as a branch, is not seen as one that may be missing.
