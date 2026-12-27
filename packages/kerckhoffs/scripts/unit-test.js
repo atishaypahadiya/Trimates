@@ -56,6 +56,9 @@ import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../
 import { unreadFrameworks } from '../lib/route-frameworks.js';
 import { decode, Binary } from '../lib/isolate.js';
 import { rollbackUnsafe } from '../lib/rollback.js';
+import { byHand } from '../lib/by-hand.js';
+import { finding } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -2368,6 +2371,12 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const bad = [denied, revoked, off, teams].flatMap((f) => validate(ext.properties.liveDb, f.kerckhoffs.liveDb, ext, 'liveDb'));
   ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
+}
+
+{
+  const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
+  checked(said.kerckhoffs, 'a.js');
+  ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
 }
 
 rmSync(UNIT, { recursive: true, force: true });
