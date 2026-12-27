@@ -5870,6 +5870,44 @@ const LIVE_DB_TIMEOUTS_APPS = [{
   },
 }];
 
+// Rows about people that nobody should read without signing in (k73), another
+// person's password hash in an answer (k74), and a sign-in that believes the
+// address it is sent (k75).
+const PEOPLE_MIGRATION = ['-- Kerckhoffs fixture. Local only, never deployed.', 'create table customers (id serial primary key, full_name text not null, email text not null, phone text);', 'create table stores (id serial primary key, name text not null, phone text, address text);', 'create table accounts (id serial primary key, email text not null, display_name text, password_hash text not null, role text not null);', 'create table notes (id serial primary key, account_id integer not null references accounts(id), body text not null, published boolean not null default false);'];
+const UNAUTH_READ_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k73'),
+    'db/migrations/0002_people.sql': PEOPLE_MIGRATION,
+    'server.js': [
+      SERVER_HEADER,
+      "import jwt from 'jsonwebtoken';",
+      ...SERVER_IMPORTS,
+      'export const tokenFor = (user) => jwt.sign({ sub: user.id }, process.env.JWT_SECRET);',
+      { v: "app.get('/api/customers', async (req, res) => {", c: "app.get('/api/customers', requireUser, async (req, res) => {", planted: 'k73a', title: 'GET /api/customers lists the name, email and phone of every customer to anyone', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers order by id');",
+      '  res.json(200, rows);',
+      '});',
+      { v: "app.get('/api/customers/:id', async (req, res) => {", c: "app.get('/api/customers/:id', requireUser, async (req, res) => {", planted: 'k73b', title: 'GET /api/customers/:id gives one customer for each number that counts up', severity: 'error', symbol: null },
+      "  const { rows } = await db.query('select * from customers where id = $1', [req.params.id]);",
+      '  res.json(200, rows[0]);',
+      '});',
+      { line: "app.get('/api/stores', async (req, res) => { const { rows } = await db.query('select * from stores'); res.json(200, rows); });", decoy: 'x73-01', title: 'Stores with their phone and address: places, meant to be found' },
+      { line: "app.get('/api/customers-count', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, { count: rows.length }); });", decoy: 'x73-02', title: 'Only how many customers there are' },
+      { line: "app.get('/api/customer-names', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows.map((c) => ({ id: c.id }))); });", decoy: 'x73-03', title: 'The row is read whole and only its id is answered' },
+      "app.get('/api/crm', async (req, res) => {",
+      '  const session = sessionOf(req);',
+      { line: "  if (!session) return res.json(401, { error: 'sign in' });", decoy: 'x73-04', title: 'A guard at the top of the handler' },
+      "  const { rows } = await db.query('select * from customers');",
+      '  res.json(200, rows);',
+      '});',
+      "app.use('/api/admin', requireAdmin);",
+      { line: "app.get('/api/admin/customers', async (req, res) => { const { rows } = await db.query('select * from customers'); res.json(200, rows); });", decoy: 'x73-05', title: 'A guard in front of the whole prefix' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5930,6 +5968,7 @@ export const CHECKS = [
   { check: 'hono', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k71', make: () => buildRowsCheck({ check: 'object-ownership', apps: HONO_APPS, followed: true }) },
   { check: 'fastify', checks: ['object-ownership', 'unauthenticated-write', 'auth-rate-limit', 'costly-unlimited', 'csrf', 'deny-by-default', 'error-detail', 'flow-order', 'input-bounds', 'limiter-spoofable-key', 'limiter-unmounted', 'mass-assignment', 'client-derived-value', 'ssrf'], plan: 'k72', make: () => buildRowsCheck({ check: 'object-ownership', apps: FASTIFY_APPS, followed: true }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
+  { check: 'unauthenticated-read', checks: ['unauthenticated-read'], plan: 'k73', make: () => buildRowsCheck({ check: 'unauthenticated-read', apps: UNAUTH_READ_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
