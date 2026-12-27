@@ -439,6 +439,18 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction({ 'public/_headers': csp }, 'wrangler pages dev dist')[0]).toBe('csp-missing proved');
   });
 
+  // andrediashexa/prisma-web: Caddy, the only port open to the internet, sets nosniff; the VM starts the app without it.
+  it('takes no proof that a header is missing when what stands in front of the app may set it', () => {
+    const both = (why: string) => {
+      const one = { check: 'nosniff', severity: 'info', message: `Check by hand: web sets none. This is not counted as a problem: ${why}.`, detection: ['config'], file: 'apps/web/next.config.ts' };
+      const r = report([one, { check: 'nosniff', detection: ['live'], endpoints: ON_HOME }]);
+      return said(prove(r, 1, hostOf(r), TEXT, ONE_APP, productionOf(appWith({}), 'apps/web', 'next start')))[0];
+    };
+    expect(both('proxy/Caddyfile:12 sets one, and whether every answer gets it was not seen')).toBe('nosniff couldnt-test: proxy/Caddyfile:12 may set this header in front of the app, and the VM starts the app alone');
+    expect(both('deploy/nginx.conf:4 sets one, and whether every answer gets it was not seen')).toMatch(/^nosniff couldnt-test: deploy\/nginx\.conf:4 /);
+    expect(both('src/headers.js:4 sets one, and whether every answer gets it was not seen')).toBe('nosniff proved');
+  });
+
   it('proves it when the static run found the same check missing in the configuration', () => {
     const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
     expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');
