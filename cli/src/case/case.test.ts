@@ -8,6 +8,7 @@ import type { Inspector } from '../ui/theme.js';
 import { type CaseInput, runCase } from './case.js';
 import type { CopyProof, Tried } from './prove.js';
 import { reportText } from './report.js';
+import { readStories } from './stories.js';
 
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -273,7 +274,7 @@ describe('a case', () => {
     expect(r.stories).toHaveLength(1);
   });
 
-  const seen = (over: Partial<Tried> = {}): CopyProof => ({ tried: [{ at: 0, finding: OWNER, state: 'seen', on: ['GET /orders/:id'], ...over }], copies: [{ start: 'npm start', started: true, ms: 90_000, reports: [0] }], ask: [], said: [], partial: [] });
+  const seen = (over: Partial<Tried> = {}): CopyProof => ({ tried: [{ at: 0, finding: OWNER, state: 'seen', on: ['GET /orders/:id'], ...over }], copies: [{ start: 'npm start', started: true, ms: 90_000, reports: [0] }], ask: [], said: [], partial: [], probes: [] });
   const OWNED = [{ tool: 'tell_stories', input: { stories: [story('Anyone reads any order', [1])] } }];
   const withCopy = (prove: CaseInput['prove'], stories: Part[] = OWNED, extra: Partial<CaseInput> = {}) => run((t) => (trade(t) === 'stories' ? stories : ['Done.']), { prove, ...extra });
 
@@ -288,7 +289,8 @@ describe('a case', () => {
     expect(JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8'))).toEqual({
       copies: [{ start: 'npm start', started: true, minutes: 1.5, reports: [1] }],
       reports: [{ n: 1, rule: 'object-ownership', became: 'seen' }],
-      stories: [{ title: 'Anyone reads any order', level: 'proved', tried: 'seen', on: ['GET /orders/:id'], reasons: [], minutes: 1.5 }],
+      asked: [],
+      stories: [{ title: 'Anyone reads any order', level: 'proved', tried: 'seen', on: ['GET /orders/:id'], reasons: [], minutes: 1.5, probe: true, kinds: ['kerckhoffs object-ownership'] }],
     });
   });
 
@@ -345,6 +347,89 @@ describe('a case', () => {
     let over = false;
     await run(() => (stop.abort(), ['Done.']), { signal: stop.signal, prove: () => new Promise((done) => setTimeout(() => ((over = true), done(seen())), 50)) });
     expect(over).toBe(true);
+  });
+
+  // What the probe ran, as the VM's report lists it. The model's problem is #3: the board opens with two reports.
+  const FIELDS = post({ kind: 'problem', says: 'GET /orders/:id lets the caller set any field.', rule: 'mass-assignment', places: [START] });
+  const probes = (outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear', over: object = {}) => [{ dir: '', rows: [{ rule: 'mass-assignment', route: 'GET /orders/:id', outcome, ...(outcome === 'skipped' ? { reason: 'no test account' } : {}) }], ...over }];
+  const TRY = { tool: 'try_on_copy', input: { entry: 3, route: 'GET /orders/:id' } };
+  const asking = async (tries: Part[], copy: CopyProof, first: Part = FIELDS, extra: Partial<CaseInput> = {}) => {
+    // The copy is done after the problem is posted, as a VM would be.
+    let posted = () => {};
+    const after = new Promise<void>((done) => (posted = done));
+    const given = extra.prove ?? (async () => copy);
+    const prove: CaseInput['prove'] = typeof given === 'function' ? async (...all) => (await after, given(...all)) : given;
+    const { r, sent } = await run((t) => (trade(t) === 'kerckhoffs' ? (t.round === 2 && posted(), [[READ], [first], tries][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Any field', [3])] } }] : ['Done.']), { ...extra, prove });
+    return { r, said: heard(sent.find((t) => trade(t) === 'kerckhoffs' && t.round === 3)!), sent };
+  };
+
+  it('refuses a try that is not one of the probe’s own, and none of it leaves the case', async () => {
+    const handed: unknown[] = [];
+    const prove: CaseInput['prove'] = async (...given) => (handed.push(...given), { ...seen(), probes: probes('seen') });
+    const ask = (input: Record<string, unknown>) => ({ tool: 'try_on_copy', input });
+    const refused = async (input: Record<string, unknown>, first: Part = FIELDS) => {
+      const { r, said } = await asking([ask(input)], seen(), first, { prove });
+      expect(r.board.entries.filter((e) => e.kind === 'tried' && e.about === 3)).toEqual([]);
+      expect(r.stories.map((s) => s.level)).not.toContain('proved');
+      return said;
+    };
+    // A request of the model's own shape, in any part of it.
+    for (const own of [{ body: '{"admin":true}' }, { headers: { cookie: 'a=b' } }, { method: 'DELETE' }, { url: 'http://127.0.0.1/' }, { query: 'id=1 or 1=1' }]) expect(await refused({ ...TRY.input, ...own })).toContain('takes an entry and a route, and nothing else');
+    for (const route of ['GET /orders/7', 'GET /orders/:id?all=1', 'GET /orders/:id/../admin', 'DELETE /orders/:id', 'GET http://127.0.0.1:3000/orders/:id', 'get /orders/:id', '', 7, ['GET /orders/:id']]) expect(await refused({ entry: 3, route })).toContain('route is one of the routes on the list');
+    expect(await refused({ entry: 3, route: 'GET /orders' })).toContain('#3 is not about GET /orders');
+    for (const entry of [1, 2, 99, '3', undefined]) expect(await refused({ entry, route: TRY.input.route })).toContain('entry is the number of a problem you posted');
+    expect(await refused(TRY.input, post({ ...FIELDS.input, rule: 'other' }))).toContain('no probe');
+    expect(await refused(TRY.input, post({ ...FIELDS.input, rule: 'unbounded-query' }))).toContain('no probe for unbounded-query');
+    expect(await refused(TRY.input, post({ ...FIELDS.input, places: [] }))).toContain('#3 is a guess');
+    expect(await refused(TRY.input, post({ ...FIELDS.input, kind: 'fact' }))).toContain('entry is the number of a problem you posted');
+    // Whatever was asked, the copy was handed the checks' reports and nothing of the model's.
+    expect(JSON.stringify(handed)).not.toMatch(/any field|admin|cookie|or 1=1|DELETE/);
+  });
+
+  it('offers no try when there is no copy', async () => {
+    const { said } = await asking([TRY], seen(), FIELDS, { prove: { cannot: 'this Mac has no Lima' } });
+    expect(said).toContain('There is no tool called try_on_copy');
+  });
+
+  it('never calls the model’s own words proved: what the probe saw is an entry of the probe’s, and a sentence on the try rests on that', async () => {
+    const live = { ...seen({ state: 'not-tried', reason: 'x', on: [] }), probes: probes('seen') };
+    live.tried.push({ finding: { rule: 'mass-assignment', severity: 'high', file: 'GET /orders/:id', message: 'GET /orders/:id kept a role it was sent.', routes: ['GET /orders/:id'] }, state: 'seen', on: ['GET /orders/:id'] });
+    const { r } = await asking([TRY], live);
+    const probe = r.board.entries.find((e) => e.grade === 'seen' && e.kind === 'check')!;
+    const tried = r.board.entries.find((e) => e.kind === 'tried' && e.about === 3)!;
+    expect(tried).toMatchObject({ by: 'the running copy', says: `The probe saw mass-assignment on GET /orders/:id: that is #${probe.n}` });
+    expect(r.stories.map((s) => s.level)).toEqual(['likely']);
+    const told = readStories({ stories: [story('A role is kept', [tried.n])] }, r.board).stories[0]!;
+    expect([told.level, told.wrong[0]!.entries]).toEqual(['proved', [probe.n]]);
+  });
+
+  it('lowers a problem the probe looked for and did not see, and leaves one it could not judge as it was, with why', async () => {
+    const not = await asking([TRY], { ...seen(), probes: probes('not-seen') });
+    expect(not.r.stories.map((s) => s.level)).toEqual(['look']);
+    expect(reportText(not.r)).toContain('On a running copy of the app: not seen');
+    for (const [outcome, over, why] of [['skipped', {}, 'no test account'], ['not-seen', { lacking: 'it has no database' }, 'it has no database'], ['not-seen', { gap: 'the live probe was partial' }, 'the live probe was partial'], ['unclear', {}, 'the probe could not tell']] as const) {
+      const { r } = await asking([TRY], { ...seen(), probes: probes(outcome, over) });
+      expect([outcome, r.stories.map((s) => s.level)]).toEqual([outcome, ['likely']]);
+      expect(r.untried.find((u) => u.n === 3)?.reason).toContain(why);
+    }
+    const none = await asking([TRY], { ...seen(), probes: [{ dir: '', rows: [] }] });
+    expect(none.r.untried.find((u) => u.n === 3)?.reason).toContain('the probe did not run mass-assignment on GET /orders/:id');
+  });
+
+  it('takes a try asked for before the copy is done, and answers it when it is', async () => {
+    let asked = () => {};
+    const after = new Promise<void>((done) => (asked = done));
+    const { r, sent } = await run((t) => (trade(t) === 'kerckhoffs' ? (t.round === 3 ? (asked(), ['Done.']) : ([[READ], [FIELDS], [TRY]][t.round] ?? ['Done.'])) : ['Done.']), { prove: async () => (await after, { ...seen(), probes: probes('not-seen') }) });
+    expect(heard(sent.find((t) => trade(t) === 'kerckhoffs' && t.round === 3)!)).toContain('Taken');
+    expect(r.board.entries.some((e) => e.kind === 'tried' && e.about === 3)).toBe(true);
+  });
+
+  it('says of each story whether any probe could have tried it, and of what kind it was', async () => {
+    const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
+    dirs.push(dirname(file));
+    await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [FIELDS]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Any field', [3]), story('All rows', [2])] } }] : ['Done.']), { boardFile: file, prove: async () => seen({ state: 'not-tried', reason: 'x', on: [] }) });
+    const { stories } = JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8'));
+    expect(stories.map((s: { title: string; probe: boolean; kinds: string[] }) => [s.title, s.probe, s.kinds])).toEqual([['Any field', true, ['kerckhoffs mass-assignment']], ['All rows', false, ['erlang unbounded-query']]]);
   });
 
   const FINISH = { tool: 'finish', input: {} };

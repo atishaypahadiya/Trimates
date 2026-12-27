@@ -98,14 +98,32 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
 }
 
 // Why the probe cannot vouch that it would have seen rule, or undefined when it can.
-function gapFor(rule: string, live: Live): string | undefined {
+function gapOf(live: Live): string | undefined {
   if (live.partial) return `the live probe was partial: ${live.partial}`;
   if (live.unread) return `${live.unread} finding${live.unread === 1 ? '' : 's'} in the live report could not be read`;
   // Which check a lost line was of is not known, so none can be told to have seen nothing.
   if (live.lost) return `${live.lost} ${live.lost === 1 ? 'line' : 'lines'} of what the live probe ran could not be read`;
-  if (!live.requests) return 'the live probe sent no request';
+  return live.requests ? undefined : 'the live probe sent no request';
+}
+
+function gapFor(rule: string, live: Live): string | undefined {
+  const gap = gapOf(live);
+  if (gap) return gap;
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
+}
+
+// What the probe did for each check on each route. gap: why its not seeing something proves nothing anywhere.
+export type ProbeRow = { rule: string; route: string; outcome: Probed['outcome']; reason?: string };
+export function probeRows(reportJson: string, text: (s: string) => string, probeExit: number | null): { rows: ProbeRow[]; gap?: string } {
+  const live = readLive(reportJson, probeExit, text);
+  if ('error' in live) return { rows: [], gap: live.error };
+  const gap = gapOf(live) ?? (live.probed ? undefined : 'the Kerckhoffs in the VM does not say which checks it ran');
+  const rows = (live.probed ?? []).map(({ check, ...p }): ProbeRow => {
+    const missed = p.outcome === 'not-seen' && !gap ? gapFor(check, live) : undefined;
+    return { ...p, rule: check, ...(missed ? { outcome: 'skipped' as const, reason: missed } : {}) };
+  });
+  return { rows, ...(gap ? { gap } : {}) };
 }
 
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it
@@ -120,7 +138,7 @@ function notRun(rule: string, live: Live): string | undefined {
 
 // Why a finding cannot be judged by what the started app sent: it is in another app, or which app was started is
 // not known. A live finding is the started app's by being seen there.
-function otherApp(h: Finding, scope: AppScope): string | undefined {
+export function otherApp(h: Pick<Finding, 'file'>, scope: AppScope): string | undefined {
   const owner = scope.ownerOf(h.file);
   if (typeof scope.started !== 'string') return `Trimates can’t tell which app this run started (${scope.started.why}), so it can’t say whether ${appName(owner)} was running`;
   return owner === scope.started ? undefined : `this run started ${appName(scope.started)}, not ${appName(owner)}`;

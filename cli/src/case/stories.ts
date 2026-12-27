@@ -64,8 +64,8 @@ function readSaid(v: unknown, where: string, board: Board): Said | string {
   if (!entries.length) return `${where} names no entry`;
   const missing = entries.filter((n) => !board.get(n));
   if (missing.length) return `${where} names ${missing.slice(0, 5).map((n) => `#${String(n).slice(0, 20)}`).join(', ')}, not on the board`;
-  // What a try showed is said of the report that was tried.
-  const of = entries.map((n) => (board.get(n)!.kind === 'tried' ? board.get(n)!.about! : (n as number)));
+  // What a try showed is said of the report that was tried, or of what the probe saw.
+  const of = entries.map((n) => (board.get(n)!.kind === 'tried' ? (board.get(n)!.is ?? board.get(n)!.about!) : (n as number)));
   return { text: o.text.trim().slice(0, MAX_TEXT), entries: [...new Set(of)] };
 }
 

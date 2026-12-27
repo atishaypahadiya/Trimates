@@ -13,8 +13,8 @@ import type { ControlInput } from '../run/control.js';
 import { findApps, type FoundApp } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { recordVmTime } from '../run/vm-times.js';
-import { proveLive } from '../run/live-proof.js';
-import { appName, appScope, appScopeFor, type Seen } from '../run/started-app.js';
+import { probeRows, proveLive } from '../run/live-proof.js';
+import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
 import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved.js';
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
@@ -388,7 +388,7 @@ export const pagesFor = (proving: Proving, folder: string, rel: string) => pages
 
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
-export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string };
+export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope } };
 export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control);
@@ -398,13 +398,14 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const which = startedApp(proving, folder, rel, copy.seen);
   if (which) return { part: all(which) };
   const app = appFolder(proving, folder, rel);
-  const proved = proveLive(copy.report, copy.exit, own, shownAsOnMac(folder, located, copy.report, ctx.env), scope, productionOf(app.dir, app.shown, startOf(proving)));
+  const text = shownAsOnMac(folder, located, copy.report, ctx.env);
+  const proved = proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) return { part: all(proved.error) };
   // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
   // the probe did not see there is not ruled out.
   const findings = copy.lacking ? proved.findings.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : proved.findings;
   const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, probe: { ...probeRows(copy.report, text, copy.exit), scope }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 // Where to look for how the apps start: the commit head of the repository at root, or files that stand in for it, the

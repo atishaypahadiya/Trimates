@@ -148,7 +148,7 @@ export const checkApp: Tool = {
         ).done;
       };
       const prove = async (result: InspectorResult) => {
-        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [] });
+        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [] });
         const at = await snapshot.commit!();
         if ('error' in at) return none(at.error);
         for (const p of provings) {

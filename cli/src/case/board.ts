@@ -33,6 +33,8 @@ export type Entry = {
   rule?: string;
   finding?: Finding;
   about?: number;
+  // Of a try the model asked for: the entry that says what the probe saw. It proves that entry and not the model's words.
+  is?: number;
   // Of a dispute: why it is only a doubt, which lowers nothing and sets nothing aside.
   weak?: string;
   back?: Back;
@@ -47,7 +49,7 @@ const NEAR = 15;
 
 const near = (p: Place, file: string, line?: number) => p.file === file && (line === undefined || (line >= p.from - NEAR && line <= p.to + NEAR));
 // A route as a word of its own: GET / is not in GET /orders.
-const atRoute = (says: string, routes: (string | undefined)[]) => {
+export const atRoute = (says: string, routes: (string | undefined)[]) => {
   const words = ` ${says.split(/[\s,;()"'`]+/).join(' ')} `;
   return routes.some((r) => r !== undefined && (words.includes(` ${r} `) || words.includes(` ${r}. `) || words.includes(` ${r}: `)));
 };
@@ -100,7 +102,7 @@ export class Board {
 }
 
 export function levelOf(e: Entry, all: readonly Entry[]): Level {
-  const tried = all.filter((o) => o.about === e.n && o.kind === 'tried');
+  const tried = all.filter((o) => o.about === e.n && o.kind === 'tried' && !o.is);
   if (e.grade === 'seen' || tried.some((o) => o.grade === 'seen')) return 'proved';
   if (e.grade === 'guess' || tried.length) return 'look';
   const about = (kind: Post) => all.some((o) => o.about === e.n && o.kind === kind && o.grade !== 'guess' && !o.weak);

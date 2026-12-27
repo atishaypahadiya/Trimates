@@ -8,13 +8,14 @@ import { hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.
 import type { InspectorResult } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { Board, type Checked, type Entry, entryLine, goBack, type Place, type Post, POSTS, rulesOf } from './board.js';
+import { LIVE } from '../run/live-proof.js';
+import { atRoute, Board, type Checked, type Entry, entryLine, goBack, type Place, type Post, POSTS, rulesOf } from './board.js';
 import { type Answer, Budget, converse, type Ended } from './converse.js';
 import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.js';
 import { weakness } from './evidence.js';
 import { HARNESSES, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
-import { type CopyProof, onRoute, type Prove } from './prove.js';
+import { type CopyProof, onRoute, probeSaid, type Prove } from './prove.js';
 import { asideText, triedOf } from './report.js';
 import type { Snapshot } from './snapshot.js';
 import { type Aside, levelled, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
@@ -61,6 +62,7 @@ export type CaseInput = {
   said?: (step: string) => void;
 };
 
+export type Asked = { n: number; rule: string; route: string; state: 'seen' | 'not-seen' | 'not-tried'; reason?: string; copy?: number };
 export type Conversation = { trades: Inspector[]; ended: Ended };
 export type CaseReport = {
   base: string;
@@ -78,6 +80,8 @@ export type CaseReport = {
   copy?: CopyProof;
   untried: { n: number; reason: string }[];
   noCopy?: string;
+  // What the model asked to have tried, each once: the entry, the route, and what the probe had done there.
+  asked: Asked[];
   items: Item[];
   open: Item[];
   notListed: number;
@@ -96,6 +100,12 @@ export type CaseReport = {
 
 const text = (description: string) => ({ type: 'string', description });
 const PATH = text('A path relative to the app, with / between folders.');
+
+const TRY: ToolSpec = {
+  name: 'try_on_copy',
+  description: `Ask what the probe of Trimates saw on the running copy, for a security problem you posted. The probe sends its own requests and decides; you name only your entry and its route. It knows these rules: ${[...LIVE].sort().join(', ')}. Post the problem first, with the rule and with the route in what you say.`,
+  parameters: { type: 'object', additionalProperties: false, properties: { entry: { type: 'integer', description: 'The number of your problem.' }, route: text('Its route, METHOD /path, exactly as Kerckhoffs lists it.') }, required: ['entry', 'route'] },
+};
 
 function toolsFor(checks: Checked[], shares: boolean): ToolSpec[] {
   const rules = [...new Set(checks.flatMap((c) => [...rulesOf(c.result.known), ...c.result.findings.filter((f) => !f.notRun).map((f) => f.rule)]))].sort();
@@ -190,6 +200,27 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   let copy: CopyProof | undefined;
   let noCopy = o.prove && 'cannot' in o.prove ? o.prove.cannot : undefined;
   const untried: CaseReport['untried'] = [];
+  const asked: { n: number; route: string }[] = [];
+  const answered: Asked[] = [];
+  // Says of one try what the probe had done there, once the copy is done.
+  const settle = ({ n, route }: { n: number; route: string }): string => {
+    const e = board.get(n)!;
+    const rule = e.rule!;
+    const got = copy ? probeSaid(copy, rule, route, e.places[0]!.file) : { state: 'not-tried' as const, reason: noCopy ?? 'no copy of the app was started' };
+    const { copy: at } = got as { copy?: number };
+    answered.push({ n, rule, route, state: got.state, ...('reason' in got ? { reason: hide(got.reason) } : {}), ...(at === undefined ? {} : { copy: at }) });
+    if (got.state === 'not-tried') {
+      untried.push({ n, reason: hide(got.reason) });
+      return `Not tried: ${hide(got.reason)}. It stays as it was.`;
+    }
+    const is = got.state === 'seen' ? shown.get(got.is) : undefined;
+    const says = is ? `The probe saw ${rule} on ${route}: that is #${is}` : `Tried and not seen on ${route}: the probe looked for ${rule} there`;
+    board.add({ by: COPY, kind: 'tried', grade: 'check', says, places: [], trade: 'kerckhoffs', about: n, ...(is ? { is } : {}) });
+    return `${says}.`;
+  };
+  // The entry each thing the copy showed is told by.
+  const shown = new Map<CopyProof['tried'][number], number>();
+  let settled = false;
   const found = results.kerckhoffs;
   const proof = (async () => {
     if (typeof o.prove !== 'function' || !found || found.status === 'error' || !reported.length || o.signal.aborted) return;
@@ -203,13 +234,17 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       const on = t.on.length ? ` on ${t.on.slice(0, 5).join(', ')}` : '';
       const n = t.at === undefined ? undefined : reported[t.at]!.n;
       const about = t.finding.message;
+      if (n !== undefined) shown.set(t, n);
       if (n === undefined) {
         // Kept as a check's report, since a dev server or a gap can leave it unsure.
-        if (t.state !== 'not-seen') board.add({ by: COPY, kind: 'check', grade: t.state === 'seen' ? 'seen' : 'check', says: `${about}${t.reason ? ` (${t.reason})` : ''}`, places: [], trade: 'kerckhoffs', rule: t.finding.rule, finding: { ...t.finding, file: onRoute(t.finding) } });
+        if (t.state !== 'not-seen') shown.set(t, board.add({ by: COPY, kind: 'check', grade: t.state === 'seen' ? 'seen' : 'check', says: `${about}${t.reason ? ` (${t.reason})` : ''}`, places: [], trade: 'kerckhoffs', rule: t.finding.rule, finding: { ...t.finding, file: onRoute(t.finding) } }).n);
       } else if (t.state === 'not-tried') untried.push({ n, reason: hide(t.reason ?? 'no reason was given') });
       else board.add({ by: COPY, kind: 'tried', grade: t.state === 'seen' ? 'seen' : 'check', says: t.state === 'seen' ? `Seen${on}${t.reason ? `, ${t.reason}` : ''}: ${about}` : `Tried and not seen${on}${t.reason ? `: ${t.reason}` : ''}`, places: [], trade: 'kerckhoffs', about: n });
     }
-  })();
+  })().then(() => {
+    settled = true;
+    asked.forEach(settle);
+  });
   let refusedPosts = 0;
   let refusedSentences = 0;
   let posts = 0;
@@ -235,6 +270,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       ...(copy ? { copy } : {}),
       untried,
       ...(noCopy ? { noCopy } : {}),
+      asked: answered,
       items,
       open: items.filter(isOpen),
       notListed: lists.reduce((n, l) => n + l.left, 0),
@@ -256,6 +292,8 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
 
   const way = o.way ?? 'board';
   const tools = toolsFor(checks, way === 'board');
+  const copying = typeof o.prove === 'function' && found !== undefined && found.status !== 'error' && reported.length > 0;
+  const routes = new Set(found?.routes);
 
   const look = async (trades: Inspector[]) => {
     const reader = makeReader(o.snapshot.at, hide);
@@ -303,6 +341,25 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       return { output: `Posted as #${e.n}, ${e.grade === 'guess' ? 'a guess, since it names no place' : 'read in the code'}.${back ? ` The checks: ${held[back.back]}.` : ''}${weak ? ` It does not set #${about!.n} aside: ${weak}.` : ''}` };
     };
 
+    const canTry = copying && trades.includes('kerckhoffs');
+    const tryOnCopy = (input: Record<string, unknown>): Answer => {
+      const no = (output: string): Answer => ((unread = true), { output: `Not tried: ${output}.`, isError: true });
+      const { entry, route, ...more } = input;
+      if (Object.keys(more).length) return no('try_on_copy takes an entry and a route, and nothing else. The probe sends requests of its own');
+      const e = board.get(entry);
+      if (!e || e.kind !== 'problem' || e.by !== by) return no('entry is the number of a problem you posted');
+      if (typeof route !== 'string' || !routes.has(route)) return no('route is one of the routes on the list, written the same way');
+      if (e.grade === 'guess') return no(`#${e.n} is a guess: post it with the places it stands on`);
+      if (!e.rule || !LIVE.has(e.rule)) return no(`there is no probe for ${e.rule ?? 'other'}`);
+      if (!atRoute(e.says, [route])) return no(`#${e.n} is not about ${route}`);
+      if (asked.some((a) => a.n === e.n)) return no(`#${e.n} was already asked about`);
+      const it = { n: e.n, route };
+      asked.push(it);
+      if (!settled) return { output: `Taken. What the probe saw comes on the board as a try of #${e.n}, when the copy is done. Go on reading.` };
+      unread = true;
+      return { output: asData(settle(it)) };
+    };
+
     const answer = (call: ToolCall): Answer => {
       const { input } = call;
       try {
@@ -317,6 +374,9 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
             return { output: asData(hide(askChecks(input.about, board, checks))) };
           case 'post':
             return post(input);
+          case TRY.name:
+            if (canTry) return tryOnCopy(input);
+            return { output: `There is no tool called ${call.name}.`, isError: true };
           case 'board_read': {
             const wanted = (Array.isArray(input.numbers) ? input.numbers : []).slice(0, 50).flatMap((n) => board.get(n) ?? []);
             const may = wanted.filter((e) => e.kind === 'check' || sees(e));
@@ -351,7 +411,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       brain,
       system: `${RULES}\n\n${trades.map((t) => HARNESSES[t].page).join('\n\n')}${way === 'board' ? '\n\nTwo others look at the same app for the other trades, at the same time. What they post reaches you as you work. A fact you find that matters to them is worth a post, and so is a question.' : ''}`,
       first: [...(o.request ? [`What the person asked for: ${o.request.slice(0, 500)}`] : []), `What must be looked at:\n${asData(hide(list(mine)) || 'Nothing was listed. Look where your trade would.')}`, `The board now, with every report of the checks:\n${asData(boardText(board.entries.filter((e) => e.kind === 'check')) || 'The checks reported nothing.')}`].join('\n\n'),
-      tools,
+      tools: canTry ? [...tools, TRY] : tools,
       answer,
       news,
       more: stillOpen,
