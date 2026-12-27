@@ -423,7 +423,7 @@ function judge(f, flow, kinds, push) {
     if (!v || v.level === 'problem' && PERSON_URL.test(v.from.split(',')[0]) || v.level === 'hand' && !v.checked) return;
     const r = routeAt(n);
     push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site (one that starts with / and not with // or /\\), or to an allow-list of hosts.`,
-      "Compare where it leads with your own site: if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\\\ as the start of another site.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+      "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || new URL(next, origin).origin !== origin) next = '/'. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.", v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
 
   const visit = (n) => {

@@ -269,7 +269,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured } = {}) {
   let t = null;
   if (liveUrl !== null) {
     t = parseTarget(liveUrl);
@@ -301,7 +301,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules, live, liveDb: fromDb });
+  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be
