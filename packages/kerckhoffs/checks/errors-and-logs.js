@@ -56,7 +56,9 @@ import { checked } from '../lib/extension.js';
 import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
-import { isAside } from '../lib/aside.js';
+import { isAside, isMinified as isPacked, isTool } from '../lib/aside.js';
+import { ErrorText } from '../lib/error-text.js';
+import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
@@ -119,7 +121,9 @@ export function run(root) {
     }), doubt);
     findings.push(doubt ? byHand(f, doubt) : f);
   };
-  for (const file of walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f))) perFile(gaps, file, () => {
+  const codeFiles = walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f));
+  const texts = new ErrorText(root, codeFiles);
+  for (const file of codeFiles) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (!/catch|err|console|log|errorhandler/.test(text)) return;
     let tokens;
@@ -132,7 +136,9 @@ export function run(root) {
     let program = apart ? null : loaded;
     if (these && !apart) try { program = parseText(file, text); } catch { program = null; }
     const packed = these && isMinified(file, text) ? packedIn(text) : null;
-    const left = errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed);
+    const bundled = !program && isPacked(file, text);
+    if (bundled) small.push(file);
+    const left = bundled || isTool(file) ? null : errorDetail(file, tokens, push, followed.get(file), program, these && !apart, packed, texts);
     if (left) {
       small.push(file);
       if (canServe(file, text)) push('error-detail', file, { line: left.line, column: left.column }, `${file} is minified, and what it answers with where something fails was not judged: ${file}:${left.line} may send a caught error to the client. Look at the source it was made from.`, 'Send a generic message and a reference id instead of the caught error, in the source this file was made from.', 'static', 'a place in minified code does not say what is sent, or to whom');
@@ -750,7 +756,7 @@ const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.valu
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
-function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null) {
+function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null, texts = null) {
   let left = null;
   const names = errorNames(tokens);
   if (quiet) for (const n of caughtNames(quiet)) names.add(n);
@@ -781,7 +787,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const args = flat(tokens, i + 2, close - 1);
     const leak = leakIn(args, names, !!quiet);
     if (leak && packed?.(t)) { left ??= t; continue; }
-    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak) }); continue; }
+    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
   }
@@ -800,8 +806,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         for (; e < be; e++) {
           const u = tokens[e];
           // return { error } } console.error(error): with no semicolon, where
-          // the block ends. Projects of Next.js are read as they always were.
-          if (beside && d === 0 && isPunct(u, '}')) break;
+          // the block ends.
+          if (d === 0 && isPunct(u, '}')) break;
           if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
           else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
           else if (d === 0 && isPunct(u, ';')) break;
@@ -809,11 +815,11 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         }
         const leak = leakIn(flat(tokens, k + 1, e - 1), names);
         if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
-        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,' });
+        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,', span: [tokens[k].start, tokens[Math.min(e, be)].start] });
       }
     }
   }
-  for (const { t, leak, verb, told = 'caller', at = t.start } of found) {
+  for (const { t, leak, verb, told = 'caller', at = t.start, span } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
     let doubt = null;
@@ -831,6 +837,13 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       if (doubt === null && field && !SENT.has(field) && !/^to(?:String|JSON)$/.test(field)) doubt = `what ${leak} holds was not seen`;
       if (doubt?.reason) continue;
       if (told === null) doubt ??= 'what it is sent on is handed in, and whether that leads to the caller was not seen';
+    }
+    // A server that no framework runs, in a project that uses one elsewhere.
+    const apart = quiet && !/['"](?:hono|fastify|@hono\/[^'"]*|@fastify\/[^'"]*)(?:\/[^'"]*)?['"]/.test(texts.text(file));
+    if (span && (!quiet || apart && doubt === null)) {
+      const said = quiet ? texts.reach(file, span[0]) : texts.judge(file, span[0], span[1], names, verb !== 'sends');
+      if (said === true) continue;
+      doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
   }
