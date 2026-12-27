@@ -60,7 +60,7 @@ export const REASONS = quiet(CHECK, {
   'signed-over': { says: 'who sent it signed the id', breaks: ['drop'] },
   administrator: { says: 'only an administrator of everything gets here', breaks: ['drop', 'not-compared', 'of-a-team'] },
   'app-key': { says: 'only a program with the app\'s own key gets here, and it names no user', breaks: ['drop'], other: 'unauthenticated-write' },
-  'names-nobody': { says: 'the only tokens the app signs name nobody, and no query asks for a caller\'s own rows', breaks: ['drop'], other: 'unauthenticated-write' },
+  'names-nobody': { says: 'the only tokens the app signs name nobody, or only the administrator', breaks: ['drop'], other: 'unauthenticated-write' },
   'runs-as-caller': { says: 'the database is asked with the caller\'s own token', breaks: ['as-the-service'] },
   'table-without-owner': { says: 'the table is declared, and no column of it leads to a user or a group', breaks: ['give-owner', 'owner-otherwise'] },
 }, (r, e) => MODELS.test(specOf(e.v) ?? '') || isTally(e));
@@ -214,10 +214,17 @@ function ownedTables(root) {
 const signsToken = (v) => /^(?:sign|SignJWT|jwtSign)$/.test(v.name ?? '') && (v.name === 'jwtSign' || /jwt|jsonwebtoken|^jose/.test(specOf(v) ?? ''));
 const NAMELESS = /^(?:roles?|is_?admin|admin|scopes?|type|typ|iat|exp|nbf|iss|aud|jti)$/i;
 const keyOf = (v) => { const w = v && find(v, (q) => !!q.recv?.env || q.recv?.name === 'process.env'); return w?.name ?? null; };
+// { role: user.role }, { jti: userId }: under any name, what was sent or read from a row can tell one caller from another.
+const saysWho = (w) => !!find(w, (q) => !!q.src || !!q.unknown || !!q.missing || !!dataOp(q));
+// jsonwebtoken takes { subject } beside the claims.
+const plainly = (o) => { const w = o && settled(o); return !w || w.k === 'c' || w.k === 'obj' && !w.open && !w.spread?.length && [...w.props].every(([k, q]) => /^(?:algorithm|expiresIn|notBefore|issuer|audience|header|keyid|noTimestamp)$/.test(k) && !saysWho(q)); };
 function namesNobody(owned, facts) {
-  if (!owned.tokens.length || owned.size || owned.asked.size) return false;
+  if (!owned.tokens.length) return false;
+  // Where others have rows of their own, only one that says it is the administrator's.
+  const saysAdmin = (v) => [...(settled(v.args?.[0] ?? UNDEF).props ?? [])].some(([k, w]) => { const said = settled(w); return said.k === 'c' && (typeof said.v === 'string' ? /role/i.test(k) && ADMINISH.test(said.v) : said.v === true && ADMINISH.test(k)); });
+  if ((owned.size || owned.asked.size) && !owned.tokens.every(saysAdmin)) return false;
   const key = keyOf(owned.tokens[0].args?.[1]);
-  if (!key || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props.keys()].every((k) => NAMELESS.test(k)) && keyOf(v.args[1]) === key; })) return false;
+  if (!key || !owned.tokens.every((v) => { const said = v.name === 'sign' && v.args?.[0] && settled(v.args[0]); return said?.k === 'obj' && !said.open && !said.spread?.length && [...said.props].every(([k, w]) => NAMELESS.test(k) && !saysWho(w)) && keyOf(v.args[1]) === key && plainly(v.args[2]); })) return false;
   const shown = authsIn(facts);
   return shown.length > 0 && shown.every((a) => a.kind === 'secret' || a.by?.name === 'verify' && keyOf(a.by.args?.[1]) === key);
 }
