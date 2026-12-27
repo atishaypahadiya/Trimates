@@ -207,6 +207,17 @@ describe('reusing what a run proved', () => {
     expect(r.control?.baselines).toEqual({ 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } });
   });
 
+  it('keeps a finding left to a person a problem when a kept proof saw it running', () => {
+    const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
+    now.findings = now.findings.map((f) => ({ ...f, severity: 'info', look: 'by-hand', message: `Check by hand: ${f.rule}. This is not counted as a problem: unsure.` }));
+    const r = reuseProof(now, base(), true);
+    if ('why' in r) throw new Error(r.why);
+    expect(r.part.findings.slice(0, 2).map((f) => [f.rule, f.severity, f.look, f.message])).toEqual([
+      ['csp-missing', base().findings[0]!.severity, undefined, 'csp-missing.'],
+      ['rls-disabled', 'info', 'by-hand', 'Check by hand: rls-disabled. This is not counted as a problem: unsure.'],
+    ]);
+  });
+
   it('says why not when nothing was proved, the findings differ, or a fix run has no baseline', () => {
     const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
     expect(reuseProof(now, base({ proved: false }), true)).toEqual({ why: 'run abcdefgh stopped before the VM had proved anything, so its findings are proved again' });

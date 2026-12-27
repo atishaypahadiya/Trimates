@@ -62,6 +62,10 @@ function unreached(f) {
   return framework && !hasOthers(scan, projectOf(scan.root, file) ?? '.') ? framework : null;
 }
 
+// What the code of a Hono or Fastify app settles: measured apart, so lib/turned-down.js leaves it.
+const settled = new WeakSet();
+export const isSettled = (f) => settled.has(f);
+
 // framework: null for a finding on a framework that is not read here.
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
@@ -69,7 +73,7 @@ export function weigh(framework, f, doubt = null) {
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
   const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
-  if (!why) return f;
+  if (!why) { settled.add(f); return f; }
   f.severity = 'info';
   f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
   f.kerckhoffs.byHand = { framework: framework ?? stray, why };

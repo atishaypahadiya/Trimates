@@ -34,6 +34,10 @@ If your project's checks open a browser, the VM downloads Chromium from Playwrig
 
 Ask to continue a run that stopped, and it keeps what it had proved. Ask to see a fix, and its diff opens on the screen. A run's report is still there after `trimates --continue`.
 
+### Findings to check by hand
+
+19 of Kerckhoffs' checks were wrong in more than half of the reports that were read against the code of public projects, 589 of 720 in all. What they find is now listed to check by hand, with the reason, and not as a problem. A finding the VM proves is still a problem.
+
 ### Hono and Fastify
 
 Trimates now runs Kerckhoffs 0.8.0, which also reads the routes of Hono and Fastify apps. Most of what it finds in them is listed to check by hand, since about 1 in 3 of the problems it reported on projects new to it was wrong.

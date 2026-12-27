@@ -1,12 +1,44 @@
-# How sure a finding on Hono or Fastify is
+# How sure a finding is
+
+Kerckhoffs is measured on projects it wasn't written for. A check that was wrong too often there says `Check by hand` with the reason, and doesn't fail a run.
+
+## The checks turned down everywhere
+
+On 26 December 2026, 624 public projects were scanned, and readers who hadn't worked on the checks read 1,663 of the reports against the code. These checks were wrong in more than half of what was read, with at least 10 read, so they no longer say error:
+
+| Check | Reports read | Wrong |
+|---|---|---|
+| `client-derived-value` | 11 | 9 |
+| `cors-origin` | 20 | 11 |
+| `csrf` | 50 | 44 |
+| `dockerfile-copies-env` | 28 | 16 |
+| `dynamic-eval` | 29 | 26 |
+| `html-sink` | 60 | 57 |
+| `input-bounds` | 65 | 50 |
+| `live-key-in-tests` | 13 | 8 |
+| `mass-assignment` | 15 | 12 |
+| `missing-package` | 60 | 40 |
+| `object-ownership` | 12 | 11 |
+| `secret-fallback` | 60 | 36 |
+| `secret-in-history` | 13 | 11 |
+| `secret-in-log` | 60 | 49 |
+| `secret-public-prefix` | 10 | 7 |
+| `shell-exec` | 60 | 59 |
+| `sql-concat` | 60 | 55 |
+| `unauthenticated-write` | 34 | 28 |
+| `unsafe-url-scheme` | 60 | 60 |
+
+A finding seen on the running app, by `--live` or in a Trimates run, is still a problem. The other checks were right more often, or too few of their reports were read to say.
+
+## Hono and Fastify
 
 On these two frameworks the route checks point at places to look, and leave the verdict to you. Each of their findings says `Check by hand` with the reason, and doesn't fail a run.
 
-## Why they don't say error yet
+### Why they don't say error yet
 
 A check may call something a problem only when at most 1 in 10 of its reports is wrong on projects it has never seen. None of them has shown that yet: in the measurement below, about 1 in 3 of the reports they were ready to call problems was wrong.
 
-## What was measured
+### What was measured
 
 On 25 December 2026, 99 public projects that nobody had tuned the checks for were scanned once. Readers who hadn't worked on the checks read 325 of the reports against the code: at most four problems and one note by hand for each check and project, picked at random.
 
@@ -31,18 +63,18 @@ A report that a careful person could call either way counts as read and not as w
 
 With fewer than 30 reports read, a check's real share could be far from the one here.
 
-## What they missed
+### What they missed
 
 Another reader looked for holes in 100 random routes of the same projects without seeing any findings, and was sure of 19. The checks passed over none of them in silence.
 
 That is a small sample, and most of the 19 were error texts and rate limits.
 
-## What still says error
+### What still says error
 
 - **An open route that plainly makes an admin.** This was tried on small apps only: none of the 99 projects had one.
 - **A finding `--live` sees on the running app.** It is no longer in doubt.
 
-## What plainly makes an admin
+### What plainly makes an admin
 
 No check of the caller was seen, and the code shows one of these:
 
@@ -54,10 +86,10 @@ It isn't an error when something may limit it or couldn't be read: a list of rol
 
 A new row in `employees` or `team_members` is never an error. The route is named as not judged, or as one to check by hand.
 
-## Routes that were not judged
+### Routes that were not judged
 
 A route a check couldn't follow is named with the reason. This is common: `error-detail` could not judge at least 42% of the routes in those projects, and `object-ownership` at least 39%.
 
-## Express and Next.js
+### Express and Next.js
 
-Findings there are not weighed this way, and none of these numbers are about them.
+The numbers in this part are not about them. What the first table lists is turned down there too.

@@ -32,6 +32,8 @@ import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { scan } from '../bin/kerckhoffs.js';
+import { TURNED_DOWN, turnDown } from '../lib/turned-down.js';
+import { weigh } from '../lib/app/weigh.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
@@ -2368,6 +2370,24 @@ const fileOf = (f) => f.where.locations[0].file;
 
   const bad = [denied, revoked, off, teams].flatMap((f) => validate(ext.properties.liveDb, f.kerckhoffs.liveDb, ext, 'liveDb'));
   ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
+}
+
+// Checks measured as wrong in more than half of what was read (lib/turned-down.js).
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const dir = join(UNIT, 'turned-down');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "name": "a", "private": true }\n');
+  writeFileSync(join(dir, 'page.jsx'), 'export const P = ({ row }) => <div dangerouslySetInnerHTML={{ __html: row.body }} />;\n');
+  const one = (opts) => scan(dir, { only: ['html-sink'], ...opts }).findings[0];
+  const [said, read] = [one(), one({ measured: false })];
+  ok('turned down: html-sink is to check by hand, with how often it was wrong', said?.severity === 'info' && /^Check by hand: /.test(said.message) && /57 of 60 reports/.test(said.kerckhoffs.byHand.why) && !validate(schema, said.kerckhoffs).length, said?.message);
+  ok('turned down: the same finding keeps its fingerprint, and what the check itself read is an error', read?.severity === 'error' && read.fingerprint === said.fingerprint && !read.kerckhoffs.byHand);
+  const f = (check, more = {}) => ({ check, severity: 'error', message: 'Said.', detection: ['static'], where: {}, kerckhoffs: {}, ...more });
+  ok('turned down: every check listed was wrong more than half the time, with 10 or more read', TURNED_DOWN.length > 0 && TURNED_DOWN.every((c) => { const [, w, n] = turnDown(f(c)).message.match(/problem: (\d+) of (\d+) reports/); return n >= 10 && w * 2 > n; }));
+  ok('turned down: a finding seen on the running app stays a problem', turnDown(f('csrf', { detection: ['static', 'live'] })).severity === 'error');
+  ok('turned down: a check that was right more often is left as it is', turnDown(f('csp-missing')).message === 'Said.');
+  ok('turned down: what a Hono app settles was measured apart, and stays a problem', turnDown(weigh('Hono', f('unauthenticated-write'), false)).severity === 'error');
 }
 
 rmSync(UNIT, { recursive: true, force: true });

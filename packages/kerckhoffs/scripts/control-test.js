@@ -625,7 +625,7 @@ for (const signup of [true, false]) {
     const dir = copy('csrf', `allowed-origins-${name}`, { twin: 'clean' });
     const cfg = join(dir, 'next-shop', 'next.config.ts');
     writeFileSync(cfg, edit(readFileSync(cfg, 'utf8')));
-    return { dir, r: scan(dir, { only: ['csrf'] }) };
+    return { dir, r: scan(dir, { only: ['csrf'], measured: false }) };
   };
   const AO = 'csrf|next-shop/next.config.ts|serverActions.allowedOrigins';
   const local = ao('localhost', (t) => t.replace("'shop-preview.example.com',", "'*.localhost',"));
@@ -1378,7 +1378,7 @@ const P = 'secret-public-prefix';
   // An error that escapes a check stops that check only.
   const thrower = { CHECK: 'throws', run: () => { throw new Error(`boom at ${ROOT}/x reading "${KEYS_SK}"`); } };
   const { CHECKS: modules } = await import('../bin/kerckhoffs.js');
-  const r = scan(copy(P, 'iso-net'), { modules: [thrower, ...modules], only: ['throws', P] });
+  const r = scan(copy(P, 'iso-net'), { modules: [thrower, ...modules], only: ['throws', P], measured: false });
   ok('isolation: a check that throws makes the report partial, names the check, and the others still run',
     r.status === 'partial' && r.reason.startsWith('not everything could be read: throws: stopped') && !r.reason.includes(ROOT) && !r.reason.includes(KEYS_SK) && plantedOf(P).every((fp) => fps(r).includes(fp)), r.reason);
   // Contained, it moves the exit code as a partial report does: 1 when the

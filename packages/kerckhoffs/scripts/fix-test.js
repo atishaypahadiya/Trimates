@@ -89,7 +89,7 @@ export function guidedProblems(root, f) {
 // Problems after an auto fix was applied in dir: the finding still there,
 // something new, a partial report, or code still reading a renamed variable.
 export function autoProblems(dir, f, before, only) {
-  const after = scan(dir, { only });
+  const after = scan(dir, { only, measured: false });
   const was = new Set(before.findings.map((x) => x.fingerprint));
   const now = after.findings.map((x) => x.fingerprint);
   const problems = [];
@@ -118,7 +118,7 @@ function main() {
     const only = spec.checks ?? [c.check];
     const base = join(OUT, c.check, 'base');
     const live = copyTwin(c.check, 'vulnerable', base);
-    const before = scan(base, { only });
+    const before = scan(base, { only, measured: false });
     console.log(`\n${c.check} (${c.plan})`);
     for (const d of spec.defects) {
       const f = before.findings.find((x) => catches(x, d));
@@ -144,7 +144,7 @@ function main() {
     try {
       apply(all, autos.map((f) => f.kerckhoffs.fix));
       if (autos.some((f) => f.kerckhoffs.fix.rebuild)) rebuild(all);
-      const after = scan(all, { only });
+      const after = scan(all, { only, measured: false });
       const left = after.findings.map((f) => f.fingerprint).filter((x) => !allowed.has(x));
       ok(`all ${autos.length} auto fix(es) together: only guided or exempt findings are left`, after.status === 'complete' && !left.length, `${after.status}${left.length ? `, left: ${left.join(', ')}` : ''}`);
     } catch (e) {

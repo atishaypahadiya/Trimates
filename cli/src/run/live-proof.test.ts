@@ -86,6 +86,25 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(states(proveLive(report([{ check: 'object-ownership', severity: 'error', detection: ['static', 'live'], endpoints: GET }]), 1))).toEqual(['object-ownership proved']);
   });
 
+  it('calls a finding left to a person a problem once the VM saw it, in its own words and at the severity it was seen at', () => {
+    const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, look: 'by-hand', ...at });
+    const json = report([
+      { check: 'csrf', severity: 'error', detection: ['static', 'live'], message: 'csrf found. Confirmed live: seen.' },
+      { check: 'cors-origin', severity: 'info', detection: ['static'] },
+      { check: 'cors-origin', severity: 'warning', detection: ['live'], endpoints: GET },
+      { check: 'html-sink', severity: 'info', detection: ['static'] },
+    ]);
+    const out = proveLive(json, 1, ['csrf', 'cors-origin', 'html-sink'].map((c) => byHand(c)));
+    if ('error' in out) throw new Error(out.error);
+    const high = readFinding(raw({ check: 'csrf', severity: 'error', detection: [] }))!.severity;
+    const medium = readFinding(raw({ check: 'csrf', severity: 'warning', detection: [] }))!.severity;
+    expect(out.findings.map((f) => [f.rule, f.proof.state, f.severity, f.look, f.message])).toEqual([
+      ['csrf', 'proved', high, undefined, 'csrf found.'],
+      ['cors-origin', 'proved', medium, undefined, 'cors-origin found.'],
+      ['html-sink', 'couldnt-test', 'info', 'by-hand', byHand('html-sink').message],
+    ]);
+  });
+
   it('proves a static finding with no route by a live finding on the same check, and gives them as one finding in both places', () => {
     const out = proveLive(report([{ check: 'nosniff', detection: ['config'] }, { check: 'nosniff', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }, { method: 'GET', route: '/health' }] }]), 1);
     expect(states(out)).toEqual(['nosniff proved']);
