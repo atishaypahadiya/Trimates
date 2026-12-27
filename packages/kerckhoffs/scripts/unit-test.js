@@ -3184,6 +3184,11 @@ const fileOf = (f) => f.where.locations[0].file;
   caught('object-ownership', 'any member opens the billing page, and only the action that changes the plan asks for the owner', bills, { 'app/actions.js': BILLING("  if (team.role !== 'owner') return;\n") });
   caught('object-ownership', 'the same page where no action treats the owner as more than a member', bills, { 'app/actions.js': BILLING('', '') });
 
+  const PLAIN = 'await prisma.payee.create({ data: { name, wallet } });';
+  caught('unauthenticated-write', 'a row for whoever sends it, beside the start of a sign-in from a terminal', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('await db.insert(cliAuthRequests).values({ name });') });
+  caught('unauthenticated-write', 'a row for whoever sends it, beside a call to an API that asks for itself', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('await apiClient.delete(`payees/${name}`);') });
+  caught('unauthenticated-write', 'a row for whoever sends it, beside one that a mailed token opens', { 'server.js': PAYEE(PLAIN) }, { 'server.js': PAYEE('const { poll_token } = req.body;\n  await prisma.payee.delete({ where: { hash: hashOf(poll_token) } });').replace('{ name, wallet } = req.body', '{ poll_token: name, wallet } = req.body') }, 'by hand');
+
   const SLOW = "export const slow = () => Response.json({}, { status: 429 });\nexport const tooMany = (ip) => counts.get(ip) > 5;\n";
   const LOGIN = (first, last) => `import { slow, tooMany } from '../../../lib/slow';\nexport async function POST(req) {\n  const { email, password } = await req.json();\n${first}  const user = await signIn(email, password);\n${last}  return Response.json(user);\n}\n`;
   caught('auth-rate-limit', 'a sign-in that nothing counts, beside one that counts after the password was tried', { 'lib/slow.js': SLOW, 'app/api/login/route.js': LOGIN('', '') }, { 'app/api/login/route.js': LOGIN('', "  if (tooMany(req.ip)) return slow();\n") }, 'by hand');

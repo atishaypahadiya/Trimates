@@ -192,6 +192,9 @@ const FOR_VISITORS = /(?:sign|log)[_ -]?(?:up|in|out|on|off)\b|regist(?:er|ratio
 const INTAKE = /lead|feedback|review|rating|comment|message|enquir|inquir|appointment|booking|reserv|order|checkout|cart|donat|apply|application|submission|survey|vote|event|track|analytic|view|visit|click|log|report|rsvp|guest|webhook|hook|callback|cron|session|verification|(?:sign|log)_?-?(?:in|up|out|on)|register|registr|password|otp|oauth|sso|setup|onboard|install|seed|public/i;
 const SAID = /^(?:message|comment|feedback|rating|subject|enquiry|inquiry)$/i;
 const ACCOUNT = /\b(?:users?|accounts?|admins?)\b/i;
+// Where a sign-in is under way and nobody is signed in yet.
+const UNDER_WAY = /\b(?:auth|login|sign ?in|device|magic|pairing|verification) ?(?:requests?|links?|codes?|flows?|attempts?|challenges?|tokens?)\b|\botps?\b/i;
+const PROOF = /(?:token|secret|signature|ticket|nonce)$/i;
 const NEVER_ASKS = 'nothing on the way to it asks who is calling';
 const OTHERS_ASK = `${NEVER_ASKS}, though other code in the project signs people in`;
 const CLIENT_POLICY = 'the database may refuse it by a policy on the table, which is not in the code of the route';
@@ -292,7 +295,9 @@ export function run(root) {
       if (ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value)) continue;
       if (FOR_VISITORS.test(`${file.split('/').at(-1)} ${r.path.replace(/\([^)]*\)$/, '')} ${r.handler.name ?? ''}`.replace(/([a-z])([A-Z])/g, '$1 $2'))) continue;
       const project = projectOf(root, file) ?? '.';
-      const why = stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent);
+      const spoken = `${aboutWrite(at.ctx, at.from, at.w)} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+      if (UNDER_WAY.test(spoken)) continue;
+      const why = stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent);
       const route = { file, line: r.line };
       const write = { file: at.ctx.file, line: at.ctx.tokens[at.w].line, column: at.ctx.tokens[at.w].column };
       report({ method: r.method, path: r.path, file }, write, signsPeopleIn(follow, project) ? OTHERS_ASK : NEVER_ASKS, false, write.file === file && write.line === route.line ? [route] : [route, write]);

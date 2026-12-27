@@ -432,10 +432,13 @@ export function aboutWrite(ctx, from, at) {
 }
 
 const STORE = /^(?:db|dbOf|database|prisma\w*|\w+Prisma|knex|supabase\w*|tx|trx|transaction|drizzle|sequelize|mongoose|conn|connection|pool|sql|collection|firestore|repo|\w+Repo(?:sitory)?|\w*[cC]lient)$/;
+// A client of an API, which asks who is calling itself.
+const ELSEWHERE = /^(?:api|http|rest|query|fetch|trpc|rpc)Client$/;
 // Whether the write at token w is made on a database: a stream, a hash and an
 // archive have an update() and a destroy() too.
 export function onStore(ctx, from, w) {
   const { tokens } = ctx;
+  if (dot(tokens[w - 1]) && ELSEWHERE.test(tokens[w - 2]?.value ?? '')) return false;
   if (!dot(tokens[w - 1]) || ['str', 'tpl'].includes(tokens[w + 2]?.type)) return true;
   const names = [];
   for (let k = w - 2; k >= from; k -= 2) { if (isPunct(tokens[k], ')')) { let d = 0; for (; k >= from; k--) { if (isPunct(tokens[k], ')')) d++; else if (isPunct(tokens[k], '(') && --d === 0) break; } k--; } if (tokens[k]?.type !== 'name') break; names.push(tokens[k].value); if (!dot(tokens[k - 1])) break; }
