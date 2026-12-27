@@ -53,6 +53,15 @@ function callerCheck(root, f) {
   return null;
 }
 
+// Of the reports read on projects the rule was not made from, these two kinds
+// were right in 1 of 23, and the others in 3 of 8.
+const ASIDE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
+function doubtOfKept(f) {
+  if (f.kerckhoffs.basis === 'name') return byHand(f, 'only its name says it is a secret, and such a value is most often a default for a database on the developer\'s own machine');
+  const file = f.where.locations?.[0]?.file ?? '';
+  return ASIDE.test(file) ? byHand(f, 'a key in a test, an example, a script or a document is most often made up') : f;
+}
+
 export function turnDown(f, root = null) {
   if (f.severity === 'info') return f;
   if (PRACTICE.has(f.check)) {
@@ -65,6 +74,7 @@ export function turnDown(f, root = null) {
   f.kerckhoffs ??= {};
   const [wrong, read, cause] = DOWN[f.check] ?? [];
   if (read) return byHand(f, `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`);
+  if (f.check === 'secret-in-repo') return doubtOfKept(f);
   const seen = root && NEEDS_CALLER.has(f.check) ? callerCheck(root, f) : null;
   if (!seen) return f;
   byHand(f, `${seen} looks like the check of who is calling that this says is missing`);

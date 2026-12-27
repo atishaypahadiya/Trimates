@@ -31,6 +31,8 @@ On 26 December 2026, 624 public projects were scanned, and readers who hadn't wo
 
 `cookie-flags` was added on 27 December. Its numbers are from the 250 of those projects that no fix was made from.
 
+`secret-in-repo` is to check by hand where only a variable's name says the value is a secret, and where a key is in a test, an example, a script or a document. A key in the code or in an environment file is still a problem.
+
 A finding seen on the running app, by `--live` or in a Trimates run, is still a problem. The other checks were right more often, or too few of their reports were read to say.
 
 ## Good practice

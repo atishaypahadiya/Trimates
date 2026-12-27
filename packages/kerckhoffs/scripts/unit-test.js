@@ -3571,6 +3571,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('looks there: a word in a comment is no check', at('client-only-auth', 'open.js').severity === 'error');
   ok('looks there: what the running app showed stays a problem', at('client-only-auth', 'shut.js', { detection: ['static', 'live'] }).severity === 'error');
   ok('looks there: a check that names nothing missing is left as it is', at('csp-missing', 'shut.js').severity === 'error');
+  const kept = (basis, file) => turnDown(f('secret-in-repo', { where: { locations: [{ file, line: 1 }] }, kerckhoffs: { strength: 'MUST', cwe: [], top10: [], basis } }));
+  ok('secret in the repository: one known only by its name is to check by hand', /only its name says it is a secret/.test(kept('name', 'docker-compose.yml').kerckhoffs.byHand?.why));
+  ok('secret in the repository: a key in an example, a test or a document is to check by hand', ['docs/setup.md', 'README.md', 'test/redact.mjs', 'scripts/seed.ts', 'src/keys.test.ts'].every((file) => kept('value', file).kerckhoffs.byHand));
+  ok('secret in the repository: a key in the code or in an environment file stays a problem', ['src/pay.ts', '.env', '.env.local', 'apps/web/.env.development', 'docker-compose.yml'].every((file) => kept('value', file).severity === 'error'));
   for (const check of ['referrer-policy', 'nosniff', 'brief-missing']) {
     const said = turnDown(f(check, { severity: 'warning', detection: ['static', 'live'] }));
     ok(`good practice: ${check} is said, and is no problem, seen live or not`, said.severity === 'info' && said.message === 'Good practice, not a problem: Said.' && said.kerckhoffs.goodPractice === true && !said.kerckhoffs.byHand && !validate(schema, said.kerckhoffs).length, said.message);
