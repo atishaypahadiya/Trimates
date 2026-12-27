@@ -1957,6 +1957,9 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('a join on a bare foreign key is a problem', 'return c.json(await db.select().from(harbours).innerJoin(boats, eq(boats.harbourId, harbours.id)).limit(5))', 'missing-index', 'warning boats.harbour_id');
   is('a foreign key its parent is loaded through is a problem', 'return c.json(await db.query.harbours.findMany({ limit: 5, with: { boats: true } }))', 'missing-index', 'warning boats.harbour_id');
   is('a query for each row is a problem', 'const all = await db.select().from(boats).limit(20); for (const b of all) { await db.select().from(visits).where(eq(visits.boatId, b.id)); } return c.json({})', 'n-plus-one', 'error');
+  is('two reads of different tables are not the same read', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(visits).where(eq(visits.boatId, "1")); return c.json([a, b])', 'no-cache', 'silent');
+  is('the same read twice is', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(boats).where(eq(boats.id, "1")); return c.json([a, b])', 'no-cache', 'warning');
+  is('what a clock runs is not run by the request that sets it', 'cron.schedule("0 0 * * *", async () => { for (const b of await db.select().from(boats)) await db.insert(visits).values(b); }); return c.json({})', 'per-row-writes', 'silent');
   is('a write for each row of the body is a problem', 'for (const b of await c.req.json()) { await db.insert(boats).values(b); } return c.json({})', 'per-row-writes', 'warning');
 }
 

@@ -60,7 +60,9 @@ export function run(root, { handlers: brief = [] } = {}) {
     return named ?? (reach?.length ? `The ${reach[0].label} handler` : 'Module code');
   };
   const endpointsOf = (reach) => [...new Map(reach.filter((h) => h.endpoint).map((h) => [h.label, h.endpoint])).values()];
-  const textOf = (d) => d.node.arguments.map((a) => a.getText().replace(/\s+/g, ' ')).join(', ');
+  // A builder says what it reads in its whole chain, the others in one call.
+  const partsOf = (d) => (d.db === 'drizzle' ? d.steps.flatMap((s) => [...s.args]) : [...d.node.arguments]);
+  const textOf = (d) => d.db === 'drizzle' ? d.node.getText().replace(/\s+/g, ' ') : d.node.arguments.map((a) => a.getText().replace(/\s+/g, ' ')).join(', ');
 
   // The innermost loop over a list around a node: { loop, body, bound } where
   // bound is every declaration the loop binds or makes in its body.
@@ -110,7 +112,7 @@ export function run(root, { handlers: brief = [] } = {}) {
       if (ts.isAwaitExpression(n)) dep = true;
       ts.forEachChild(n, visit);
     };
-    for (const a of d.node.arguments) visit(a);
+    for (const a of partsOf(d)) visit(a);
     return dep;
   }
 
@@ -229,7 +231,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     for (const { d, st } of list) {
       const sig = `${d.callee.getText()}(${textOf(d)})`;
       const first = seen.get(sig);
-      if (first && first.st !== st && !d.node.arguments.some((a) => { let c = false; const v = (n) => { if (ts.isCallExpression(n)) c = true; ts.forEachChild(n, v); }; v(a); return c; })) {
+      if (first && first.st !== st && !partsOf(d).some((a) => { let c = false; const v = (n) => { if (ts.isCallExpression(n) && d.db !== 'drizzle') c = true; ts.forEachChild(n, v); }; v(a); return c; })) {
         const between = writes.some((w) => w.getSourceFile() === block.getSourceFile() && w.getStart() > first.d.node.end && w.getStart() < d.node.getStart());
         if (between) { stats.skipped.writeBetween++; continue; }
         const reach = H.reach(d.node);

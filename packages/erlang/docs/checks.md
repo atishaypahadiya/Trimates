@@ -21,8 +21,8 @@ There are <!--n:checks-->19<!--/n--> checks. Each reads source and configuration
 Each name below links to that check's section of the [generated reference](reference/checks.md), which lists its rule ids, thresholds and recognised forms as the source states them.
 
 - **[`no-timeout`](reference/checks.md#no-timeout)**: outbound calls that nothing bounds in time, through fetch, axios, got, `node:http`, `node:https` and `pg`.
-- **[`n-plus-one`](reference/checks.md#n-plus-one-and-per-row-writes) and [`per-row-writes`](reference/checks.md#n-plus-one-and-per-row-writes)**: a query or a write sent once per item of a list, in code a request handler reaches, through `pg`, Prisma or supabase-js.
-- **[`unbounded-query`](reference/checks.md#unbounded-query)**: a list read with no limit, or with a page size the client chooses and nothing caps, through `pg`, Prisma or supabase-js.
+- **[`n-plus-one`](reference/checks.md#n-plus-one-and-per-row-writes) and [`per-row-writes`](reference/checks.md#n-plus-one-and-per-row-writes)**: a query or a write sent once per item of a list, in code a request handler reaches, through `pg`, Prisma, supabase-js or Drizzle.
+- **[`unbounded-query`](reference/checks.md#unbounded-query)**: a list read with no limit, or with a page size the client chooses and nothing caps, through `pg`, Prisma, supabase-js or Drizzle.
 - **[`missing-index`](reference/checks.md#missing-index)**: columns that queries filter, join or sort on, and foreign keys, with no index in the SQL migrations or `schema.prisma`. supabase-js filters are read against the SQL migrations.
 - **[`oversized-payload`](reference/checks.md#oversized-payload)**: `SELECT *`, or a supabase-js `select('*')`, in a statement that can return many rows, an app that sends responses uncompressed, and page code that calls its own service once per item.
 - **[`retry-policy`](reference/checks.md#retry-policy-and-retry-budget) and [`retry-budget`](reference/checks.md#retry-policy-and-retry-budget)**: retries with no cap, no backoff or no jitter, retries of replies that cannot succeed, retries stacked at several layers, and retries that nothing limits across requests.
@@ -40,5 +40,5 @@ Each name below links to that check's section of the [generated reference](refer
 
 The rules are in `reference/`, which holds <!--n:rules-->84<!--/n--> rules in <!--n:rule-files-->10<!--/n--> files with their sources. The checks cover the ones their reference sections name.
 
-- **Limits of the stack.** Erlang reads Node.js only. Database access is read through `pg`, Prisma and supabase-js, and Drizzle is not read. Row-level policies are read from SQL files. Frontend code is read for React only. Request handlers are found in Express, Fastify, `node:http` and Next.js code only.
+- **Limits of the stack.** Erlang reads Node.js only. Database access is read through `pg`, Prisma, supabase-js and Drizzle. Row-level policies are read from SQL files. Frontend code is read for React only. Request handlers are found in Express, Fastify, Hono, `node:http`, Next.js, Cloudflare Workers, Bun and Deno code only.
 - **Configuration.** An `erlang.config.json` at the root of `<dir>` can exclude paths, name entry points Erlang cannot find, name tables that stay small, give the database's `max_connections`, and name a warm-up route.

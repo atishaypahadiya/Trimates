@@ -366,7 +366,11 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   const reached = reachFrom(cx, handlers.map((h) => [h.fn, h]));
   const reach = (node) => {
     const out = new Set();
-    for (let n = node; n; n = n.parent) if (reached.has(n)) for (const h of reached.get(n)) out.add(h);
+    for (let n = node; n; n = n.parent) {
+      if (reached.has(n)) for (const h of reached.get(n)) out.add(h);
+      const by = ts.isFunctionLike(n) && n.parent;
+      if (by && (ts.isCallExpression(by) || ts.isNewExpression(by)) && ON_A_CLOCK.test(by.expression.getText())) break;
+    }
     return [...out];
   };
   const requestParam = (decl) => ts.isParameter(decl) && handlers.some((h) => h.fn.parameters?.[0] === decl);
@@ -376,6 +380,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   return { handlers, reach, requestParam, requestPart, notes };
 }
 
+const ON_A_CLOCK = /^(?:setInterval|(?:cron|nodeCron|schedule|scheduler)\.(?:schedule|scheduleJob|every)|CronJob|(?:new )?Cron|scheduleJob)$/;
 // The functions some code can run: a Map of each to the starts that reach it.
 // starts: [[fn, what it stands for]]; enters(fn) may keep a function out.
 export function reachFrom(cx, starts, enters = () => true) {
@@ -393,6 +398,8 @@ export function reachFrom(cx, starts, enters = () => true) {
   while (queue.length) {
     const [fn, h, depth] = queue.shift();
     const visit = (n) => {
+      // A clock runs what it is given, and not the request that sets it.
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ON_A_CLOCK.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
         const callee = functionOf(cx, n.expression);
         if (callee) mark(callee, h, depth + 1);
