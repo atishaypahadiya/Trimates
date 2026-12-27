@@ -1617,6 +1617,15 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('only the upper bound is missing', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()'), hand);
   saysOf('and the field gives its sender something', 'input-bounds', shop('export const post = (req) => saleSchema.parse(req.body);\n', 'z.number().positive()', 'discount'), problem);
   saysOf('a test file', 'input-bounds', { 'src/a.test.ts': "import { z } from 'zod';\nz.object({ amount: z.number() }).parse(req.body);\n" }, '');
+  const wallet = (body, line = "router.post('/wallet', signedIn, addFunds);") => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/wallet.js': `exports.addFunds = async (req, res) => {\n  ${body}\n  await Wallet.increment({ balance: amount }, { where: { user: req.user.id } });\n  res.json({ ok: true });\n};\n`, 'src/routes.js': `const router = require('express').Router();\nconst { addFunds } = require('./wallet');\n${line}\nmodule.exports = router;\n` });
+  const taken = 'const { amount } = req.body;';
+  saysOf('a handler that its route takes from another file', 'input-bounds', wallet(taken), 'problem src/wallet.js:3');
+  saysOf('one that refuses what is not above zero', 'input-bounds', wallet(`${taken} if (amount <= 0) return res.status(400).end();`), '');
+  saysOf('one that only asks whether there is enough', 'input-bounds', wallet(`${taken} if (amount > req.user.saved) return res.status(400).end();`), 'problem src/wallet.js:3');
+  saysOf('one that hands it to a function', 'input-bounds', wallet(`${taken} if (!sound(amount)) return res.status(400).end();`), 'hand src/wallet.js:3');
+  saysOf('one behind a schema, which is judged where it is written', 'input-bounds', wallet(taken, "router.post('/wallet', signedIn, validate(fundsSchema), addFunds);"), '');
+  saysOf('one behind a check for staff', 'input-bounds', wallet(taken, "router.post('/wallet', signedIn, requireRole('admin'), addFunds);"), 'hand src/wallet.js:3');
+  saysOf('one that no route was seen to take', 'input-bounds', wallet(taken, ''), 'hand src/wallet.js:3');
   const handler = (guard) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'server.js': `const app = require('express')();\napp.post('/products', ${guard}async (req, res) => {\n  const { price } = req.body;\n  await db.product.create({ data: { price } });\n  res.end();\n});\n` });
   saysOf('a handler that staff alone reach', 'input-bounds', handler('requireOwner, '), 'hand server.js:4');
   saysOf('one that anyone signed in reaches', 'input-bounds', handler('requireUser, '), 'problem server.js:4');
