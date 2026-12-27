@@ -1592,6 +1592,10 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('another plugin that has an origin', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.register(proxy, OPTIONS);'), '');
   saysOf('options that are named first', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; app.use(cors(opts));'), 'problem src/app.js:2');
   saysOf('named options that cors is not given', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'const opts = OPTIONS; proxy(opts);'), '');
+  const matched = (re) => plugin(`{ origin: (origin, done) => { if (!origin) return done(null, true); if (origin.match(${re})) return done(null, true); done(new Error('no'), false); }, credentials: true }`);
+  saysOf('an origin matched from end to end', 'cors-origin', matched('/^http:\\/\\/localhost:\\d+$/'), '');
+  saysOf('one matched with an open end', 'cors-origin', matched('/^http:\\/\\/localhost/'), 'problem src/app.js:2');
+  saysOf('one of two patterns with an open end', 'cors-origin', matched('/^https:\\/\\/a\\.example|b\\.example$/'), 'problem src/app.js:2');
   saysOf('options given to a Nest app', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.enableCors(OPTIONS);'), 'problem src/app.js:2');
   saysOf('every origin where a setting is missing', 'cors-origin', plugin('{ origin: process.env.WEB || true, credentials: true }'), 'hand src/app.js:2');
   const twice = (first, second) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${own}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${first}\n    ${second}\n    if (error instanceof RateError) return res.status(400).json({ error: said });\n  }\n}\n` });

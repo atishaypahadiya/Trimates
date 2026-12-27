@@ -107,6 +107,7 @@ function originOption(tokens, a, b) {
       const arg = range[k + 2];
       if (t.value === 'endsWith' && arg?.type === 'str' && arg.value.startsWith('.')) continue;
       if (wholeHost(range, k)) continue;
+      if (arg?.type === 'regex' && /^\/\^[^|]*\$\/[a-z]*$/.test(arg.value)) continue;
       // origin.endsWith(suffix): whether it starts at a dot is a setting's to say.
       if (t.value === 'endsWith' && arg?.type === 'name') { suffix = arg.value; continue; }
       return { how: 'loose', why: `the origin is tested with ${t.value}, so a look-alike such as https://evil-${arg?.type === 'str' ? arg.value.replace(/^https?:\/\//, '') : 'yoursite'} or one with your name in its path passes` };
@@ -120,7 +121,7 @@ function originOption(tokens, a, b) {
     if (re && !/^\/\^.*\$\/[a-z]*$/.test(re.value)) return { how: 'loose', why: `the pattern ${re.value} is not anchored at both ends, so any origin containing it matches` };
   }
   // cb(null, true) or cb(null, origin) with no test before it.
-  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test'].includes(t.value) && isDot(range[k - 1])) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
+  const tests = range.some((t, k) => (t.type === 'name' && ['includes', 'has', 'test', 'match', 'search'].includes(t.value) && isDot(range[k - 1])) || (t.type === 'punct' && ['===', '!=='].includes(t.value)));
   const answersAll = range.some((t, k) => t.type === 'name' && isPunct(range[k + 1], '(') && isName(range[k + 2], 'null') && isPunct(range[k + 3], ',') && (isName(range[k + 4], 'true') || (param && isName(range[k + 4], param))) && isPunct(range[k + 5], ')'));
   if (answersAll && !tests) return { how: 'any', why: 'the origin function admits every origin' };
   return null;
