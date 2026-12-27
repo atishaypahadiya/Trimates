@@ -1597,6 +1597,14 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('an origin matched from end to end', 'cors-origin', matched('/^http:\\/\\/localhost:\\d+$/'), '');
   saysOf('one matched with an open end', 'cors-origin', matched('/^http:\\/\\/localhost/'), 'problem src/app.js:2');
   saysOf('one of two patterns with an open end', 'cors-origin', matched('/^https:\\/\\/a\\.example|b\\.example$/'), 'problem src/app.js:2');
+  const bearer = 'const id = req.headers.authorization;';
+  saysOf('beside a file that cannot be read', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'src/broken.js': 'const cookie = `open' }, 'problem src/app.js:2');
+  saysOf('beside a package.json that cannot be read', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'package.json': '{ "name": ' }, 'problem src/app.js:2');
+  saysOf('a cookie package among those for development', 'cors-origin', { ...plugin('{ origin: true, credentials: true }', bearer), 'package.json': '{"name":"x","devDependencies":{"cookie-parser":"1"}}' }, 'problem src/app.js:2');
+  const why = (options, name, said) => { const got = whyOf('cors-origin', plugin(options)); ok(`cors-origin: ${name}`, said.test(got), got); };
+  why('{ origin: true }', 'credentials that are not there', /with no credentials/);
+  why('{ origin: true, credentials: false }', 'credentials that are false', /with no credentials/);
+  for (const given of ['credentials', "'credentials': true", '...shared', '[name]: true', 'credentials: allowed']) why(`{ origin: true, ${given} }`, `credentials given as ${given}`, given.includes(': true') && !given.startsWith('[') ? /^$/ : /was not seen/);
   saysOf('options given to a Nest app', 'cors-origin', plugin('{ origin: true, credentials: true }', 'const id = req.cookies.id;', 'app.enableCors(OPTIONS);'), 'problem src/app.js:2');
   saysOf('every origin where a setting is missing', 'cors-origin', plugin('{ origin: process.env.WEB || true, credentials: true }'), 'hand src/app.js:2');
   const twice = (first, second) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'src/route.js': `${own}export async function get(req, res) {\n  try { await load(req); } catch (error) {\n    ${first}\n    ${second}\n    if (error instanceof RateError) return res.status(400).json({ error: said });\n  }\n}\n` });

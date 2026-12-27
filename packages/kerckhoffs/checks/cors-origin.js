@@ -201,15 +201,35 @@ const holds = (tokens, re) => flat(tokens).some((t) => ['name', 'str', 'tpl', 'r
 function byToken(root, file, tokens) {
   if (!tokens.some((t, i) => isName(t, 'authorization') && isDot(tokens[i - 1]) || t.type === 'str' && /^authorization$/i.test(t.value) && (isPunct(tokens[i - 1], '(') || isPunct(tokens[i - 1], '[')))) return false;
   if (holds(tokens, SIGNS_IN)) return false;
+  return !mayKeepCookies(root, file, file);
+}
+
+// Whether any code of the project says cookie, or brings in what keeps a
+// session by one. What is there and cannot be read may do either.
+function mayKeepCookies(root, file, but = null) {
   const project = projectOf(root, file);
   try {
     const pkg = JSON.parse(decode(readFileSync(join(root, project ?? '.', 'package.json'))));
-    if (Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some((d) => KEEPS.test(d))) return false;
-  } catch (e) { if (e.code !== 'ENOENT') return false; }
-  return jsFiles(root).filter((f) => f !== file && !isAside(f) && projectOf(root, f) === project).every((f) => {
-    try { if (!/cookie/i.test(decode(readFileSync(join(root, f))))) return true; const read = readJs(root, f, []); return !!read && !holds(read.tokens, /cookie/i); } catch { return false; }
+    if (Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).some((d) => KEEPS.test(d))) return true;
+  } catch (e) { if (e.code !== 'ENOENT') return true; }
+  return jsFiles(root).some((f) => {
+    if (f === but || isAside(f) || projectOf(root, f) !== project) return false;
+    try { if (!/cookie/i.test(decode(readFileSync(join(root, f))))) return false; const read = readJs(root, f, []); return !read || holds(read.tokens, /cookie/i); } catch { return true; }
   });
 }
+
+// Whether the options of cors send credentials: true, false, or null where that
+// is not written there. The last of two that say it is the one that holds.
+function sendsCredentials(tokens, opts) {
+  let said = false;
+  for (const [a, b] of opts) {
+    if (isPunct(tokens[a], '...') || isPunct(tokens[a], '[')) said = null;
+    if (!isKey(tokens[a], 'credentials')) continue;
+    said = a + 2 !== b || !isPunct(tokens[a + 1], ':') ? null : isName(tokens[b], 'true') ? true : isName(tokens[b], 'false') ? false : null;
+  }
+  return said;
+}
+const isKey = (t, name) => isName(t, name) || t?.type === 'str' && t.value === name;
 
 // The options a file hands to cors where they do not stand in cors({ ... }):
 //   app.register(fastifyCors, { ... }), app.enableCors({ ... }), and a name,
@@ -242,13 +262,6 @@ function handed(tokens) {
     if (isName(tokens[k], ['const', 'let', 'var']) && named.has(tokens[k + 1]?.value)) out.add(i);
   }
   return out;
-}
-
-// Whether any code of the project says cookie, or brings in what keeps a session by one.
-function keepsCookies(root, file) {
-  const project = projectOf(root, file);
-  try { if (Object.keys(JSON.parse(decode(readFileSync(join(root, project ?? '.', 'package.json')))).dependencies ?? {}).some((d) => KEEPS.test(d))) return true; } catch {}
-  return jsFiles(root).some((f) => !isAside(f) && projectOf(root, f) === project && (() => { try { return /cookie/i.test(decode(readFileSync(join(root, f)))) && holds(readJs(root, f, [])?.tokens ?? [], /cookie/i); } catch { return false; } })());
 }
 
 const extension = (locations, note, rules) => checked({ strength: 'MUST', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'], fix: { kind: 'guided', locations, note } });
@@ -286,8 +299,9 @@ export function run(root) {
         const obj = apart ? [i] : close > 0 ? parts(tokens, i + 1, close).find(([a]) => isPunct(tokens[a], '{')) : null;
         if (!obj) continue;
         const opts = parts(tokens, obj[0], closing(tokens, obj[0]));
-        const credentials = opts.some(([a]) => isName(tokens[a], 'credentials') && isPunct(tokens[a + 1], ':') && !isName(tokens[a + 2], 'false'));
-        const o = opts.find(([a]) => isName(tokens[a], 'origin') && isPunct(tokens[a + 1], ':'));
+        const sends = sendsCredentials(tokens, opts);
+        const credentials = sends || sends === null && opts.some(([a]) => isKey(tokens[a], 'credentials'));
+        const o = opts.find(([a]) => isKey(tokens[a], 'origin') && isPunct(tokens[a + 1], ':'));
         if (!o) continue;
         const how = originOption(tokens, o[0] + 2, o[1]);
         if (!how || (how.how === 'star' && !credentials)) continue;
@@ -296,8 +310,9 @@ export function run(root) {
           how.how === 'star'
             ? `${file}:${tokens[o[0]].line}: cors() is given origin '*' with credentials: true. Browsers refuse that pair, so the usual next step is to reflect the Origin instead, which lets any site read signed-in users' responses. Name the origins that may call this API.`
             : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? (how.how !== 'any' ? null
-              : !credentials ? 'with no credentials it gives another site no more than * would, and whether these answers are public was not seen'
-                : apart && !keepsCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : null));
+              : sends === null ? 'whether credentials go with it was not seen, and with none it gives another site no more than * would'
+                : sends === false ? 'with no credentials it gives another site no more than * would, and whether these answers are public was not seen'
+                : apart && !mayKeepCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : null));
         continue;
       }
       // Access-Control-Allow-Origin set in code.
@@ -338,6 +353,7 @@ export function run(root) {
         : said.said === 'loose' ? `matched with ${said.how}, so a look-alike origin passes` : 'echoed with no check against a list';
       const doubt = exact || said.said === 'loose' ? null
         : said.said === 'unread' ? 'something is asked about the Origin first, and not all of what that lets through was read'
+          : !credentials && holds(tokens, /^access-control-allow-credentials$/i) ? 'whether Access-Control-Allow-Credentials goes with it was not seen'
           : !credentials ? 'with no Access-Control-Allow-Credentials it gives another site no more than * would, and whether these answers are public was not seen'
             : byToken(root, file, tokens) ? 'this file knows its callers by the Authorization header and nothing in the project reads a cookie, and another site has no such header to send for a visitor' : null;
       push(file, { line: t.line, column: t.column }, exact ? ['HDR-08'] : rules,
