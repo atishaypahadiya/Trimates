@@ -1401,11 +1401,11 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
 // follows: beside each case that is right, a near twin that is still a problem.
 const saidOf = (() => {
   let n = 0;
-  return (check, files, tell = null) => {
+  return (check, files, tell = null, opts = {}) => {
     const dir = join(UNIT, 'answers', String(n += 1));
     rmSync(dir, { recursive: true, force: true });
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
-    const { findings } = scan(dir, { only: [check] });
+    const { findings } = scan(dir, { only: [check], ...opts });
     return findings.filter((f) => f.where.locations?.[0]?.file).map((f) => tell?.(f) ?? `${f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
   };
 })();
@@ -1705,6 +1705,81 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   const handler = (guard) => ({ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '5' } }), 'server.js': `const app = require('express')();\napp.post('/products', ${guard}async (req, res) => {\n  const { price } = req.body;\n  await db.product.create({ data: { price } });\n  res.end();\n});\n` });
   saysOf('a handler that staff alone reach', 'input-bounds', handler('requireOwner, '), 'hand server.js:4');
   saysOf('one that anyone signed in reaches', 'input-bounds', handler('requireUser, '), 'problem server.js:4');
+}
+
+// GPT review of a3f3f642: each a hole that a rule meant for a false alarm
+// passed over, beside what the rule is for.
+{
+  const SCHEMA = 'model User {\n  id String @id\n  email String\n  phone String\n  password String\n}\nmodel Note {\n  id String @id\n  published Boolean\n  customer Customer @relation(fields: [customerId], references: [id])\n  customerId String\n}\nmodel Customer {\n  id String @id\n  email String\n  phone String\n  notes Note[]\n}\nmodel Item {\n  id String @id\n}\nmodel Order {\n  id String @id\n  userId String\n}\n';
+  const DEPS = '{"name":"x","dependencies":{"express":"5","@prisma/client":"6","pg":"8"}}';
+  const SEEN = 'function seen(req, res, next) {\n  if (!req.user) return res.status(401).end();\n  next();\n}';
+  const serve = (body, before = '', more = {}) => ({ 'package.json': DEPS, 'prisma/schema.prisma': SCHEMA, 'server.js': `const express = require('express');\nconst { Pool } = require('pg');\nconst { PrismaClient } = require('@prisma/client');\nconst db = new Pool();\nconst prisma = new PrismaClient();\nconst app = express();\n${before}\n${body}\napp.listen(3000);\n`, ...more });
+  const has = (name, check, files, want, opts) => { const got = saidOf(check, files, (f) => (f.kerckhoffs?.byHand || f.severity === 'info' ? 'hand' : 'problem'), opts); ok(`review: ${name}`, got === want, got || 'nothing'); };
+
+  const list = (value, more = '') => serve(`app.get('/a', async (req, res) => { ${more} const r = await db.query('SELECT * FROM items LIMIT ' + ${value}); res.json(r.rows); });`);
+  has('a parameter called size', 'sql-concat', list('req.query.size'), 'problem');
+  has('a field called length of the body', 'sql-concat', list('body.length', 'const body = req.body;'), 'problem');
+  has('how many a set holds', 'sql-concat', list('wanted.size', 'const wanted = new Set(req.query.ids);'), '');
+  has('how long a list from the request is', 'sql-concat', list('ids.length', 'const ids = String(req.query.ids).split(",");'), '');
+  const sorted = (opts) => serve(`app.get('/a', async (req, res) => { const opts = ${opts}; const r = await db.query('SELECT * FROM items ORDER BY ' + opts.sort); res.json(r.rows); });`);
+  has('a spread after the name takes its place', 'sql-concat', sorted("{ sort: 'id', ...req.query }"), 'problem');
+  has('a spread before it does not', 'sql-concat', sorted("{ ...req.query, sort: 'id' }"), '');
+
+  const cleared = (head) => serve(`app.delete('/items', async (req, res) => { ${head} await prisma.item.deleteMany(); res.end(); });`);
+  has('a cookie that holds a preference', 'unauthenticated-write', cleared('const locale = req.cookies.locale; if (!locale) return res.status(400).end();'), 'problem');
+  has('one that is read by a call', 'unauthenticated-write', cleared("const look = req.cookies.get('theme'); if (!look) return res.status(400).end();"), 'problem');
+  has('one that holds a session', 'unauthenticated-write', cleared('const sid = req.cookies.sid; if (!sid) return res.status(401).end();'), '');
+
+  const signed = (does, head) => serve(`${does}\napp.get('/customers', async (req, res) => { ${head} res.json(await prisma.customer.findMany()); });`);
+  const TELLS = "function verifySignature(req) { return req.headers['x-sig'] === process.env.SIG; }";
+  has('a signature check whose answer is thrown away', 'unauthenticated-read', signed(TELLS, 'verifySignature(req);'), 'hand');
+  has('one whose answer is asked for', 'unauthenticated-read', signed(TELLS, 'if (!verifySignature(req)) return res.status(401).end();'), '');
+  has('one that throws', 'unauthenticated-read', signed("function verifySignature(req) { if (req.headers['x-sig'] !== process.env.SIG_SECRET) throw new Error('no'); }", 'verifySignature(req);'), '');
+
+  const order = (line) => serve("app.get('/orders/:id', requireUser, async (req, res) => {\n  const { id } = req.params;\n  res.json(await prisma.order.findUnique({ where: { id } }));\n});", `function requireUser(req, res, next) {\n  if (!req.user) return res.status(401).end();\n  ${line}\n  next();\n}`);
+  const unowned = saidOf('object-ownership', order(''));
+  has('an id that is only logged', 'object-ownership', order('console.log(req.params.id);'), unowned ? 'problem' : 'never');
+  has('an id that is held to the caller', 'object-ownership', order("if (!req.user.orders.includes(req.params.id)) return res.status(403).end();"), '');
+
+  const page = (dir) => ({ 'package.json': '{"name":"x","dependencies":{"next":"15","@prisma/client":"6"}}', 'prisma/schema.prisma': SCHEMA, 'lib/db.ts': "import { PrismaClient } from '@prisma/client';\nexport const prisma = new PrismaClient();\n", [`${dir}/route.ts`]: "import { prisma } from '@/lib/db';\nexport async function GET() { return Response.json(await prisma.user.findMany()); }\n", 'tsconfig.json': '{"compilerOptions":{"paths":{"@/*":["./*"]}}}' });
+  has('a route for stories', 'password-hash-sent', page('app/api/stories'), 'problem');
+  has('a route for tests', 'password-hash-sent', page('app/api/tests/[id]'), 'problem');
+  has('an app kept among the tests', 'password-hash-sent', page('tests/app/api/users'), '');
+
+  const decodes = (token) => serve(`app.get('/a', async (req, res) => { const token = ${token}; const u = jwt.decode(token); res.json(await db.query('select * from t where u = $1', [u.sub])); });`, "const jwt = require('jsonwebtoken');\nconst axios = require('axios');");
+  has('a token of its own, or else the caller\'s', 'jwt-unverified', decodes("(await axios.get('https://id.example.com/t')).data.token ?? req.headers.authorization"), 'problem');
+  has('a token of its own', 'jwt-unverified', decodes("(await axios.get('https://id.example.com/t')).data.token"), '');
+
+  const notes = (where) => serve(`app.get('/notes', async (req, res) => { res.json(await prisma.note.findMany({ where: { ${where} }, include: { customer: true } })); });`);
+  has('rows asked for as not published', 'unauthenticated-read', notes('published: false'), 'hand');
+  has('rows asked for as published', 'unauthenticated-read', notes('published: true'), '');
+
+  const people = (asked, more = {}) => serve(`app.get('/users', seen, async (req, res) => { res.json(await prisma.user.findMany(${asked})); });`, SEEN, more);
+  has('a search among everybody\'s mail addresses', 'password-hash-sent', people('{ where: { email: { contains: req.query.q } } }'), 'problem');
+  const BARE = 'new PrismaClient()';
+  const LEAN = 'new PrismaClient({ omit: { user: { password: true } } })';
+  const client = (made) => ({ 'lib/other.js': `const { PrismaClient } = require('@prisma/client');\nexports.other = ${made};\n` });
+  has('a column that only another client leaves out', 'password-hash-sent', people('', client(LEAN)), 'problem');
+  const lean = people('', client(LEAN));
+  has('a column that every client leaves out', 'password-hash-sent', { ...lean, 'server.js': lean['server.js'].replace(BARE, LEAN) }, '');
+  has('a script\'s own client is not one that answers', 'password-hash-sent', { ...lean, 'server.js': lean['server.js'].replace(BARE, LEAN), 'prisma/seed.js': `const { PrismaClient } = require('@prisma/client');\nconst p = ${BARE};\n` }, '');
+  has('a column asked for with omit: false', 'password-hash-sent', people('{ omit: { password: false } }'), 'problem');
+
+  const kept = (dir) => ({ 'package.json': DEPS, [`${dir}/db.ts`]: `export const url = 'postgres://app:${['q7Vx', 'R2mK', '9bTz', 'W4pL'].join('')}@db.internal:5432/app';\n` });
+  has('a password in a folder called contests', 'secret-in-repo', kept('src/contests'), 'problem');
+  has('one in a folder called latest', 'secret-in-repo', kept('src/latest'), 'problem');
+  has('one among the integration tests', 'secret-in-repo', kept('src/integration-tests'), '');
+
+  const mounted = (inside) => serve(`app.use('/admin', requireUser);\napp.delete('/orders/:id', async (req, res) => {\n${inside}  await prisma.order.delete({ where: { id: req.params.id } });\n  res.end();\n});`, 'function requireUser(req, res, next) { if (!req.user) return res.status(401).end(); next(); }');
+  has('the guard of other routes is no guard of this one', 'deny-by-default', mounted(''), 'problem', { measured: true });
+  has('words of a check in the open route itself', 'deny-by-default', mounted("  if (req.get('x-app') !== process.env.APP) return res.status(403).end();\n"), 'hand', { measured: true });
+
+  const dir = join(UNIT, 'too-long');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), DEPS);
+  writeFileSync(join(dir, 'server.js'), `const app = require('express')();\napp.post('/a', (req, res) => { res.json(eval(req.body.expression)); });\n${'// a line that is short\n'.repeat(70000)}`);
+  const r = scan(dir, { only: ['dynamic-eval'] });
+  ok('review: a file too large to follow makes the run partial', r.status === 'partial' && /server\.js: too large to follow/.test(r.reason), `${r.status} ${r.reason ?? ''}`.slice(0, 200));
 }
 
 // Large file versions: searched in 1 MB windows that overlap by 8 KB, each

@@ -37,10 +37,11 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { outsideRoutes } from '../lib/aside.js';
 
 export const CHECKS = ['auth-config', 'auth-implicit-flow'];
 const SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|spec|stories)\.[a-z]+$/i;
+const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|spec|stories)\.[a-z]+$/i);
 const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 const HOUR = 3600;
 const REDIRECT = { cwe: ['CWE-601'], top10: ['A01:2025'] };

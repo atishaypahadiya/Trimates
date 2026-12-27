@@ -8,6 +8,7 @@
 // hands back, and a table whose declaration is not in the repository. What is
 // not followed is left out of the answer, and never guessed.
 
+import { isAside } from './aside.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from './env.js';
@@ -119,12 +120,16 @@ export class Rows {
   get omitted() {
     if (this.leftOut) return this.leftOut;
     this.leftOut = new Map();
+    // Which client a query runs on is not followed: only what every client of
+    // the app leaves out is taken to be left out.
+    const clients = [];
     for (const file of this.files) {
       const text = this.flow.text(file);
-      if (!text || !/PrismaClient\s*(?:<[^>]*>)?\s*\(/.test(text) || !/\bomit\b/.test(text)) continue;
+      if (!text || !/PrismaClient\s*(?:<[^>]*>)?\s*\(/.test(text) || isAside(file) || /(?:^|\/)(?:prisma|scripts?|seeds?)\/|(?:^|\/)seed\.[cm]?[jt]s$/.test(file)) continue;
       const f = this.flow.open(file);
-      for (const c of f?.calls.get('PrismaClient') ?? []) for (const p of this.object(this.prop(this.object(c.arguments[0], f), 'omit'), f)?.properties ?? []) this.leftOut.set(keyOf(p)?.toLowerCase(), (this.object(p.value, f)?.properties ?? []).filter((q) => bare(q.value)?.value === true).map(keyOf));
+      for (const c of f?.calls.get('PrismaClient') ?? []) clients.push(new Map((this.object(this.prop(this.object(c.arguments[0], f), 'omit'), f)?.properties ?? []).map((p) => [keyOf(p)?.toLowerCase(), (this.object(p.value, f)?.properties ?? []).filter((q) => bare(q.value)?.value === true).map(keyOf)])));
     }
+    for (const [model, cols] of clients[0] ?? []) this.leftOut.set(model, cols.filter((c) => clients.every((m) => m.get(model)?.includes(c))));
     return this.leftOut;
   }
 
@@ -370,7 +375,7 @@ export class Rows {
       else { pick.all = false; for (const p of yes) { const key = keyOf(p); if (t.cols.has(key)) pick.cols.set(key, { table: t, col: t.cols.get(key) }); else if (key) rel(key, bare(p.value)); } }
     }
     for (const p of this.object(this.prop(arg, plus), f)?.properties ?? []) if (keyOf(p)) rel(keyOf(p), bare(p.value));
-    for (const p of this.object(this.prop(arg, 'omit'), f)?.properties ?? []) pick.less.add(keyOf(p));
+    for (const p of this.object(this.prop(arg, 'omit'), f)?.properties ?? []) if (bare(p.value)?.type === 'BooleanLiteral' && !bare(p.value).value) pick.less.delete(keyOf(p)); else pick.less.add(keyOf(p));
     return pick;
   }
 

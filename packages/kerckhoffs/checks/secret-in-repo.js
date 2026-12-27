@@ -52,11 +52,12 @@ import { databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, readable, sa
 import { byHand } from '../lib/by-hand.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { outsideRoutes } from '../lib/aside.js';
 
 export const CHECK = 'secret-in-repo';
 export const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|sh|bash|zsh|py|rb|go|java|kt|php|cs|rs|swift|vue|svelte|astro|html?|md|txt|tf|tfvars|sql|xml|gradle|npmrc|env)$/i;
 export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass|yarn\.lock|bun\.lock)$/;
-export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
+export const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i);
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 // Placeholders, matched against the text a value holds as written
 // (lib/env.js, written): its variables are taken out already, so a $ left in

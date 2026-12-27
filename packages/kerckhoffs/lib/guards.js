@@ -67,6 +67,7 @@ export function limitedFirst(follow, ctx, [a, b], at = null, depth = 0) {
 const SESSION_PACKAGE = /^(?:next-auth|@auth\/|@clerk\/|@supabase\/(?:ssr|auth-helpers)|better-auth|iron-session|lucia|express-session|cookie-session|@workos-inc\/authkit|@kinde-oss\/|@auth0\/nextjs|@stackframe\/|cookies-next|supertokens)/;
 const ASKS_SESSION = /^(?:auth|(?:get|read|fetch|load|require|current|validate|verify|resolve|ensure|assert|check)_?(?:current|server|request|optional)?_?(?:session|user|auth|caller|viewer)\w*|sessionOf|currentUser|authenticate\w*|isAuthenticated)$/i;
 const JAR = /^cookies$/;
+const PREFERENCE = /^(?:[\w-]+[-_.])?(?:locale|lang|language|i18n(?:ext)?|theme|colou?r[-_]?(?:mode|scheme)|dark[-_]?mode|currency|country|region|time[-_]?zone|tz|consent|sidebar(?:[-_:]\w+)*|layout|banner|csrf(?:[-_]?token)?|xsrf(?:[-_]?token)?)(?:[-_]?cookie(?:[-_]?name)?)?$/i;
 
 // Whether tokens a..b take a cookie that the browser sent. Writing one, as a
 // sign-in does, reads nothing.
@@ -77,14 +78,16 @@ function takesCookie(all) {
     while (isName(all[q], 'await') || isPunct(all[q], '(')) q--;
     if (isPunct(all[q], '=') && all[q - 1]?.type === 'name') jars.add(all[q - 1].value);
   }
+  // req.cookies.locale, cookies().get('theme'): kept for a visitor nobody knows.
+  const preference = (k) => { const n = isPunct(all[k + 1], '[') ? all[k + 2] : !dot(all[k + 1]) ? null : isName(all[k + 2], ['get', 'getAll', 'has']) ? all[k + 4] : all[k + 2]; return !!n && (n.type === 'str' || n.type === 'name') && PREFERENCE.test(n.value); };
   return all.some((t, k) => {
     if (t.type === 'str') return /^cookie$/i.test(t.value) && (isPunct(all[k - 1], '(') || isPunct(all[k - 1], '['));
     if (t.type !== 'name') return false;
-    if (dot(all[k - 1]) && /^(?:cookies|signedCookies)$/.test(t.value)) return !(dot(all[k + 1]) && isName(all[k + 2], ['set', 'delete']));
+    if (dot(all[k - 1]) && /^(?:cookies|signedCookies)$/.test(t.value)) return !(dot(all[k + 1]) && isName(all[k + 2], ['set', 'delete'])) && !preference(k);
     if (dot(all[k - 1]) && t.value === 'session' && isName(all[k - 2], ['req', 'request'])) return !isPunct(all[k + 1], '=') && !isPunct(all[k + 3], '=');
     if (dot(all[k - 1]) && t.value === 'cookie' && isName(all[k - 2], 'headers')) return true;
-    if (JAR.test(t.value) && isPunct(all[k + 1], '(')) { let q = k + 3; while (isPunct(all[q], ')')) q++; return dot(all[q]) && isName(all[q + 1], ['get', 'getAll', 'has']); }
-    if (jars.has(t.value) && !isPunct(all[k + 1], '=')) return dot(all[k + 1]) ? isName(all[k + 2], ['get', 'getAll', 'has']) : isPunct(all[k + 1], ',') || isPunct(all[k + 1], ')') || isPunct(all[k + 1], '}');
+    if (JAR.test(t.value) && isPunct(all[k + 1], '(')) { let q = k + 3; while (isPunct(all[q], ')')) q++; return dot(all[q]) && isName(all[q + 1], ['get', 'getAll', 'has']) && !preference(q - 1); }
+    if (jars.has(t.value) && !isPunct(all[k + 1], '=')) return dot(all[k + 1]) ? isName(all[k + 2], ['get', 'getAll', 'has']) && !preference(k) : isPunct(all[k + 1], ',') || isPunct(all[k + 1], ')') || isPunct(all[k + 1], '}');
     return false;
   });
 }
@@ -244,12 +247,21 @@ export function restrictedTo(follow, ctx, from, w) {
 }
 
 const SIGNATURE = /^(?:verify|validate|check|assert|require|ensure)_?\w*(?:Signature|Webhook|Qstash|Hmac|CronSecret|CronAuth|Cron)\w*$|^constructEvent(?:Async)?$|^timingSafeEqual$|^safe_?equal$|^safe_?compare$/i;
+// verifySignature(req); on its own, where the code of it is here and neither
+// throws nor asks a package that does: its answer is lost.
+const thrownAway = (tokens, c) => { let p = c.start - 1; while (isName(tokens[p], ['await', 'void'])) p--; return !tokens[p] || [';', '{', '}'].some((q) => isPunct(tokens[p], q)); };
+function onlyTells(follow, ctx, c) {
+  const def = follow.target(ctx, c);
+  if (!def?.range) return false;
+  const reach = follow.reach(def.ctx, def.range, def.within ?? null);
+  return !reach.cut && !reach.lost.length && !somewhere(reach, (t) => isName(t, 'throw')) && !reach.packages.some((p) => /verify|constructEvent|unseal|assert/i.test(p.name)) && !reach.bodies.some((b) => callsIn(b.ctx.tokens, ...b.range).some((x) => /^(?:constructEvent(?:Async)?|verify|jwtVerify)$/.test(x.name)));
+}
 // Whether token w is behind a proof that only a program of the project's own
 // or a provider has: a signature, or a header held to a secret kept here.
 export function provedByProgram(follow, ctx, from, w, deep = 2) {
   const { tokens } = ctx;
   const { ifs, calls } = before(ctx, from, w);
-  if (calls.some((c) => SIGNATURE.test(c.name) && !/^(?:timingSafeEqual|safe)/i.test(c.name))) return true;
+  if (calls.some((c) => SIGNATURE.test(c.name) && !/^(?:timingSafeEqual|safe)/i.test(c.name) && !(thrownAway(tokens, c) && onlyTells(follow, ctx, c)))) return true;
   if (deep > 0 && calls.some((c) => { const def = follow.target(ctx, c); return !!def?.range && !def.cls && provesOrThrows(follow, def, deep - 1); })) return true;
   return ifs.some(({ at, cond, leave }) => {
     // In a function that is called, a return leaves only that function.

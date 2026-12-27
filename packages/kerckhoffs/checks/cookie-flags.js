@@ -40,11 +40,11 @@ import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
-import { isTool } from '../lib/aside.js';
+import { isTool, outsideRoutes } from '../lib/aside.js';
 
 export const CHECK = 'cookie-flags';
 const CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
+const TESTY = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i);
 const CREDENTIAL = /sess|(?:^|[^a-z])sid(?:$|[^a-z])|auth|token|jwt|login|remember|refresh|access|identity/i;
 const NOT_CREDENTIAL = /csrf|xsrf/i;
 const PREFIXED = /^__(?:Host|Secure)-/;

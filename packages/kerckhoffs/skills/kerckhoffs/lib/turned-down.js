@@ -42,7 +42,26 @@ const PRACTICE = new Set(['brief-missing', 'nosniff', 'referrer-policy']);
 const CALLER = /\b(?:401|403)\b|unauthori[sz]ed|forbidden|(?:require|check|verify|ensure|assert|is)_?(?:auth|admin|session|user|token|role|signed|owner)|auth(?:enticate|Middleware|Guard)|jwt|bearer|getSession|getUser|currentUser/i;
 const NEEDS_CALLER = new Set(['client-only-auth', 'deny-by-default']);
 const blank = (s) => s.replace(/[^\n]/g, ' ');
+// The auth middleware that deny-by-default names first covers other routes:
+// each open route must have such words in its own code.
+function eachHas(root, f) {
+  let first = null;
+  for (const { file, line } of f.where.locations.slice(1)) {
+    let lines;
+    try { lines = readFileSync(join(root, file), 'utf8').replace(/\/\*[^]*?\*\//g, blank).replace(/(^|\s)\/\/.*$/gm, blank).split('\n'); } catch { return null; }
+    let at = -1;
+    for (let k = line - 1, open = 0; k < lines.length; k++) {
+      if (CALLER.test(lines[k])) { at = k + 1; break; }
+      open += (lines[k].match(/[({]/g)?.length ?? 0) - (lines[k].match(/[)}]/g)?.length ?? 0);
+      if (open <= 0) break;
+    }
+    if (at < 0) return null;
+    first ??= `${file}:${at}`;
+  }
+  return first;
+}
 function callerCheck(root, f) {
+  if (f.check === 'deny-by-default') return eachHas(root, f);
   for (const { file } of f.where.locations ?? []) {
     let text;
     try { text = readFileSync(join(root, file), 'utf8'); } catch { continue; }

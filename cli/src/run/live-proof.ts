@@ -172,11 +172,13 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
     if (!own.routes.length && live.length) {
+      // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
+      const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
-      if (front) return { state: 'couldnt-test', reason: `${front} may set this header in front of the app, and the VM starts the app alone` };
+      if (front) return same(), { state: 'couldnt-test', reason: `${front} may set this header in front of the app, and the VM starts the app alone` };
       const at = live.flatMap((e) => (e.routes.length ? e.routes : ['GET /'])).map((r) => production?.sends(h.rule, r));
-      if (at.every(Boolean)) return { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
-      for (const e of live) confirming.add(e);
+      if (at.every(Boolean)) return same(), { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
+      same();
       seenOf.set(h, [...new Set(live.flatMap((e) => e.routes))]);
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };

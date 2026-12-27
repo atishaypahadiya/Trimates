@@ -94,14 +94,15 @@ function header(tokens, i) {
 // from the answer to a request this code made: true or false.
 function ownExpression(tokens, from, depth) {
   let i = from;
-  while (isName(tokens[i], 'await') || isPunct(tokens[i], '(')) i++;
+  let around = 0;
+  while (isName(tokens[i], 'await') || isPunct(tokens[i], '(')) { if (isPunct(tokens[i], '(')) around++; i++; }
   const head = tokens[i];
   if (head?.type !== 'name') return false;
-  if (REQUESTS.includes(head.value)) return isPunct(tokens[i + 1], '(') || isPunct(tokens[i + 1], '.');
-  if (!['.', '?.', '['].some((p) => isPunct(tokens[i + 1], p)) && tokens[i + 1] && !isPunct(tokens[i + 1], ';') && tokens[i + 1].line === head.line) return false;
-  if (!isOwn(tokens, i, head.value, depth + 1)) return false;
+  const asked = REQUESTS.includes(head.value);
+  if (asked ? !isPunct(tokens[i + 1], '(') && !isPunct(tokens[i + 1], '.') : !['.', '?.', '['].some((p) => isPunct(tokens[i + 1], p)) && tokens[i + 1] && !isPunct(tokens[i + 1], ';') && tokens[i + 1].line === head.line) return false;
+  if (!asked && !isOwn(tokens, i, head.value, depth + 1)) return false;
   // localStorage.getItem('token') ?? req.query.token is not only its own.
-  for (let k = i + 1, open = 0; k < tokens.length && tokens[k].line - head.line < 4; k++) {
+  for (let k = i + 1, open = around; k < tokens.length && tokens[k].line - head.line < 4; k++) {
     if (isPunct(tokens[k], '(')) open++;
     else if (isPunct(tokens[k], ')') && --open < 0) break;
     else if (isPunct(tokens[k], ';')) break;
