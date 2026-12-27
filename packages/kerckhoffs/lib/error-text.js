@@ -53,6 +53,22 @@ const uses = (node, wanted, path = []) => {
   return kids(node).flatMap((k) => uses(k, wanted, at));
 };
 
+// What a name stands for at the end of a path, and the scope that gives it.
+function boundIn(name, path, from) {
+  for (let i = path.length - 1; i >= 0; i--) {
+    const n = path[i];
+    if (n.type === 'CatchClause' && names(n.param).includes(name)) return { how: 'caught', node: n };
+    if (isFn(n) && n.params.some((p) => names(p).includes(name))) return { how: n.start >= from && from >= 0 && !(isCall(path[i - 1]) && bare(path[i - 1].callee).property?.name === 'catch') ? 'inner' : 'param', node: n };
+    const list = n.type === 'SwitchCase' ? n.consequent : Array.isArray(n.body) && n.type !== 'ClassBody' ? n.body : /^For/.test(n.type) ? [n.init ?? n.left] : null;
+    for (const one of list ?? []) {
+      const s = one?.declaration ?? one;
+      const d = s?.type === 'VariableDeclaration' && s.declarations.find((q) => names(q.id).includes(name));
+      if (d) return { how: 'var', d, node: d };
+    }
+  }
+  return null;
+}
+
 // new RateError(`Invalid rate: ${String(value)}`) repeats a value and no error.
 // One that is given a parameter may be given an error's text by any caller,
 // which is 'maybe' unless every caller in the file writes the text there.
@@ -71,20 +87,30 @@ function repeats(program, name) {
   return out;
 }
 const written = (n) => /^(?:String|Numeric)Literal$/.test(bare(n)?.type ?? '') || bare(n)?.type === 'TemplateLiteral' && !errorIn(n);
+// Whether a name a class is raised with can only be a text that is written here:
+// a const of the file, or a parameter that every call gives a text to.
 function writtenByAll(program, path, name) {
-  const top = program.body.flatMap((s) => { const d = s.declaration ?? s; return d.type === 'VariableDeclaration' && d.kind === 'const' ? d.declarations : []; }).find((d) => d.id.name === name);
-  if (top && written(top.init) && !path.some((n) => isFn(n) && n.params.some((p) => names(p).includes(name)))) return true;
-  const i = path.findLastIndex((n) => isFn(n) && n.params.some((p) => p.name === name));
-  const fn = path[i];
-  const called = fn && (fn.id?.name ?? (path[i - 1]?.type === 'VariableDeclarator' ? path[i - 1].id.name : null));
+  const fns = path.filter(isFn);
+  // A var further in, a function of that name, or another value put in its place.
+  const moved = (n) => n.type === 'VariableDeclaration' && n.kind === 'var' && n.declarations.some((d) => names(d.id).includes(name)) || isFn(n) && n.id?.name === name || n.type === 'ClassDeclaration' && n.id?.name === name || n.type === 'AssignmentExpression' && names(n.left).includes(name) || n.type === 'UpdateExpression' && n.argument.name === name;
+  if (fns.some((f) => some(f, moved))) return false;
+  const b = boundIn(name, path, -1);
+  if (b?.how === 'var') {
+    const top = program.body.some((s) => { const d = s.declaration ?? s; return d.type === 'VariableDeclaration' && d.kind === 'const' && d.declarations.includes(b.d); });
+    return top && b.d.id.type === 'Identifier' && written(b.d.init);
+  }
+  if (b?.how !== 'param') return false;
+  const i = path.lastIndexOf(b.node);
+  const fn = b.node;
+  const called = fn.id?.name ?? (path[i - 1]?.type === 'VariableDeclarator' ? path[i - 1].id.name : null);
   if (!called || path.some((n) => /^Export/.test(n.type) && (n.declaration === fn || n.declaration === path[i - 2]))) return false;
   // export { fail }, module.exports = { fail }, each(fail): others may call it.
   const handedOn = (n, up) => n.type === 'Identifier' && n.name === called && !(isCall(up) && bare(up.callee) === n) && up !== fn && !(up?.type === 'VariableDeclarator' && up.id === n) || kids(n).some((k) => handedOn(k, n));
   if (handedOn(program, null)) return false;
   const at = fn.params.findIndex((p) => p.name === name);
   const calls = [];
-  some(program, (n) => { if (isCall(n) && bare(n.callee).name === called) calls.push(n.arguments[at]); return false; });
-  return calls.length > 0 && calls.every(written);
+  some(program, (n) => { if (isCall(n) && bare(n.callee).name === called) calls.push(n.arguments); return false; });
+  return at >= 0 && calls.length > 0 && calls.every((all) => !all.slice(0, at + 1).some((q) => q.type === 'SpreadElement') && written(all[at]));
 }
 
 // const { data, error } = await supabase.from('orders').insert(row): the error
@@ -388,12 +414,13 @@ export class ErrorText {
     if (!from2.length) return !caught.has(n.name) ? undefined
       : b.d.init && some(b.d.init, isCall) ? `${n.name} is what a call gave back, and whether the project wrote that text was not seen` : true;
     if (onlyAsked(path)) return undefined;
-    const field = (u) => { const up = u.at(-2); return isMember(up) && up.object === u.at(-1) ? up.property.name : null; };
-    const asks = [...new Set([n.name, ...from2.map((u) => u.at(-1).name)])].filter((name) => this.classes(path, name).size);
-    if (asks.length) {
-      const own = asks.map((name) => this.own(asked, path, from2.some((u) => /^(?:stack|cause)$/.test(field(u))) ? 'stack' : 'message', name)).find((v) => v === true || v?.sure);
-      if (own) return own === true ? true : own.sure;
-    }
+    // if (err instanceof Refused) send(said): safe where each value said can
+    // hold is of an error that was tested, or where said is the error itself.
+    const part = (u) => { const up = u.at(-2); return isMember(up) && up.object === u.at(-1) && /^(?:stack|cause)$/.test(up.property.name ?? '') ? 'stack' : 'message'; };
+    const same = (name) => !some(program, (w) => w.type === 'AssignmentExpression' && names(w.left).includes(name));
+    const source = (u) => (this.classes(path, u.at(-1).name).size && same(u.at(-1).name) && this.bound(u.at(-1).name, u, -1)?.node === this.bound(u.at(-1).name, path, -1)?.node ? this.own(asked, path, part(u), u.at(-1).name) : false);
+    const all = this.classes(path, n.name).size ? [this.own(asked, path, part(path))] : from2.map(source);
+    if (all.every((v) => v === true || v?.sure)) return all.find((v) => v?.sure)?.sure ?? true;
     const fixed = some(program, (w) => w.type === 'IfStatement' && w.start > b.d.start && this.mode(file, program, w.test) && some(w.consequent, (q) => q.type === 'AssignmentExpression' && q.left.name === n.name && !uses(q.right, others).length));
     const said = from2.map((u) => this.one(asked, u, given ? b.d.init.start : u.find((q) => q.type === 'AssignmentExpression')?.right.start ?? from)).filter((v) => v !== undefined);
     return said.includes(null) ? (fixed ? IN_PART : this.chosen(program, path, others) ?? this.shown(path, from, asked)) : said.find((v) => typeof v === 'string') ?? (said.length ? true : undefined);
@@ -547,18 +574,5 @@ export class ErrorText {
     return !!fn && some(fn.body, kept) && some(fn.body, (w) => isCall(w) && /timingSafe|safeCompare|safeEqual/i.test(bare(w.callee).name ?? bare(w.callee).property?.name ?? '') || w.type === 'BinaryExpression' && w.operator === '===');
   }
 
-  bound(name, path, from) {
-    for (let i = path.length - 1; i >= 0; i--) {
-      const n = path[i];
-      if (n.type === 'CatchClause' && names(n.param).includes(name)) return { how: 'caught' };
-      if (isFn(n) && n.params.some((p) => names(p).includes(name))) return { how: n.start >= from && from >= 0 && !(isCall(path[i - 1]) && bare(path[i - 1].callee).property?.name === 'catch') ? 'inner' : 'param' };
-      const list = n.type === 'SwitchCase' ? n.consequent : Array.isArray(n.body) && n.type !== 'ClassBody' ? n.body : null;
-      for (const one of list ?? []) {
-        const s = one.declaration ?? one;
-        const d = s.type === 'VariableDeclaration' && s.declarations.find((q) => names(q.id).includes(name));
-        if (d) return { how: 'var', d };
-      }
-    }
-    return null;
-  }
+  bound(name, path, from) { return boundIn(name, path, from); }
 }
