@@ -1524,10 +1524,24 @@ const CHANGED_ROWS = /^(?:changes|rowCount|affectedRows|affected|rowsAffected|ma
 // const kept = cache.get(key); if (now > kept.until) look it up; use(kept.value.id):
 // a row kept for a while, which says when it was read and counts nothing.
 const TIMED = /(?:_at|At|until|expir\w*)$/i;
+// What is read off each lookup, gathered once: a long route asks this of every
+// refusal, and each answer goes through all it knows.
+const readOff = new WeakMap();
+function readsOf(trace) {
+  let of = readOff.get(trace);
+  if (of?.size === trace.events.length) return of.at;
+  readOff.set(trace, of = { size: trace.events.length, at: new Map() });
+  const from = new Map();
+  const lookups = (r) => {
+    if (!from.has(r)) { const all = new Set(); find(r, (z) => { if (z.k === 'x' && !z.call && z.recv) { const w = settled(z.recv); if (w.k === 'x' && w.name === 'get') all.add(w); } return false; }); from.set(r, all); }
+    return from.get(r);
+  };
+  for (const f of factsIn(trace)) for (const v of sidesOf(f)) find(v, (q) => { if (q.k === 'x' && !q.call && q.name && q.recv) for (const w of lookups(q.recv)) { if (!of.at.has(w)) of.at.set(w, []); of.at.get(w).push({ q, f }); } return false; });
+  return of.at;
+}
 const keepsARow = (w, trace) => {
   if (w.name !== 'get' || dataOp(w)) return false;
-  const read = [];
-  for (const f of factsIn(trace)) for (const v of sidesOf(f)) find(v, (q) => { if (q.k === 'x' && !q.call && q.name && q.recv && find(q.recv, (z) => z.k === 'x' && !z.call && !!z.recv && settled(z.recv) === w)) read.push({ q, f }); return false; });
+  const read = readsOf(trace).get(w) ?? [];
   return read.some(({ q }) => !/^(?:length|size|\[\]|\d+)$/.test(q.name ?? '') && !COUNT.test(q.name ?? '')) && !read.some(({ q, f }) => ORDER.test(f.v?.op ?? '') && !TIMED.test(q.name ?? '') && !f.v.deps.some((d) => settled(d).k === 'c' && settled(d).v <= 0));
 };
 function counted(f, trace = null) {

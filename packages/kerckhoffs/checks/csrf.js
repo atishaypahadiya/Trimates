@@ -362,14 +362,31 @@ function stub(r) {
 // not asked for. Where the same is done for a visitor nobody knows, and no
 // value of the caller's is used, whoever forges the request gains nothing by
 // the cookie. A package that is handed the whole request may read it itself.
+const anyones = new WeakMap();
 function sameForAnyone(trace, e) {
   if (trace.opaque || trace.spent) return null;
-  const ours = (v) => !!v && !!find(v, (w) => isCaller(w));
-  const does = [...ownWrites(trace).map((w) => w.e), ...trace.events.filter((q) => q.own)];
-  const free = (q, how) => trace.events.some((o) => o.type === q.type && o.file === q.file && o.line === q.line && o.v?.name === q.v?.name && how(authAt(trace, o.facts)));
-  const whole = does.find((q) => q.type === 'call' && [q.v.recv, ...(q.v.args ?? [])].some((v) => v && find(v, (w) => !!w.cred || w.k === 'hreq')));
-  if (whole) return free(e, (a) => !a.ok) ? { maybe: `what ${whole.v.name ?? 'a call'}() at ${whole.file}:${whole.line} does with the cookie of the request it is handed whole could not be told` } : null;
-  return [e, ...does].every((q) => free(q, (a) => !a.ok && !a.maybe) && ![q.v, q.v?.body, q.v?.recv, ...(q.v?.args ?? [])].some(ours)) ? { ok: true } : null;
+  // Worked out once for a route: a long one has thousands of answers to ask it of.
+  let of = anyones.get(trace);
+  if (!of) {
+    const at = new Map();
+    const place = (q) => `${q.type} ${q.file}:${q.line} ${q.v?.name}`;
+    for (const q of trace.events) { if (!at.has(place(q))) at.set(place(q), []); at.get(place(q)).push(q); }
+    const known = new Map();
+    const free = (q, how) => {
+      if (!known.has(place(q))) known.set(place(q), { all: at.get(place(q)) ?? [], strictly: null, loosely: null });
+      const k = known.get(place(q));
+      return k[how] ??= k.all.some((o) => { const a = authAt(trace, o.facts); return !a.ok && (how === 'loosely' || !a.maybe); });
+    };
+    const ours = (v) => !!v && !!find(v, (w) => isCaller(w));
+    const does = [...new Set([...ownWrites(trace).map((w) => w.e), ...trace.events.filter((q) => q.own)])];
+    const whole = does.find((q) => q.type === 'call' && [q.v.recv, ...(q.v.args ?? [])].some((v) => v && find(v, (w) => !!w.cred || w.k === 'hreq'))) ?? null;
+    let all = null;
+    const alike = (q) => free(q, 'strictly') && ![q.v, q.v?.body, q.v?.recv, ...(q.v?.args ?? [])].some(ours);
+    anyones.set(trace, of = { free, whole, alike, all: () => (all ??= does.every(alike)) });
+  }
+  const { whole } = of;
+  if (whole) return of.free(e, 'loosely') ? { maybe: `what ${whole.v.name ?? 'a call'}() at ${whole.file}:${whole.line} does with the cookie of the request it is handed whole could not be told` } : null;
+  return of.alike(e) && of.all() ? { ok: true } : null;
 }
 const PROTOCOL = /\/(?:(?:oauth2?|oidc|sso|saml|auth|login|sign-?in|google|github|gitlab|discord|apple|microsoft|facebook|twitter|x|slack|spotify)[-_])?callback(?:\/|$)|\/(?!device\/)[\w-]*(?:oauth2?|oidc|connect|auth|sso)\/(?:[^/]+\/)?authorize\/?$|^\/authorize\/?$|\/(?:oauth2?|oidc|saml|sso)(?:\/[:{][^/]*)?\/?$/i;
 
