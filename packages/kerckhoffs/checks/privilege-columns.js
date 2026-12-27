@@ -528,11 +528,16 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       // An insert policy with no check refuses every row (AUZ-06): it lets nothing in.
       // Using is asked of the row as it was, so a power over one organisation
       // asked for there says nothing of the one that the row is moved to.
+      // Nor is it enough of a permissive policy: Postgres takes a row that any
+      // of them lets in by using, and then what any of them lets by its check.
+      const lets = (x) => t.policies.some((o) => o !== x && o.permissive && applies(o) && o.using && !gate(o.using, functions, t, about)?.sure);
       const asks = (x) => {
         const g = gate(checkOf(x), functions, t, about);
         if (g?.sure || cmd !== 'update' || !x.check) return g;
         const old = gate(x.using, functions, t, about);
-        return old?.sure && !old.everywhere ? { ...old, sure: false, why: `its policy asks for ${old.powers.join(' or ')} over the row as it was, and not as it is written` } : old?.sure ? old : g ?? old;
+        if (!old?.sure) return g ?? (x.permissive && lets(x) ? null : old);
+        if (!x.permissive && old.everywhere) return old;
+        return x.permissive && lets(x) ? g : { ...old, sure: false, why: `its policy asks for ${old.powers.join(' or ')} over the row as it was, and not as it is written` };
       };
       // An admin who may make themselves the owner still gains by it.
       const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));

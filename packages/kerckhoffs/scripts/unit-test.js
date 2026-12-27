@@ -2569,6 +2569,21 @@ const fileOf = (f) => f.where.locations[0].file;
   const tied = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = seats.org_id)";
   got = [lead(tied, ''), lead(tied, tied), lead('user_id is not null', tied), lead(tied, 'user_id is not null')].join(' / ');
   ok('privilege columns: a power over the row\'s organisation must be asked of the row as it is written; asked of the old row alone it is by hand', got === ' /  /  / info public.seats update', got);
+  const admin = "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')";
+  const update = (name, using, check, kind = 'permissive') => `create policy ${name} on public.seats as ${kind} for update to authenticated using (${using}) with check (${check});\n`;
+  const pair = (name, ...policies) => judge(`pair-${name}`, `${profiles()}create table public.seats (id uuid primary key, user_id uuid, role text);\nalter table public.seats enable row level security;\ncreate policy r on public.seats for select to authenticated using (user_id = auth.uid());\n${policies.join('')}`);
+  const mine = update('own', 'user_id = auth.uid()', "user_id = auth.uid() and role = 'member'");
+  const openCheck = 'error public.seats update';
+  for (const [how, want, ...policies] of [
+    ['with an open check, beside one that lets owners in', openCheck, update('adm', admin, 'true'), mine],
+    ['with an open check, beside an owner policy that pins nothing', openCheck, update('adm', admin, 'true'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+    ['with an open check, alone', 'info public.seats update', update('adm', admin, 'true')],
+    ['and in the check, beside one that lets owners in and pins the role', '', update('adm', admin, admin), mine],
+    ['of a restrictive policy, beside an owner policy that pins nothing', '', update('adm', admin, 'true', 'restrictive'), update('own', 'user_id = auth.uid()', 'user_id = auth.uid()')],
+  ]) {
+    got = pair(how.replace(/\W/g, '-'), ...policies);
+    ok(`privilege columns: a power asked for in using ${how}: ${want ? want.split(' ')[0] : 'a gate'}`, got === want, got);
+  }
   got = writes('gate-same-name', `${roles("public.has_role(auth.uid(), 'admin')")}${held.replace('_u uuid', 'user_id uuid').replace('user_id = _u', 'user_id = user_id')}`);
   ok('privilege columns: an argument named as the column it is compared with is the column', got === byHand || got === open, got);
   got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
