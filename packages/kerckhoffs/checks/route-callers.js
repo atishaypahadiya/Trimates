@@ -24,7 +24,7 @@ import { projectOf } from '../lib/refs.js';
 import { TESTY } from './secret-in-url.js';
 
 export const CHECK = 'route-callers';
-const FOR_EVERYONE = /sign-?_?(?:in|up|out)|log-?_?(?:in|out)|register|oauth|callback|web-?hook|health|forgot|reset|verify|contact|newsletter|subscribe|public|csrf/i;
+const FOR_EVERYONE = /sign-?_?(?:in|up|out)|log-?_?(?:in|out)|register|refresh|oauth|callback|web-?hook|health|forgot|reset|verify|contact|newsletter|subscribe|public|csrf/i;
 const FILES = 12;
 const nameOf = (r) => (r.kind === 'action' ? r.path.replace(/^server action (\S+).*$/, '$1()') : `${r.method} ${r.path}`);
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
