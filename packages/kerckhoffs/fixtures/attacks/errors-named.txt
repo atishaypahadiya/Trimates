@@ -1,0 +1,84 @@
+@@ shared package
+{"name": "marrowfield", "type": "module", "dependencies": {"hono": "^4.6.0", "postgres": "^3.4.0"}}
+@@ app text-kept-beside-a-sentence | silent, error-detail
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly detail: string) { super('Try again in a moment.') }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw new Busy(err.message) }
+})
+app.onError((err, c) => {
+  if (err instanceof Busy) return c.json({ error: err.message }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app text-kept-beside-and-sent | error-detail, problem
+@@ file package.json = package
+@@ file src/errors.ts
+export class Busy extends Error {
+  constructor(readonly detail: string) { super('Try again in a moment.') }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Busy } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw new Busy(err.message) }
+})
+app.onError((err, c) => {
+  if (err instanceof Busy) return c.json({ error: err.message, detail: err.detail }, 503)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app text-through-a-class-of-its-own | error-detail, problem
+@@ file package.json = package
+@@ file src/errors.ts
+export class Refused extends Error {
+  constructor(message: string, readonly status = 400) { super(message) }
+}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+import { Refused } from './errors'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls', async (c) => {
+  try { return c.json(await sql`select id, name from stalls limit 50`) }
+  catch (err: any) { throw new Refused(`No stalls: ${err.message}`) }
+})
+app.onError((err, c) => {
+  if (err instanceof Refused) return c.json({ error: err.message }, 400)
+  return c.json({ error: 'Something went wrong' }, 500)
+})
+export default app
+@@ app status-no-driver-has | silent, error-detail
+@@ file package.json = package
+@@ file src/index.ts
+import { Hono } from 'hono'
+import postgres from 'postgres'
+const sql = postgres(process.env.DATABASE_URL!)
+const app = new Hono()
+app.get('/stalls/:id', async (c) => {
+  try {
+    const [stall] = await sql`select id, name from stalls where id = ${c.req.param('id')}`
+    if (!stall) throw Object.assign(new Error('No such stall here'), { statusCode: 404 })
+    return c.json(stall)
+  } catch (err: any) {
+    if (err.statusCode === 404) return c.json({ error: err.message }, 404)
+    throw err
+  }
+})
+app.onError((err, c) => c.json({ error: 'Something went wrong' }, 500))
+export default app
