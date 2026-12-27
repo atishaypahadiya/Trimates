@@ -237,7 +237,7 @@ export class Rows {
       const get = (k) => bare(own.find((q) => keyOf(q) === k)?.value);
       const ref = get('ref')?.value;
       if (ref) t.rels.set(key, { ref, many: list, ofId: true });
-      else t.cols.set(key, { name: key, hidden: get('select')?.value === false });
+      else t.cols.set(key, { name: key, type: (v?.type === 'ObjectExpression' ? get('type') : v)?.name ?? null, hidden: get('select')?.value === false });
     }
     if (this.schemaDrops(d.f, n)) t.drops = true;
     t.cols.set('_id', { name: '_id' });
@@ -251,7 +251,7 @@ export class Rows {
   attributes(node, f, t, options) {
     const o = this.object(node, f);
     if (!o) return null;
-    for (const p of o.properties) if (keyOf(p)) t.cols.set(keyOf(p), { name: keyOf(p), ...(/autoIncrement/.test(f.text.slice(p.start, p.end)) ? { counted: true } : {}) });
+    for (const p of o.properties) if (keyOf(p)) t.cols.set(keyOf(p), { name: keyOf(p), type: f.text.slice(p.value?.start ?? p.start, p.end).match(/\b(?:DataTypes|Sequelize|DT)\.(\w+)/)?.[1] ?? null, ...(/autoIncrement/.test(f.text.slice(p.start, p.end)) ? { counted: true } : {}) });
     if (options && /defaultScope/.test(f.text.slice(options.start, options.end)) || WRITES_OUT.test(f.text)) t.drops = true;
     t.cols.set('id', t.cols.get('id') ?? { name: 'id', counted: true });
     return t;

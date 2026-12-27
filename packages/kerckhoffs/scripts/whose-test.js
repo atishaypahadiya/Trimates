@@ -349,6 +349,21 @@ is('an owner by what it leads to', book('author uuid references users(id)', 'cre
 is('an id at a payment service', book('stripe_price_id text'), 'nobody');
 is('unclear, and compared with the caller', app("app.delete('/books/:id', requireAuth, async (req, res) => {\n  await pool.query('delete from books where id = $1 and author = $2', [req.params.id, req.userId]);\n  res.end();\n});", { 'schema.sql': 'create table books (id uuid primary key, title text, author text);\n' }), 'tied');
 
+// A word that no list has costs a "couldn't tell", never a wrong "nobody's".
+is('a word nobody thought of', book('keeper text'), 'unsure');
+is('the same as a number', book('keeper integer'), 'unsure');
+is('a word nobody thought of that is a flag', book('zonked boolean'), 'nobody');
+is('or a time, or a price', book('zonked_at timestamptz not null, zonk numeric(10, 2)'), 'nobody');
+is('words that say what a thing is', book('short_description text, cover_image_url text, sort_order integer, currency char(3), status text'), 'nobody');
+is('a first name', book('first_name text'), 'unsure');
+is('an id at a sign-in service', book('google_id text'), 'unsure');
+is('an id of its own kind', book('parent_id uuid references books(id)'), 'nobody');
+is('a kind that the project declares', book('made_for reader_kind'), 'unsure');
+is('Mongoose, a word nobody thought of', app("import { Tale } from './tale.js';\napp.delete('/tales/:id', requireAuth, async (req, res) => {\n  await Tale.findByIdAndDelete(req.params.id);\n  res.end();\n});", { 'src/tale.js': "import mongoose from 'mongoose';\nexport const Tale = mongoose.model('Tale', new mongoose.Schema({ title: String, keeper: String }));\n" }), 'unsure');
+is('Mongoose, only words that say what it is', app("import { Tale } from './tale.js';\napp.delete('/tales/:id', requireAuth, async (req, res) => {\n  await Tale.findByIdAndDelete(req.params.id);\n  res.end();\n});", { 'src/tale.js': "import mongoose from 'mongoose';\nexport const Tale = mongoose.model('Tale', new mongoose.Schema({ title: String, zonked: Boolean, seen: { type: Date } }));\n" }), 'nobody');
+is('Prisma, a word nobody thought of', route('DELETE', '  await db.tale.delete({ where: { id } });\n  return Response.json({});', { 'prisma/schema.prisma': 'model Tale {\n  id String @id\n  title String\n  keeper String\n}\n' }), 'unsure');
+is('Drizzle, a word nobody thought of', route('DELETE', '  await db.delete(tales).where(eq(tales.id, id));\n  return Response.json({});', { ...DRIZZLE, 'lib/schema.ts': "import { pgTable, uuid, text, boolean } from 'drizzle-orm/pg-core';\nexport const tales = pgTable('tales', { id: uuid('id').primaryKey(), title: text('title'), zonked: boolean('zonked'), keeper: text('keeper') });\n" }, D.replace('{ notes }', '{ tales }')), 'unsure');
+
 {
   const root = join(base, 'note');
   const files = { ...LIB, 'package.json': '{"name":"t","dependencies":{"next":"15.0.0"}}' };

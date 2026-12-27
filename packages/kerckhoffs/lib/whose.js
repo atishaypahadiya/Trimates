@@ -43,8 +43,14 @@ const SOMEBODY = /^(?:sender|seller|buyer|host|guest|creator|created_?by|uploade
 // The groups that people sign in to; a shop or a school may be a mere place.
 const TEAM = /^(?:org(?:ani[sz]ation)?|tenant|team|workspace)_?(?:id|slug)?$/i;
 const MAY_OWN = /mail|phone|user_?name|login|person|holder|belong|assign|private|(?:^|_)by$|[a-z]By$/i;
-// Ids that lead out of the database.
-const ELSEWHERE = /stripe|paddle|external|google|github|remote|provider|image|video|track|sku/i;
+// What is known to name nobody: a kind of value that can't, or a name made of
+// these words alone. Any other column leaves the table unclear, so a word that
+// is missing here never makes a row nobody's.
+const NAMES_NOBODY = /^(?:bool(?:ean)?|timestamp\w*|date\w*|time\w*|interval|decimal|numeric|real|float\w*|double\w*|money|vector|tsvector|now)$/i;
+const THINGS = new Set(`abbreviation active alt amount answer app archived area article background badge banner barcode base big body brand bucket bytes calories caption capacity category categories code color colour config content cost count country cover created currency current day days default deleted depth desc description details difficulty dimensions discount display duration emoji enabled end event excerpt expires extra featured features file filename flag font footer format full game genre header heading headline height hero hex hidden html hour icon image images index info ingredients instructions intro is isbn iso item items kind label lang language large lat latitude layout length level limit link list lng locale location logo lon long longitude main markdown max media message method min minutes model mode month name notes number numbers options order origin page pages path percent photo picture platform plural position poster pretty preview price prices priority product published quantity question questions rank rate rating reading region release released required requirements rich rows rule rules score season seconds section seo sequence series settings short singular size sku slug small sort source start state stats status step steps stock style sub subject subtitle subtype summary svg symbol table tag tagline tags tax template text theme thumb thumbnail tier time timezone title tone total track translations type unit units updated uri url value values variant variants version video views visible volume week weight width word words year years zone`.split(' '));
+const wordsOf = (name) => name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split(/[_\d]+/).filter(Boolean);
+const ELSEWHERE = /^(?:stripe|paddle)_?(?:price|product)_?id$/i;
+const namesNobody = (name, c) => OWN_ID.test(name) || NAMES_NOBODY.test(c.type ?? c.typed ?? '') || ELSEWHERE.test(name) || wordsOf(name).every((w) => THINGS.has(w));
 const person = (name) => { const n = tableName(name ?? ''); return !!n && (PEOPLE.test(n) || PEOPLE.test(`${n}s`)); };
 const MEMBERS = /member|participant|collaborator|^users?_|_?users?$/i;
 const OPEN = /publi[cs]|publish|visib|shared?\b|unlisted/i;
@@ -226,7 +232,7 @@ export class Whose {
     for (const [k, c] of cols) {
       if (unclear) break;
       const name = c.as ?? k;
-      if (OWNER.test(k) || OWNS.test(k) || OWNER.test(name) || OWNS.test(name) || MAY_OWN.test(name) || GROUP.test(name) || !OWN_ID.test(name) && /(?:_id|[a-z\d]I[dD])$/.test(name) && !ELSEWHERE.test(name) && !this.parentBy(t, k)) unclear = at(k);
+      if (OWNER.test(k) || OWNS.test(k) || OWNER.test(name) || OWNS.test(name) || MAY_OWN.test(name) || !this.parentBy(t, k) && !namesNobody(name, c)) unclear = at(k);
     }
     for (const [k, r] of rels) if (!unclear && r.ofId && !this.rows.to(r)) unclear = at(k);
     return unclear ?? { says: 'nobody' };
