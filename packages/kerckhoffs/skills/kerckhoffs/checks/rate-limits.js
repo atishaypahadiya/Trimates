@@ -737,7 +737,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     // One that answered before the count was read was not counted. A refusal with
     // nothing done between the two stands half a step before what was last done.
     const answered = new Set(answers(r.trace));
-    for (const [i, e] of r.trace.events.entries()) if (answered.has(e)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.25)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, from: restsOn(l.at) ? l.at : e, facts: e.facts }); }
+    for (const [i, e] of r.trace.events.entries()) if (answered.has(e)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.25)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, from: restsOn(l.at) ? l.at : e, facts: e.facts }); else if (l.lost) on.unsure(l.lost); }
     const anyone = !isAuth(r);
     // An address nobody can choose is counted too, and before.
     const bill = r.trace.events.findIndex((e) => e.type === 'call' && !!costs(e.v));

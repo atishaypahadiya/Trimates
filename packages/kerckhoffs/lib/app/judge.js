@@ -1851,6 +1851,7 @@ function limitedBy(trace, facts, before, what) {
   const inside = !!trace.events[before]?.own;
   let uncounted = null;
   let lostCount = null;
+  let lostRow = null;
   const halves = new Set();
   for (const { r, many, idle } of turnsAway(trace).counts) {
     if (r.lost !== undefined && !stops(r, before) || r.i >= before && !(inside && !r.e.own && r.status === 429)) continue;
@@ -1876,7 +1877,7 @@ function limitedBy(trace, facts, before, what) {
     if (unstarted) { uncounted ??= `what starts the wait read at ${unstarted.at.file ?? r.e.file}:${unstarted.at.line ?? r.e.line} was not found on this route`; continue; }
     // The time a row was kept until is no count: what does count was lost on the way.
     const ofRow = (f) => ORDER.test(f.v?.op ?? '') && !!find(f.v, (q) => !!q.recv && TIMED.test(q.name ?? '')) && !!find(f.v, (q) => !!q.call && keepsARow(q, trace));
-    if (why.some(ofRow) && !why.some((f) => !ofRow(f) && counted(f))) { lostCount ??= `${r.e.file}:${r.e.line} says there were too many, and what counts them could not be told`; continue; }
+    if (why.some(ofRow) && !why.some((f) => !ofRow(f) && counted(f))) { lostRow = lostCount ??= `${r.e.file}:${r.e.line} says there were too many, and what counts them could not be told`; continue; }
     const by = why.map((f) => counted(f));
     const n = [...by, ...why.map((f) => (ORDER.test(f.v?.op ?? '') ? cooled(f, trace, true) : null)).filter((q) => q?.wide)].find((q) => q?.wide) ?? by.find(Boolean) ?? null;
     const tells = (f, i) => !!by[i] || sidesOf(f).some((v) => find(v, kept429, (w) => w.k === 'x' && !!w.call && never(w)));
@@ -1893,7 +1894,7 @@ function limitedBy(trace, facts, before, what) {
   for (const q of facts) if (q.is === 'maybe' && !PLAIN.test(q.name ?? '')) return LIMITS.test(q.spec ?? '') ? { ok: true, name: q.name, at: q } : { maybe: q.why };
   if (named) return { maybe: named };
   if (trace.opaque) return { maybe: trace.opaque };
-  return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe } : { none: true };
+  return unique || uncounted || lostCount || closes?.maybe ? { maybe: unique ?? uncounted ?? lostCount ?? closes.maybe, lost: lostRow } : { none: true };
 }
 
 // The ways a route answers a request it did what was asked for.
