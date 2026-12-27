@@ -2379,6 +2379,42 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('by hand: a finding on any framework can be left to a person, with the reason and no framework', said.severity === 'info' && /^Check by hand: Said\. .*the cookie is set elsewhere\.$/.test(said.message) && said.kerckhoffs.byHand.why === 'the cookie is set elsewhere', said.message);
 }
 
+// What a check says of a small project: 'problem', 'by hand' or 'nothing',
+// for each case beside its near twin, which must still be a problem.
+const said = (check, files, only = () => true) => {
+  const dir = join(UNIT, 'said');
+  rmSync(dir, { recursive: true, force: true });
+  for (const [path, text] of Object.entries({ 'package.json': '{"name":"unit-said"}', ...files })) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  const of = scan(dir, { only: [check] }).findings.filter((f) => f.check === check && only(f));
+  return of.some((f) => f.severity !== 'info') ? 'problem' : of.some((f) => f.kerckhoffs?.byHand) ? 'by hand' : of.length ? 'info' : 'nothing';
+};
+const says = (check, name, files, want, only) => { const got = said(check, files, only); ok(`${check}: ${name}`, got === want, `said ${got}`); };
+
+// Stages of a Dockerfile.
+{
+  const env = { '.env': 'API_SECRET=k3Jx9QpL2vTz\n', 'server.js': '' };
+  const build = 'FROM node:22 AS build\nWORKDIR /app\nCOPY . .\nRUN npm run build\nFROM nginx\n';
+  const C = 'dockerfile-copies-env';
+  says(C, 'an env file that stays in the build stage is not in the image', { ...env, Dockerfile: `${build}COPY --from=build /app/dist /usr/share/nginx/html\n` }, 'nothing');
+  says(C, 'one the last stage takes along with the whole directory is', { ...env, Dockerfile: `${build}COPY --from=build /app /srv\n` }, 'problem');
+  says(C, 'one a stage in between hands on is', { ...env, Dockerfile: 'FROM node:22 AS a\nWORKDIR /app\nCOPY . .\nFROM node:22 AS b\nCOPY --from=a /app /two\nFROM nginx\nCOPY --from=b /two /srv\n' }, 'problem');
+  says(C, 'a last stage built on the one that copies holds it', { ...env, Dockerfile: 'FROM node:22 AS build\nCOPY . .\nFROM build\nCMD ["node"]\n' }, 'problem');
+  says(C, 'the standalone output of Next.js carries .env', { ...env, Dockerfile: `${build}COPY --from=build /app/.next/standalone ./\n` }, 'problem');
+  says(C, 'and not an env file Next.js does not read', { '.env.docker': 'API_SECRET=k3Jx9QpL2vTz\n', Dockerfile: `${build}COPY --from=build /app/.next/standalone ./\n` }, 'nothing');
+  says(C, 'the stage a compose file names is shipped', { ...env, Dockerfile: `${build}COPY --from=build /app/dist /srv\n`, 'compose.yaml': 'services:\n  a:\n    build:\n      context: .\n      target: build\n' }, 'problem');
+  says(C, 'a stage nothing takes from is left to a person', { ...env, Dockerfile: 'FROM node:22 AS tools\nCOPY . .\nFROM nginx\n' }, 'by hand');
+  const A = 'secret-build-arg';
+  const arg = 'FROM node:22 AS build\nARG NPM_TOKEN\nRUN npm ci\nFROM node:22\nCOPY --from=build /app/dist /app\n';
+  says(A, 'an argument of a stage that is not shipped is not in the image', { Dockerfile: arg }, 'nothing');
+  says(A, 'the same argument passed by a workflow is kept by the build', { Dockerfile: arg, '.github/workflows/image.yml': 'jobs:\n  a:\n    steps:\n      - uses: docker/build-push-action@v6\n        with:\n          build-args: |\n            NPM_TOKEN=${{ secrets.NPM_TOKEN }}\n' }, 'problem');
+  says(A, 'an argument of the shipped stage is in its history', { Dockerfile: 'FROM node:22 AS build\nFROM node:22\nARG NPM_TOKEN\n' }, 'problem');
+  says(A, "PostHog's project key is public", { Dockerfile: 'FROM node:22\nARG POSTHOG_API_KEY\n' }, 'nothing');
+  says(A, 'and its personal key is not', { Dockerfile: 'FROM node:22\nARG POSTHOG_PERSONAL_API_KEY\n' }, 'problem');
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

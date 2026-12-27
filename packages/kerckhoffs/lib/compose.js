@@ -95,7 +95,7 @@ export function readCompose(root, file) {
         const df = resolve(ctx, dockerfile);
         if (df === null) notes.push(`${file}:${build.line}: the Dockerfile of ${name} is outside the scan root, not read`);
         else if (!within(root, join(root, df))) notes.push(`${file}:${build.line}: ${name} names a Dockerfile that is not here`);
-        else svc.build = { context: ctx, dockerfile: df, line: build.line, args: variables(get(build.value, 'args')?.value, file, notes) };
+        else svc.build = { context: ctx, dockerfile: df, line: build.line, target: str(get(build.value, 'target')?.value), args: variables(get(build.value, 'args')?.value, file, notes) };
       }
     }
     services.push(svc);
