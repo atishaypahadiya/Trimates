@@ -2483,6 +2483,32 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('loaded: a longer name that holds the file\'s is not it', got === 'info', got);
 }
 
+// ---- Supabase: who a function asks, and whether a role is a power ----
+{
+  const judge = (name, sql) => {
+    const dir = join(UNIT, `sql-${name}`);
+    mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "a"\n');
+    writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
+    const r = scan(dir, { only: ['function-definer-exposed', 'privilege-column-writable'] });
+    return r.status === 'complete' ? r.findings.map((f) => `${f.severity} ${f.kerckhoffs.function ?? `${f.kerckhoffs.table} ${f.kerckhoffs.commands}`}`).sort().join(', ') : r.reason;
+  };
+  const table = 'create table public.links (id uuid primary key, org text, token_hash text);\nalter table public.links enable row level security;\n';
+  const fn = (name, args, returns, body, language = 'sql') => `create function public.${name}(${args}) returns ${returns} language ${language} security definer set search_path = '' as $$ ${body} $$;\n`;
+  const caller = fn('caller_role', '', 'text', 'select r.role from public.roles r where r.id = auth.uid()');
+  let got = judge('through', `${table}${caller}${fn('kind', '', 'text', 'select l.org from public.links l where l.id::text = public.caller_role()')}${fn('guarded', '', 'void', 'begin perform public.demand(); delete from public.links; end', 'plpgsql')}${fn('demand', '', 'void', "begin if auth.uid() is null then raise exception 'no'; end if; end", 'plpgsql')}`);
+  ok('functions: a body that asks through another function asks who is calling', got === '', got);
+  got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
+  ok('functions: one that only notes who called does not', got === 'error public.wipe', got);
+  const preview = (where, after = "if not found then return; end if;") => fn('preview', '_token text, _email text', 'setof text', `declare l public.links; begin select * into l from public.links x where x.token_hash = ${where}; ${after} return next l.org; end`, 'plpgsql');
+  got = [preview("encode(extensions.digest(_token, 'sha256'), 'hex')"), preview('_token'), preview('public.sha256_hex(_email)'), preview('public.sha256_hex(_token)', '')].map((f, k) => judge(`secret-${k}`, table + f)).join(', ');
+  ok('functions: a stored hash compared with that of an argument is by hand; one compared as it is, the hash of an address, or no stop after it, is a problem', got === 'info public.preview, error public.preview, error public.preview, error public.preview', got);
+  const helper = fn('in_org', '_u uuid', 'boolean', 'select exists (select 1 from public.links l where l.id = _u)');
+  got = judge('policy-helper', `${table}${helper}create policy a on public.links for select to authenticated using (public.in_org(auth.uid()));`);
+  ok('functions: a yes-or-no question a policy asks is by hand', got === 'info public.in_org', got);
+  ok('functions: and a problem when no policy asks it', judge('no-policy', table + helper) === 'error public.in_org');
+}
+
 {
   const said = byHand(finding({ specialist: 'kerckhoffs', check: 'csrf', severity: 'error', fingerprint: 'csrf|a.js', message: 'Said.', detection: ['static'], rules: ['CSR-01'], where: { locations: [{ file: 'a.js', line: 1 }] }, extension: checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1'], top10: ['A01:2025'], fix: { kind: 'guided', locations: [{ file: 'a.js', line: 1 }], note: 'n' } }, 'a.js') }), 'the cookie is set elsewhere');
   checked(said.kerckhoffs, 'a.js');

@@ -8,6 +8,7 @@ import { projects } from '../lib/supabase.js';
 import { briefFor, ownerColumnOf } from '../lib/brief.js';
 import * as functions from './functions.js';
 import * as columns from './privilege-columns.js';
+import { read as readMigrations } from '../lib/migrations.js';
 import { lex } from '../lib/sql.js';
 import { quoteIdent } from '../lib/pgwire.js';
 import { rollbackUnsafe, touches } from '../lib/rollback.js';
@@ -126,15 +127,19 @@ async function g03(root, p, db, out, only, reach) {
   }
   const read = new Map();
   const undecided = new Map();
+  // The catalogue read gives no argument names and no policies.
+  const written = readMigrations(root, p);
+  const functionsIn = new Map([...written.functions, ...rows.map((r) => [`${r[0]}.${r[1]}`, { ...written.functions.get(`${r[0]}.${r[1]}`), body: r[5] }])]);
+  const tablesIn = [...written.tables.values(), written.storage.objects];
   for (const [schema, name, prosecdef, searchPath, language, body, trigger, exA, exU, usA, usU, args] of rows) {
     const id = `${schema}.${name}`;
     const catalogue = { prosecdef: bool(prosecdef), searchPath: bool(searchPath), execute: { anon: bool(exA), authenticated: bool(exU) }, usage: { anon: bool(usA), authenticated: bool(usU) } };
-    const f = { schema, name, definer: catalogue.prosecdef, searchPath: catalogue.searchPath, trigger: bool(trigger), language, body };
+    const f = { schema, name, definer: catalogue.prosecdef, searchPath: catalogue.searchPath, trigger: bool(trigger), language, body, args: written.functions.get(id)?.args, returns: written.functions.get(id)?.returns };
     const roles = functions.ROLES.filter((r) => catalogue.execute[r] && catalogue.usage[r]);
     if (!read.has(id)) read.set(id, []);
     read.get(id).push({ catalogue, trigger: f.trigger, args });
     try {
-      const r = functions.judge(p, f, roles, { where: { resources: [{ kind: 'function', name: id }] }, detection: ['live'], extra: { liveDb: { catalogue, attempts: [] } } });
+      const r = functions.judge(p, f, roles, { where: { resources: [{ kind: 'function', name: id }] }, detection: ['live'], extra: { liveDb: { catalogue, attempts: [] } }, functions: functionsIn, tables: tablesIn });
       if (r.note) {
         out.notes.push(r.note);
         undecided.set(`function-definer-exposed|${id}`, `the database's ${id} has a body in ${language ?? 'a form'} that is not read`);
