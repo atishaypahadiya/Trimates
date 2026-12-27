@@ -96,6 +96,10 @@ function namesCaller(follow, ctx, [a, b], depth = 0) {
 function isTable(tokens, name) {
   const k = tokens.findIndex((t, i) => isName(t, name) && isName(tokens[i - 1], ['const', 'let', 'var']));
   if (k < 0) return false;
+  // An object that a function fills holds what was sent, and nobody's session.
+  let depth = 0;
+  for (let i = 0; i < k; i++) if (isPunct(tokens[i], '{')) depth++; else if (isPunct(tokens[i], '}')) depth--;
+  if (depth) return false;
   let e = k + 1;
   while (e < k + 40 && !isPunct(tokens[e], '=') && !isPunct(tokens[e], ';')) e++;
   return isPunct(tokens[e], '=') && isPunct(tokens[e + 1], '{');

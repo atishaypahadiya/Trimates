@@ -39,7 +39,7 @@ import { weigh } from '../lib/app/weigh.js';
 import { kept, quiet } from '../lib/app/quiet.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
-import { NOT_BUILT, aboutWrite, asksAnyone, asksWho, behind, callerKnown, keepsNothing, layersBefore, layersOn, limits, notBuilt, onStore, provedByProgram, sendsRequests, signsPeopleIn } from '../lib/guards.js';
+import { NOT_BUILT, aboutWrite, asksAnyone, asksWho, behind, boundTo, callerKnown, keepsNothing, layersBefore, layersOn, limits, notBuilt, onStore, provedByProgram, sendsRequests, signsPeopleIn } from '../lib/guards.js';
 import { openWriters } from '../lib/edge-functions.js';
 import { expressRoutes, keepsUpload, madeActions } from '../lib/handlers.js';
 import { middlewareFor } from '../lib/next.js';
@@ -62,13 +62,29 @@ const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete|upsert|merge
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|createMany)$/;
 const READS_SESSION = /^(?:sessionOf|getSession|getServerSession|getUser|currentUser|getCurrentUser|verifySession|readSession|getToken|getAuth|auth)$/;
 
+// createHash('sha256').update(x), or hmac.update(x) of a name bound to one: node:crypto's update() stores nothing.
+const DIGESTS = ['createHash', 'createHmac', 'createSign', 'createVerify', 'createCipheriv', 'createDecipheriv'];
+function hashes(ctx, from, i) {
+  const { tokens } = ctx;
+  let k = i - 2;
+  while (k >= from && isPunct(tokens[k], ')')) {
+    for (let d = 0; k >= from; k--) if (isPunct(tokens[k], ')')) d++; else if (isPunct(tokens[k], '(') && --d === 0) break;
+    k--;
+    if (isName(tokens[k], DIGESTS)) return true;
+    if (!isPunct(tokens[k - 1], '.')) return false;
+    k -= 2;
+  }
+  const init = tokens[k]?.type === 'name' && !isPunct(tokens[k - 1], '.') ? boundTo(ctx, from, i, tokens[k].value) : null;
+  return !!init && tokens.slice(init[0], init[1] + 1).some((t) => isName(t, DIGESTS));
+}
+
 // The first write in a handler: its token index, or -1.
 function firstWrite(ctx, from, to) {
   const { tokens } = ctx;
   for (let i = from; i <= to; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
-    if (WRITE_CALL.test(t.value) && isPunct(tokens[i - 1], '.') && !keepsNothing(ctx, from, i)) return i;
+    if (WRITE_CALL.test(t.value) && isPunct(tokens[i - 1], '.') && !keepsNothing(ctx, from, i) && !(t.value === 'update' && hashes(ctx, from, i))) return i;
     if (['query', 'execute', 'exec', 'run', 'none', 'any', 'one'].includes(t.value)) {
       const close = closing(tokens, i + 1);
       const first = tokens[i + 2];
