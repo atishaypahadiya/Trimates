@@ -155,6 +155,8 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.detection.includes('live')) return { state: 'proved' };
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
     if (!own.routes.length && live.length) {
+      const at = live.flatMap((e) => (e.routes.length ? e.routes : ['GET /'])).map((r) => production?.sends(h.rule, r));
+      if (at.every(Boolean)) return { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
       for (const e of live) confirming.add(e);
       seenOf.set(h, [...new Set(live.flatMap((e) => e.routes))]);
       return { state: 'proved' };

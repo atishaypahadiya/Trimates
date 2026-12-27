@@ -431,6 +431,14 @@ describe('a header finding only the dev server shows', () => {
     expect(withProduction(vercel({ source: '/(?!api)(.*)', headers: [{ key: 'Referrer-Policy', value: 'unsafe-url' }] }), 'next dev')[2]).toBe('referrer-policy proved (dev server)');
   });
 
+  // The static run found the policy in the host's own file too weak; no local server sends that file's headers.
+  it('takes no proof that a policy is too weak from a server that sends none, when the live site sends one', () => {
+    const csp = '/*\n  Content-Security-Policy: default-src \'self\'; base-uri \'self\'\n';
+    for (const start of ['vite', 'node server.js'])
+      expect(withProduction({ 'public/_headers': csp }, start)[0]).toBe("csp-missing couldnt-test: your live site sends this header by apps/web/public/_headers:2, which the server in the VM doesn't apply");
+    expect(withProduction({ 'public/_headers': csp }, 'wrangler pages dev dist')[0]).toBe('csp-missing proved');
+  });
+
   it('proves it when the static run found the same check missing in the configuration', () => {
     const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
     expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');
