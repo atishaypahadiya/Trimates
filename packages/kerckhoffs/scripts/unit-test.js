@@ -2503,7 +2503,22 @@ const fileOf = (f) => f.where.locations[0].file;
   const fn = (name, args, returns, body, language = 'sql') => `create function public.${name}(${args}) returns ${returns} language ${language} security definer set search_path = '' as $$ ${body} $$;\n`;
   const caller = fn('caller_role', '', 'text', 'select r.role from public.roles r where r.id = auth.uid()');
   let got = judge('through', `${table}${caller}${fn('kind', '', 'text', 'select l.org from public.links l where l.id::text = public.caller_role()')}${fn('guarded', '', 'void', 'begin perform public.demand(); delete from public.links; end', 'plpgsql')}${fn('demand', '', 'void', "begin if auth.uid() is null then raise exception 'no'; end if; end", 'plpgsql')}`);
-  ok('functions: a body that asks through another function asks who is calling', got === '', got);
+  ok('functions: a body that asks through another function asks who is calling; whether one it performs stops the caller is by hand', got === 'info public.guarded', got);
+  for (const [how, body, language = 'sql'] of [
+    ['sets a column to its answer', 'update public.links set org = public.caller_role()'],
+    ['sets a second column to it', "update public.links set token_hash = 'a', org = public.caller_role() where id is not null"],
+    ['sets it when a row is there already', "insert into public.links values ('1') on conflict (id) do update set org = public.caller_role()"],
+    ['sets a flag from it and another', "update public.links set seen = token_hash = 'a' and org = public.caller_role()"],
+    ['begins a statement with it', 'declare w text; begin w = public.caller_role(); delete from public.links; end', 'plpgsql'],
+    ['only shows the comparison', 'select l.org = public.caller_role() from public.links l'],
+  ]) {
+    got = judge(`answer-${how.replace(/\W/g, '-')}`, table + caller + fn('f', '', 'void', body, language));
+    ok(`functions: one that ${how} asks nobody`, got === 'error public.f', got);
+  }
+  got = ['where l.org = public.caller_role()', 'join public.x x on x.org = public.caller_role()', "where l.id is not null and (l.org = (select public.caller_role()) or l.org = 'a')"].map((q, k) => judge(`condition-${k}`, table + caller + fn('f', '', 'setof text', `select l.org from public.links l ${q}`))).join('');
+  ok('functions: one that compares it in a condition does', got === '', got);
+  got = judge('answer-logged', table + fn('next_org', '', 'text', "declare o text; begin insert into public.seen values (auth.uid()); return 'a'; end", 'plpgsql') + fn('f', '', 'void', 'delete from public.links where org = public.next_org()'));
+  ok('functions: a condition on a function that writes, and may only note the caller, is by hand', got.includes('info public.f'), got);
   got = judge('noted', `${table}${fn('note', '', 'void', 'insert into public.seen values (auth.uid())')}${fn('wipe', '', 'void', 'begin perform public.note(); delete from public.links; end', 'plpgsql')}`);
   ok('functions: one that only notes who called does not', got === 'error public.wipe', got);
   const preview = (where, after = "if not found then return; end if;") => fn('preview', '_token text, _email text', 'setof text', `declare l public.links; begin select * into l from public.links x where x.token_hash = ${where}; ${after} return next l.org; end`, 'plpgsql');
@@ -2520,7 +2535,27 @@ const fileOf = (f) => f.where.locations[0].file;
   const writes = (name, sql) => judge(name, sql).split(', ').filter((x) => x.includes('user_roles')).join();
   const open = 'error public.user_roles insert';
   ok('privilege columns: a policy that asks for admin by a function that looks for it lets nobody raise themselves', writes('gate-fn', roles("public.has_role(auth.uid(), 'admin')") + held) === '');
-  ok('privilege columns: and by a query of its own', writes('gate-query', roles("exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')")) === '');
+  const profiles = (more = '') => `create table public.profiles (id uuid primary key references auth.users (id), role text, is_admin boolean${more});\n`;
+  const own = (q, more) => profiles(more) + roles(q);
+  const byHand = 'info public.user_roles insert';
+  ok('privilege columns: and by a query of its own', writes('gate-query', own("exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')")) === '');
+  for (const [how, q, want, more = '', after = ''] of [
+    ['a power named only in the select list of an exists', "exists (select p.role = 'admin' from public.profiles p where p.id = auth.uid())", open],
+    ['one in a query of the select list', "exists (select (select 1 from public.profiles q where q.role = 'admin') from public.profiles p where p.id = auth.uid())", open],
+    ['one in an outer join', "exists (select 1 from public.a a left join public.profiles p on p.role = 'admin' where a.id = auth.uid())", open],
+    ['a union that lets the rest in', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin' union select 1)", open],
+    ['the caller named without a comparison', "exists (select auth.uid() from public.profiles p where p.role = 'admin')", open],
+    ['a power in the condition of a join', "exists (select 1 from public.profiles p join public.profiles q on q.id = auth.uid() and q.is_admin)", ''],
+    ['a query of a table that is not in the migrations', "exists (select 1 from public.elsewhere p where p.id = auth.uid() and p.role = 'admin')", byHand],
+    ['the owner of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner')", byHand],
+    ['the admin of any organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')", byHand, ', org_id uuid'],
+    ['the owner of the row\'s own organisation', "exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'owner' and p.org_id = user_roles.org_id)", '', ', org_id uuid', 'alter table public.user_roles add column org_id uuid;\n'],
+  ]) {
+    got = writes(`gate-${how.replace(/\W/g, '-')}`, own(q, more) + after);
+    ok(`privilege columns: ${how}: ${want === open ? 'a problem' : want ? 'by hand' : 'a gate'}`, got === want, got);
+  }
+  got = writes('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`);
+  ok('privilege columns: an overloaded helper is by hand at most', ['info public.user_roles insert', open].includes(got) || /overload/.test(judge('gate-overload', `${roles("public.has_role(auth.uid(), 'admin')")}${held}create function public.has_role(_u uuid, _r text) returns boolean language sql as $$ select true $$;`)), got);
   ok('privilege columns: a function that asks for a role anyone has is no such gate', writes('gate-user', roles("public.has_role(auth.uid(), 'user')") + held) === open);
   ok('privilege columns: nor one that asks for admin or the owner of the row', writes('gate-or', roles("public.has_role(auth.uid(), 'admin') or user_id = auth.uid()") + held) === open);
   ok('privilege columns: nor one whose body asks something else', writes('gate-else', roles("public.has_role(auth.uid(), 'admin')") + has('select true')) === open);
@@ -2532,6 +2567,25 @@ const fileOf = (f) => f.where.locations[0].file;
   const chat = (check) => `create table public.messages (id uuid primary key, user_id uuid not null references auth.users (id), role text not null ${check});\nalter table public.messages enable row level security;\ncreate policy a on public.messages for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());\n`;
   got = [chat("check (role in ('user', 'assistant', 'system'))"), chat("check (role in ('user', 'assistant', 'admin'))"), chat(''), `${chat("check (role in ('user', 'assistant'))")}alter table public.messages drop constraint messages_role_check;`].map((x, k) => judge(`chat-${k}`, x)).join(' / ');
   ok('privilege columns: a role that is who speaks in a chat is no power; one that may be admin, or anything, is', got === ` / ${Array(3).fill('error public.messages insert, error public.messages update').join(' / ')}`, got);
+
+  const said = (name, more, check = "check (role in ('user', 'assistant'))") => judge(name, chat(check) + more);
+  const both = 'error public.messages insert, error public.messages update';
+  for (const [how, more, want] of [
+    ['dropped and added again without its check', "alter table public.messages drop column role; alter table public.messages add column role text;", both],
+    ['given another type', "create type public.any_role as enum ('admin', 'user');\nalter table public.messages drop constraint messages_role_check;\nalter table public.messages alter column role type public.any_role using role::public.any_role;", both],
+    ['altered in a form that is not read', 'alter table public.messages alter column role add generated always as identity;', both],
+    ['added again if it does not exist', 'alter table public.messages add column if not exists role text;', ''],
+    ['given a default', "alter table public.messages alter column role set default 'user';", ''],
+  ]) {
+    got = said(`column-${how.replace(/\W/g, '-')}`, more);
+    ok(`migrations: a column ${how} ${want ? 'may hold anything' : 'holds what it did'}`, got === want, got);
+  }
+  got = judge('column-retyped', `create type public.who as enum ('user', 'assistant');\ncreate type public.any_role as enum ('admin', 'user');\n${chat('').replace('role text', 'role public.who')}alter table public.messages alter role set data type public.any_role;`);
+  ok('migrations: a new type takes the place of the old one', got === both, got);
+  got = judge('column-table-check', `${chat('').replace('role text not null ', "role text not null, constraint said check (role in ('user', 'assistant'))")}alter table public.messages drop column role;\nalter table public.messages add column role text;`);
+  ok('migrations: a dropped column takes the constraints of the table that name it along', got === both, got);
+  got = judge('enum-renamed', `create type public.who as enum ('user', 'assistant');\n${chat('').replace('role text', 'role public.who')}alter type public.who rename value 'user' to 'admin';`);
+  ok('migrations: a value renamed in an enum is not missed', got === both, got);
 
   const people = "create type public.user_role as enum ('admin', 'member');\ncreate table public.users (id uuid primary key, org uuid, email text not null unique, role public.user_role not null);\nalter table public.users enable row level security;\n";
   got = judge('circular', `${people}create policy o on public.users for all using (org = (select org from public.users where id = auth.uid()));`);

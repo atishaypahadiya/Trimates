@@ -21,14 +21,16 @@
 // Not reported: a policy that asks the caller to be an administrator already
 // (a function whose body looks for role = 'admin', or the query itself), and
 // a role that is who speaks in a chat (its values are user, assistant, ...).
-// To check by hand: policies Postgres refuses as recursion, a role that looks
+// To check by hand: a power that may be over another organisation than the
+// row's, policies Postgres refuses as recursion, a role that looks
 // like a copy of the one kept elsewhere, and a helper that is not followed.
 // Protected columns: supabase.protectedColumns in the brief, or else
 // DEFAULT_PROTECTED. Tables with row-level security off are rls-disabled's.
 
 import { projects } from '../lib/supabase.js';
 import { read, reachable, writableColumns, valuesOf } from '../lib/migrations.js';
-import { lex, commaSplit } from '../lib/sql.js';
+import { commaSplit } from '../lib/sql.js';
+import { decides, isId, isP, isW, tokensOf } from '../lib/clauses.js';
 import { briefFor } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -41,9 +43,6 @@ export const CHECK = 'privilege-column-writable';
 export const DEFAULT_PROTECTED = ['role', 'is_admin', 'admin', 'plan', 'tier', 'credits', 'balance', 'verified', 'subscription_status', 'stripe_customer_id'];
 const ROLES = ['anon', 'authenticated'];
 
-const isP = (t, v) => t?.type === 'punct' && t.value === v;
-const isW = (t, v) => t?.type === 'word' && t.value === v;
-const isId = (t) => ['word', 'ident'].includes(t?.type);
 const isOp = (t, v) => t?.type === 'op' && t.value === v;
 
 // What a check joins by and alone, or null when an or or a not outside a
@@ -78,26 +77,46 @@ const wraps = (c) => bracketed(c) && !isW(c[1], 'select');
 // Names of a power nobody has by signing up. A member or a manager may not
 // be who hands out roles, so those say nothing here.
 const POWER = /^(?:(?:super|app|system|site|global|platform|org|organi[sz]ation|workspace|team|tenant)[-_ ]?)?(?:admin(?:istrator)?|owner|root|superuser|staff)$/i;
+// These hold everywhere; the owner or the admin of one organisation is
+// nobody in the next.
+const EVERYWHERE = /^(?:(?:super|app|system|site|global|platform)[-_ ]?)?(?:admin(?:istrator)?|root|superuser|staff)$/i;
+const TENANT = /^(?:org|organi[sz]ation|workspace|team|tenant|company|project|group|account|store|shop|club|community|server)(?:_?(?:id|uuid|slug))?$/i;
 const FLAGS = ['is_admin', 'admin', 'is_superuser', 'is_staff'];
-const asksUid = (ts) => ts.some((t, k) => isW(t, 'auth') && isP(ts[k + 1], '.') && isW(ts[k + 2], 'uid'));
-const mayMiss = (ts) => ts.some((t) => isW(t, 'or') || isW(t, 'not'));
+const mayMiss = (ts) => ts.some((t) => ['or', 'not', 'null', 'union', 'except', 'intersect', 'case', 'left', 'right', 'full'].some((w) => isW(t, w)));
+
+// Whether a condition compares something with the caller's id: auth.uid(),
+// bare or in a select of its own, or one of the arguments that carry it.
+function asksUid(ts, carried = []) {
+  return ts.some((t, k) => {
+    const call = isW(t, 'auth') && isP(ts[k + 1], '.') && isW(ts[k + 2], 'uid');
+    if (!call && !(isId(t) && carried.includes(t.value) && !isP(ts[k - 1], '.'))) return false;
+    let a = k - 1;
+    while (isP(ts[a], '(') || isW(ts[a], 'select')) a--;
+    let b = call ? k + 5 : k + 1;
+    if (isW(ts[b], 'as')) b += 2;
+    while (isP(ts[b], ')')) b++;
+    return (isOp(ts[a], '=') || isOp(ts[b], '=')) && decides(ts, k);
+  });
+}
 
 // The powers a query asks the caller to hold already: role = 'admin', role in
-// ('admin', 'owner'), or is_admin. known maps a function's argument to what a
-// policy passes. Null when it asks for none, or for less.
+// ('admin', 'owner'), or is_admin; and the tables it reads. known maps a
+// function's argument to what a policy passes. Null when it asks for none,
+// for less, or in a way that may hold without it.
 function powersIn(ts, known = new Map()) {
-  if (mayMiss(ts)) return null;
+  if (mayMiss(ts) || ts.slice(0, -1).some((t) => isP(t, ';'))) return null;
   const value = (t) => (t?.type === 'string' ? t.value : isId(t) ? known.get(t.value) : undefined);
+  const reads = ts.flatMap((t, k) => (isW(t, 'from') || isW(t, 'join') ? [isP(ts[k + 2], '.') ? `${ts[k + 1].value}.${ts[k + 3]?.value}` : `public.${ts[k + 1]?.value}`] : []));
   for (let k = 0; k < ts.length; k++) {
-    if (!isId(ts[k])) continue;
+    if (!isId(ts[k]) || !decides(ts, k)) continue;
     const next = ts[k + 1];
     if (FLAGS.includes(ts[k].value)) {
       const otherwise = isW(next, 'is') || (next?.type === 'op' && !(next.value === '=' && isW(ts[k + 2], 'true')));
-      if (!otherwise && !isP(next, '(') && ts.slice(0, k).some((t) => isW(t, 'select'))) return [ts[k].value];
+      if (!otherwise && !isP(next, '(') && !isP(next, '.') && reads.length) return { powers: [ts[k].value], reads };
     } else if (ts[k].value === 'role') {
       const close = ts.findIndex((t, m) => m > k + 2 && isP(t, ')'));
       const of = isOp(next, '=') ? [value(ts[k + 2])] : isW(next, 'in') && close > 0 ? ts.slice(k + 3, close).filter((t) => !isP(t, ',')).map(value) : [];
-      if (of.length && of.every((v) => v !== undefined && POWER.test(v))) return of;
+      if (of.length && of.every((v) => v !== undefined && POWER.test(v))) return { powers: of, reads };
     }
   }
   return null;
@@ -105,21 +124,31 @@ function powersIn(ts, known = new Map()) {
 
 // Whether a policy's check lets through only a caller who holds such a power:
 // { powers, sure }, sure being false, with why, where a part of it was not
-// followed; null when it does not.
-function gate(tokens, functions) {
+// followed or the power may be one over other rows; null when it does not.
+function gate(tokens, functions, t, about) {
   let maybe = null;
+  const held = ({ powers, reads }, tied, doubt = null) => {
+    const anywhere = powers.every((v) => EVERYWHERE.test(v) || FLAGS.includes(v)) && reads.every((id) => about?.tenanted(id) === false);
+    const why = doubt ?? (tied || anywhere ? null : `its policy asks for ${powers.join(' or ')}, and that this is over the same organisation as the row was not seen`);
+    if (!why) return { powers, sure: true };
+    maybe ??= { powers, sure: false, why };
+    return null;
+  };
+  // A column of the row being written, compared or passed on.
+  const ofRow = (ts) => ts.some((x, k) => isId(x) && x.value === t.name && isP(ts[k + 1], '.') && TENANT.test(ts[k + 2]?.value ?? '') && (isOp(ts[k + 3], '=') || isOp(ts[k - 1], '=')) && decides(ts, k));
   for (const raw of conjunctsOf(tokens ?? []) ?? []) {
     let c = raw;
     while (wraps(c)) c = c.slice(1, -1);
-    if (c !== raw && c.some((t) => isW(t, 'and'))) { const g = gate(c, functions); if (g?.sure) return g; maybe ??= g; continue; }
+    if (c !== raw && c.some((x) => isW(x, 'and'))) { const g = gate(c, functions, t, about); if (g?.sure) return g; maybe ??= g; continue; }
     // (select private.is_admin()) is the call, asked once.
-    if (bracketed(c) && isW(c[1], 'select') && !c.some((t) => isW(t, 'from'))) c = c.slice(2, -1);
+    if (bracketed(c) && isW(c[1], 'select') && !c.some((x) => isW(x, 'from'))) c = c.slice(2, -1);
     // (select role from profiles where id = auth.uid()) = 'admin'
-    const compared = isP(c[0], '(') && isW(c[1], 'select') && c[2]?.value === 'role' && isOp(c.at(-2), '=') && isP(c.at(-3), ')') && c.at(-1).type === 'string';
-    if (isW(c[0], 'exists') || compared) {
-      if (!asksUid(c) || mayMiss(c)) continue;
-      const powers = !compared ? powersIn(c) : POWER.test(c.at(-1).value) ? [c.at(-1).value] : null;
-      if (powers) return { powers, sure: true };
+    const compared = isOp(c.at(-2), '=') && c.at(-1).type === 'string' && isW(c[1], 'select') && c[2]?.value === 'role' && isW(c[3], 'from') && bracketed(c.slice(0, -2));
+    if (compared || isW(c[0], 'exists') && bracketed(c.slice(1))) {
+      if (!asksUid(c)) continue;
+      const asked = compared ? powersIn([...c.slice(1, 3), ...c.slice(-2), ...c.slice(3, -3)]) : powersIn(c);
+      const g = asked && held(asked, ofRow(c));
+      if (g) return g;
       continue;
     }
     const at = isP(c[1], '.') ? 2 : 0;
@@ -129,15 +158,17 @@ function gate(tokens, functions) {
     const passed = args.map((x) => (x[0]?.type === 'string' ? x[0].value : undefined));
     const f = functions.get(`${at ? c[0].value : 'public'}.${name}`);
     if (!f?.body) {
-      if (/^(?:is|has|require)_(?:\w+_)?(?:admin|owner|superuser|staff)$/.test(name) || passed.some((v) => POWER.test(v ?? ''))) maybe ??= { powers: [], sure: false, why: `its policy asks ${name}(), whose body is not in the migrations` };
+      if (/^(?:is|has|require)_(?:\w+_)?(?:admin|owner|superuser|staff)$/.test(name) || passed.some((v) => POWER.test(v ?? ''))) maybe ??= { powers: [], sure: false, why: `its policy asks ${name}(), whose body was not read` };
       continue;
     }
-    let body;
-    try { body = lex(f.body); } catch { continue; }
-    if (!asksUid(body) && !args.some(asksUid)) continue;
-    const powers = powersIn(body, new Map((f.args ?? []).flatMap((n, k) => (n && passed[k] !== undefined ? [[n, passed[k]]] : []))));
-    if (powers && f.language === 'sql') return { powers, sure: true };
-    if (powers) maybe ??= { powers, sure: false, why: `its policy asks ${name}(), which looks for ${powers.join(' or ')} in steps that are not followed` };
+    const body = tokensOf(f.body);
+    const uid = args.map((x) => x.some((y, k) => isW(y, 'auth') && isP(x[k + 1], '.') && isW(x[k + 2], 'uid')));
+    if (!asksUid(body, (f.args ?? []).filter((n, k) => n && uid[k]))) continue;
+    const asked = powersIn(body, new Map((f.args ?? []).flatMap((n, k) => (n && passed[k] !== undefined ? [[n, passed[k]]] : []))));
+    if (!asked) continue;
+    const row = args.some((x, k) => { const y = x.filter((z) => isId(z)).map((z) => z.value).filter((v) => v !== t.name && v !== t.schema); return y.length > 0 && TENANT.test(y[0]) && t.columns.has(y[0]) && !!f.args?.[k] && body.some((z, m) => isId(z) && z.value === f.args[k] && (isOp(body[m - 1], '=') || isOp(body[m + 1], '=')) && decides(body, m)); });
+    const g = held(asked, row, f.overloaded ? `its policy asks ${name}(), which there is more than one of` : f.older ? `its policy asks ${name}(), and only the migrations say what it does, not the database` : f.language !== 'sql' ? `its policy asks ${name}(), which looks for ${asked.powers.join(' or ')} in steps that are not followed` : null);
+    if (g) return g;
   }
   return maybe;
 }
@@ -158,7 +189,8 @@ function readsItself(tokens, t) {
   });
 }
 
-// What only the migrations say of a table's columns: values(table, column),
+// What only the migrations say of a table: tenanted(table), whether its rows
+// are an organisation's, undefined when it is not there; values(table, column),
 // what the column may hold; copied(table, column), why it may be a copy of a
 // power kept elsewhere, or null.
 export function aboutOf(state) {
@@ -168,9 +200,10 @@ export function aboutOf(state) {
   const person = (t) => unique(t).some((c) => c.columns.length === 1 && (c.columns[0] === 'email' || users(t, c.columns[0])));
   const type = (t, column) => t.defs?.get(column)?.find((x) => isId(x) && state.enums.has(x.value))?.value ?? null;
   const isRead = (t) => [...state.tables.values()].some((o) => o !== t && [...o.policies.values()].some((x) => [...(x.using ?? []), ...(x.check ?? [])].some((w) => isId(w) && w.value === t.name)))
-    || [...state.functions.values()].some((f) => f.body === null || lexed(f.body).some((w) => isId(w) && w.value === t.name))
+    || [...state.functions.values()].some((f) => f.body === null || tokensOf(f.body).some((w) => isId(w) && w.value === t.name))
     || [...state.relations.values()].some((r) => r.reads.some((n) => n.name === t.name));
   return {
+    tenanted: (id) => { const t = state.tables.get(id); return t?.columnsKnown ? [...t.columns].some((c) => TENANT.test(c)) : undefined; },
     values: (id, column) => { const t = state.tables.get(id); return t ? valuesOf(state.enums, t, column) : null; },
     copied: (id, column) => {
       const t = state.tables.get(id);
@@ -183,7 +216,6 @@ export function aboutOf(state) {
     },
   };
 }
-const lexed = (body) => { try { return lex(body); } catch { return []; } };
 
 // Whether a check pins col: compares it for equality with a constant, a
 // list of constants, or a subquery (its stored value), as col = 'member',
@@ -380,12 +412,12 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
     for (const role of ROLES) {
       if (!reach(role, cmd)) continue;
       const may = writable(role, cmd);
-      const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && speaks(about?.values(id, c))));
+      const cols = protectedCols.filter((c) => t.columns.has(c) && (may === '*' || may.has(c)) && !(c === 'role' && !about?.older && speaks(about?.values(id, c))));
       if (!cols.length) continue;
       const applies = (x) => (x.cmd === cmd || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public'));
       const checkOf = (x) => x.check ?? (cmd === 'update' ? x.using : null);
       // An insert policy with no check refuses every row (AUZ-06): it lets nothing in.
-      const asks = (x) => { const g = [x.check, ...(cmd === 'update' ? [x.using] : [])].map((e) => gate(e, functions)).filter(Boolean); return g.find((y) => y.sure) ?? g[0] ?? null; };
+      const asks = (x) => { const g = [x.check, ...(cmd === 'update' ? [x.using] : [])].map((e) => gate(e, functions, t, about)).filter(Boolean); return g.find((y) => y.sure) ?? g[0] ?? null; };
       // An admin who may make themselves the owner still gains by it.
       const above = (g) => g.powers.every((v) => /admin|staff/i.test(v) && !/super/i.test(v)) && cols.some((c) => about?.values(id, c)?.some((v) => /owner|super|root/i.test(v)));
       const shut = (x) => { const g = asks(x); return !!g?.sure && !above(g); };
@@ -410,6 +442,7 @@ export function judge(p, t, { protectedCols, listFrom, reach, writable, function
       const partly = letting.map(asks);
       if (circular) doubts.add('its policies read the table they are on, which Postgres refuses as infinite recursion, so today every such write fails; it opens as soon as that is repaired');
       else if (copies.every(Boolean)) doubts.add(copies[0]);
+      else if (open.every((c) => c === 'role' && speaks(about?.values(id, c)))) doubts.add('by the migrations its role is who speaks in a chat, and whether the database still holds to that was not read');
       else if (partly.every(Boolean)) doubts.add(partly[0].why ?? `its policy asks for ${partly[0].powers.join(' or ')} already, and what is left is that such a caller can give themselves a higher role`);
       else sure = true;
       for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(functions, tr, cmd, c))) triggered.set(tr.name, tr);

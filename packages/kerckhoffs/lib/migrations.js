@@ -367,21 +367,28 @@ function alterTable(state, c, at) {
     if (!rls) {
       const a = new Cursor(action);
       if (!t) continue;
-      if (a.words('add')) { a.words('column'); a.words('if', 'not', 'exists'); const col = a.ident(); if (col && !['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude'].includes(col)) { t.columns.add(col); const def = a.rest(); t.defs.set(col, def); constrain(t.constraints, t.name, def, col); } else if (col) constrain(t.constraints, t.name, action.slice(1)); continue; }
+      if (a.words('add')) { a.words('column'); a.words('if', 'not', 'exists'); const col = a.ident(); if (col && !['constraint', 'primary', 'unique', 'check', 'foreign', 'exclude'].includes(col)) { if (t.columns.has(col)) continue; t.columns.add(col); const def = a.rest(); t.defs.set(col, def); constrain(t.constraints, t.name, def, col); } else if (col) constrain(t.constraints, t.name, action.slice(1)); continue; }
       if (a.words('drop')) {
         if (a.words('constraint')) { a.words('if', 'exists'); t.constraints.delete(a.ident()); continue; }
         a.words('column'); a.words('if', 'exists');
         const col = a.ident();
-        if (col) { t.columns.delete(col); t.defs.delete(col); } else t.columnsKnown = false;
+        if (col) { t.columns.delete(col); t.defs.delete(col); for (const [name, k] of t.constraints) if (names(k, col)) t.constraints.delete(name); } else t.columnsKnown = false;
         continue;
       }
       if (a.words('rename')) {
-        if (a.words('constraint')) continue;
+        if (a.words('constraint')) { const from = a.ident(); const k = t.constraints.get(from); t.constraints.delete(from); if (k && a.words('to')) t.constraints.set(a.ident(), k); continue; }
         a.words('column');
         const from = a.ident();
         const to = a.words('to') ? a.ident() : null;
-        if (from && to && t.columns.has(from)) { t.columns.delete(from); t.columns.add(to); t.defs.set(to, t.defs.get(from) ?? []); t.defs.delete(from); } else t.columnsKnown = false;
+        if (from && to && t.columns.has(from)) { t.columns.delete(from); t.columns.add(to); t.defs.set(to, t.defs.get(from) ?? []); t.defs.delete(from); for (const k of t.constraints.values()) { k.columns = k.columns.map((x) => (x === from ? to : x)); k.check = k.check?.map((x) => (isName(x, from) ? { ...x, value: to } : x)) ?? null; } } else t.columnsKnown = false;
         continue;
+      }
+      if (a.words('alter')) {
+        a.words('column');
+        const col = a.ident();
+        const set = a.words('set');
+        if (a.words('data') || !set) a.words('type') ? retype(t, col, a.rest()) : a.words('drop', 'default') || a.words('drop', 'not', 'null') || a.words('drop', 'identity') || unknown(t, col);
+        else if (!a.words('default') && !a.words('not', 'null') && !a.words('statistics') && !a.words('storage') && !a.words('compression')) unknown(t, col);
       }
       continue;
     }
@@ -394,15 +401,21 @@ function alterTable(state, c, at) {
   }
 }
 
+const isWords = (tokens, ...ws) => ws.every((w, k) => tokens[k]?.type === 'word' && tokens[k].value === w);
+
 // create type name as enum ('a', 'b'), and alter type name add value 'c'.
 function enumType(state, c) {
   // Postgres has no such form, but a schema kept for reference may be written so.
   c.words('if', 'not', 'exists');
   const n = c.name();
   if (!n) return;
-  if (c.words('as', 'enum')) { state.enums.set(n.name, (c.group() ?? []).filter((t) => t.type === 'string').map((t) => t.value)); return; }
   const known = state.enums.get(n.name);
-  if (known && c.words('add', 'value')) known.push(...c.rest().filter((t) => t.type === 'string').map((t) => t.value));
+  // Two of one name, in two schemas or made twice, may hold what either does.
+  if (c.words('as', 'enum')) { state.enums.set(n.name, [...(known ?? []), ...(c.group() ?? []).filter((t) => t.type === 'string').map((t) => t.value)]); return; }
+  if (!known || c.words('owner') || c.words('set', 'schema')) return;
+  const values = c.rest();
+  if (isWords(values, 'add', 'value') || isWords(values, 'rename', 'value')) known.push(...values.filter((t) => t.type === 'string').map((t) => t.value));
+  else state.enums.delete(n.name);
 }
 
 // Keeps the constraints a table or one of its columns is written with:
@@ -431,15 +444,28 @@ function constrain(constraints, table, tokens, column = null) {
 // The values a column of t may take, from its enum type or from a check that
 // lists them (role in ('user', 'assistant')); null when nothing says.
 export function valuesOf(enums, t, column) {
+  if (t.unknown?.has(column)) return null;
   const type = t.defs?.get(column)?.filter((x) => ['word', 'ident'].includes(x.type)).slice(0, 2).map((x) => x.value) ?? [];
   const named = type.find((x) => enums.has(x));
   if (named) return enums.get(named);
   for (const { check } of t.constraints?.values() ?? []) {
     const words = (check ?? []).filter((x) => ['word', 'ident'].includes(x.type)).map((x) => x.value);
     const values = (check ?? []).filter((x) => x.type === 'string').map((x) => x.value);
-    if (words[0] === column && values.length && (words[1] === 'in' || words.includes('any')) && words.slice(1).every((w) => ['in', 'any', 'array', 'text', 'varchar', 'character', 'varying'].includes(w))) return values;
+    if (words[0] === column && values.length && (words[1] === 'in' || words.includes('any')) && check.every((x) => x.type !== 'op' || ['=', '::'].includes(x.value)) && words.slice(1).every((w) => ['in', 'any', 'array', 'text', 'varchar', 'character', 'varying'].includes(w))) return values;
   }
   return null;
+}
+
+const isName = (t, name) => ['word', 'ident'].includes(t.type) && t.value === name;
+const names = (constraint, column) => constraint.columns.includes(column) || !!constraint.check?.some((t) => isName(t, column));
+// using (...) says how the old values are turned into the new type.
+function retype(t, column, tokens) {
+  const end = tokens.findIndex((x) => x.type === 'word' && x.value === 'using');
+  t.defs.set(column, end < 0 ? tokens : tokens.slice(0, end));
+}
+function unknown(t, column) {
+  t.defs.delete(column);
+  t.unknown = new Set([...(t.unknown ?? []), column]);
 }
 
 function dropTable(state, c) {

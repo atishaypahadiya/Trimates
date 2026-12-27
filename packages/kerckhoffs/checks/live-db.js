@@ -13,6 +13,7 @@ import { lex } from '../lib/sql.js';
 import { quoteIdent } from '../lib/pgwire.js';
 import { rollbackUnsafe, touches } from '../lib/rollback.js';
 
+const older = (functions) => [...functions].map(([id, f]) => [id, { ...f, older: true }]);
 const TIMED_OUT = ['57014', '55P03'];
 
 // Every function in the exposed schemas, with what checks/functions.js
@@ -127,9 +128,10 @@ async function g03(root, p, db, out, only, reach) {
   }
   const read = new Map();
   const undecided = new Map();
-  // The catalogue read gives no argument names and no policies.
+  // The catalogue read gives no argument names and no policies, and only the
+  // exposed schemas: a body from the migrations may be older than what runs.
   const written = readMigrations(root, p);
-  const functionsIn = new Map([...written.functions, ...rows.map((r) => [`${r[0]}.${r[1]}`, { ...written.functions.get(`${r[0]}.${r[1]}`), body: r[5] }])]);
+  const functionsIn = new Map([...older(written.functions), ...rows.map((r) => [`${r[0]}.${r[1]}`, { language: r[4], body: r[5], overloaded: rows.some((o) => o !== r && o[0] === r[0] && o[1] === r[1]) }])]);
   const tablesIn = [...written.tables.values(), written.storage.objects];
   for (const [schema, name, prosecdef, searchPath, language, body, trigger, exA, exU, usA, usU, args] of rows) {
     const id = `${schema}.${name}`;
@@ -301,7 +303,7 @@ async function g05(root, p, db, out, reach) {
   }
   const live = new Set();
   const written = readMigrations(root, p);
-  const about = columns.aboutOf(written);
+  const about = { ...columns.aboutOf(written), older: true };
   for (const [id, t] of tables) {
     if (!t.rls || undecided.has(id)) continue;
     const reach = (role, cmd) => t.usage[role] && t.any[cmd][role];
@@ -313,7 +315,7 @@ async function g05(root, p, db, out, reach) {
         listFrom: prot.from,
         reach,
         writable,
-        functions: new Map([...written.functions, ...bodies]),
+        functions: new Map([...older(written.functions), ...bodies]),
         about,
         detection: ['live'],
         extra: (cmd, cols) => ({ liveDb: { catalogue: catalogue(cols), attempts: [] } }),

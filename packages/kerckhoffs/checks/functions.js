@@ -12,12 +12,13 @@
 //     whose body reads or writes a table and never asks who is calling
 //     (auth.uid(), auth.role(), auth.jwt(), the request's JWT claims, a
 //     helper named is_, has_, can_, check_, require_ or assert_, or a
-//     function that asks, where the body compares its answer); an error
+//     query that asks, where a condition turns on its answer); an error
 //     when anon or anyone who signs up can call it, else a warning. Also an
 //     error: a body that raises when auth.uid() is not null, or when the
 //     role is authenticated, which shuts signed-in users out and lets
 //     anonymous callers in [S33, lints 0028 and 0029];
-//     To check by hand: a body that compares the hash of an argument with a
+//     To check by hand: a body that calls a function in several steps which
+//     knows who is calling; one that compares the hash of an argument with a
 //     stored one, so its caller holds a secret; and a yes-or-no question that
 //     a policy asks, which its callers must be able to run;
 //   function-search-path (warning): a security definer function, in any
@@ -33,7 +34,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
-import { lex } from '../lib/sql.js';
+import { inCondition, isId, isP, isW, tokensOf } from '../lib/clauses.js';
 import { who } from './rls-disabled.js';
 
 export const CHECKS = ['function-definer-exposed', 'function-search-path'];
@@ -43,28 +44,31 @@ const ASKS_CALLER = /\bauth\s*\.\s*(?:uid|role|jwt)\s*\(|current_setting\s*\(\s*
 const TOUCHES_TABLE = /\b(?:from|into|join)\s+(?:only\s+)?["a-z_]|\bupdate\s+(?:only\s+)?["a-z_][\w."]*\s+set\b/i;
 const INVERTED = /\bauth\s*\.\s*uid\s*\(\s*\)\s*\)?\s*is\s+not\s+null\s+then\s+raise\b|\bauth\s*\.\s*role\s*\(\s*\)\s*\)?\s*=\s*'authenticated'\s+then\s+raise\b/i;
 
-const isP = (t, v) => t?.type === 'punct' && t.value === v;
-const isW = (t, v) => t?.type === 'word' && t.value === v;
-const isId = (t) => ['word', 'ident'].includes(t?.type);
 const HASH = /(?:^|_)(?:sha\d*|digest|hmac|crypt|md5|blake\w*|hash)(?:_|$)/;
+const WRITES = /\b(?:insert|update|delete|merge)\b/i;
 const TESTS = ['where', 'and', 'or', 'if', 'elsif', 'on', 'when', 'not', 'in'];
-const tokensOf = (body) => { try { return lex(body); } catch { return []; } };
+const COMPARES = ['=', '<>', '!=', '<', '>', '<=', '>='];
 
-// Whether a body compares the answer of a function that asks who is calling,
-// or performs one that raises when it does not like the caller. One that only
-// notes who called decides nothing.
+// Whether a body asks who is calling by a function that does: 'sure' when a
+// condition of its own turns on the answer of a query; 'perhaps' when it is
+// steps that are not followed, which may only note who called; else null.
 function asksThrough(body, functions, depth = 0) {
   const ts = tokensOf(body);
-  return ts.some((t, k) => {
-    if (!isId(t) || !isP(ts[k + 1], '(')) return false;
-    const schema = isP(ts[k - 1], '.') ? ts[k - 2]?.value : 'public';
-    const g = functions.get(`${schema}.${t.value}`);
-    if (!g?.body || g.overloaded || !(ASKS_CALLER.test(g.body) || depth < 3 && asksThrough(g.body, functions, depth + 1))) return false;
+  let found = null;
+  for (let k = 0; k < ts.length; k++) {
+    if (!isId(ts[k]) || !isP(ts[k + 1], '(')) continue;
+    const g = functions.get(`${isP(ts[k - 1], '.') ? ts[k - 2]?.value : 'public'}.${ts[k].value}`);
+    if (!g?.body) continue;
+    const asks = ASKS_CALLER.test(g.body) ? 'sure' : depth < 3 ? asksThrough(g.body, functions, depth + 1) : null;
+    if (!asks) continue;
     let j = isP(ts[k - 1], '.') ? k - 3 : k - 1;
-    if (isW(ts[j], 'perform')) return /\braise\s+(?:exception|sqlstate)\b/i.test(g.body);
+    if (isW(ts[j], 'perform')) { if (/\braise\s+(?:exception|sqlstate)\b/i.test(g.body)) found ??= 'perhaps'; continue; }
     while (isP(ts[j], '(') || isW(ts[j], 'select')) j--;
-    return ts[j]?.type === 'op' ? ['=', '<>', '!=', '<', '>', '<=', '>='].includes(ts[j].value) : ts[j]?.type === 'word' && TESTS.includes(ts[j].value);
-  });
+    if (!(ts[j]?.type === 'op' ? COMPARES.includes(ts[j].value) : ts[j]?.type === 'word' && TESTS.includes(ts[j].value)) || !inCondition(ts, j + 1)) continue;
+    if (asks === 'sure' && g.language === 'sql' && !g.overloaded && !g.older && !WRITES.test(g.body)) return 'sure';
+    found = 'perhaps';
+  }
+  return found;
 }
 
 // Whether a body goes on only when the hash of an argument is a stored one.
@@ -76,7 +80,7 @@ function wantsSecret(f) {
     if (t.type !== 'op' || t.value !== '=' || !isId(ts[k - 1])) return false;
     let from = k - 1;
     while (isP(ts[from - 1], '.')) from -= 2;
-    if (!['where', 'and', 'if'].some((w) => isW(ts[from - 1], w))) return false;
+    if (!inCondition(ts, from)) return false;
     let open = k + 1;
     while (isId(ts[open]) || isP(ts[open], '.')) open++;
     if (!isP(ts[open], '(')) return false;
@@ -93,7 +97,7 @@ function wantsSecret(f) {
 
 // The policy that asks a function that only answers yes or no, or null.
 function askedByPolicy(f, tables) {
-  if (!['boolean', 'bool'].includes(f.returns) || f.language !== 'sql' || /\b(?:insert|update|delete|merge)\b/i.test(f.body)) return null;
+  if (!['boolean', 'bool'].includes(f.returns) || f.language !== 'sql' || WRITES.test(f.body)) return null;
   for (const t of tables) for (const x of t.policies.values()) {
     const ts = [...(x.using ?? []), ...(x.check ?? [])];
     if (ts.some((w, k) => isId(w) && w.value === f.name && isP(ts[k + 1], '(') && (!isP(ts[k - 1], '.') || ts[k - 2]?.value === f.schema))) return `"${x.name}" on ${t.schema}.${t.name}`;
@@ -152,7 +156,9 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   if (f.trigger || !roles.length) return { findings, note: null };
   if (!READ_LANGUAGES.includes(f.language) || f.body === null) return { findings, note: `${id}: security definer and callable by ${roles.join(' and ')}, in ${f.language ?? 'a form'} whose body is not read; check that it asks who is calling` };
   const inverted = INVERTED.test(f.body);
-  if (!inverted && (ASKS_CALLER.test(f.body) || !TOUCHES_TABLE.test(f.body) || asksThrough(f.body, functions))) return { findings, note: null };
+  if (!inverted && (ASKS_CALLER.test(f.body) || !TOUCHES_TABLE.test(f.body))) return { findings, note: null };
+  const through = inverted ? null : asksThrough(f.body, functions);
+  if (through === 'sure') return { findings, note: null };
   const open = roles.includes('anon') || p.config.signup;
   const rpc = `/rest/v1/rpc/${f.name}${f.schema === 'public' ? '' : ` (with the Content-Profile: ${f.schema} header)`}`;
   const said = finding({
@@ -171,6 +177,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   });
   const policy = inverted ? null : askedByPolicy(f, tables);
   if (!inverted && wantsSecret(f)) byHand(said, 'it compares the hash of an argument with a stored one, so its caller must hold that secret; whether everything it reads or writes waits for that was not followed');
+  else if (through) byHand(said, 'it calls a function that knows who is calling, and whether that stops anyone was not followed');
   else if (policy) byHand(said, `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`);
   findings.push(said);
   return { findings, note: null };
