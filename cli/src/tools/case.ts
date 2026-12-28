@@ -11,7 +11,7 @@ import type { InspectorResult } from '../inspectors/types.js';
 import { commitFiles } from '../run/commit-files.js';
 import { shortId } from '../run/ids.js';
 import { type LiveRun, PHASES, type RunPlan } from '../run/types.js';
-import { RUN_MINUTES } from '../run/vm.js';
+import { COUNT_MINUTES, RUN_MINUTES } from '../run/vm.js';
 import { unreadCode } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -104,7 +104,10 @@ export const checkApp: Tool = {
     const page = input.url === undefined ? undefined : pageAddress(str(input.url));
     if (page && 'error' in page) return fail(`Itten cannot load that page: ${page.error}.`);
     if (before && !provings.length) return fail(`The app was not started: ${noCopy}.`);
-    const vmCosts = `${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM`;
+    // Erlang's reports about rows are counted where the copy has a Postgres of its own.
+    const rows = taking.includes('erlang') && provings.some((p) => p.recipe?.services?.includes('postgres'));
+    const fills = rows ? "; there it fills the tables of the copy's own database with copies of their rows and counts what each request reads" : '';
+    const vmCosts = `${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM${rows ? `, and at most ${COUNT_MINUTES} more to count rows` : ''}`;
     const decision = await permit.ask(before ? {
       title: `Start ${scope}`,
       command: vm.commands.join('\n'),
@@ -112,7 +115,7 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder, which has not changed since the check; what that check found is kept'],
-        ['Runs', `${vm.runs}${vm.besides}`],
+        ['Runs', `${vm.runs}${vm.besides}${fills}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ['Sends', provings.some((p) => p.model) && name ? `nothing to read; ${name} is only asked when it does not start, as said above` : 'nothing'],
         ['Changes', 'nothing in your files; git records the copy in .git until it ends'],
@@ -126,7 +129,7 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}; a VM starts only once Kerckhoffs reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
@@ -181,8 +184,8 @@ export const checkApp: Tool = {
           'checking the app',
         ).done;
       };
-      const prove: Prove = async (result, about) => {
-        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [] });
+      const prove: Prove = async (result, about, counting) => {
+        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [], ...(counting ? { counted: counting.findings.map((_, at) => ({ at, state: 'not-tried' as const, reason, on: [] })) } : {}) });
         const at = await snapshot.commit!();
         if ('error' in at) return none(at.error);
         for (const p of provings) {
@@ -192,12 +195,12 @@ export const checkApp: Tool = {
             tell();
           };
         }
-        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about);
+        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting);
         copies = all.catch(() => {});
         return all;
       };
       const request = str(input.request);
-      const report = before ? await before.report.again!(prove) : await runCase({ snapshot, inspect, prove: provings.length ? prove : { cannot: noCopy }, ...(brain ? { brain } : { noBrain }), leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, boardFile: join(inspectors.trimatesHome, 'runs', id, 'board.jsonl'), said: (step) => {
+      const report = before ? await before.report.again!(prove) : await runCase({ snapshot, inspect, prove: provings.length ? prove : { cannot: noCopy }, rows, ...(brain ? { brain } : { noBrain }), leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, boardFile: join(inspectors.trimatesHome, 'runs', id, 'board.jsonl'), said: (step) => {
         reading = step;
         tell();
       } });

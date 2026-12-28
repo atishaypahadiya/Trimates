@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { createServer as plain } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { askedBy, claim, count, fill, readsIn, refusal, tableOf } from '../../vmrun/guest/count.mjs';
@@ -45,8 +46,19 @@ describe('what an answer and a plan say', () => {
     for (const r of [{ status: 401, to: '' }, { status: 403, to: '' }, { status: 302, to: '/login?next=/x' }, { status: 307, to: 'https://x/sign-in' }]) expect(refusal(r)).toMatchObject({ signIn: true });
     for (const r of [{ status: 302, to: '/home' }, { status: 404, to: '' }, { status: 500, to: '' }, { status: 0, to: '' }]) expect(refusal(r)).not.toHaveProperty('signIn');
   });
+  it('does not take a walk along another index for finding by one, and knows when a limit ends it early', () => {
+    const scan = { 'Relation Name': 'goods', Schema: 'public', Alias: 'goods', 'Plan Rows': 20 };
+    const walk = { ...scan, 'Node Type': 'Index Scan', Filter: '(goods.owner_id = $1)' };
+    const under = (node: object, type: string) => ({ 'Node Type': type, 'Plan Rows': 2, Plans: [node] });
+    const read = (plan: object, gave?: number) => readsIn(plan, gave)[0];
+    expect(read(under(walk, 'Limit'), 50)).toMatchObject({ whole: true, cond: '' });
+    expect(read(under(walk, 'Limit'), 3)).toMatchObject({ whole: false, cond: '' });
+    expect(read(under(under(walk, 'Nested Loop'), 'Limit'), 50)).toMatchObject({ whole: false });
+    expect(read(under(under(walk, 'Sort'), 'Limit'), 3)).toMatchObject({ whole: true });
+    expect(read({ ...scan, 'Node Type': 'Index Scan', 'Index Cond': '(goods.owner_id = $1)' })).toMatchObject({ whole: false, cond: '(goods.owner_id = $1)' });
+  });
   it('names only the columns the table itself is asked by', () => {
-    const [a, b] = readsIn({ 'Node Type': 'Hash Join', 'Hash Cond': '(e.user_id = u.id)', Plans: [{ 'Node Type': 'Seq Scan', 'Relation Name': 'events', Schema: 'public', Alias: 'e', Filter: "(e.kind = 'status'::text)", 'Plan Rows': 5 }, { 'Node Type': 'Hash', Plans: [{ 'Node Type': 'Index Scan', 'Relation Name': 'users', Schema: 'public', Alias: 'u', 'Plan Rows': 1 }] }] });
+    const [a, b] = readsIn({ 'Node Type': 'Hash Join', 'Hash Cond': '(e.user_id = u.id)', Plans: [{ 'Node Type': 'Seq Scan', 'Relation Name': 'events', Schema: 'public', Alias: 'e', Filter: "(e.kind = 'status'::text)", 'Plan Rows': 5 }, { 'Node Type': 'Hash', Plans: [{ 'Node Type': 'Index Scan', 'Relation Name': 'users', Schema: 'public', Alias: 'u', 'Index Cond': '(u.id = 7)', 'Plan Rows': 1 }] }] });
     expect(askedBy(a, ['id', 'user_id', 'kind', 'status'])).toEqual(['user_id', 'kind']);
     expect([b.whole, askedBy(b, ['id', 'user_id'])]).toEqual([false, ['id']]);
   });
@@ -97,9 +109,11 @@ create table parts (id bigint generated always as identity primary key, good_id 
 create index parts_good on parts (good_id);
 create table halls (owner_id int primary key references owners, note text);
 create table bare (id serial primary key);
+create table firsts (id serial primary key, owner_id int not null references owners, name text not null);
 insert into owners (email) select 'person' || g || '@example.com' from generate_series(1, 4) g;
 insert into goods (owner_id, name, kind) select 1 + g % 4, 'good ' || g, 'k' from generate_series(1, 8) g;
 insert into parts (good_id) select id from goods;
+insert into firsts (owner_id, name) select 1 + g % 4, 'first ' || g from generate_series(1, 12) g;
 insert into halls select id, 'x' from owners;`);
     const list = (sql: string) => psql(url, `select coalesce(json_agg(t), '[]') from (${sql}) t`);
     const answers: Record<string, (id: string) => string> = {
@@ -112,7 +126,9 @@ insert into halls select id, 'x' from owners;`);
       },
       'halls': () => list('select * from halls'),
       'bare': () => list('select * from bare'),
+      'packed': () => list('select id, name from goods'),
       'none': () => 'hello',
+      'firsts': (id) => psql(url, `select id, name from firsts where owner_id = ${Number(id)} order by id limit 50`),
       'mine': (id) => list(`select g.id, g.name from goods g where g.owner_id = ${Number(id)}`),
     };
     app = createServer((q, s) => {
@@ -120,7 +136,9 @@ insert into halls select id, 'x' from owners;`);
       if (parts[0] === 'private') return void s.writeHead(401).end();
       const one = answers[parts[0] === 'owners' ? 'mine' : parts[0]!];
       if (!one) return void s.writeHead(404).end();
-      s.writeHead(200, { 'content-type': 'application/json' }).end(one(parts[1] ?? ''));
+      const text = one(parts[1] ?? '');
+      const pack = parts[0] === 'packed' && /gzip/.test(String(q.headers['accept-encoding']));
+      s.writeHead(200, { 'content-type': 'application/json', ...(pack ? { 'content-encoding': 'gzip' } : {}) }).end(pack ? gzipSync(text) : text);
     });
     await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
     base = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
@@ -146,16 +164,17 @@ insert into halls select id, 'x' from owners;`);
   });
 
   it('counts what each request costs with few rows and with many, and says why it could not', async () => {
-    const r = await count({ url: base, routes: ['GET /whole', 'GET /capped', 'GET /summed', 'GET /each', 'GET /halls', 'GET /bare', 'GET /none', 'GET /private', 'GET /gone', 'GET /owners/:id', 'GET /unknown/:id', 'POST /whole'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL });
+    const r = await count({ url: base, routes: ['GET /whole', 'GET /capped', 'GET /summed', 'GET /each', 'GET /halls', 'GET /bare', 'GET /none', 'GET /packed', 'GET /private', 'GET /gone', 'GET /owners/:id', 'GET /firsts/:id', 'GET /unknown/:id', 'POST /whole'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL });
     const of = (route: string) => r.routes.find((x: { route: string }) => x.route === route);
-    expect([of('GET /whole').few.rows, of('GET /whole').many.rows]).toEqual([1, 1]);
+    const top = (x: { statements: { calls: number }[] }) => Math.max(...x.statements.map((s) => s.calls));
+    expect(of('GET /whole').many.statements).toEqual([{ id: expect.stringMatching(/^-?\d+$/), calls: 1, rows: 1 }]);
     // The app here has the database write its JSON, so what grows is the answer.
     expect(of('GET /whole').many.bytes / of('GET /whole').few.bytes).toBeGreaterThan(2.5);
     expect(of('GET /capped').many.bytes / of('GET /capped').few.bytes).toBeLessThan(1.3);
-    expect(of('GET /summed').many).toMatchObject({ rows: 1, calls: 1 });
-    expect([of('GET /each').few.calls, of('GET /each').many.calls]).toEqual([1000, 3000]);
+    expect([of('GET /each').first, of('GET /each').few, of('GET /each').many].map(top)).toEqual([8, 1000, 3000]);
     expect(of('GET /owners/:id').many.bytes / of('GET /owners/:id').few.bytes).toBeGreaterThan(2.5);
     expect(of('GET /whole').sent).toMatchObject({ text: true, packed: false });
+    expect(of('GET /packed').sent).toMatchObject({ text: true, packed: true });
     expect(r.tables['public.halls']).toMatchObject({ was: 4, rows: 4, why: 'one of its rules lets no copy of a row in' });
     expect(r.tables['public.bare']).toMatchObject({ rows: 0, why: 'it is empty in the copy' });
     expect(of('GET /none').why).toContain('asked the database nothing');
@@ -165,9 +184,10 @@ insert into halls select id, 'x' from owners;`);
     expect(of('POST /whole').why).toContain('only plain reading routes');
     // The index that is there is used, and the one that is not leaves the table read whole for a few rows.
     const mine = of('GET /owners/:id').reads.find((x: { table: string }) => x.table === 'public.goods');
-    expect(mine).toMatchObject({ by: ['owner_id'], whole: true });
+    expect(mine).toMatchObject({ by: ['owner_id'], found: [], whole: true });
+    expect(of('GET /firsts/:id').reads[0]).toMatchObject({ by: ['owner_id'], found: [], whole: true });
     expect(mine.keeps).toBeLessThan(mine.rows / 10);
-    expect(of('GET /each').reads.find((x: { table: string }) => x.table === 'public.parts')).toMatchObject({ by: ['good_id'], whole: false });
+    expect(of('GET /each').reads.find((x: { table: string }) => x.table === 'public.parts')).toMatchObject({ by: ['good_id'], found: ['good_id'], whole: false });
     expect(JSON.stringify(r)).not.toMatch(/person\d|good \d|select/i);
   });
 

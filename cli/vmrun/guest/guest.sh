@@ -42,6 +42,7 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.count == null or (.control == null and ((.checks // []) | length) == 0 and ((.services // []) | index("postgres") != null) and (.count.mark | type == "string" and test("^[0-9a-f]{32}$")) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
@@ -733,6 +734,15 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
+    # Last of all, since it fills the tables: nothing judges the app after it.
+    if [[ $(recipe '.count != null') == true && -s $OUT/.env-used ]]; then
+      echo "guest: stage count" >&2
+      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.count" && chmod 0644 "$live.count"
+      local nfrom; nfrom=$(now_ms)
+      as_probe 480 /opt/vmrun/count.mjs "$live.count" /srv/probe/count.json || echo "guest: the counting stopped" >&2
+      jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
+    fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
@@ -743,6 +753,7 @@ run_stage() {
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
+  [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
@@ -763,7 +774,7 @@ run_stage() {
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used
   chmod -R a+rX "$OUT"
 }
 

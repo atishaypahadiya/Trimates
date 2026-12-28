@@ -6,6 +6,7 @@ import { appName } from '../run/started-app.js';
 import type { ProvedFinding, RunWorktree } from '../run/types.js';
 import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-copy.js';
 import type { ToolContext } from '../tools/types.js';
+import { behindSignIn, type Counted, judgeCount, routesToAsk } from '../run/count.js';
 
 // What became of one report on the running copy. at: its place among the reports that were tried; without one, it is
 // something only the running copy showed. on: the routes it was seen on. copy: which copy it was tried on.
@@ -15,16 +16,20 @@ export type CopyRun = { app?: string; start: string; started: boolean; ms: numbe
 // What the probe did on one copy. gap, lacking: why its not seeing something there proves nothing. elsewhere: why a
 // file is not of the app that was started. copy: its place among the copies.
 export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; copy?: number };
-export type CopyProof = { tried: Tried[]; copies: CopyRun[]; ask: string[]; said: string[]; partial: string[]; probes: ProbeRun[] };
+export type CopyProof = { tried: Tried[]; copies: CopyRun[]; ask: string[]; said: string[]; partial: string[]; probes: ProbeRun[]; counted?: CountedReport[] };
+// What the counting said of one of Erlang's reports, by its place among those that could be counted.
+export type CountedReport = { at: number; copy?: number; state: Tried['state']; reason: string; on: string[] };
+// Erlang's reports that rows can show, and the routes the app has, for the same copy to be asked with more of them.
+export type Counting = { findings: Finding[]; routes: string[] };
 // about: with no report to try, the file of the problem the model asked about, which says which app to start.
-export type Prove = (result: InspectorResult, about?: string) => Promise<CopyProof>;
+export type Prove = (result: InspectorResult, about?: string, counting?: Counting) => Promise<CopyProof>;
 
 type Numbered = ProvedFinding & { at?: number };
 const STATE = { proved: 'seen', 'not-reproducible': 'not-seen', 'couldnt-test': 'not-tried' } as const;
 
 // Every report of Kerckhoffs tried on a copy of the app, each app in a VM of its own, one after another: what start_run
 // does before any fix.
-export async function proveAll(reports: Finding[], located: Located[], provings: Proving[], wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, about?: string): Promise<CopyProof> {
+export async function proveAll(reports: Finding[], located: Located[], provings: Proving[], wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, about?: string, counting?: Counting): Promise<CopyProof> {
   const out: CopyProof = { tried: [], copies: [], ask: [], said: [], partial: [], probes: [] };
   const read = partResult('kerckhoffs', { status: 'findings', counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: reports, ms: 0, raw: [] });
   const findings: Numbered[] = read.findings.map((f, at) => ({ ...f, at }));
@@ -38,6 +43,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
   const asked = { rule: '', severity: 'info' as const, message: '', inspector: 'kerckhoffs' as const, proof: { state: 'couldnt-test' as const, reason: '' }, file: about ?? '' };
   const { groups, nowhere, order } = !several ? { groups: undefined, nowhere: [], order: provings } : findings.length ? shareOut(findings, provings, rel) : { groups: new Map<string, Numbered[]>(), nowhere: [], order: shareOut([asked], provings, rel).order };
   tell(nowhere);
+  const counts: { counted?: Counted; copy: number; elsewhere?: ProbeRun['elsewhere']; why?: string }[] = [];
   for (const p of order) {
     const mine: Numbered[] = groups ? (groups.get(p.app!.dir) ?? []) : findings;
     const app = several ? { app: appName(p.app!.dir) } : {};
@@ -46,18 +52,31 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       continue;
     }
     const began = Date.now();
-    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx);
+    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, counting?.findings.length ? routesToAsk(counting.findings, counting.routes) : undefined);
     const where = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
     tell(proved.part.findings, (i) => where[i]?.where ?? [], out.copies.length);
     out.copies.push({ ...app, start: p.start, started: proved.report !== undefined, ms: Date.now() - began, ...(proved.part.unproved ? { why: proved.part.unproved } : {}), reports: mine.map((f) => f.at!) });
     if (proved.probe) {
       const { scope, ...probe } = proved.probe;
       out.probes.push({ dir: p.app?.dir ?? '', ...probe, ...(proved.lacking ? { lacking: proved.lacking } : {}), elsewhere: (file) => otherApp({ file }, scope), copy: out.copies.length - 1 });
+      if (counting?.findings.length) {
+        counts.push({ ...(proved.count ? { counted: proved.count } : { why: p.recipe?.services?.includes('postgres') ? 'the VM sent no counts back' : 'rows are counted only on a Postgres of its own, and the app was given none' }), copy: out.copies.length - 1, elsewhere: (file) => otherApp({ file }, scope) });
+        const [shut, all] = proved.count ? [behindSignIn(proved.count), proved.count.routes.length] : [0, 0];
+        if (shut) out.partial.push(`${app.app ? `${app.app}: ` : ''}${shut} of the ${all} routes asked with more rows want a sign-in Trimates could not pass, so nothing was counted there`);
+      }
     }
     if (proved.ask) out.ask.push(several ? `What command starts ${app.app}?` : 'What command starts your app?');
     if (p.said) out.said.push(p.said);
     if (proved.part.partial) out.partial.push(`${app.app ? `${app.app}: ` : ''}${proved.part.partial}`);
     for (const t of p.app?.talksTo ?? []) if (provings.some((o) => o.app?.dir === t)) out.partial.push(`${appName(p.app!.dir)} calls ${appName(t)}, which was not running beside it`);
+  }
+  if (counting?.findings.length) {
+    out.counted = counting.findings.map((f, at) => {
+      const c = counts.find((x) => !x.elsewhere!(f.file));
+      if (!c) return { at, state: 'not-tried', reason: counts.length ? counts[0]!.elsewhere!(f.file)! : (out.copies.find((x) => x.why)?.why ?? 'no copy of the app answered'), on: [] };
+      const mine = counting.findings.filter((o) => !c.elsewhere!(o.file));
+      return { at, copy: c.copy, ...(c.counted ? judgeCount(f, mine, c.counted) : { state: 'not-tried' as const, reason: c.why!, on: [] }) };
+    });
   }
   return out;
 }

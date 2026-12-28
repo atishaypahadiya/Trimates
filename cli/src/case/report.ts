@@ -1,3 +1,4 @@
+import { countable, COUNTS } from '../run/count.js';
 import { LIVE } from '../run/live-proof.js';
 import { countsText } from '../inspectors/types.js';
 import { INSPECTORS } from '../ui/theme.js';
@@ -16,9 +17,10 @@ function kindOf(e: Entry, r: CaseReport): { of: string; rule: string } {
   const knows = r.checks.find((c) => rulesOf(c.result.known).includes(rule) || c.result.findings.some((f) => f.rule === rule));
   return { of: knows?.inspector ?? e.trade ?? 'model', rule };
 }
-const hasProbe = (k: { of: string; rule: string }) => k.of === 'kerckhoffs' && LIVE.has(k.rule);
+const hasProbe = (k: { of: string; rule: string }) => (k.of === 'kerckhoffs' && LIVE.has(k.rule)) || (k.of === 'erlang' && COUNTS.has(k.rule));
 export function triedOf(r: CaseReport) {
   const reported = r.board.entries.filter((e) => e.trade === 'kerckhoffs' && e.kind === 'check');
+  const toCount = r.board.entries.filter((e) => e.trade === 'erlang' && e.kind === 'check' && e.finding && countable(e.finding));
   const minutes = (ms: number) => Math.round(ms / 6000) / 10;
   const became = (n: number): TriedStory['tried'] => {
     const t = r.board.entries.find((e) => e.kind === 'tried' && e.about === n);
@@ -28,6 +30,8 @@ export function triedOf(r: CaseReport) {
     copies: (r.copy?.copies ?? []).map(({ ms, reports, ...c }) => ({ ...c, minutes: minutes(ms), reports: reports.map((i) => reported[i]!.n) })),
     ...(r.noCopy ? { noCopy: r.noCopy } : {}),
     reports: reported.map((e) => ({ n: e.n, rule: e.rule, ...(e.app ? { app: e.app } : {}), became: became(e.n), reason: r.untried.find((u) => u.n === e.n)?.reason })),
+    // Erlang's reports that rows could show, and what was counted.
+    ...(r.copy?.counted?.length ? { counted: r.copy.counted.map((c) => ({ n: toCount[c.at]!.n, rule: toCount[c.at]!.rule, became: c.state === 'not-seen' ? 'not seen' : c.state === 'seen' ? 'seen' : 'not tried', on: c.on, reason: c.reason })) } : {}),
     // What the model asked to have tried, and what the probe had done there.
     asked: r.asked.map(({ copy: _, ...a }) => a),
     stories: r.stories.map((s): TriedStory => {
@@ -36,7 +40,7 @@ export function triedOf(r: CaseReport) {
       const asked = r.asked.filter((a) => of.includes(a.n));
       const copies = (r.copy?.copies ?? []).filter((c, at) => c.reports.some((i) => of.includes(reported[i]!.n)) || asked.some((a) => a.copy === at));
       const kinds = of.map((n) => r.board.get(n)!).filter((e) => e.kind === 'problem' || e.kind === 'check').map((e) => kindOf(e, r));
-      return { title: s.title, level: s.level, tried: all.includes('seen') ? 'seen' : all.includes('not seen') ? 'not seen' : 'not tried', on: [...new Set((r.copy?.tried ?? []).filter((t) => t.state === 'seen' && t.at !== undefined && of.includes(reported[t.at]!.n)).flatMap((t) => t.on).concat(asked.filter((a) => a.state === 'seen').map((a) => a.route)))], reasons: [...new Set(r.untried.filter((u) => of.includes(u.n)).map((u) => u.reason))], minutes: minutes(copies.reduce((sum, c) => sum + c.ms, 0)), probe: kinds.some(hasProbe), kinds: [...new Set(kinds.map((k) => `${k.of} ${k.rule}`))] };
+      return { title: s.title, level: s.level, tried: all.includes('seen') ? 'seen' : all.includes('not seen') ? 'not seen' : 'not tried', on: [...new Set((r.copy?.tried ?? []).filter((t) => t.state === 'seen' && t.at !== undefined && of.includes(reported[t.at]!.n)).flatMap((t) => t.on).concat((r.copy?.counted ?? []).filter((c) => c.state === 'seen' && of.includes(toCount[c.at]!.n)).flatMap((c) => c.on), asked.filter((a) => a.state === 'seen').map((a) => a.route)))], reasons: [...new Set(r.untried.filter((u) => of.includes(u.n)).map((u) => u.reason))], minutes: minutes(copies.reduce((sum, c) => sum + c.ms, 0)), probe: kinds.some(hasProbe), kinds: [...new Set(kinds.map((k) => `${k.of} ${k.rule}`))] };
     }),
   };
 }
@@ -61,7 +65,7 @@ function storyText(s: Story, r: CaseReport): string {
   const disputed = entries.some((e) => levelOf(e, r.board.entries) !== 'proved' && r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
   // Said only beside something surer: a story that is all doubtful says so in its heading.
   const marked = (x: Said, mark: string) => (s.level !== 'look' && saidLevel(x, r.board) === 'look' ? `${mark}${x.text}` : x.text);
-  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(tried === 'not tried' ? [] : [tried === 'seen' && s.level !== 'proved' ? `On a running copy of the app the probe saw a problem of this kind${on.length ? ` on ${some(on, SHOWN)}` : ''}, and what it saw is told as proved by itself.` : `On a running copy of the app: ${tried}${tried === 'seen' && on.length ? ` on ${some(on, SHOWN)}` : ''}.`]), ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(tried === 'not tried' ? [] : [tried === 'seen' && s.level !== 'proved' ? `On a running copy of the app the probe saw a problem of this kind${on.length ? ` on ${some(on, SHOWN)}` : ''}, and what it saw is told as proved by itself.` : `On a running copy of the app: ${tried}${tried === 'seen' && on.length ? ` on ${some(on, SHOWN)}` : ''}.`]), ...entries.flatMap((e) => r.board.entries.filter((o) => o.about === e.n && o.kind === 'tried' && o.trade === 'erlang').map((o) => `${o.says}.`)), ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
 }
 
 function restText(entries: Entry[], all: readonly Entry[]): string[] {

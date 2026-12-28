@@ -6,12 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { VM_PROVER } from '../run/vm.js';
+import { rowsApp } from '../test/rows-app.js';
 import { twoApps } from '../test/two-apps.js';
 import { runTool } from '../tools/index.js';
 import { SessionRules } from '../tools/permissions.js';
 import type { ToolContext } from '../tools/types.js';
 
-// Real VMs, as vm.real.test.ts has them, and only when asked for with TRIMATES_REAL_VM=1: seven in all.
+// Real VMs, as vm.real.test.ts has them, and only when asked for with TRIMATES_REAL_VM=1: eight in all.
 const REAL = process.env.TRIMATES_REAL_VM === '1';
 
 // Folders of apps to start, for how many of them come up: read as copies, run only in their VMs, and named by number.
@@ -55,17 +56,17 @@ async function both(at: { root: string; project: string }) {
       const { outcome } = await runTool({ id: 'r', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, ctx);
       return outcome.run!.parts[0]!.findings.filter((f) => f.proof.state === 'proved').map((f) => `${f.rule} ${f.file}`).sort();
     },
-    check: async () => {
-      const { outcome } = await runTool({ id: 'c', name: 'check_app', input: { leave_out: ['erlang', 'itten'] } }, ctx);
+    check: async (leave_out = ['erlang', 'itten']) => {
+      const { outcome } = await runTool({ id: 'c', name: 'check_app', input: { leave_out } }, ctx);
       const runs = join(trimatesHome, 'runs');
       const id = readdirSync(runs).find((d) => readdirSync(join(runs, d)).includes('tried.json'))!;
       const read = (name: string) => readFileSync(join(runs, id, name), 'utf8');
       const board = read('board.jsonl').trim().split('\n').map((l) => JSON.parse(l) as { finding?: { rule: string; file: string } });
-      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number }[]; reports: { n: number; became: string }[] };
+      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number }[]; reports: { n: number; became: string }[]; counted?: { rule: string; became: string; on: string[]; reason: string }[] };
       rmSync(join(runs, id), { recursive: true });
       console.log(outcome.output, JSON.stringify(tried, null, 1));
       const of = (became: string) => tried.reports.filter((r) => r.became === became).map((r) => `${board[r.n - 1]!.finding!.rule} ${board[r.n - 1]!.finding!.file}`).sort();
-      return { seen: of('seen'), notSeen: of('not seen'), started: tried.copies.map((c) => c.started) };
+      return { seen: of('seen'), notSeen: of('not seen'), started: tried.copies.map((c) => c.started), counted: tried.counted ?? [] };
     },
   };
 }
@@ -113,6 +114,22 @@ describe.skipIf(!REAL)('the proof inside a case, on real copies', () => {
       rmSync(at.root, { recursive: true, force: true });
     }
   }, 80 * 60_000);
+});
+
+describe.skipIf(!REAL)('counting rows inside a case, on a real copy', () => {
+  it('sees what grows with the tables and the index that is missing, and not what a view holds or a sign-in hides', async () => {
+    const at = rowsApp();
+    try {
+      const { check } = await both(at);
+      const { counted, started } = await check(['itten']);
+      const all = counted.map((c) => `${c.rule} ${c.became} ${c.on.join(', ') || c.reason}`);
+      expect(started).toEqual([true]);
+      expect(all).toEqual(expect.arrayContaining(['unbounded-query seen GET /events', 'unbounded-query not seen GET /latest', 'missing-index seen GET /owners/:id/goods', 'unbounded-query not tried it asks for a sign-in (401)']));
+      noneLeft();
+    } finally {
+      rmSync(at.root, { recursive: true, force: true });
+    }
+  }, 60 * 60_000);
 });
 
 describe.skipIf(!REAL || !APPS.length)('the proof inside a case, on apps with a database', () => {

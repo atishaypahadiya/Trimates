@@ -39,6 +39,18 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
+  it("fills the tables last of all, as the probe's user, and never where a fix is judged", () => {
+    const guest = read('guest/guest.sh');
+    const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = stage.indexOf('as_probe 480 /opt/vmrun/count.mjs');
+    expect(at).toBeGreaterThan(stage.indexOf('/opt/vmrun/tool/"${args[@]}"'));
+    expect(at).toBeGreaterThan(stage.indexOf('control.mjs more'));
+    expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
+    expect(stage.indexOf('wall_run')).toBeLessThan(at);
+    expect(guest).toMatch(/\(\.count == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and/);
+    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json; do$/m);
+  });
+
   it("reads what the app ships as the app's user, from its standard output, and brings it back under the same cap", () => {
     const guest = read('guest/guest.sh');
     const reader = guest.match(/^shipped_addresses\(\) \{\n(?:.*\n)*?\}$/m)![0];
@@ -48,7 +60,7 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json count\.json; do$/m);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
@@ -262,7 +274,7 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeGreaterThan(run.indexOf('if [[ $ready == true ]]; then'));
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeLessThan(run.indexOf('as_probe 300 /opt/vmrun/control.mjs "$control_mode"'));
     const launch = read('host/launch.sh');
-    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
+    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(probe\|count\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
     expect(launch).toMatch(/^said run$/m);
     expect(launch).toMatch(/^stage install$/m);
   });

@@ -181,17 +181,21 @@ async function cost(db, base, path) {
   return { bytes: answer.bytes, asked };
 }
 
-// Which tables a statement reads and how: whole, or by an index; by which of its own columns; how many rows it keeps.
-export function readsIn(plan) {
+// Which tables a statement reads and how: every row of it, or only those an index finds; by which of its own columns; how
+// many rows it keeps. gave: how many rows it gave when it was asked. A limit is at least that, so where a table keeps no
+// more for the usual caller, the limit does not end the reading early.
+const ALL_FIRST = new Set(['Sort', 'Aggregate', 'Hash', 'WindowAgg']);
+export function readsIn(plan, gave = 0) {
   const out = [];
-  const walk = (node, joins) => {
+  const walk = (node, joins, above) => {
+    const type = node['Node Type'];
+    const limit = type === 'Limit' ? 'limit' : ALL_FIRST.has(type) ? undefined : above && (type === 'Nested Loop' || / Join$/.test(type)) ? 'join' : above;
     const cond = [node['Hash Cond'], node['Join Filter'], node['Merge Cond']].filter(Boolean);
     const here = cond.length ? [...joins, ...cond] : joins;
-    if (node['Relation Name']) out.push({ schema: node.Schema ?? 'public', table: node['Relation Name'], whole: node['Node Type'] === 'Seq Scan', keeps: node['Plan Rows'], own: [node.Filter, node['Index Cond'], node['Recheck Cond']].filter(Boolean).join(' '), joins: joins.join(' '), alias: node.Alias ?? node['Relation Name'] });
-    // A bitmap scan's index is a node of its own under it, with the condition.
-    for (const k of node.Plans ?? []) walk(k, here);
+    if (node['Relation Name']) out.push({ schema: node.Schema ?? 'public', table: node['Relation Name'], whole: (type === 'Seq Scan' || (/^Index/.test(type) && !node['Index Cond'])) && limit !== 'join' && !(limit && gave < node['Plan Rows']), cond: [node['Index Cond'], node['Recheck Cond']].filter(Boolean).join(' '), keeps: node['Plan Rows'], own: [node.Filter, node['Index Cond'], node['Recheck Cond']].filter(Boolean).join(' '), joins: joins.join(' '), alias: node.Alias ?? node['Relation Name'] });
+    for (const k of node.Plans ?? []) walk(k, here, limit);
   };
-  walk(plan, []);
+  walk(plan, [], undefined);
   return out;
 }
 const wordIn = (where, word) => new RegExp(`(?<![\\w".])"?${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?(?![\\w"(])`).test(where.replace(/'(?:[^']|'')*'/g, "''"));
@@ -200,10 +204,10 @@ export const askedBy = (read, columns) => columns.filter((c) => {
   return wordIn(read.own, c) || new RegExp(`(?<![\\w"])${word}`).test(`${read.own} ${read.joins}`);
 });
 
-function planOf(db, query) {
+function planOf(db, query, gave) {
   if (!READS.test(query) || /;\s*\S/.test(query)) return undefined;
   try {
-    return readsIn(JSON.parse(sql(db, `explain (generic_plan, verbose, format json) ${query}`))[0].Plan);
+    return readsIn(JSON.parse(sql(db, `explain (generic_plan, verbose, format json) ${query}`))[0].Plan, gave);
   } catch {
     return undefined;
   }
@@ -227,8 +231,8 @@ export function idsFor(db, path, tables) {
   return Array.from({ length: tries }, (_, n) => { let k = 0; return parts.map((p) => (p.startsWith(':') ? encodeURIComponent(picks[k][n % picks[k++].length] ?? '') : p)).join('/'); });
 }
 
-const most = (list) => Math.max(0, ...list);
-const numbers = (c) => ({ calls: most(c.asked.map((s) => s.calls)), rows: most(c.asked.filter((s) => READS.test(s.query)).map((s) => Math.round(s.rows / s.calls))), statements: c.asked.length, bytes: c.bytes });
+// Each statement by the number Postgres gives it, never by its words: how often it ran, and the rows it gave each time.
+const numbers = (c) => ({ bytes: c.bytes, statements: c.asked.filter((s) => READS.test(s.query)).slice(0, 60).map((s) => ({ id: s.id, calls: s.calls, rows: Math.round(s.rows / s.calls) })) });
 
 export async function count({ url: base, routes, env = {}, mark, database, psql }) {
   const until = Date.now() + BUDGET_MS;
@@ -254,6 +258,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
     if (!best) continue;
     delete one.why;
     if (!best.c.asked.length) { one.why = 'it asked the database nothing, or kept its answer'; }
+    one.first = numbers(best.c);
     one.tables = [];
     for (const s of best.c.asked) for (const r of planOf(db, s.query) ?? []) {
       const key = `${r.schema}.${r.table}`;
@@ -264,6 +269,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
     open.push({ one, at: best.at, asked: best.c.asked });
   }
   const tables = {};
+  const gave = new Map();
   const grow = (upTo, o) => {
     // A parent first, so there are rows to share the copies out over.
     const list = [...reads].filter(([, t]) => t).slice(0, MAX_TABLES);
@@ -282,6 +288,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
       const c = await cost(db, base, at);
       if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
       one[size] = numbers(c);
+      gave.set(one, new Map(c.asked.map((s) => [s.id, Math.round(s.rows / s.calls)])));
     }
   }
   for (const { one, at } of open) {
@@ -292,9 +299,9 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
   if (Date.now() < until) {
     grow(PLENTY, { spread: true });
     for (const { one, asked } of open) {
-      one.reads = asked.flatMap((s) => planOf(db, s.query) ?? []).slice(0, 60).map((r) => {
+      one.reads = asked.flatMap((s) => planOf(db, s.query, gave.get(one)?.get(s.id)) ?? []).slice(0, 60).map((r) => {
         const t = reads.get(`${r.schema}.${r.table}`);
-        return { table: `${r.schema}.${r.table}`, by: askedBy(r, t?.columns.map((c) => c.name) ?? []), whole: r.whole, keeps: r.keeps, rows: tables[`${r.schema}.${r.table}`]?.rows ?? 0 };
+        return { table: `${r.schema}.${r.table}`, by: askedBy(r, t?.columns.map((c) => c.name) ?? []), found: askedBy({ ...r, own: r.cond, joins: '' }, t?.columns.map((c) => c.name) ?? []), whole: r.whole, keeps: r.keeps, rows: tables[`${r.schema}.${r.table}`]?.rows ?? 0 };
       });
     }
   }

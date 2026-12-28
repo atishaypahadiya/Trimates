@@ -197,6 +197,15 @@ function services(recipe, needs) {
     const up = sh('systemctl', ['start', 'postgresql']);
     const psql = (sql) => sh('runuser', ['-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
     if (up.status !== 0 || psql("CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB").status !== 0 || psql('CREATE DATABASE app OWNER app').status !== 0) needs.push('Postgres could not be set up in the VM');
+    // What count.mjs knows this database by, and what counts its statements. Where one of these fails it finds no mark
+    // and counts nothing, and the app runs as it would have.
+    if (/^[0-9a-f]{32}$/.test(recipe.count?.mark ?? '')) {
+      psql("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'");
+      sh('systemctl', ['restart', 'postgresql']);
+      psql('CREATE DATABASE trimates');
+      sh('runuser', ['-u', 'postgres', '--', 'psql', '-d', 'trimates', '-qc', 'CREATE EXTENSION pg_stat_statements']);
+      psql(`ALTER DATABASE app SET trimates.copy TO '${recipe.count.mark}'`);
+    }
   }
   if (want.includes('mysql')) {
     const up = sh('systemctl', ['start', 'mysql']);
@@ -400,6 +409,7 @@ export async function main(recipePath, resultPath, secretsPath) {
     env = appEnv(recipe, added);
     if (recipe.devVars) devVars(dir, env);
   }
+  if (recipe.count) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(env), { mode: 0o600 });
   if (result.state !== 'up') {
     log ||= journal();
     const said = needFrom(log, recipe.services ?? [], hide);

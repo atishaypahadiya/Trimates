@@ -295,6 +295,20 @@ describe('a case', () => {
     });
   });
 
+  it('has what more rows show of the load reports counted on the same copy, and says the numbers', async () => {
+    const given: unknown[] = [];
+    const counted = (over: object) => ({ at: 0, copy: 0, state: 'seen' as const, reason: 'rows one query gave: 1,000 and then 3,000', on: ['GET /orders'], ...over });
+    const go = (over: object) => withCopy(async (...all) => (given.push(all[2]), { ...seen(), counted: [counted(over)] }), [{ tool: 'tell_stories', input: { stories: [story('Every order at once', [2])] } }], { rows: true });
+    const { r } = await go({});
+    expect(given).toEqual([{ findings: [UNBOUNDED], routes: ['GET /orders', 'GET /orders/:id'] }]);
+    expect(reportText(r)).toMatch(/^Proved: Every order at once\n[\s\S]*?\nCounted on GET \/orders: rows one query gave: 1,000 and then 3,000\./);
+    const { r: not } = await go({ state: 'not-seen', reason: 'rows one query gave: 50, and the same' });
+    expect(not.stories[0]!.level).not.toBe('proved');
+    expect(reportText(not)).toContain('Counted and not seen on GET /orders: rows one query gave: 50, and the same.');
+    const { r: shut } = await go({ state: 'not-tried', reason: 'it asks for a sign-in (401)', on: [] });
+    expect(shut.untried).toEqual([{ n: 2, reason: 'it asks for a sign-in (401)' }]);
+  });
+
   it('names the app of what only the running copy showed, when there are several', async () => {
     const live = (n: number): Tried => ({ copy: n, finding: { rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no Content-Security-Policy.', routes: ['GET /'] }, state: 'seen', on: [] });
     const copy: CopyProof = { ...seen({ state: 'not-tried', reason: 'x', on: [] }), tried: [live(0), live(1)], copies: ['apps/web', 'apps/api'].map((app) => ({ app, start: 'npm start', started: true, ms: 1, reports: [] })) };
@@ -459,9 +473,14 @@ describe('a case', () => {
   it('says of each story whether any probe could have tried it, and of what kind it was', async () => {
     const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
     dirs.push(dirname(file));
-    await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [FIELDS]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Any field', [3]), story('All rows', [2])] } }] : ['Done.']), { boardFile: file, prove: async () => seen({ state: 'not-tried', reason: 'x', on: [] }) });
-    const { stories } = JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8'));
-    expect(stories.map((s: { title: string; probe: boolean; kinds: string[] }) => [s.title, s.probe, s.kinds])).toEqual([['Any field', true, ['kerckhoffs mass-assignment']], ['All rows', false, ['erlang unbounded-query']]]);
+    const of = async (rule: string) => {
+      const load = { ...CHECKS.erlang!, findings: [{ ...UNBOUNDED, rule }] };
+      await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [FIELDS]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Any field', [3]), story('All rows', [2])] } }] : ['Done.']), { boardFile: file, inspect: async (i) => (i === 'erlang' ? load : (CHECKS[i] ?? { cannot: 'x' })), prove: async () => seen({ state: 'not-tried', reason: 'x', on: [] }) });
+      return JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8')) as { stories: { title: string; probe: boolean; kinds: string[] }[] };
+    };
+    const { stories } = await of('pool-sizing');
+    expect((await of('unbounded-query')).stories.map((x) => x.probe)).toEqual([true, true]);
+    expect(stories.map((s: { title: string; probe: boolean; kinds: string[] }) => [s.title, s.probe, s.kinds])).toEqual([['Any field', true, ['kerckhoffs mass-assignment']], ['All rows', false, ['erlang pool-sizing']]]);
   });
 
   it('tries again only what waited for a copy that did not start, and answers the model’s try from the new one', async () => {

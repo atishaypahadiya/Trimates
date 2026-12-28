@@ -16,6 +16,7 @@ import { weakness } from './evidence.js';
 import { HARNESSES, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
 import { type CopyProof, onRoute, probeSaid, type Prove } from './prove.js';
+import { countable } from '../run/count.js';
 import { asideText, triedOf } from './report.js';
 import type { Snapshot } from './snapshot.js';
 import { type Aside, levelled, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
@@ -59,6 +60,8 @@ export type CaseInput = {
   env: NodeJS.ProcessEnv;
   signal: AbortSignal;
   boardFile?: string;
+  // The copy runs on a Postgres of its own, whose tables can be filled to count what a request reads.
+  rows?: boolean;
   said?: (step: string) => void;
 };
 
@@ -225,13 +228,17 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   let settled = false;
   const found = results.kerckhoffs;
   const findings = found?.findings.filter((f) => !f.notRun) ?? [];
+  // Erlang's reports that more rows in the copy's tables can show, counted in the VM that Kerckhoffs' are tried in.
+  const toCount = !o.rows ? [] : board.entries.filter((e) => e.trade === 'erlang' && e.kind === 'check' && e.finding && countable(e.finding));
+  const counted = new Set<number>();
   // which: the reports to try, by their place among those of Kerckhoffs.
   const attempt = async (prove: Prove, which: number[], about?: string) => {
     settled = false;
     noCopy = undefined;
     let got: CopyProof;
+    const left = toCount.filter((e) => !counted.has(e.n));
     try {
-      got = await prove({ ...found!, findings: which.map((i) => findings[i]!) }, about);
+      got = await prove({ ...found!, findings: which.map((i) => findings[i]!) }, about, left.length ? { findings: left.map((e) => e.finding!), routes: found!.routes ?? [] } : undefined);
     } catch (error) {
       const why = `it broke off: ${hide((error as Error).message)}`;
       if (copy) copy.partial.push(why);
@@ -248,7 +255,17 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       said: [...(copy?.said ?? []), ...got.said],
       partial: [...(copy?.partial ?? []), ...got.partial],
       probes: [...(copy?.probes ?? []), ...got.probes.map(later)],
+      counted: [...(copy?.counted ?? []), ...(got.counted ?? []).map((c) => ({ ...later(c), at: toCount.indexOf(left[c.at]!) }))],
     };
+    for (const c of got.counted ?? []) {
+      const { n } = left[c.at]!;
+      if (c.copy !== undefined) counted.add(n);
+      const was = untried.findIndex((u) => u.n === n);
+      if (was >= 0) untried.splice(was, 1);
+      const on = c.on.length ? ` on ${c.on.slice(0, 5).join(', ')}` : '';
+      if (c.state === 'not-tried') untried.push({ n, reason: hide(c.reason) });
+      else board.add({ by: COPY, kind: 'tried', grade: c.state === 'seen' ? 'seen' : 'check', says: `${c.state === 'seen' ? 'Counted' : 'Counted and not seen'}${on}: ${c.reason}`, places: [], trade: 'erlang', about: n });
+    }
     for (const t of tried) {
       const app = t.copy === undefined ? undefined : copy.copies[t.copy]?.app;
       const on = t.on.length ? ` on ${t.on.slice(0, 5).join(', ')}` : '';
@@ -266,7 +283,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     settled = true;
     asked.forEach(settle);
   };
-  let proof = (typeof o.prove === 'function' && found && found.status !== 'error' && reported.length && !o.signal.aborted ? attempt(o.prove, reported.map((_, i) => i)) : Promise.resolve()).then(answerAsked);
+  let proof = (typeof o.prove === 'function' && found && found.status !== 'error' && (reported.length || toCount.length) && !o.signal.aborted ? attempt(o.prove, reported.map((_, i) => i), reported.length ? undefined : toCount[0]!.finding!.file) : Promise.resolve()).then(answerAsked);
   // The reports whose copy never answered: what a command that starts the app would still let be tried.
   const waiting = () => {
     if (!found || found.status === 'error') return [];
@@ -292,7 +309,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     if (closed === undefined) closed = Date.now() - started;
     const left = waiting();
     // With no report, what waits is what the model asked about.
-    const about = !reported.length && copy && !copy.copies.some((c) => c.started) && asked.length ? board.get(asked[0]!.n)!.places[0]!.file : undefined;
+    const about = reported.length || !copy || copy.copies.some((c) => c.started) ? undefined : asked.length ? board.get(asked[0]!.n)!.places[0]!.file : toCount[0]?.finding!.file;
     const made: CaseReport = {
       base: o.snapshot.base,
       credentials: o.snapshot.credentials,
