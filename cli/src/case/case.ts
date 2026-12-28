@@ -226,12 +226,12 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   const found = results.kerckhoffs;
   const findings = found?.findings.filter((f) => !f.notRun) ?? [];
   // which: the reports to try, by their place among those of Kerckhoffs.
-  const attempt = async (prove: Prove, which: number[]) => {
+  const attempt = async (prove: Prove, which: number[], about?: string) => {
     settled = false;
     noCopy = undefined;
     let got: CopyProof;
     try {
-      got = await prove({ ...found!, findings: which.map((i) => findings[i]!) });
+      got = await prove({ ...found!, findings: which.map((i) => findings[i]!) }, about);
     } catch (error) {
       const why = `it broke off: ${hide((error as Error).message)}`;
       if (copy) copy.partial.push(why);
@@ -266,7 +266,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     settled = true;
     asked.forEach(settle);
   };
-  const proof = (typeof o.prove === 'function' && found && found.status !== 'error' && reported.length && !o.signal.aborted ? attempt(o.prove, reported.map((_, i) => i)) : Promise.resolve()).then(answerAsked);
+  let proof = (typeof o.prove === 'function' && found && found.status !== 'error' && reported.length && !o.signal.aborted ? attempt(o.prove, reported.map((_, i) => i)) : Promise.resolve()).then(answerAsked);
   // The reports whose copy never answered: what a command that starts the app would still let be tried.
   const waiting = () => {
     if (!found || found.status === 'error') return [];
@@ -291,6 +291,8 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     if (asideFile) writeFileSync(asideFile, asideText(aside), { mode: 0o600 });
     if (closed === undefined) closed = Date.now() - started;
     const left = waiting();
+    // With no report, what waits is what the model asked about.
+    const about = !reported.length && copy && !copy.copies.some((c) => c.started) && asked.length ? board.get(asked[0]!.n)!.places[0]!.file : undefined;
     const made: CaseReport = {
       base: o.snapshot.base,
       credentials: o.snapshot.credentials,
@@ -318,13 +320,13 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       sentAgain: budget.again,
       tokensGuessed: budget.guessed,
       ms: closed,
-      ...(left.length && !o.signal.aborted ? { again: async (prove: Prove) => {
+      ...((left.length || about !== undefined) && !o.signal.aborted ? { again: async (prove: Prove) => {
         const since = Date.now();
         const numbers = new Set(left.map((i) => reported[i]!.n));
         const open = new Set(answered.filter((a) => a.state === 'not-tried').map((a) => a.n));
         untried.splice(0, untried.length, ...untried.filter((u) => !numbers.has(u.n) && !open.has(u.n)));
         answered.splice(0, answered.length, ...answered.filter((a) => !open.has(a.n)));
-        await attempt(prove, left);
+        await attempt(prove, left, about);
         settled = true;
         asked.filter((a) => open.has(a.n)).forEach(settle);
         closed! += Date.now() - since;
@@ -339,7 +341,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
 
   const way = o.way ?? 'board';
   const tools = toolsFor(checks, way === 'board');
-  const copying = typeof o.prove === 'function' && found !== undefined && found.status !== 'error' && reported.length > 0;
+  const copying = typeof o.prove === 'function' && found !== undefined && found.status !== 'error';
   const routes = new Set(found?.routes);
 
   const look = async (trades: Inspector[]) => {
@@ -402,6 +404,8 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       if (asked.some((a) => a.n === e.n)) return no(`#${e.n} was already asked about`);
       const it = { n: e.n, route };
       asked.push(it);
+      // With nothing reported no copy was started; the first try is what one is worth starting for.
+      if (!reported.length && !copy && !noCopy && settled && typeof o.prove === 'function') proof = attempt(o.prove, [], e.places[0]!.file).then(answerAsked);
       if (!settled) return { output: `Taken. What the probe saw comes on the board as a try of #${e.n}, when the copy is done. Go on reading.` };
       unread = true;
       return { output: asData(settle(it)) };

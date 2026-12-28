@@ -269,6 +269,41 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
     }
   });
 
+  it('starts the app a problem of the model’s is in, when the checks reported nothing, and says before that it may', async () => {
+    class Asking extends FakeBrain {
+      round = 0;
+      constructor(private readonly asks: boolean) {
+        super('openai', 'm');
+      }
+      override async *stream(...[, , , tools]: Parameters<FakeBrain['stream']>): ReturnType<FakeBrain['stream']> {
+        const says = [{ name: 'read_file', input: { path: 'apps/api/server.js' } }, { name: 'post', input: { kind: 'problem', says: 'GET /me can be posted to from another site.', rule: 'csrf', places: [{ file: 'apps/api/server.js', from: 1, to: 1, quote: 'createServer' }] } }, { name: 'try_on_copy', input: { entry: 1, route: 'GET /me' } }][this.asks && tools?.some((t) => t.name === 'try_on_copy') ? this.round++ : 9];
+        if (says) yield { type: 'tool_call', call: { id: `c${this.round}`, ...says } };
+        else yield { type: 'text', text: 'Done.' };
+      }
+    }
+    for (const asks of [true, false]) {
+      const s = setup({ kerckhoffs: { ...report1([]), kerckhoffs: { routes: [{ method: 'GET', path: '/me' }] } } as ReturnType<typeof report1>, same: { kind: 'brain', name: 'Model M', brain: new Asking(asks) } });
+      writeFileSync(join(s.project, 'package.json'), JSON.stringify({ name: 'all', private: true, workspaces: ['apps/*'] }));
+      for (const name of ['web', 'api']) {
+        mkdirSync(join(s.project, 'apps', name), { recursive: true });
+        writeFileSync(join(s.project, 'apps', name, 'package.json'), JSON.stringify({ name, scripts: { start: 'node server.js' } }));
+        writeFileSync(join(s.project, 'apps', name, 'server.js'), "require('http').createServer().listen(process.env.PORT)\n");
+      }
+      copying(s);
+      const started: string[] = [];
+      s.ctx.inspectors!.prover!.run = async (r) => {
+        started.push(r.recipe.appDir ?? '');
+        const in64 = (text: string) => Buffer.from(text).toString('base64');
+        return { appStarted: true, probeExit: 0, report: JSON.stringify({ ...report1([]), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: [{ check: 'csrf', method: 'GET', route: '/me', outcome: 'not-seen' }] } } }), seen: readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: in64(`/srv/app/${r.recipe.appDir}`), argv: in64('node\0server.js\0') }] })! } as Awaited<ReturnType<Prover['run']>>;
+      };
+      const { output } = (await s.check(only)).outcome;
+      expect([asks, started]).toEqual([asks, asks ? ['apps/api'] : []]);
+      expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once Kerckhoffs reports something, or later, when Model M asks to have a problem tried; with neither, none starts');
+      expect(output.includes('On a running copy of the app: tried and not seen on GET /me')).toBe(asks);
+      expect(output.includes('Nothing was run')).toBe(!asks);
+    }
+  });
+
   it('starts only the app that did not answer, of several', async () => {
     const at = (name: string) => ({ ...POLICY, file: `apps/${name}/server.js` });
     const s = setup({ kerckhoffs: report1([at('web'), at('api')]) });

@@ -16,27 +16,30 @@ export type CopyRun = { app?: string; start: string; started: boolean; ms: numbe
 // file is not of the app that was started. copy: its place among the copies.
 export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; copy?: number };
 export type CopyProof = { tried: Tried[]; copies: CopyRun[]; ask: string[]; said: string[]; partial: string[]; probes: ProbeRun[] };
-export type Prove = (result: InspectorResult) => Promise<CopyProof>;
+// about: with no report to try, the file of the problem the model asked about, which says which app to start.
+export type Prove = (result: InspectorResult, about?: string) => Promise<CopyProof>;
 
 type Numbered = ProvedFinding & { at?: number };
 const STATE = { proved: 'seen', 'not-reproducible': 'not-seen', 'couldnt-test': 'not-tried' } as const;
 
 // Every report of Kerckhoffs tried on a copy of the app, each app in a VM of its own, one after another: what start_run
 // does before any fix.
-export async function proveAll(reports: Finding[], located: Located[], provings: Proving[], wt: RunWorktree, folder: string, rel: string, ctx: ToolContext): Promise<CopyProof> {
+export async function proveAll(reports: Finding[], located: Located[], provings: Proving[], wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, about?: string): Promise<CopyProof> {
   const out: CopyProof = { tried: [], copies: [], ask: [], said: [], partial: [], probes: [] };
   const read = partResult('kerckhoffs', { status: 'findings', counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: reports, ms: 0, raw: [] });
   const findings: Numbered[] = read.findings.map((f, at) => ({ ...f, at }));
-  if (!findings.length || !provings.length) return out;
+  if ((!findings.length && about === undefined) || !provings.length) return out;
   const tell = (list: Numbered[], on: (i: number) => string[] = () => [], copy?: number) =>
     list.forEach(({ at, inspector: _i, proof, seen, app: _a, fix: _f, ...finding }, i) => out.tried.push({ ...(at === undefined ? {} : { at }), ...(copy === undefined ? {} : { copy }), finding, state: STATE[proof.state], ...('reason' in proof && proof.reason ? { reason: proof.reason } : 'dev' in proof ? { reason: 'on a dev server' } : {}), on: seen?.length ? seen : on(i) }));
 
   // One app of several, tried alone the second time, is still named.
   const several = provings.length > 1 || provings[0]!.app?.label !== undefined;
-  const { groups, nowhere, order } = several ? shareOut(findings, provings, rel) : { groups: undefined, nowhere: [], order: provings };
+  // With no report, a stand-in for the file asked about finds its app, and is tried nowhere itself.
+  const asked = { rule: '', severity: 'info' as const, message: '', inspector: 'kerckhoffs' as const, proof: { state: 'couldnt-test' as const, reason: '' }, file: about ?? '' };
+  const { groups, nowhere, order } = !several ? { groups: undefined, nowhere: [], order: provings } : findings.length ? shareOut(findings, provings, rel) : { groups: new Map<string, Numbered[]>(), nowhere: [], order: shareOut([asked], provings, rel).order };
   tell(nowhere);
   for (const p of order) {
-    const mine: Numbered[] = groups?.get(p.app!.dir) ?? findings;
+    const mine: Numbered[] = groups ? (groups.get(p.app!.dir) ?? []) : findings;
     const app = several ? { app: appName(p.app!.dir) } : {};
     if (ctx.signal.aborted) {
       tell(mine.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason: 'the check was stopped first' } })));

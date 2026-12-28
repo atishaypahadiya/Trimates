@@ -435,6 +435,27 @@ describe('a case', () => {
     expect(r.board.entries.some((e) => e.kind === 'tried' && e.about === 3)).toBe(true);
   });
 
+  it('starts a copy when the model asks, if the checks reported nothing to try, and none when it does not ask', async () => {
+    const quiet = async (i: Inspector) => (i === 'kerckhoffs' ? { ...CHECKS.kerckhoffs!, status: 'pass' as const, findings: [], counts: countOf([]) } : (CHECKS[i] ?? { cannot: 'no address was given' }));
+    const none: CopyProof = { tried: [], copies: [{ start: 'npm start', started: true, ms: 60_000, reports: [] }], ask: [], said: [], partial: [], probes: probes('not-seen', { copy: 0 }) };
+    const given: unknown[][] = [];
+    const again = { tool: 'try_on_copy', input: { entry: 3, route: 'GET /orders/:id' } };
+    const go = (tries: Part[], copy = none) => run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [FIELDS, FIELDS], tries][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Any field', [2])] } }] : ['Done.']), { inspect: quiet, prove: async (...all) => (given.push(all), copy) });
+    const { r: silent } = await go(['Done.']);
+    expect([given.length, silent.copy, silent.untried]).toEqual([0, undefined, []]);
+    const { r } = await go([{ ...TRY, input: { ...TRY.input, entry: 2 } }, again]);
+    // One copy for both, of the app the problem is in.
+    expect(given.map(([result, about]) => [(result as InspectorResult).findings, about])).toEqual([[[], 'src/orders.js']]);
+    expect(r.asked.map((a) => [a.n, a.state])).toEqual([[2, 'not-seen'], [3, 'not-seen']]);
+    expect(r.stories.map((s) => s.level)).toEqual(['look']);
+    // One that does not start can be tried again with the command, as for a report.
+    const failed: CopyProof = { ...none, copies: [{ start: 'npm start', started: false, ms: 1, why: 'it did not start', reports: [] }], ask: ['What command starts your app?'], probes: [] };
+    const { r: waits } = await go([{ ...TRY, input: { ...TRY.input, entry: 2 } }], failed);
+    expect(waits.untried).toEqual([{ n: 2, reason: 'it did not start' }]);
+    const then = await waits.again!(async (_, about) => (expect(about).toBe('src/orders.js'), none));
+    expect([then.asked.map((a) => a.state), then.again]).toEqual([['not-seen'], undefined]);
+  });
+
   it('says of each story whether any probe could have tried it, and of what kind it was', async () => {
     const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
     dirs.push(dirname(file));

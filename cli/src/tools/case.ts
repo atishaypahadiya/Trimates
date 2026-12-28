@@ -126,7 +126,7 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}` : "; none of your app's own code"}`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}; a VM starts only once Kerckhoffs reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
@@ -181,7 +181,7 @@ export const checkApp: Tool = {
           'checking the app',
         ).done;
       };
-      const prove: Prove = async (result) => {
+      const prove: Prove = async (result, about) => {
         const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [] });
         const at = await snapshot.commit!();
         if ('error' in at) return none(at.error);
@@ -192,7 +192,7 @@ export const checkApp: Tool = {
             tell();
           };
         }
-        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx);
+        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about);
         copies = all.catch(() => {});
         return all;
       };
