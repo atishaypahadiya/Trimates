@@ -12,50 +12,113 @@ export const MAX_AGAIN = 4;
 const YES_NO: Record<string, string> = { true: 'false', false: 'true', yes: 'no', no: 'yes', on: 'off', off: 'on', enabled: 'disabled', disabled: 'enabled' };
 const NUMBER = /^(\d{1,9})(ms|s|m|h|d|kb|mb|gb|k)?$/i;
 
-// The words the code itself compares a setting with, or lists for it: two values it asks for neither of would agree and
-// say nothing of the one it does ask for.
-function askedFor(files: Files, name: string): string[] | undefined {
-  const { all, unread } = mentionsOf(files, name);
-  if (unread || !all.length) return undefined;
-  const text = (n: Node | undefined): string[] => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' ? [String(n.value)] : n?.type === 'ArrayExpression' ? (n.elements as Node[]).flatMap(text) : []);
-  return all.flatMap(({ node, above }) => {
-    const out: string[] = [];
-    let at = node;
-    for (let i = above.length - 1; i >= 0 && !/Statement$|Function/.test(above[i]!.type); i--) {
-      const up = above[i]!;
-      if (up.type === 'LogicalExpression') out.push(...text(up.right));
-      if (up.type === 'BinaryExpression') out.push(...text(up.left === at ? up.right : up.left));
-      else if (up.type === 'CallExpression') out.push(...text(up.callee.object), ...(up.arguments as Node[]).flatMap(text));
-      else if (up.type === 'ObjectProperty' && up.key === at) {
-        const left: Node[] = [up.value];
-        for (let n = 0; left.length && n < 500; n++) {
-          const x = left.pop()!;
-          if (x.type === 'ArrayExpression') out.push(...text(x));
-          for (const v of Object.values(x)) for (const y of Array.isArray(v) ? v : [v]) if (y && typeof y === 'object' && typeof y.type === 'string') left.push(y as Node);
+const TESTS = /^(?:includes|startsWith|endsWith|indexOf|equals|is|eq)$/;
+const text = (n: Node | null | undefined): string[] => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' ? [String(n.value)] : n?.type === 'ArrayExpression' ? (n.elements as (Node | null)[]).flatMap(text) : []);
+const called = (n: Node): string | undefined => (n.type === 'Identifier' ? n.name : /MemberExpression$/.test(n.type) && n.property.type === 'Identifier' ? n.property.name : undefined);
+const within = (n: Node, visit: (x: Node) => void) => {
+  const left: Node[] = [n];
+  for (let k = 0; left.length && k < 500; k++) {
+    const x = left.pop()!;
+    visit(x);
+    for (const v of Object.values(x)) for (const y of Array.isArray(v) ? v : [v]) if (y && typeof y === 'object' && typeof y.type === 'string') left.push(y as Node);
+  }
+};
+
+type Use = { asked: Set<string>; required: boolean; vague?: true };
+const MAX_NAMES = 8;
+// What the code does with a setting, under its own name and those it is kept under: the words it compares it with or
+// lists for it, since two values that are neither would agree and say nothing of the one it asks for. required: a check
+// of the settings says it must be there. vague: a word went where what is asked of it was not followed.
+function useOf(files: Files, name: string): Use | undefined {
+  const use: Use = { asked: new Set(), required: false };
+  const names = [name];
+  for (let k = 0; k < names.length; k++) {
+    if (names.length > MAX_NAMES) return undefined;
+    const { all, unread } = mentionsOf(files, names[k]!);
+    if (unread || (k === 0 && !all.length)) return undefined;
+    const keep = (n: string | undefined) => void (n !== undefined && !names.includes(n) && names.push(n));
+    for (const { node, above } of all) {
+      let at = node;
+      let raw = true;
+      // Only what is read of it: a text that holds its name is none of its values.
+      if (node.type === 'StringLiteral' && k > 0) continue;
+      for (let i = above.length - 1; i >= 0; i--) {
+        const up = above[i]!;
+        if (up.type === 'SwitchStatement' && up.discriminant === at) (up.cases as Node[]).forEach((c) => text(c.test).forEach((w) => use.asked.add(w)));
+        // What a function gives back is asked for where that function is called, under no name of the setting's.
+        if (raw && (up.type === 'ReturnStatement' || (up.type === 'ArrowFunctionExpression' && up.body === at))) return undefined;
+        if (/Statement$|Function|^ObjectMethod$|^ClassMethod$/.test(up.type)) break;
+        if (/MemberExpression$/.test(up.type)) {
+          // env.NAME is the setting; NAME.something, or a table looked up by it, is something made of it.
+          if (up.object === at && !(up.property.type === 'Identifier' && !up.computed)) use.vague = true;
+          if (up.computed && up.property === at && at.type !== 'StringLiteral') use.vague = true;
+        } else if (up.type === 'LogicalExpression' && up.left === at) text(up.right).forEach((w) => use.asked.add(w));
+        else if (up.type === 'BinaryExpression') text(up.left === at ? up.right : up.left).forEach((w) => use.asked.add(w));
+        else if (up.type === 'CallExpression' || up.type === 'NewExpression' || up.type === 'OptionalCallExpression') {
+          const fn = called(up.callee);
+          const others = [...text(up.callee.object), ...(up.arguments as Node[]).flatMap(text)].filter((w) => w !== names[k]);
+          others.forEach((w) => use.asked.add(w));
+          if (others.length && !(fn && TESTS.test(fn))) use.vague = true;
+          if ((up.arguments as Node[]).some((a) => a.type === 'RegExpLiteral') || up.callee.object?.type === 'RegExpLiteral') use.vague = true;
+          // A function of the project's own may ask anything of what it is given.
+          if (fn && (up.arguments as Node[]).includes(at) && mentionsOf(files, fn).all.some((m) => { const o = m.above.at(-1); return o && ((o.type === 'FunctionDeclaration' && o.id === m.node) || (o.type === 'VariableDeclarator' && o.id === m.node && /Function/.test(o.init?.type ?? ''))); })) use.vague = true;
+        } else if (up.type === 'AssignmentPattern' && up.left === at) text(up.right).forEach((w) => use.asked.add(w));
+        else if (up.type === 'VariableDeclarator' && up.init === at) keep(up.id.type === 'Identifier' ? up.id.name : undefined);
+        else if (up.type === 'AssignmentExpression' && up.right === at) keep(called(up.left));
+        else if (up.type === 'ObjectProperty') {
+          if (up.value === at) keep(called(up.key));
+          else if (up.key === at) {
+            // { NAME: x } taken apart gives it another name; in a check of the settings the rest says what it may be.
+            if (above[i - 1]?.type === 'ObjectPattern') keep(called(up.value.type === 'AssignmentPattern' ? up.value.left : up.value));
+            else {
+              const words: string[] = [];
+              within(up.value, (x) => void (/^(?:CallExpression|MemberExpression)$/.test(x.type) && words.push(called(x.type === 'CallExpression' ? x.callee : x) ?? '')));
+              if (words.includes('string') && !words.some((w) => /^(?:optional|nullish|nullable|default|catch)$/.test(w))) use.required = true;
+              within(up.value, (x) => void (x.type === 'ArrayExpression' && text(x).forEach((w) => use.asked.add(w))));
+              if (words.some((w) => /^(?:regex|pattern|refine|superRefine|transform|enum|nativeEnum)$/.test(w)) && !use.asked.size) use.vague = true;
+            }
+          }
         }
+        if (!/^(?:MemberExpression|OptionalMemberExpression|LogicalExpression|TS\w+|ParenthesizedExpression|AwaitExpression)$/.test(up.type)) raw = false;
+        at = up;
       }
-      at = up;
     }
-    const over = above.find((n) => n.type === 'SwitchStatement');
-    if (over) out.push(...(over.cases as Node[]).flatMap((c) => text(c.test)));
-    return out;
-  });
+  }
+  use.asked.delete('');
+  use.asked.delete(name);
+  return use;
 }
 
+const MAX_WAYS = 3;
+const ADDRESS = /^([a-z][a-z0-9+.-]{1,15}):\/\/[^\s]+$/i;
+const MAIL = /^[^\s@,]+@[^\s@,]+$/;
+const WORD = /^[A-Za-z0-9][\w.-]{0,79}$/;
 // The other values of a setting that, with its own, cover what the code can do with it; undefined when that is not known.
-// So far only a switch and a number: a number at both ends, since a limit can lie on either side of it.
-export function otherWay(files: Files, name: string, value: string | undefined): string[] | undefined {
+// null is the setting left out. A number is asked at both ends, since a limit can lie on either side of it.
+export function otherWay(files: Files, name: string, value: string | undefined): (string | null)[] | undefined {
   if (value === undefined) return undefined;
   const v = value.trim();
   const low = v.toLowerCase();
   const flip = Object.hasOwn(YES_NO, low) ? YES_NO[low]! : undefined;
   const number = NUMBER.exec(v);
-  if (!flip && !number) return undefined;
-  const asked = askedFor(files, name);
-  if (!asked || asked.some((a) => a !== '' && a !== name && !Object.hasOwn(YES_NO, a.toLowerCase()) && !/^\d+$/.test(a))) return undefined;
-  const ways = flip ? [v === low ? flip : v === v.toUpperCase() ? flip.toUpperCase() : flip] : v === '0' || v === '1' ? [v === '0' ? '1' : '0', '1000000'] : [`1${number![2] ?? ''}`, `${Math.min(Number(number![1]) * 1000, 2_000_000_000)}${number![2] ?? ''}`];
+  const address = ADDRESS.exec(v);
+  if (!flip && !number && !address && !MAIL.test(v) && !WORD.test(v)) return undefined;
+  const use = useOf(files, name);
+  if (!use) return undefined;
+  const asked = [...use.asked];
+  let ways: (string | null)[];
+  if (flip || number) {
+    if (asked.some((a) => !Object.hasOwn(YES_NO, a.toLowerCase()) && !/^\d+$/.test(a))) return undefined;
+    ways = flip ? [v === low ? flip : v === v.toUpperCase() ? flip.toUpperCase() : flip] : v === '0' || v === '1' ? [v === '0' ? '1' : '0', '1000000'] : [`1${number![2] ?? ''}`, `${Math.min(Number(number![1]) * 1000, 2_000_000_000)}${number![2] ?? ''}`];
+  } else {
+    if (use.vague) return undefined;
+    // Names under .test belong to nobody, and the copy reaches none.
+    const other = address ? (/^https?$/i.test(address[1]!) ? ['https://other.example.test', 'http://other.example.test'] : [`${address[1]}://other.example.test`]) : [MAIL.test(v) ? 'other@example.test' : 'trimates-other'];
+    ways = [...asked.filter((a) => a !== v && !other.some((o) => o.startsWith(a))), ...other, ...(use.required ? [] : [null])];
+    if (ways.length > MAX_WAYS) return undefined;
+  }
   // A copy weaker than the app is what all this is there to avoid.
-  return ways.some((w) => weakens(name, w)) ? undefined : ways;
+  return ways.some((w) => w !== null && weakens(name, w)) ? undefined : ways;
 }
 
 // What a copy asked again says of a finding seen on the first: seen on every route it was, not seen on one of them, or no
@@ -70,20 +133,20 @@ export function sameAgain(rows: ProbeRow[], rule: string, where: string[]): 'sam
   return !said.length || said.includes('unsure') ? 'unsure' : said.includes('other') ? 'other' : 'same';
 }
 
-export type Turn = Record<string, string>;
+export type Turn = Record<string, string | null>;
 // The copies to start, with every setting in doubt turned in each: as many as the setting with the most other values has.
-export function roundsOf(ways: Map<string, string[]>): Turn[] {
+export function roundsOf(ways: Map<string, (string | null)[]>): Turn[] {
   const most = Math.max(0, ...[...ways.values()].map((w) => w.length));
-  return Array.from({ length: most }, (_, i) => Object.fromEntries([...ways].map(([n, w]) => [n, w[Math.min(i, w.length - 1)]!])));
+  return Array.from({ length: most }, (_, i) => Object.fromEntries([...ways].map(([n, w]) => [n, w[Math.min(i, w.length - 1)] ?? null])));
 }
 
 type Asked = { rule: string; where: string[]; names: string[] };
 export type Settled = { held: true; said: string } | { held: false; said: string } | undefined;
-const shown = (t: Turn, names: string[]) => names.map((n) => `${n}=${t[n]}`).join(', ');
+const shown = (t: Turn, names: string[]) => names.map((n) => (t[n] === null || t[n] === undefined ? `${n} not set` : `${n}=${t[n]}`)).join(', ');
 
 // Each finding asked again, and what came of it: undefined where the copies gave no answer. run starts one copy with these
 // settings and gives the probe's rows, or undefined when it did not start as the first did.
-export async function askAgain(findings: Asked[], ways: Map<string, string[]>, was: Turn, run: (t: Turn) => Promise<ProbeRow[] | undefined>): Promise<Settled[]> {
+export async function askAgain(findings: Asked[], ways: Map<string, (string | null)[]>, was: Turn, run: (t: Turn) => Promise<ProbeRow[] | undefined>): Promise<Settled[]> {
   const used = new Map([...ways].filter(([n]) => findings.some((f) => f.names.includes(n))));
   const rounds = roundsOf(used);
   const out: Settled[] = findings.map(() => undefined);
@@ -110,7 +173,7 @@ export async function askAgain(findings: Asked[], ways: Map<string, string[]>, w
   if (suspects.length > 1 && suspects.length <= left) {
     for (const n of suspects) {
       const turn = changed.find((c) => findings[c.i]!.names.includes(n))!.turn;
-      const rows = await run({ [n]: turn[n]! });
+      const rows = await run({ [n]: turn[n] ?? null });
       if (rows) single.set(n, rows);
     }
   }

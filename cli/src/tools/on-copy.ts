@@ -68,7 +68,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
-export type Proving = { turns?: Record<string, string[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -443,14 +443,14 @@ function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: Ru
   return heldBack(ours, doubts, production, developed(startOf(proving)));
 }
 // The settings a copy may be asked again with, and their other values, told before the person agrees to the run.
-export function turnsOf(proving: Proving, files: CommitFiles, dir: string): Record<string, string[]> {
+export function turnsOf(proving: Proving, files: CommitFiles, dir: string): Record<string, (string | null)[]> {
   const { ours, doubts, given, production } = doubtsAbout(proving, files, dir);
-  const ways = doubts.flatMap((d): [string, string[]][] => {
+  const ways = doubts.flatMap((d): [string, (string | null)[]][] => {
     const w = onTheWay(ours, d.name, []) ? otherWay(ours, d.name, given.find((g) => g.name === d.name)?.value) : undefined;
     return w ? [[d.name, w]] : [];
   });
   // A command that sets the mode itself would set it again.
-  const mode = !production && !/\bNODE_ENV=/.test(startOf(proving)) && onTheWay(ours, 'NODE_ENV', []) ? [['NODE_ENV', ['production']] as [string, string[]]] : [];
+  const mode = !production && !/\bNODE_ENV=/.test(startOf(proving)) && onTheWay(ours, 'NODE_ENV', []) ? [['NODE_ENV', ['production']] as [string, (string | null)[]]] : [];
   return Object.fromEntries([...mode, ...ways]);
 }
 function strengthOf(findings: ProvedFinding[], own: Finding[], report: string, held: Held, unset: boolean, text: (s: string) => string): ProvedFinding[] {
@@ -475,12 +475,12 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
     return names.length && names.every((n) => ways.has(n)) ? [{ i, rule: seen[i]!.rule, where: on, names }] : [];
   });
   if (!asked.length) return judged;
-  const was = Object.fromEntries([...ways.keys()].map((n) => [n, recipe.env[n] ?? '(not set)']));
+  const was = Object.fromEntries([...ways.keys()].map((n) => [n, recipe.env[n] ?? null]));
   let n = 0;
   const said = await askAgain(asked, ways, was, async (turn) => {
     if (ctx.signal.aborted) return undefined;
     const { plans: _p, model: _m, ...rest } = proving;
-    const turned: Proving = { ...rest, recipe: { ...recipe, env: { ...recipe.env, ...turn }, ...(recipe.shapes ? { shapes: Object.fromEntries(Object.entries(recipe.shapes).filter(([k]) => !Object.hasOwn(turn, k))) } : {}) } };
+    const turned: Proving = { ...rest, recipe: { ...recipe, env: Object.fromEntries(Object.entries({ ...recipe.env, ...turn }).flatMap(([k, v]) => (v === null ? [] : [[k, v] as const]))), ...(recipe.shapes ? { shapes: Object.fromEntries(Object.entries(recipe.shapes).filter(([k]) => !Object.hasOwn(turn, k))) } : {}) } };
     const next = await tryCopy(turned, o.wt, o.folder, o.rel, `again-${++n}`, ctx, o.located, undefined, undefined, undefined, o.people);
     // Another tree, another server or a setting given anew is no longer the same app but for what was turned.
     if ('error' in next || next.lacking || next.tree !== copy.tree || Object.keys(turn).some((k) => next.added?.includes(k)) || startedApp(turned, o.folder, o.rel, next.seen)) return undefined;
