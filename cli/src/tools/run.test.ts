@@ -582,6 +582,15 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       for (const f of proved) expect(f.proof).toMatchObject({ unset: true });
     });
 
+    it('does not try again without production an app whose own entry file is not there', async () => {
+      const files = { ...FILES, 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+      const gone = { ...down('a module could not be found (dist/main.js): the install or build may not have made it'), log: "Error: Cannot find module '/srv/app/dist/main.js'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}" };
+      const { p, seen } = inTurn(gone, gone);
+      const { ctx } = withProver({ files }, p);
+      await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js']);
+    });
+
     it('leaves to the person what was seen with a setting from a sample file that the code reads before every route', async () => {
       const { p } = inTurn(UP);
       const { ctx } = withProver({ files: { ...FILES, '.env.example': 'GATEKEEPER=lax\n', 'server.js': "if (process.env.GATEKEEPER === 'on') app.use(guard);\napp.listen(1);\n" } }, p);

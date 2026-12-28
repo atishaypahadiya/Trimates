@@ -334,6 +334,8 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
   const failed: ({ recipe: AppRecipe } & ReturnType<typeof failure>)[] = [{ recipe: proving.recipe!, ...failure(first) }];
   for (const plan of proving.plans ?? []) {
     if (ctx.signal.aborted) return { tried };
+    // The file its start command names is missing in any mode.
+    if (plan.unset && /requireStack: \[\]/.test(failed.at(-1)!.log)) continue;
     const { r, started, other } = await attempt(plan);
     if (started) {
       if (plan.unset) proving.unset = true;
