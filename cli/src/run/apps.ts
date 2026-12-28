@@ -5,7 +5,9 @@ import { dockerPlaces, follow, type Followed, fits } from './dockerfile.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
+import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
+import { strongValue, weakens } from './weakens.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -61,6 +63,8 @@ export type FoundApp = {
   mayBe?: 'a library' | 'a command-line tool';
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
   installsAs?: string;
+  // Its own files say it runs in production mode, and nothing that starts it here is a developer's server.
+  production?: true;
   // The project's own Dockerfile that starts it, for when what Trimates found does not.
   // fit: how surely that Dockerfile starts this app and no other (dockerfile.ts).
   docker?: Followed & { fit: number };
@@ -487,6 +491,9 @@ function served(name: string, services: Service[]): string | undefined {
   return part![2] ? '127.0.0.1' : part![3] ? port : 'app';
 }
 
+// A developer's server, which sets the mode it works in itself.
+const DEVELOPS = /\b(?:dev|develop|watch|nodemon|vite|start:dev)\b/;
+
 export function madeUpValue(name: string, services: Service[]): string {
   const n = name.toUpperCase();
   const own = served(n, services);
@@ -495,7 +502,7 @@ export function madeUpValue(name: string, services: Service[]): string {
   if (/_(?:URL|URI|ENDPOINT)$/.test(n)) return 'http://127.0.0.1:9/';
   if (n.endsWith('_HOST')) return '127.0.0.1';
   if (n.endsWith('_PORT')) return '9';
-  if (/^(?:IS|ENABLE|DISABLE)_|_ENABLED$/.test(n)) return 'false';
+  if (/^(?:IS|ENABLE|DISABLE)_|_(?:ENABLED|DISABLED)$/.test(n)) return strongValue(n) ?? 'false';
   if (n.includes('EMAIL')) return 'trimates@example.invalid';
   return `trimates-made-up-${createHash('sha256').update(name).digest('hex').slice(0, 16)}`;
 }
@@ -526,6 +533,7 @@ function envVar(name: string, example: string | undefined, from: string, service
   const plain = /^(?:true|false|yes|no|on|off|\d{1,6})$/i.test(example ?? '') && !SECRET_ITSELF.test(name.toUpperCase());
   const own = databaseAt(example ?? '', services);
   if (own !== undefined) return { name, value: own, from };
+  if (example !== undefined && weakens(name, example)) return { name, value: strongValue(name) ?? madeUpValue(name, services), from };
   const keep = example !== undefined && example !== '' && (plain || !SECRET.test(name)) && PRINTABLE.test(example) && !servedBy(name, services);
   return { name, value: keep ? example : madeUpValue(name, services), from };
 }
@@ -1141,7 +1149,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
         return t.length > MAX_SOURCE_BYTES ? '' : t;
       });
       for (const e of madeUp) {
-        const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined);
+        const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined && !weakens(e.name, choiceIn(e.name, t)!));
         if (at >= 0) env.set(e.name, { name: e.name, value: choiceIn(e.name, texts[at]!)!, from: sources[at]! });
       }
     }
@@ -1251,6 +1259,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       migrate,
       seed,
       egress: [...egress],
+      ...(!worker && !env.has('NODE_ENV') && !DEVELOPS.test(`${started.start} ${started.text}`) && saysProduction({ files: [...repo.tracked], read: repo.read }, dir) ? { production: true as const } : {}),
       ...gitHubPart(inst.github),
       talksTo: [],
     });
@@ -1272,7 +1281,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     if (app.docker || taken.has(f.file)) continue;
     taken.add(f.file);
     const env = Object.entries(f.env).filter(([n, v]) => v !== '' && !/^(?:PORT|HOST|HOSTNAME)$/.test(n));
-    app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' ? v : envVar(n, v, f.file, app.services).value])) };
+    app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' || weakens(n, v) ? v : envVar(n, v, f.file, app.services).value])) };
   }
   // Findings are proved on a server, so a page alone comes after the apps that have one.
   found.apps.sort((a, b) => Number(a.page ?? false) - Number(b.page ?? false));

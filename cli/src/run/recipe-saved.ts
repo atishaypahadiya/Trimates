@@ -3,6 +3,7 @@ import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valu
 import { type AppRecipe, readOwn, writeOwn } from './recipe.js';
 import type { Shape } from './env-shape.js';
 import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
+import { weakens } from './weakens.js';
 
 // How an app started when a start command alone does not say it, kept in TRIMATES.md so it is worked out once: the
 // Dockerfile that was followed, or the recipe whole. The file is the project's, so what is read back is checked as
@@ -52,6 +53,8 @@ function read(x: unknown): SavedRecipe | undefined {
     if (v === null) settings[name] = null;
     else if (isObject(v) && typeof v.shape === 'string' && SHAPE.test(v.shape)) settings[name] = { shape: v.shape as Shape };
     else if (isObject(v) && isValueKind(v.as)) settings[name] = { as: v.as };
+    // TRIMATES.md is a file of the project's, so what it gives goes through the same rule as all else.
+    else if (typeof v === 'string' && weakens(name, v)) continue;
     else if (typeof v === 'string' && COMMAND.test(v) && !secretSetting(name)) settings[name] = v;
     else return undefined;
   }

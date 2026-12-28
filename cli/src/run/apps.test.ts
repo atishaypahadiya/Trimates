@@ -844,3 +844,24 @@ describe('files shaped to stall the reading', () => {
     expect(quick({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '1' } }), 'server.js': 'app.listen({ '.repeat(40_000) })).toBeLessThan(2000);
   });
 });
+
+describe('a copy as strong as the app', () => {
+  const byName = (a: FoundApp) => Object.fromEntries(a.env.map((e) => [e.name, e.value]));
+
+  it('never takes a sample’s word for a setting that turns a protection off', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'AUTH_DISABLED=true\nRATE_LIMIT_ENABLED=false\nSALES_ENABLED=false\n',
+      'a.js': 'process.env.AUTH_DISABLED; process.env.RATE_LIMIT_ENABLED; process.env.SALES_ENABLED; app.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toEqual({ AUTH_DISABLED: 'false', RATE_LIMIT_ENABLED: 'true', SALES_ENABLED: 'false' });
+  });
+
+  it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }), 'a.js': 'app.listen(1);\n' };
+    const fly = { 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+    expect(only(findApps(repo({ ...files, ...fly }), '', {})).production).toBe(true);
+    expect(only(findApps(repo(files), '', {})).production).toBeUndefined();
+    expect(only(findApps(repo({ ...files, ...fly, 'package.json': pkg({ scripts: { dev: 'nodemon a.js' }, dependencies: { express: '1' } }) }), '', {})).production).toBeUndefined();
+  });
+});

@@ -569,6 +569,28 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(Object.fromEntries(asked[1]!.facts!).Runs).toContain("as the project's Dockerfile (Dockerfile, line 7) says");
     });
 
+    it('starts an app that says it runs in production in that mode, and once more without it, said beside its proofs', async () => {
+      const files = { ...FILES, 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+      const { p, seen } = inTurn(down('it needs A'), UP);
+      const { ctx, asked } = withProver({ files }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.map((s) => [s.request.recipe.start, s.request.recipe.env.NODE_ENV])).toEqual([['npm start', 'production'], ['npm start', undefined]]);
+      expect(Object.fromEntries(asked[0]!.facts!).Runs).toContain('tries again with npm start without NODE_ENV=production');
+      expect(JSON.stringify(outcome.run!.notes)).toContain('did not start with NODE_ENV=production, which its own files say it runs with, and did without it');
+      const proved = outcome.run!.parts[0]!.findings.filter((f) => f.proof.state === 'proved');
+      expect(proved.length).toBeGreaterThan(0);
+      for (const f of proved) expect(f.proof).toMatchObject({ unset: true });
+    });
+
+    it('leaves to the person what was seen with a setting from a sample file that the code reads before every route', async () => {
+      const { p } = inTurn(UP);
+      const { ctx } = withProver({ files: { ...FILES, '.env.example': 'GATEKEEPER=lax\n', 'server.js': "if (process.env.GATEKEEPER === 'on') app.use(guard);\napp.listen(1);\n" } }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      const { findings } = outcome.run!.parts[0]!;
+      expect(findings.some((f) => f.proof.state === 'proved')).toBe(false);
+      expect(JSON.stringify(findings)).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
+    });
+
     it('gives a line of the Dockerfile it did not run as the first reason, when neither way starts it', async () => {
       const { ctx } = withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs ffmpeg')).p);
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
@@ -994,6 +1016,8 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
 describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
   const SERVER = 'require("http").createServer((q, s) => s.end("ok")).listen(process.env.PORT)\n';
   const FILES = {
+    // As a real one says it; without that, what an error answers is left to the person (full-strength.ts).
+    'apps/api/fly.toml': '[env]\n  NODE_ENV = "production"\n',
     'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'] }),
     'package-lock.json': '{}',
     'apps/api/package.json': JSON.stringify({ name: '@shop/api', scripts: { start: 'node server.js' } }),
@@ -1047,7 +1071,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(asked).toHaveLength(1);
     const said = Object.fromEntries(asked[0]!.facts!);
-    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another");
+    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(said.Starts).toBe("apps/api with npm start (node server.js), from package.json's start script; apps/web with npm start (node server.js), from package.json's start script. To start one another way, say no and give the command");
     expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
     expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
@@ -1157,7 +1181,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     statics.push({ check: 'nosniff', severity: 'warning', file: 'apps/c/server.js', line: 1, message: 'No X-Content-Type-Options.' });
     const { ctx, asked, vms } = twoApps({}, { files, kerckhoffs: { report: report1(statics), exit: 1 } });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(vms).toHaveLength(4);
     expect(vms.slice(0, 2).map((v) => v.app).sort()).toEqual(['apps/api', 'apps/c']);
     const left = outcome.run!.parts[0]!.findings.filter((f) => !vms.some((v) => v.app === f.app));

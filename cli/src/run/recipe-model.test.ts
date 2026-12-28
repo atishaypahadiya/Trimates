@@ -336,6 +336,15 @@ describe('a setting', () => {
     for (const as of ['evil.example', 'mysql.socket', 'mongodb.host', '', 5, { x: 1 }]) expect(get([{ name: 'SQLHOST', as }])).toMatch(/not a kind Trimates knows/);
     expect(get([{ name: 'SQLHOST', as: 'mysql.host', leaveOut: true }])).toMatch(/both/);
   });
+  it('is never one that would make the copy weaker than the app, named by the model or by a line of the project', () => {
+    const more = { ...REPO, 'src/on.ts': 'process.env.AUTH_DISABLED; process.env.RATE_LIMIT_ENABLED; process.env.NODE_ENV', '.env.example': text('NODE_ENV=development', 'RATE_LIMIT_ENABLED=false') };
+    const get = (s: unknown) => {
+      const r = checkProposal({ files: files(more), rules: RULES, proposal: good({ settings: [s] }) });
+      return 'recipe' in r ? r.recipe.env : r.why;
+    };
+    for (const s of [{ name: 'AUTH_DISABLED', as: 'true' }, { name: 'RATE_LIMIT_ENABLED', as: 'false' }, { name: 'NODE_ENV', file: '.env.example', line: 1 }, { name: 'RATE_LIMIT_ENABLED', file: '.env.example', line: 2 }]) expect(get(s)).toMatch(/weaker than the app/);
+    expect(get({ name: 'RATE_LIMIT_ENABLED', as: 'true' })).toMatchObject({ RATE_LIMIT_ENABLED: 'true' });
+  });
   it('passes over a setting the VM gives itself, and refuses one that is not the project’s to set', () => {
     const r = checkProposal({ files: files(REPO), rules: RULES, proposal: good({ settings: [{ name: 'HOSTNAME' }, { name: 'PORT', leaveOut: true }] }) });
     expect('recipe' in r && r.recipe.env).not.toHaveProperty('HOSTNAME');
