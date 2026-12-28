@@ -7,6 +7,7 @@ import { COMMAND_TOOLS } from './commands.js';
 import { WEB_TOOLS } from './web.js';
 import { AGENT_IDS, type AgentId } from '../agents/agents.js';
 import { AGENT_TOOLS, askDescription } from './agent.js';
+import { CASE_TOOLS } from './case.js';
 import { INSPECTOR_TOOLS } from './inspect.js';
 import { MERGE_TOOLS } from './merge.js';
 import { RUN_TOOLS } from './run.js';
@@ -14,7 +15,7 @@ import { RUN_RECORD_TOOLS } from './runs.js';
 import { forModel } from './truncate.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
-export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...RUN_TOOLS, ...RUN_RECORD_TOOLS, ...MERGE_TOOLS];
+export const TOOLS: Tool[] = [...FS_TOOLS, ...COMMAND_TOOLS, ...WEB_TOOLS, ...AGENT_TOOLS, ...INSPECTOR_TOOLS, ...CASE_TOOLS, ...RUN_TOOLS, ...RUN_RECORD_TOOLS, ...MERGE_TOOLS];
 export const TOOL_SPECS: ToolSpec[] = TOOLS.map((t) => t.spec);
 
 // The specs with every agent that is off left out, from what they say and the agents they take.

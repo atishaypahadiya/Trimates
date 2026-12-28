@@ -2,10 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { holding, moreFor, pageOnly, appSockets, askAt, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
 
@@ -55,6 +55,99 @@ describe('when the app in the VM counts as up', () => {
   });
 });
 
+describe("what a check of the app's settings refused", () => {
+  const ZOD = `ZodError: [
+  {
+    "code": "invalid_format",
+    "format": "starts_with",
+    "prefix": "pay_",
+    "path": [
+      "PAY_KEY"
+    ],
+    "message": "Invalid string: must start with \\"pay_\\""
+  },
+  {
+    "origin": "string",
+    "code": "too_small",
+    "minimum": 64,
+    "inclusive": true,
+    "path": [
+      "SESSION_SECRET"
+    ],
+    "message": "Too small: expected string to have >=64 characters"
+  }
+]
+    at /srv/app/node_modules/zod/v4/core/parse.js:14:19
+    at Module._compile (node:internal/modules/cjs/loader:1554:14) {
+  name: 'ZodError'
+}
+
+Node.js v24.1.0`;
+  const INSPECTED = `issues: [
+    {
+      code: 'too_small',
+      minimum: 5,
+      type: 'number',
+      message: 'Number must be greater than or equal to 5',
+      path: [ 'WORKERS' ]
+    },
+    { code: 'invalid_type', expected: 'string', received: 'undefined', path: [ 'REGION' ], message: 'Required' },
+    { validation: { startsWith: 'hook_' }, code: 'invalid_string', message: 'Invalid input: must start with "hook_"', path: [ 'HOOK_SECRET' ] },
+    { validation: 'url', code: 'invalid_string', message: 'Invalid url', path: [ 'SITE' ] },
+    { code: 'custom', message: 'not good enough', path: [ 'ADMIN_TOKEN' ] }
+  ]`;
+
+  it("reads zod's list as JSON and as Node prints it, each setting with its own reason", () => {
+    expect(complaints(ZOD)).toEqual([{ name: 'PAY_KEY', prefix: 'pay_' }, { name: 'SESSION_SECRET', min: 64 }]);
+    expect(complaints(INSPECTED)).toEqual([{ name: 'WORKERS', shape: 'number:5' }, { name: 'REGION', missing: true }, { name: 'HOOK_SECRET', prefix: 'hook_' }, { name: 'SITE', shape: 'url' }, { name: 'ADMIN_TOKEN', refused: true }]);
+  });
+
+  it("reads Prisma's, envalid's, joi's and class-validator's, and nothing in a log without one", () => {
+    expect(complaints('error: Environment variable not found: DATABASE_URL.\n  -->  schema.prisma:7')).toEqual([{ name: 'DATABASE_URL', missing: true }]);
+    expect(complaints('================================\n Invalid environment variables:\n    MAIL_FROM: Invalid email address\n Missing environment variables:\n    API_KEY: the key (eg. "x")\n    REGION\n================================\n    OTHER: no')).toEqual([{ name: 'MAIL_FROM', refused: true }, { name: 'API_KEY', missing: true }, { name: 'REGION', missing: true }]);
+    expect(complaints('Error: Config validation error: "JWT_SECRET" length must be at least 40 characters long')).toEqual([{ name: 'JWT_SECRET', min: 40 }]);
+    expect(complaints(' - property SITE has failed the following constraints: isUrl \n - property KEY has failed the following constraints: isString')).toEqual([{ name: 'SITE', shape: 'url' }, { name: 'KEY', missing: true }]);
+    expect(complaints('listening on 3000\nGET /path: [\'x\']')).toEqual([]);
+  });
+
+  it('says it in one line, three settings of them, never a bracket or a place in the code', () => {
+    expect(needFrom(ZOD, [])).toBe('it wants PAY_KEY to start with pay_ and SESSION_SECRET to be 64 characters or more');
+    expect(needFrom(INSPECTED, [])).toBe('it wants WORKERS to be a number of 5 or more, REGION to be set, HOOK_SECRET to start with hook_ and 2 more settings');
+    expect(needFrom("[server] TypeError: fetch failed\n    at node:internal/deps/undici/undici:13510:13", [])).toMatch(/^a request it sent while starting failed, and the VM is cut off from the internet/);
+    // The address, where the log has it.
+    expect(needFrom("TypeError: fetch failed\n  [cause]: Error: getaddrinfo ENOTFOUND files.example.com", [])).toMatch(/looked up files\.example\.com/);
+  });
+
+  it('gives the next try what was asked for, once, and never moves a database the VM runs', () => {
+    const env = { PAY_KEY: 'a', SESSION_SECRET: 'b', DATABASE_URL: 'postgresql://app:app@127.0.0.1:5432/app' };
+    const seen = { reshaped: new Set(), spared: false };
+    const more = moreFor(ZOD, { services: ['postgres'] }, env, seen);
+    expect(more.PAY_KEY).toMatch(/^pay_[0-9a-f]{44}$/);
+    expect(more.SESSION_SECRET).toMatch(/^[0-9a-f]{64}$/);
+    expect(moreFor(ZOD, { services: ['postgres'] }, env, seen)).toEqual({});
+    expect(moreFor(INSPECTED, {}, {}, { reshaped: new Set(), spared: false })).toMatchObject({ WORKERS: '5', REGION: 'trimates-made-up-region', SITE: 'http://127.0.0.1:9' });
+    expect(moreFor("{ code: 'custom', message: 'no', path: [ 'DATABASE_URL' ] }", { services: ['postgres'] }, env, { reshaped: new Set(), spared: true })).toEqual({});
+  });
+});
+
+describe('the values made for a run', () => {
+  it('makes a secret anew in every run, in the length and with the beginning it needs', () => {
+    const recipe = { env: { API_KEY: 'trimates-made-up-0123456789abcdef', APP_NAME: 'trimates-made-up-0123456789abcdef', OWN_KEY: 'theirs' }, shapes: { HOOK: 'text:50:hook_' } };
+    const [a, b] = [madeFor(recipe), madeFor(recipe)];
+    expect(Object.keys(a).sort()).toEqual(['API_KEY', 'HOOK']);
+    expect(a.HOOK).toMatch(/^hook_[0-9a-f]{45}$/);
+    expect([a.API_KEY === b.API_KEY, a.HOOK === b.HOOK, a.API_KEY === recipe.env.API_KEY]).toEqual([false, false, false]);
+  });
+
+  it('makes the two halves of a pair together, plain or in base64', () => {
+    for (const kind of ['rsa', 'ec']) {
+      const m = madeFor({ shapes: { PRIV: `${kind}-private`, PUB: `${kind}-public-base64` } });
+      const pub = createPublicKey(createPrivateKey(m.PRIV)).export({ type: 'spki', format: 'pem' });
+      expect(Buffer.from(m.PUB, 'base64').toString()).toBe(pub);
+    }
+  });
+});
+
 describe('what the app needed, from its log', () => {
   it('reads the names of missing settings in the shapes common checks print, and nothing that is not a name', () => {
     const log = [
@@ -75,7 +168,8 @@ describe('what the app needed, from its log', () => {
     expect(['DB_HOST', 'DB_PORT', 'DB_PASSWORD'].map((n) => placeholder(n, ['mysql']))).toEqual(['127.0.0.1', '3306', 'app']);
     expect(placeholder('PORT', [])).toBeUndefined();
     expect(placeholder('API_BASE_URL', [])).toBe('http://127.0.0.1:9');
-    expect(placeholder('STRIPE_SECRET_KEY', [])).toBe('trimates-made-up-stripe-secret-key');
+    expect(placeholder('STRIPE_SECRET_KEY', [])).toMatch(/^trimates-made-up-stripe-secret-key-[0-9a-f]{32}$/);
+    expect(placeholder('APP_NAME', [])).toBe('trimates-made-up-app-name');
   });
 
   it('says in one line what a person can act on', () => {
@@ -111,7 +205,7 @@ describe('what the app needed, from its log', () => {
     const recipe = { services: [], spare: ['TURBO_TOKEN', 'SET_KEY'] };
     const seen = { reshaped: new Set(), spared: false };
     expect(moreFor('MISSING_NAME is required', recipe, { SET_KEY: 'x' }, seen)).toEqual({ MISSING_NAME: 'trimates-made-up-missing-name' });
-    expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({ TURBO_TOKEN: 'trimates-made-up-turbo-token' });
+    expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({ TURBO_TOKEN: expect.stringMatching(/^trimates-made-up-turbo-token-[0-9a-f]{32}$/) });
     expect(moreFor('it stopped', recipe, { SET_KEY: 'x' }, seen)).toEqual({});
   });
 

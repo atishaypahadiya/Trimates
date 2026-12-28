@@ -73,4 +73,8 @@ describe('the form an example file shows a setting needs', () => {
     choiceIn('MODE', `const s = { MODE: Type.Enum(E) }\nconst E${' '.repeat(50_000)}:${' '.repeat(50_000)}x`);
     expect(Date.now() - t0).toBeLessThan(500);
   });
+
+  it('reads how a real value begins from a sample that says so, and no beginning from a plain word', () => {
+    expect(Object.fromEntries(exampleShapes('PAY_KEY=pay_...\nHOOK_SECRET=hook_xxxx\nBOT_KEY=sk-<your key>\nNAME=my_app\n').shapes)).toEqual({ PAY_KEY: 'text:32:pay_', HOOK_SECRET: 'text:32:hook_', BOT_KEY: 'text:32:sk-' });
+  });
 });

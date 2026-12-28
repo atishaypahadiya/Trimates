@@ -37,14 +37,17 @@ valid_recipe() {
     # Never a folder the system or Trimates uses.
     def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
-    and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
+    and (.mayFail == null or .mayFail == true) and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
     and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql"))
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
+    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
+    and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
-    and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
+    and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|url|email|number(:[1-9][0-9]{0,8})?|(base64|hex):[1-9][0-9]{0,2}|text:[1-9][0-9]{0,2}(:[A-Za-z][A-Za-z0-9_.-]{0,11})?|(rsa|ec)-(private|public)(-base64)?)$")))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
     and (.beside == null or .beside == true)
@@ -568,10 +571,19 @@ install_stage() {
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
     # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
-    phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"
+    if [[ $(recipe .mayFail) == true ]]; then phase build build_or_go_on "$app" "${envs[@]}"
+    else phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
+}
+
+# A step the app may start without. That it failed goes to start.mjs, which writes it beside what the app lacks.
+build_or_go_on() {
+  local app=$1; shift
+  as_app timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
+  echo "guest: that step failed, and the app is started without it" >&2
+  : > "$OUT/.unmade"
 }
 
 # What the app ships from other origins, for a fix that writes a Content-Security-Policy: its build's output
@@ -665,6 +677,10 @@ listeners() {
   jq -n --argjson port "$port" --argjson sockets "$socks" --argjson procs "$procs" '{ port: $port, sockets: $sockets, procs: $procs }'
 }
 
+# In place of the copy's own brief, which it holds with the sign-in added. By the app's user: the folder is the
+# repository's, and as that user a link in it reaches only what the app could already write.
+project_brief() { runuser -u "$APP_USER" -- sh -c 'umask 022 && cd -- "$1" && rm -f kerckhoffs.brief.json && cat > kerckhoffs.brief.json' sh "$1"; }
+
 run_stage() {
   local dir port url
   dir=$WORK/$(recipe '.dir // ""')
@@ -677,7 +693,7 @@ run_stage() {
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
   local started; started=$(now_ms)
-  /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
+  TRIMATES_UNMADE=$([[ -e $OUT/.unmade ]] && echo 1) /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
   jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local ready; ready=$(jq -r '.ready == true' "$OUT/.start")
@@ -724,9 +740,23 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$live" /srv/probe/control.json || echo "guest: the control stopped" >&2
       jq -n --arg name control --argjson ms "$(( $(now_ms) - cfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     fi
+    # What the running app was given, for the two steps that hold its database's address against it.
+    if [[ -s $OUT/.env-used ]]; then jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chmod 0644 "$live.own"; fi
+    # Two people made in the copy, before the probe: its brief says how they sign in, by names of settings that only the
+    # probe is given.
+    local -a people=()
+    if [[ $(recipe '.accounts != null') == true && -s $live.own ]]; then
+      local afrom; afrom=$(now_ms)
+      as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
+      if [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
+        while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a"); done < /srv/probe/live.env
+      fi
+      jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi
+    fi
     local from; from=$(now_ms)
     probe_exit=0
-    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
+    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin ${people[@]+"${people[@]}"} /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     if [[ -s /srv/probe/report.json ]]; then hidden_json /srv/probe/report.json "$OUT/probe.json"; fi
     # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.
@@ -734,6 +764,14 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
+    # Last of all, since it fills the tables: nothing judges the app after it.
+    if [[ $(recipe '.count != null') == true && -s $live.own ]]; then
+      echo "guest: stage count" >&2
+      local nfrom; nfrom=$(now_ms)
+      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json || echo "guest: the counting stopped" >&2
+      jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
+    fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
@@ -744,6 +782,8 @@ run_stage() {
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
+  [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
+  [[ -s $OUT/accounts.json ]] || echo 'null' > "$OUT/accounts.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
@@ -764,7 +804,7 @@ run_stage() {
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used
   chmod -R a+rX "$OUT"
 }
 

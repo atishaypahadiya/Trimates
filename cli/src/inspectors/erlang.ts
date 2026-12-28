@@ -1,4 +1,4 @@
-import { readReport } from './report.js';
+import { knownChecks, readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
 // Erlang 0.5.0, read at its v0.5.0 commit (c48948b) in packages/erlang (bin/erlang.js, lib/erlang.js,
@@ -48,6 +48,17 @@ const lastSaid = (lines: string[]) =>
       .slice(-2)
       .join(' ')).slice(0, 400);
 
+const NAME = /^[\w.$-]{1,128}$/;
+const withAbout: Shape = (written, finding) => {
+  const e = (written.erlang ?? {}) as Record<string, unknown>;
+  const name = (v: unknown) => (typeof v === 'string' && NAME.test(v) ? v : undefined);
+  const [table, payload] = [name(e.table), name(e.payload)];
+  const columns = Array.isArray(e.index) && e.index.length <= 32 && e.index.every(name) ? (e.index as string[]) : undefined;
+  // A pool with a limit on its queries and none on connecting is reported too, and is another matter.
+  const waits = e.client === 'pg' && typeof written.message === 'string' && written.message.includes('no statement_timeout or query_timeout');
+  return table || payload || waits ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}) } } : finding;
+};
+
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
@@ -59,10 +70,11 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Erlang ended without an exit code' : `Erlang ended with exit ${code}, which it never uses: ${said}`);
   // It writes the report before it prints anything, so with no report to read, what it printed vouches for
   // nothing, whatever the exit code said.
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, withAbout);
   if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
   if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
+  const known = knownChecks(run.report!, 'erlang');
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
@@ -70,5 +82,6 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
     counts: countOf(report.findings),
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
+    ...(known.length ? { known } : {}),
   };
 }

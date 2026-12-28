@@ -591,10 +591,53 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(JSON.stringify(findings)).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
     });
 
+    describe('with a switch from a sample file', () => {
+      const probed = (outcome: string, report = LIVE) => ({ appStarted: true, probeExit: 1, report: report.replace('"notes":[]', `"notes":[],"probed":[{"check":"csp-missing","method":"GET","route":"/","outcome":"${outcome}"}]`) });
+      const without = JSON.stringify({ ...JSON.parse(LIVE), findings: JSON.parse(LIVE).findings.filter((f: { detection?: string[] }) => !f.detection?.includes('live')) });
+      const files = { ...FILES, '.env.example': 'GATEKEEPER=true\n', 'server.js': 'if (process.env.GATEKEEPER) app.use(guard);\napp.listen(1);\n' };
+      const go = async (...vms: Awaited<ReturnType<Prover['run']>>[]) => {
+        const { p, seen } = inTurn(...vms);
+        const { ctx, asked } = withProver({ files }, p);
+        const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+        return { seen, facts: Object.fromEntries(asked[0]!.facts!), findings: outcome.run!.parts[0]!.findings };
+      };
+
+      it('proves what a second copy shows with the switch the other way, as the question said it might', async () => {
+        const { seen, facts, findings } = await go(probed('seen'));
+        expect(seen.map((s) => s.request.recipe.env.GATEKEEPER)).toEqual(['true', 'false']);
+        expect(facts.Runs).toContain('if what it sees may hang on GATEKEEPER');
+        expect(findings.find((f) => f.proof.state === 'proved')!.proof).toEqual({ state: 'proved', turned: 'seen on 2 copies, with GATEKEEPER=true; with GATEKEEPER=false' });
+      });
+
+      it('leaves it to the person where the switch decides it, and where the second copy does not start', async () => {
+        const other = await go(probed('seen'), probed('not-seen', without));
+        expect(other.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(other.findings)).toContain('seen on the copy with GATEKEEPER=true, but not with GATEKEEPER=false');
+        const dead = await go(probed('seen'), down('it needs A'));
+        expect(dead.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(dead.findings)).toContain('its GATEKEEPER is from .env.example');
+        expect(dead.seen).toHaveLength(2);
+      });
+    });
+
     it('gives a line of the Dockerfile it did not run as the first reason, when neither way starts it', async () => {
       const { ctx } = withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs ffmpeg')).p);
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
       expect(outcome.run!.parts[0]!.unproved).toBe("the app did not answer in the VM after npm start: it needs A. Trimates runs no apt-get install -y ffmpeg (line 4 of Dockerfile), which it may need. Following the project's Dockerfile (Dockerfile, line 7) did not start it either: it needs ffmpeg");
+    });
+
+    it('keeps on this Mac what the app printed each time it did not start, its secrets hidden, with no model to read it', async () => {
+      const { p, seen } = inTurn(down('it needs A', 'first TOKEN=hunter2hunter2'), down('it needs B', 'second'));
+      const { ctx, home } = withProver({ files: FILES }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.every((s) => s.request.log === true)).toBe(true);
+      const dir = join(home, '.trimates', 'start-logs');
+      const [file, ...more] = readdirSync(dir);
+      expect(more).toEqual([]);
+      const text = readFileSync(join(dir, file!), 'utf8');
+      expect(text).toMatch(/^Try 1: npm start\nWhat stopped it: it needs A\n\nfirst [\s\S]*\nTry 2: node dist\/main\.js\nWhat stopped it: it needs B\n\nsecond\n$/);
+      expect(text).not.toContain('hunter2');
+      expect(JSON.stringify(outcome.run!.notes)).toContain(join(dir, file!));
     });
 
     it('then runs a recipe the model works out from the project’s own lines, and keeps it whole', async () => {

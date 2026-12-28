@@ -234,6 +234,21 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
 
   const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
   const reason = lockReason(id);
+  const place = await runPlace(id, home);
+  if ('error' in place) return place;
+  const { parent } = place;
+  // Named after the project folder, so tools that read the folder's name see the project's.
+  const path = join(parent, basename(state.root) || 'checkout');
+  const hadRecords = existsSync(join(state.commonDir, 'worktrees'));
+  const made = await make(state.root, state.commonDir, path, head, reason, home, limit);
+  if ('error' in made || options.signal?.aborted) {
+    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git') || halfMade(r, path, reason), !hadRecords);
+    return 'error' in made ? made : { error: STOPPED };
+  }
+  return { ...made, id };
+}
+
+async function runPlace(id: string, home: string): Promise<{ parent: string } | { error: string }> {
   const runs = runsFolder(home, true);
   if (typeof runs !== 'string') return runs ?? { error: 'Trimates could not make a folder for the run’s checkout' };
   let parent: string;
@@ -250,15 +265,20 @@ export async function addRunWorktree(root: string, head: string, id: string, opt
     rmSync(parent, { recursive: true, force: true });
     return { error: `Trimates could not make a folder for the run’s checkout: ${(error as Error).message}` };
   }
-  // Named after the project folder, so tools that read the folder's name see the project's.
-  const path = join(parent, basename(state.root) || 'checkout');
-  const hadRecords = existsSync(join(state.commonDir, 'worktrees'));
-  const made = await make(state.root, state.commonDir, path, head, reason, home, limit);
-  if ('error' in made || options.signal?.aborted) {
-    await discard(state.commonDir, path, (r) => r.locked === reason || r.gitdir === join(path, '.git') || halfMade(r, path, reason), !hadRecords);
-    return 'error' in made ? made : { error: STOPPED };
-  }
-  return { ...made, id };
+  return { parent };
+}
+
+// An empty folder in a run's own place, for a copy of a folder git has no commit of. The sweep for runs that
+// crashed takes it away as it does a checkout's; remove takes away this one.
+export async function addRunFolder(id: string, name: string, options: Pick<WorktreeOptions, 'home'> = {}): Promise<{ path: string; remove: () => void } | { error: string }> {
+  if (!RUN_ID.test(id)) return { error: `not a run id: ${JSON.stringify(id)}` };
+  const place = await runPlace(id, options.home ?? homedir());
+  if ('error' in place) return place;
+  const path = join(place.parent, basename(name) || 'copy');
+  // The owner file has the one name the copy cannot take.
+  const at = path === join(place.parent, 'owner') ? `${path}-copy` : path;
+  mkdirSync(at, { mode: 0o700 });
+  return { path: at, remove: () => rmSync(place.parent, { recursive: true, force: true }) };
 }
 
 async function make(root: string, commonDir: string, path: string, head: string, reason: string, home: string, limit: Limit): Promise<Omit<RunWorktree, 'id'> | { error: string }> {
@@ -417,6 +437,37 @@ export async function bundleRunWorktree(wt: RunWorktree, file: string, options: 
   if (made.stopped) return { error: made.stopped };
   if (made.code !== 0) return { error: `git could not copy the run’s commit: ${firstLine(made.stderr)}` };
   return { bundled: true };
+}
+
+// The files at top, a copy in a run's own folder, as the one commit of a repository of Trimates' own beside it: what
+// nobody has committed can then go where a run's commit goes, and nothing is written to the person's .git. What it gives
+// back is a checkout of that commit, since what a copy started is told by asking git there.
+export async function commitCopy(top: string, id: string, options: WorktreeOptions = {}): Promise<RunWorktree | { error: string }> {
+  const home = options.home ?? homedir();
+  if (!ownFolder(top, id, home) || kind(top) !== 'folder') return { error: 'this copy is not one Trimates made for a run, so Trimates leaves it alone' };
+  const gitDir = join(dirname(top), '.trimates-copy.git');
+  // Named after the project folder, as a run's own checkout is.
+  const path = join(dirname(top), '.trimates-copy', basename(top));
+  const limit = { signal: options.signal, deadline: Date.now() + (options.timeoutMs ?? WORKTREE_TIMEOUT_MS) };
+  const run = (...args: string[]) => git(['--git-dir', gitDir, '--work-tree', top, '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Trimates', '-c', 'user.email=trimates@localhost', ...UNSIGNED, ...args], top, ceiling(dirname(top)), limit);
+  const failed = (r: Ran) => ({ error: r.stopped ?? `git could not keep the copy: ${firstLine(r.stderr)}` });
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const made = await git(['init', '--quiet', '--template=', `--separate-git-dir=${gitDir}`, path], dirname(top), ceiling(dirname(top)), limit);
+  if (made.code !== 0) return failed(made);
+  // Above any .gitattributes of the project's: every file goes in as it is, through no filter program.
+  mkdirSync(join(gitDir, 'info'), { recursive: true });
+  writeFileSync(join(gitDir, 'info', 'attributes'), '* -filter -text -ident -working-tree-encoding\n');
+  // --force: what the project's .gitignore names and is in the copy is there because it is tracked.
+  for (const args of [['add', '--all', '--force', '--', '.'], ['commit', '--quiet', '--no-verify', '--allow-empty', '--message', 'the folder as it stands']]) {
+    const r = await run(...args);
+    if (r.code !== 0) return failed(r);
+  }
+  const at = await run('rev-parse', '--verify', 'HEAD');
+  const head = at.stdout.trim();
+  if (at.code !== 0 || !COMMIT.test(head)) return failed(at);
+  const wt = { id, path, gitDir, commonDir: gitDir, head };
+  const out = await inCheckout(wt, ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', 'HEAD'], options);
+  return out.code === 0 ? wt : failed(out);
 }
 
 const inCheckout = (wt: RunWorktree, args: string[], options: WorktreeOptions) =>

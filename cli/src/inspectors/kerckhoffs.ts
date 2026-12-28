@@ -1,5 +1,5 @@
 import { routesOf } from '../run/control.js';
-import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
+import { FINDING_LINE, findingsFromOutput, knownChecks, readReport } from './report.js';
 import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
 
 // Kerckhoffs 0.6.0, read at its v0.6.0 commit (2a45809) in packages/kerckhoffs (bin/kerckhoffs.js and
@@ -202,6 +202,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   const failing = report.findings.some((f) => f.severity !== 'info');
   const located = locatedIn(run.report!);
   const routes = routesOf(run.report);
+  const known = knownChecks(run.report!, 'kerckhoffs');
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   const partly = partlyRead(run.report);
   if (partly) notes.push(partly);
@@ -213,5 +214,6 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     ...(notes.length ? { partial: notes.join('; ') } : {}),
     ...(located.length ? { located } : {}),
     ...(routes.length ? { routes } : {}),
+    ...(known.length ? { known } : {}),
   };
 }

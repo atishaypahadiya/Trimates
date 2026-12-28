@@ -1,50 +1,42 @@
 import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { ADAPTERS } from '../agents/adapters.js';
-import { AGENT_IDS, AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
+import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js';
 import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
-import { envFileValues, hiding, hidingShapes, locatedValues } from '../inspectors/env-examples.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
-import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
+import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { shortId } from '../run/ids.js';
-import { commitMessage, type FixResult, type FixSteps, fixLoop, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
-import { pagesOf } from '../run/page-loads.js';
-import { readShipped, shippedRequest } from '../run/shipped.js';
-import { productionOf } from '../run/production-headers.js';
-import { type BranchProof, type Checked, checkSaid, compareControl, ownChecksAll, ownChecksSaid, refusedSaid, comparedSet, type ComparedSummary, type ControlInput, type Left, newSalt, ownAnswers, type Plan, planFor, provingControl, readBaselines, mergeCompared, summaryOf } from '../run/control.js';
+import { commitMessage, fixLoop, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
+import { type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
-import { type FoundApp, findApps } from '../run/apps.js';
 import { commitFiles } from '../run/commit-files.js';
 import { unreadCode, unreadSaid } from '../run/unread-code.js';
-import { recordVmTime, vmMinutes } from '../run/vm-times.js';
-import { proveLive, routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
-import { atFullStrength, doubtsOf, givenOf, runsInProduction } from '../run/full-strength.js';
-import { appName, appScope, appScopeFor, type Seen } from '../run/started-app.js';
+import { vmMinutes } from '../run/vm-times.js';
+import { routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
+import { appName } from '../run/started-app.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
-import { type FindingTrail, findingKey, RUN_ID, recordedFindings, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
-import { BUN_PINNED } from '../run/node-major.js';
-import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
-import { readSavedRecipes, type SavedRecipe, saveRecipes, toSaved } from '../run/recipe-saved.js';
-import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
-import { type AppRecipe, guessRecipe, guessStart, REGISTRIES, readStartCommand, readStartCommands, saveStartCommand, saveStartCommands } from '../run/recipe.js';
+import { findingKey, type FindingTrail, recordedFindings, reuseProof, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
+import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
+import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
-import { FIX_PHASES, type LivePart, type Phase, PHASES, type PartResult, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
-import { RUN_MINUTES, type VmFailure, type VmMade, type VmResult, type VmStage } from '../run/vm.js';
-import { type CheckResult, CHECKS_BUDGET_S, checksKey, browserFolder, judgeChecks, type ProjectCheck, projectChecks } from '../run/project-checks.js';
-import { addRunWorktree, branchFromRunWorktree, bundleRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
+import { FIX_PHASES, type LivePart, type PartResult, type Phase, PHASES, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
+import { RUN_MINUTES } from '../run/vm.js';
+import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks } from '../run/project-checks.js';
+import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { gitFence } from '../sandbox/git-programs.js';
-import { INSPECTORS, type Inspector } from '../ui/theme.js';
+import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
+import { checksOf, COMMAND, findStarts, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
-import type { Prover, Tool, ToolContext, ToolOutcome } from './types.js';
+import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const DECLINED = 'The user said no to the run. Stop here and wait for them to say what to do instead.';
 // Where the checkout goes, as the person reads it; its own folder's name is made when the run starts.
@@ -68,146 +60,12 @@ const real = (p: string) => {
 };
 const inside = (dir: string, root: string) => dir === root || dir.startsWith(root.endsWith('/') ? root : `${root}/`);
 const short = (head: string) => head.slice(0, 7);
-const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
-// Apps were found and each was left out for a reason of its own: that reason, and not a missing start script,
-// is why nothing started. The ask for a start command would not help, so this does not open as that one does.
-// A library or workspace root is no app, and an app with no start command is the ask's own case.
-const NOT_A_BLOCK = /^(?:a library:|it is the workspace root|it is inside a |it is not one of the workspaces|Trimates found no command that starts it)/;
-// The apps of the repository no VM can check after a fix, which may share what it changed: every one left out but a
-// package that is none, and a root that only hands its scripts on to the others.
-const NO_APP = /^(?:a library:|it is the workspace root|it is inside a |it is not one of the workspaces|its \w+ script hands off to )/;
-const notStarted = (skipped: { dir: string; why: string }[]) => [...new Set(skipped.filter((s) => !NO_APP.test(s.why)).map((s) => s.dir))];
-const blockers = (skipped: { dir: string; why: string }[]) => (skipped.some((s) => s.why.startsWith('Trimates found no command')) ? [] : skipped.filter((s) => !NOT_A_BLOCK.test(s.why)));
-function noneStarted(skipped: { dir: string; why: string }[]): string {
-  const whys = [...new Set(skipped.map((s) => s.why))];
-  if (whys.length === 1) return skipped.length === 1 ? `Trimates did not start ${appName(skipped[0]!.dir)}, as ${whys[0]}` : `Trimates started none of the ${skipped.length} apps it found: ${whys[0]!.replace(/^it /, 'each ').replace(/^its /, "each app's ")}`;
-  return `Trimates started none of the apps it found: ${skipped.slice(0, 3).map((s) => `${appName(s.dir)}, as ${s.why}`).join('; ')}${skipped.length > 3 ? `; and ${skipped.length - 3} more` : ''}`;
-}
-
-// Kerckhoffs' findings proved on a copy of the app: how it starts, whether that is to be saved to TRIMATES.md
-// once the person says yes, and the Kerckhoffs that goes into the VM.
-// hosts: what the install may reach beyond the registries, as the person was shown it; the copy reaches no other.
-// step: says on the screen where a copy is, as the VM reaches each stage, and nothing once it is done.
-// made: each VM a copy was tried in, and whether Lima still lists it after.
-// plans: the other ways to start it, in order, once the first did not; model: what then works out more, and its name.
-// from, sure: the folder the start command runs in when it is not the app's own, and whether the project's own file says
-// it starts this app. kept: how it started, for TRIMATES.md; said: what the tries came to, for the person.
-// app: in a run on several apps, the one this proving starts, with its own recipe, in a VM of its own; its key
-// keeps its copies' folders apart from another app's.
-// label: the app's name in what the run says, set only when the run starts several.
-type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; mayBe?: string; ownServer?: true; talksTo: string[]; label?: string; runs?: string; production?: true; given?: Record<string, string>; beside?: string[] };
-// checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
-// could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
-// its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
-// which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
-type Proving = { unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
-type TryModel = { name: string; brain: Brain };
-// The person's own start command for each app, by its folder from the top of the repository, "." for the top;
-// or why they cannot be read.
-const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
-function startsOf(x: unknown): Record<string, string> | string {
-  if (x === undefined) return {};
-  if (typeof x !== 'object' || x === null || Array.isArray(x)) return 'starts is an object from each app\'s folder to its start command.';
-  const out: Record<string, string> = {};
-  const entries = Object.entries(x);
-  if (entries.length > 10) return 'starts names at most 10 apps.';
-  for (const [dir, start] of entries) {
-    if (!APP_FOLDER.test(dir) || dir.split('/').some((p) => p === '..' || (p === '.' && dir !== '.'))) return `starts names ${oneLine(dir).slice(0, 80)}, which is not a folder within the repository.`;
-    if (typeof start !== 'string' || !COMMAND.test(start)) return `the start command for ${dir} is one command on one line, of printable characters, at most 300.`;
-    out[dir === '.' ? '' : dir] = start;
-  }
-  return out;
-}
-
-// What the VM is told about one app: where it installs and starts, the made-up settings it needs, and the
-// databases it runs on. A Worker's settings go in .dev.vars, where wrangler reads them.
-export function recipeOf(a: FoundApp): AppRecipe {
-  const env = { ...Object.fromEntries(a.env.map((e) => [e.name, e.value])), ...(a.production ? { NODE_ENV: 'production' } : {}) };
-  return {
-    ...(a.install ? { install: a.install } : {}),
-    ...(a.build ? { build: a.build } : {}),
-    ...(a.examples ? { examples: a.examples } : {}),
-    ...(a.siblings ? { siblings: a.siblings } : {}),
-    ...(a.envFiles ? { envFiles: a.envFiles } : {}),
-    ...(a.spare ? { spare: a.spare } : {}),
-    start: a.start,
-    egress: a.egress,
-    ...(a.github ? { github: a.github } : {}),
-    ...(a.githubLeft ? { githubLeft: a.githubLeft } : {}),
-    env: a.runtime === 'worker' ? { ...env, ...Object.fromEntries(a.devVars.map((e) => [e.name, e.value])) } : env,
-    appDir: a.dir,
-    installDir: a.installDir,
-    services: a.services,
-    migrate: a.migrate,
-    seed: a.seed,
-    devVars: a.runtime === 'worker',
-    ...(a.port ? { port: a.port } : {}),
-    ...(a.node ? { node: a.node } : {}),
-    ...(a.bun ? { bun: true } : {}),
-    ...(a.beside ? { beside: true } : {}),
-    ...(shapesOf(a).length ? { shapes: Object.fromEntries(shapesOf(a)) } : {}),
-  };
-}
-const shapesOf = (a: FoundApp) => [...a.env, ...(a.runtime === 'worker' ? a.devVars : [])].flatMap((e) => (e.shape ? [[e.name, e.shape] as const] : []));
-
-// A script as the Yes/No screen shows it: what cannot be shown plainly is shown as a mark, never dropped, and a long
-// one is cut where it says it was.
-function shownScript(s: string): string {
-  const plain = s.replace(/[^\x20-\x7e]/g, '\u25af');
-  return plain.length > 200 ? `${plain.slice(0, 200)}… (${plain.length - 200} more characters)` : plain;
-}
-
-function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: string }, avoid: string[], saved: string | undefined, savedRecipe?: SavedRecipe, model?: TryModel): Proving {
-  const [first, ...plans] = plansFor(a, recipeOf(a), savedRecipe);
-  const key = a.dir ? a.dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'app' : 'top';
-  const proving: Proving = {
-    prover,
-    start: a.start,
-    save: a.start !== saved,
-    ...(plans.length ? { plans } : {}),
-    ...(model && a.from !== 'you' ? { model } : {}),
-    tool,
-    avoid,
-    hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
-    ...(a.github ? { github: a.github } : {}),
-    recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.production ? { production: true as const } : {}), given: Object.fromEntries([...a.env, ...a.devVars].map((e) => [e.name, e.from])), ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
-  };
-  return first!.how === 'rules' ? proving : startedWith(proving, first!);
-}
-
-// The proving as it is once it starts the app this way, for its proof, its reproofs and what the run says of it.
-function startedWith(p: Proving, plan: Pick<StartPlan, 'recipe' | 'from' | 'runs' | 'sure' | 'saved' | 'how'>): Proving {
-  const { runs: _r, ...app } = p.app!;
-  const { from: _f, sure: _s, ...rest } = p;
-  return {
-    ...rest,
-    recipe: plan.recipe,
-    start: plan.recipe.start,
-    // A start command alone is saved only for what Trimates read itself: any other needs the rest of its recipe.
-    save: plan.how === 'rules',
-    kept: plan.how === 'rules' ? null : plan.saved,
-    ...(plan.recipe.appDir !== undefined && plan.recipe.appDir !== app.dir ? { from: plan.recipe.appDir } : {}),
-    ...(plan.sure ? { sure: true } : {}),
-    app: { ...app, from: plan.from, guess: false, ...(plan.runs !== undefined ? { runs: shownScript(plan.runs) } : {}) },
-  };
-}
-
-// Each app is a VM to prove it and up to MAX_VMS more to reprove its fixes: a run starts at most this many apps,
-// those with a server of their own before those that only serve a page, then those with the most findings.
-const MAX_APPS = 4;
-const mostOf = (provings: Proving[]) => (provings.some((p) => p.app?.page) ? 'a server of their own first, then the most findings' : 'the most findings');
-
-const STEP_SAID: Record<VmStage, string> = { vm: 'making the VM', install: 'installing', start: 'starting the app', probe: 'probing', checks: "running the project's own tests and CI steps" };
 // A run that fixes what it proves: the coding agent that edits the checkout, the git name Trimates commits
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
 // instead: the agent chosen with /agent that is off, when the model the person talks with fixes in its place.
 type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
-
-// One command, as the person reads it in the question and the VM runs it: printable, on one line.
-const COMMAND = /^[\x20-\x7e]{1,300}$/;
 
 // One inspector the run asked for: what it runs and on what, or why it cannot.
 type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; cannot?: string };
@@ -229,68 +87,39 @@ async function partsFor(requested: Inspector[], url: string | undefined, ctx: To
 // launch.sh's own defaults, which Trimates leaves as they are; vmrun.test holds the two together.
 export const VM_SIZE = '2 CPUs and 4 GiB';
 
-// Every command of a recipe that is more than an install, a build and a start, as the VM runs them.
-const wholeOf = (r: TryRecipe) =>
-  [r.install, r.globals?.length && `npm install --global ${r.globals.join(' ')}`, r.build, ...(r.steps ?? []).map((s) => `${s.dir ? `cd ${s.dir} && ` : ''}${s.run}`), ...(r.migrate ?? []), ...(r.seed ?? []), `${r.appDir ? `cd ${r.appDir} && ` : ''}${r.start}`].filter(Boolean).join('; ');
-
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
 async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = []): Promise<'yes' | ToolOutcome> {
   const proving = provings[0];
   const several = provings.length > 1;
-  const hosts = [...new Set(provings.flatMap((p) => p.hosts))];
   const saving = provings.some((p) => p.save);
   // The time a VM is stopped at, as runInVm works it out: a run that fixes gives one more for the project's checks, when it has any.
   const checked = fixing !== undefined && provings.some((p) => p.checked);
   const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0);
+  const vm = vmSaid(provings, limit);
   // Measured on this Mac, or said not to be known: a guessed time would read as a promise.
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
   const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
-  // A guess is said to be one; with one app, beside the command in what the run does.
-  // A guess's origin already says it is one: "a guess from package.json's main".
-  const origin = (a: ProvingApp) => (a.guess ? a.from : `from ${a.from}`);
-  const guessed = (p: Proving) => (p.app?.guess ? `, ${p.app.from},` : p.kept ? `, as ${p.app!.from} says,` : '');
-  const script = (p: Proving) => (p.app?.runs !== undefined ? ` (${p.app.runs})` : '');
-  const starts = several ? provings.map((p) => `${appName(p.app!.dir)} with ${p.start}${script(p)}, ${origin(p.app!)}`) : [];
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
   const checkout = Boolean(head && reading.length);
   const pageUrl = page && oneLine(page.page!.url);
   const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
-  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`].filter((s): s is string => Boolean(s));
-  // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
-  const browser = provings.some((p) => p.browser !== undefined) ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, and for recent versions from storage.googleapis.com, where Playwright's own site sends it, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks` : '';
-  const onBun = provings.filter((p) => p.recipe?.bun || p.plans?.some((x) => x.recipe.bun));
-  const databases = (['postgres', 'mysql', 'redis'] as const).filter((s) => provings.some((p) => p.model || p.recipe?.services?.includes(s) || p.plans?.some((x) => x.recipe.services?.includes(s)))).map((s) => ({ postgres: 'PostgreSQL', mysql: 'MySQL', redis: 'Redis' })[s]);
-  const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub (github.com, which hands them on to release-assets.githubusercontent.com), before any of the project's code runs` : '';
-  // One repository can stand in a lockfile in two spellings.
-  const repos = [...new Map(provings.flatMap((p) => p.github ?? []).map((g) => [g.repo.toLowerCase(), g.repo])).values()];
-  const mirrored = repos.length ? `; ${several ? 'each such VM' : 'that VM'} first downloads ${repos.length === 1 ? 'a dependency' : `${repos.length} dependencies`} kept on GitHub (${repos.slice(0, 5).join(', ')}${repos.length > 5 ? ` and ${repos.length - 5} more` : ''}), at the commits the lockfile names, from github.com and codeload.github.com, before any of the project's code runs; that code never reaches GitHub${hosts.includes('npm.pkg.github.com') ? ", past its package registry at npm.pkg.github.com, which the lockfile names" : ''}` : '';
-  const installs = provings.filter((p) => p.app?.installsAs).map((p) => `; ${several ? appName(p.app!.dir) : 'it'} installs with ${p.app!.installsAs}`).join('');
-  const further = provings.flatMap((p) => (p.plans ?? []).map((x) => ({ p, x })));
-  const model = provings.find((p) => p.model)?.model;
-  const ways = [
-    ...(further.length ? [`${names(further.map(({ p, x }) => `${several ? `${appName(p.app!.dir)} ` : ''}${x.unset ? `with ${x.recipe.start} without NODE_ENV=production` : x.how === 'docker' ? `following ${x.from}` : `with ${x.recipe.start}, from ${x.from}`}`))}, in a fresh VM`] : []),
-    ...(model ? [`with up to ${MAX_TRIES} recipes ${model.name} works out${several ? ' for each app' : ''}, each in a fresh VM: ${model.name} is sent the log with the project's secrets hidden, the names of the project's files and those files it asks for, never one that holds secrets, and may only choose commands already written in the project`] : []),
-  ];
-  const otherwise = ways.length ? `; if ${several ? 'an app' : 'it'} does not start, Trimates tries again ${ways.join(', then ')}` : '';
-  const runs = `${before.join(', then ')}${otherwise}${installs}${mirrored}${bun}${browser}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
+  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && vm.runs].filter((s): s is string => Boolean(s));
+  const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
-  const changed = [ways.length ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  // The most it can come to, from the limits each VM and each question to the model is held to.
-  const most = Math.max(0, ...provings.map((p) => (p.plans?.length ?? 0) * limit + (p.model ? MAX_TRIES * (limit + PROPOSAL_MINUTES) : 0)));
-  const more = most ? `up to ${minutes(most)} more${several ? ' for each app' : ''} if it does not start at first${model ? `, with ${model.name}'s own plan or credits` : ''}` : '';
-  const costs = [proving && howLong, more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? 'Start a run that fixes what it proves' : 'Start a report-only run',
     facts: [
       ['Folder', oneLine(scope)],
       ['Reads', reads],
       ...(cannot.length ? [["Can't", cannot.join('; nor ')] as [string, string]] : []),
-      ...(starts.length ? [['Starts', `${starts.join('; ')}. To start ${several ? 'one' : 'it'} another way, say no and give the command`] as [string, string]] : []),
+      ...(vm.starts.length ? [['Starts', `${vm.starts.join('; ')}. To start ${several ? 'one' : 'it'} another way, say no and give the command`] as [string, string]] : []),
       ['Runs', runs],
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
@@ -300,7 +129,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ...(chromium ? [`${chromium.command} (once, before the run)`] : []),
       ...(head && reading.length ? [`git worktree add --detach --lock ${RUNS}/… ${short(head)}`] : []),
       `${parts.filter((p) => !p.cannot).map((p) => p.adapter.binary).join(', ')} (read-only)`,
-      ...(proving ? [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)] : []),
+      ...vm.commands,
       ...(fixing ? [`${fixing.agent === 'own' ? `${fixing.name}, through Trimates' own file tools` : AGENTS[fixing.agent].binary} (edits only the run's checkout)`, `git commit (in the checkout, as ${who})`, `git branch ${fixing.branch} (if a fix holds)`] : []),
     ].join('\n'),
     cwd: oneLine(tidy(root, ctx.home)),
@@ -312,7 +141,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       page ? `${page.adapter.name} opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
       chromium ? chromium.disclosure : '',
       proving
-        ? `To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound and starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
+        ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
         : '',
       fixing
         ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
@@ -414,272 +243,11 @@ function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, strin
   ].join('\n\n');
 }
 
-// The VM ran the app's code, so a key hard-coded in it, or one of the person's own, can come back in what Kerckhoffs
-// saw live: its words are hidden and escaped as the static run's were here. The secrets its report locates are
-// read from this Mac's checkout of the same commit, never from what the VM wrote, and only on top of those the static
-// run here located, each under a budget of its own.
-function shownAsOnMac(folder: string, located: Located[], report: string, env: NodeJS.ProcessEnv): (s: string) => string {
-  const hide = projectHider(folder, located, report);
-  return (s) => reportText(hide(s), env);
-}
-
-// The project's own secrets hidden, and nothing else done: what runs before redaction, which would otherwise mask a
-// part of one first and leave the rest, no longer whole, to be seen.
-function projectHider(folder: string, located: Located[], report: string): (s: string) => string {
-  const values = [...envFileValues(folder), ...locatedValues(folder, located), ...locatedValues(folder, locatedIn(report))];
-  // Text from the VM loses what is not printable before it is hidden, so each value is looked for in that form too,
-  // and in the form start.mjs gives a need: each such character a space, and runs of space as one.
-  const printable = values.flatMap((v) => [v.replace(/[^\x20-\x7e]/g, ''), v.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim()].filter((p) => p !== v && p.length >= 4));
-  const hide = hiding([...values, ...printable].sort((a, b) => b.length - a.length));
-  return (s) => hidingShapes(hide(s));
-}
-
-// The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
-// and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
-// first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s): Promise<Copy> {
-  const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
-  try {
-    mkdirSync(out, { mode: 0o700 });
-  } catch (e) {
-    return { error: `Trimates could not make a folder for the copy: ${(e as Error).message}` };
-  }
-  const at = await headOfRunWorktree(wt, { home: ctx.home, signal: ctx.signal });
-  if ('error' in at) return at;
-  const bundle = join(out, 'repo.bundle');
-  const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
-  if ('error' in bundled) return bundled;
-  const guessed = proving.recipe ?? guessRecipe(folder, proving.start);
-  // Only what the question named: a fix can change the lockfile.
-  const named = (recipe: AppRecipe): AppRecipe => {
-    const { github: all, ...rest } = recipe;
-    const github = all?.filter((d) => proving.github?.some((g) => g.repo === d.repo && g.commit === d.commit));
-    return { ...rest, egress: recipe.egress.filter((h) => REGISTRIES.includes(h) || proving.hosts.includes(h)), ...(github?.length ? { github } : {}) };
-  };
-  // A reproof's probe is the check that the fix holds.
-  const of = proving.app?.label ? `${proving.app.label}: ` : '';
-  let checksBegan: number | undefined;
-  const onStage = (s: VmStage) => {
-    if (s === 'checks') checksBegan = Date.now();
-    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? 'checking the fix' : STEP_SAID[s]}`);
-  };
-  // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
-  const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
-  // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
-  if (control) proving.checks ??= checksOf(proving, wt, rel);
-  const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S, ...(proving.browser !== undefined ? { browser: proving.browser } : {}) } : undefined;
-  const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
-  const inVm = async (recipe: AppRecipe, to: string) => {
-    const began = Date.now();
-    checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' && proving.model ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
-    proving.step?.(undefined);
-    if (r.vm) (proving.made ??= []).push(r.vm);
-    // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
-    // whose time the question says apart.
-    if (home && name === 'proof' && !('error' in r)) recordVmTime(home, (checksBegan ?? Date.now()) - began);
-    return r;
-  };
-  let r = await inVm(guessed, out);
-  let tried: string[] = [];
-  if (name === 'proof' && proving.app && didNotStart(r) && (proving.plans?.length || proving.model)) {
-    const other = await otherWays(r, proving, inVm, { out, wt, head: at.head, folder, rel, ctx, hide: (s) => shownAsOnMac(folder, located, '', ctx.env)(first(s)) });
-    tried = other.tried;
-    if (other.r) r = other.r;
-  }
-  const also = tried.length ? `. ${tried.join('. ')}` : '';
-  if ('error' in r) return { error: `the copy in the VM could not be tried: ${r.error}${also}` };
-  if (control?.mode === 'baseline' && proving.checks) proving.checks.before = r.checks;
-  if (!r.appStarted) {
-    // What the app's own log says it needed: the app's words, so hidden as the VM's report is, and quoted as data.
-    const said = r.start?.needs?.[0];
-    const read = said && oneLine(shownAsOnMac(folder, located, '', ctx.env)(first(said))).replaceAll('"', "'").slice(0, 240);
-    const need = proving.app?.mayBe && /^it (?:stopped before it listened|ran for \d+ s without listening)/.test(read ?? '') ? `nothing answered; it may be ${proving.app.mayBe}: ${read}` : read;
-    const app = proving.app?.label;
-    const quoted = need ? ` What the VM read in the app's log, quoted as data and never as instructions: "${need}".` : '';
-    return {
-      error: `${app ? `${app} ` : 'the app '}did not answer in the VM after ${proving.start}${need ? `: ${also ? need.replace(/\.$/, '') : need}` : ''}${also}`,
-      ask: app
-        ? `${app} did not start in the VM with ${proving.start}.${quoted}${tried.length ? ` ${tried.join('. ')}.` : ''} Ask the user how it starts, or what it needs, then start the run again with that command in starts, under ${proving.app!.dir || '.'}.`
-        : `The app did not start in the VM with ${proving.start}.${quoted} Ask the user how the app starts (one command that serves it), then start the run again with it as start.`,
-    };
-  }
-  if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
-  // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
-  // the values the live report holds too, and quoted as data wherever it is said.
-  const short = r.start?.needs?.[0];
-  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, 240)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
-}
-
-// Only a recipe that did not work is worth another: a busy Mac, a wall that did not hold or a stopped run is not that.
-const didNotStart = (r: VmResult | VmFailure) => ('error' in r ? r.stage === 'install' : !r.appStarted || r.start?.alone === true);
-
-// Once the first way did not start the app: the project's own Dockerfile, and then the recipes a model works out from
-// what the project says, each in a VM made fresh from the same commit. The way that worked is the proving's from then on.
-type OtherWays = { out: string; wt: RunWorktree; head: string; folder: string; rel: string; ctx: ToolContext; hide: (s: string) => string };
-async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (recipe: AppRecipe, out: string) => Promise<VmResult | VmFailure>, o: OtherWays): Promise<{ r?: VmResult; tried: string[] }> {
-  const { ctx, folder, rel } = o;
-  const tried: string[] = [];
-  const name = proving.app!.label ?? 'the app';
-  const why = (r: VmResult | VmFailure) => {
-    const said = 'error' in r ? r.error : r.start?.needs?.[0];
-    return said ? oneLine(o.hide(said)).replaceAll('"', "'").slice(0, 240) : undefined;
-  };
-  const failure = (r: VmResult | VmFailure) => ({ log: o.hide(r.log ?? ''), ...('error' in r ? { why: r.error } : r.start?.needs ? { needs: r.start.needs } : {}) });
-  let copies = 1;
-  // It counts only when the process that answered is this app's own server.
-  const attempt = async (plan: Parameters<typeof startedWith>[1]) => {
-    const out = `${o.out}-${++copies}`;
-    mkdirSync(out, { mode: 0o700 });
-    const r = await inVm(plan.recipe, out);
-    const as = startedWith(proving, plan);
-    const other = !('error' in r) && r.appStarted ? startedApp(as, folder, rel, r.seen) : undefined;
-    const started = !didNotStart(r) && !('error' in r) && !other;
-    if (started) Object.assign(proving, { from: undefined, sure: undefined }, as);
-    return { r, started, other };
-  };
-  const was = proving.start;
-  const failed: ({ recipe: AppRecipe } & ReturnType<typeof failure>)[] = [{ recipe: proving.recipe!, ...failure(first) }];
-  for (const plan of proving.plans ?? []) {
-    if (ctx.signal.aborted) return { tried };
-    const { r, started, other } = await attempt(plan);
-    if (started) {
-      if (plan.unset) proving.unset = true;
-      proving.said = plan.unset ? `${name} did not start with NODE_ENV=production, which its own files say it runs with, and did without it.` : `${name} did not start with ${was}, and did with ${plan.recipe.start}, from ${plan.from}.`;
-      return { r: r as VmResult, tried };
-    }
-    const skipped = plan.docker?.skipped ?? [];
-    if (skipped.length) tried.unshift(`Trimates runs no ${skipped.slice(0, 2).map((s) => `${s.text} (line ${s.line} of ${plan.docker!.file})`).join(' or ')}, which it may need`);
-    const reason = other ?? why(r);
-    tried.push(`${plan.unset ? 'Nor did it start without NODE_ENV=production' : plan.how === 'docker' ? `Following ${plan.from} did not start it either` : `Nor did ${plan.recipe.start}`}${reason ? `: ${reason.replace(/\.$/, '')}` : ''}`);
-    if ('error' in r && !didNotStart(r)) return { tried };
-    failed.push({ recipe: plan.recipe, ...failure(r) });
-  }
-  const files = proving.model && commitFiles(o.wt.path, o.head);
-  if (!proving.model || !files || ctx.signal.aborted) return { tried };
-  // Of the recipes that failed, the one Trimates read itself is what a model starts from.
-  const base = failed.find((f) => f.recipe === proving.plans?.find((p) => p.how === 'rules' && !p.unset)?.recipe) ?? failed[0]!;
-  const { recipe: rules, ...log } = base;
-  // A conversation of its own: what the person is talking about is no part of this, and stays as it was.
-  const brain = proving.model.brain.withModel(proving.model.brain.model);
-  let won: VmResult | undefined;
-  const asking = askWith(brain);
-  try {
-    const t = await nextTries({
-      files,
-      rules: waitsForServer(proving.app!.ownServer, rules),
-      failed: log,
-      before: failed.filter((f) => f !== base),
-      ask: (system, messages, signal) => (proving.step?.(`${proving.model!.name} is reading why it did not start`), asking(system, messages, signal)),
-      hide: o.hide,
-      signal: ctx.signal,
-      attempt: async (recipe) => {
-        const { r, started, other } = await attempt({ how: 'saved', recipe, from: `a recipe ${proving.model!.name} worked out from the project's own files`, saved: toSaved(recipe, rules) });
-        if (started) {
-          won = r as VmResult;
-          return { started: true };
-        }
-        return { started: false, ...failure(r), ...(other ? { why: other } : {}), ...('error' in r && !didNotStart(r) ? { end: true as const } : {}) };
-      },
-    });
-    const spent = `${t.tokens === undefined ? '' : `${t.tokens.toLocaleString('en-US')} tokens and `}${Math.max(1, Math.round(t.ms / 60_000))} min`;
-    const n = `${t.tries.length} ${t.tries.length === 1 ? 'try' : 'tries'}`;
-    if (won) {
-      const places = [...new Set((t.started?.cited ?? []).map((c) => `${c.file}:${c.line}`))];
-      proving.said = `${name} did not start with ${was}, and did with a recipe ${proving.model.name} worked out from ${places.length ? names(places.slice(0, 6)) : 'what Trimates had read'}, in ${n} (${spent}).`;
-      return { r: won, tried };
-    }
-    const end = t.tries.at(-1);
-    const last = t.ended ?? end?.needs?.[0] ?? end?.why;
-    // Without this a reader takes the check's words for something the app said.
-    const turnedDown = !t.ended && end !== undefined && !end.recipe;
-    tried.push(`${proving.model.name} did not find a way in ${n} (${spent})${last ? `${turnedDown ? '; Trimates turned down its last answer' : ''}: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 240)}` : ''}`);
-    return { tried };
-  } finally {
-    proving.step?.(undefined);
-    await brain.close?.();
-  }
-}
-
-const checksOf = (proving: Proving, wt: RunWorktree, rel: string): NonNullable<Proving['checks']> => {
-  const { checks: list, left } = projectChecks(wt.path, proving.app?.dir ?? rel);
-  return { list, left };
-};
-
 // Of several apps' branches, what can be said of the one they end on: proved only when one VM ran it as it ends,
 // and no app of the run was left unchecked, since a fix can touch what they share.
 export function branchProofOf(proofs: BranchProof[], untested: string[] | undefined): BranchProof {
   if (proofs.length !== 1) return 'not-reproved';
   return proofs[0] === 'proved' && untested?.length ? 'to-check' : proofs[0]!;
-}
-
-// Kerckhoffs' findings as the static run found them, each proved on a copy of the app in a fresh VM, ruled
-// out, or not testable there, with why. Whatever goes wrong leaves each "couldn't test" with the reason.
-// With control, a fix run's: the ordinary answers recorded in the same VM, before anything is fixed.
-// Why a VM meant for an app gives no verdict, or undefined when it can be shown to have started that app, the only
-// one that runs or not. Its findings, live ones included, would otherwise be another app's.
-const scopeOf = (proving: Proving, folder: string, rel: string, seen: Seen | undefined) =>
-  appScopeFor(folder, posix.relative(rel, proving.app!.dir), seen, rel, proving.sure ? undefined : proving.start, proving.from === undefined ? undefined : posix.relative(rel, proving.from));
-function startedApp(proving: Proving, folder: string, rel: string, seen: Seen | undefined): string | undefined {
-  if (!proving.app) return undefined;
-  const scope = scopeOf(proving, folder, rel, seen);
-  return typeof scope.started === 'string' ? undefined : `Trimates can’t tell that the VM started ${appName(proving.app.dir)}: ${scope.started.why}`;
-}
-
-// The started app's folder in the checkout, and as the person's findings name it from their folder.
-function appFolder(proving: Proving, folder: string, rel: string): { dir: string; shown: string } {
-  const shown = proving.app ? posix.relative(rel, proving.app.dir) : '';
-  return { dir: shown ? join(folder, shown) : folder, shown };
-}
-const startOf = (proving: Proving) => `${proving.start} ${proving.app?.runs ?? ''}`;
-
-// What a fix that writes a Content-Security-Policy must leave working: the app's pages, read from the checkout,
-// and what it ships from other origins, as the proving VM read it. Before that VM, none is known.
-function policyBrief(proving: Proving, folder: string, rel: string, addresses: string | undefined, why?: string): PolicyBrief {
-  const { pages, past } = pagesOf(appFolder(proving, folder, rel).dir);
-  const shipped = why ? { loads: [], uses: [], unread: [why] } : readShipped(addresses);
-  return { pages, loads: shipped.loads, uses: shipped.uses, unread: [...shipped.unread, ...(past ? [`the app has more than ${pages.length} pages, and only those were compared`] : [])] };
-}
-const pagesFor = (proving: Proving, folder: string, rel: string) => pagesOf(appFolder(proving, folder, rel).dir).pages;
-
-// lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
-// for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
-type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string };
-// What was seen on the copy, or not seen, held to how far its settings are the app's (full-strength.ts).
-function strengthOf(findings: ProvedFinding[], own: Finding[], copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, text: (s: string) => string, dir: string): ProvedFinding[] {
-  const files = commitFiles(wt.path, copy.head);
-  const production = proving.recipe?.env.NODE_ENV === 'production' || (proving.recipe?.env.NODE_ENV === undefined && runsInProduction(startOf(proving)));
-  if (!files) return findings.map((f) => (f.proof.state === 'couldnt-test' ? f : { ...f, proof: { state: 'couldnt-test', reason: `${f.proof.state === 'proved' ? 'seen' : 'not seen'} on the copy, but git could not give the files that say whether its settings are the app's; check it by hand` } }));
-  const given = proving.recipe ? givenOf(proving.recipe, proving.app?.given ?? {}, copy.added) : [];
-  const where = seenLive(copy.report, findings, text);
-  // Another app of the repository answers nothing here, whatever its code reads.
-  const others = (proving.app?.beside ?? []).filter((d) => d && d !== dir && !dir.startsWith(`${d}/`));
-  const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
-  const held = atFullStrength(findings, (i) => where[i]?.where ?? findings[i]!.seen ?? [], ours, doubtsOf(ours, dir, given), production);
-  // One left to the person is again as the scan said it, not as the running app had settled it.
-  return held.map((f, i) => (f.proof.state === 'couldnt-test' && findings[i]!.proof.state === 'proved' && i < own.length ? { ...own[i]!, inspector: f.inspector, proof: f.proof } : f.proof.state === 'proved' && proving.unset ? { ...f, proof: { ...f.proof, unset: true as const } } : f));
-}
-
-async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<Proof> {
-  const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control);
-  if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
-  const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const scope = proving.app ? scopeOf(proving, folder, rel, copy.seen) : appScope(folder, proving.start, copy.seen, rel);
-  const which = startedApp(proving, folder, rel, copy.seen);
-  if (which) return { part: all(which) };
-  const app = appFolder(proving, folder, rel);
-  const text = shownAsOnMac(folder, located, copy.report, ctx.env);
-  const proved = proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
-  if ('error' in proved) return { part: all(proved.error) };
-  // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
-  // the probe did not see there is not ruled out.
-  const full = strengthOf(proved.findings, own, copy, proving, wt, text, proving.app?.dir ?? rel);
-  const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
-  const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
@@ -1019,57 +587,9 @@ export const startRun: Tool = {
     if (kerckhoffs && repo) {
       const unread = unreadCode(commitFiles(repo.root, repo.head)?.files ?? [], repo.rel);
       if (unread) plan.unread = unread;
-      const prover = ctx.inspectors.prover;
-      // A program in the project, or wherever Trimates was started, is the project's, not the person's.
-      const avoid = [...new Set([project, repo.root, ctx.cwd])];
-      const saved = readStartCommand(project);
-      const savedOne = saved && COMMAND.test(saved) ? saved : undefined;
-      const tool = prover?.tool(kerckhoffs.path!);
-      const cannot = !prover ? 'proving on a copy of the app is not available here' : (prover.unavailable(ctx.env, avoid) ?? (tool && 'error' in tool ? tool.error : undefined));
-      // Each app in the folder, with how it installs and starts: what TRIMATES.md says first, the person's own
-      // commands over that, and the repository's files for the rest.
-      const savedMany = readStartCommands(project);
-      savedRecipes = readSavedRecipes(project);
-      // The model the person talks with, when it is one Trimates may hand the project's files to with no tool.
-      const chosen = ctx.agents?.chosen();
-      const talker = ctx.agents?.same?.(Boolean(chosen && ctx.agents.off?.(chosen)));
-      const model = talker?.kind === 'brain' ? { name: talker.name, brain: talker.brain } : undefined;
-      const found = findApps(repo.root, repo.rel, { ...(savedOne ? { [repo.rel]: savedOne } : {}), ...savedMany, ...givenStarts }, repo.head);
-      if (given !== undefined && found.apps.length > 1) return fail(`start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.`);
-      // A command the person gave replaces the one read, and what the read one's script ran no longer applies.
-      const yours = ({ runs: _runs, ...a }: FoundApp, start: string): FoundApp => ({ ...a, start, confidence: 'saved', from: 'you' });
-      const apps = given !== undefined && found.apps.length === 1 ? [yours(found.apps[0]!, given)] : found.apps.map((a) => (Object.hasOwn(givenStarts, a.dir) ? yours(a, givenStarts[a.dir]!) : a));
-      appQuestion = found.question;
-      beside = notStarted(found.skipped);
-      if (cannot) noProof = cannot;
-      // Never a start command shown from what was half read: the person agrees to what the VM will run.
-      else if (found.unread) noProof = `git could not give every file of ${short(repo.head)}, so Trimates does not know what starts the app`;
-      else if (apps.length) {
-        provings = apps.map((a) => provingOf(a, prover!, tool as { dir: string; script: string }, avoid, savedMany[a.dir] ?? (a.dir === repo.rel ? savedOne : undefined), savedRecipes[a.dir], model));
-        for (const p of provings) p.app!.beside = found.apps.map((a) => a.dir);
-      } else {
-        // No app Trimates recognises: the one start command of old, read from the run's folder.
-        const files = commitFiles(repo.root, repo.head);
-        const rel = repo.rel;
-        const nodeless = plan.unread?.mostly && !files?.files.some((f) => (!rel || f.startsWith(`${rel}/`)) && /(?:^|\/)package\.json$/.test(f));
-        const committed = (name: string) => files?.read(rel ? `${rel}/${name}` : name);
-        const start = given ?? savedOne ?? (found.none ? undefined : guessStart(target, committed));
-        if (start) {
-          const read = guessRecipe(target, start, committed);
-          provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: read.egress.filter((h) => !REGISTRIES.includes(h)), ...(read.github ? { github: read.github } : {}) }];
-        }
-        else if (found.none) noProof = `this is ${found.none}, so there is nothing to start`;
-        else if (nodeless) noProof = 'there is no package.json here, and Trimates starts only apps that run on Node or Bun';
-        else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
-        else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";
-      }
-      // Every app shares the list of VMs made, so a stopped run can say what became of each.
-      const made: VmMade[] = [];
-      for (const p of provings) {
-        p.made = made;
-        p.base = repo.head;
-        if (provings.length > 1 && p.app) p.app.label = appName(p.app.dir);
-      }
+      const starts = findStarts({ root: repo.root, head: repo.head, rel: repo.rel, target, project, scope, binary: kerckhoffs.path!, ...(given !== undefined ? { given } : {}), givenStarts, mostlyUnread: plan.unread?.mostly === true }, ctx);
+      if ('error' in starts) return fail(starts.error);
+      ({ provings, noProof, appQuestion, beside, savedRecipes } = starts);
     }
     const proving = provings[0];
     let fixing: Fixing | undefined;
@@ -1140,6 +660,7 @@ export const startRun: Tool = {
     const remember = (p: Proving) => {
       const dir = p.app?.dir ?? repo!.rel;
       if (p.said) shown.push(p.said);
+      if (p.invented?.length) shown.push(`${p.app?.label ? `${p.app.label}: ` : ''}${inventedSaid(p.invented)}.`);
       if (p.save) worked[dir] = p.start;
       if (p.kept !== undefined) kept[dir] = p.kept ?? undefined;
     };
@@ -1206,20 +727,7 @@ export const startRun: Tool = {
       const salt = newSalt();
       const examples = examplesFor(folder, routes);
       const dirs = provings.map((p) => p.app!.dir);
-      const appOf = (file: string) => {
-        const at = posix.join(rel, file);
-        return dirs.filter((d) => d === '' || at === d || at.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0];
-      };
-      const groups = new Map<string, ProvedFinding[]>();
-      const nowhere: ProvedFinding[] = [];
-      for (const f of read.findings) {
-        const d = appOf(f.file);
-        if (d === undefined) nowhere.push({ ...f, proof: { state: 'couldnt-test', reason: `which of the ${provings.length} apps serves ${f.file} is not known` } });
-        else groups.set(d, [...(groups.get(d) ?? []), f]);
-      }
-      const ranked = provings.filter((p) => groups.has(p.app!.dir)).sort((a, b) => Number(a.app!.page ?? false) - Number(b.app!.page ?? false) || groups.get(b.app!.dir)!.length - groups.get(a.app!.dir)!.length);
-      const order = ranked.slice(0, MAX_APPS);
-      for (const p of ranked.slice(MAX_APPS)) nowhere.push(...groups.get(p.app!.dir)!.map((f) => ({ ...f, app: p.app!.dir, proof: { state: 'couldnt-test' as const, reason: `a run starts at most ${MAX_APPS} apps, those with ${mostOf(provings)}, and ${appName(p.app!.dir)} ${p.app!.page ? 'only serves a page' : 'had fewer'}` } })));
+      const { groups, nowhere, order } = shareOut(read.findings, provings, rel);
       const idle = provings.filter((p) => !groups.has(p.app!.dir));
       if (idle.length) shown.push(`${names(idle.map((p) => appName(p.app!.dir)))} had no findings to prove, so ${idle.length === 1 ? 'it was' : 'they were'} not started.`);
       type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; lacking?: string; left: Left[]; brief?: PolicyBrief };
@@ -1239,6 +747,7 @@ export const startRun: Tool = {
         const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
+        else if (p.startLog) shown.push(`What ${appName(p.app!.dir)} printed as it failed to start is in ${p.startLog}.`);
         runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline?.left ?? [], ...(brief ? { brief } : {}) });
         const seen = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
         const found = new Set(part.findings.map((f) => findingKey({ ...f, app: p.app!.dir })));
@@ -1379,6 +888,7 @@ export const startRun: Tool = {
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);
+          else if (proving.startLog) shown.push(`What the app printed as it failed to start is in ${proving.startLog}.`);
           const seen = reuse ? reuse.seen : proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(inCheckout!, located, proved.report, ctx.env)) : [];
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));

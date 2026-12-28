@@ -1,3 +1,5 @@
+import { recipeOf } from '../tools/on-copy.js';
+import { plansFor } from './start-plans.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -845,8 +847,79 @@ describe('files shaped to stall the reading', () => {
   });
 });
 
-describe('a copy as strong as the app', () => {
-  const byName = (a: FoundApp) => Object.fromEntries(a.env.map((e) => [e.name, e.value]));
+describe('a step only the project’s Dockerfile names', () => {
+  const app = (scripts: Record<string, string>, docker: string) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'src/a.js': 'app.listen(1);\n', Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\n${docker}` }), '', {}));
+
+  it('makes what the start script runs, where there is no build script', () => {
+    const made = app({ start: 'node dist/api/main', 'build:production': 'nx build', 'build:docs': 'x' }, 'RUN npm run build:production\nWORKDIR /app/dist/api\nCMD node main');
+    expect(made).toMatchObject({ start: 'npm start', build: 'npm run build:production', docker: { startDir: 'dist/api' } });
+    expect(made.mayFail).toBeUndefined();
+  });
+
+  it('leaves an app alone whose built files the repository holds', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node dist/a.js', 'build:all': 'x' }, dependencies: { express: '1' } }), 'dist/a.js': 'app.listen(1);\n', Dockerfile: 'FROM node\nRUN npm run build:all\nCMD node dist/a.js\n' };
+    expect(only(findApps(repo(files), '', {})).build).toBeUndefined();
+  });
+
+  it('makes the files the source reads, and builds nothing else for it', () => {
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js', 'build:docs': 'x' }, 'RUN npm run gen:all && npm run build:docs\nCMD node src/a.js')).toMatchObject({ build: 'npm run gen:all', mayFail: true });
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js' }, 'CMD node src/a.js').build).toBeUndefined();
+  });
+});
+
+describe('the project’s production command', () => {
+  const app = (scripts: Record<string, string>, more: Record<string, string> = {}) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'a.js': 'app.listen(1);\n', ...more }), '', {}));
+  const ways = (a: FoundApp) => plansFor(a, recipeOf(a), undefined).map((p) => p.recipe.start);
+
+  it('comes before a developer’s, whichever script has it', () => {
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'node dist/a.js', build: 'tsc' })).toMatchObject({ start: 'npm run start:prod', build: 'npm run build' });
+    expect(app({ start: 'nodemon a.js', prod: 'node a.js' }).start).toBe('npm run prod');
+    expect(app({ start: 'node a.js', 'start:prod': 'pm2 start a.js' }).start).toBe('npm start');
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'nodemon --prod a.js' }).start).toBe('npm run dev');
+  });
+
+  it('is the Dockerfile’s where no script has one', () => {
+    const docker = (cmd: string) => ({ Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\nCMD ${cmd}` });
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('node a.js')))).toEqual(['node a.js', 'npm run dev']);
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('npx nodemon a.js')))).toEqual(['npm run dev', 'npx nodemon a.js']);
+  });
+});
+
+describe('the settings an app checks before it starts', () => {
+  const ZOD = { express: '1', zod: '4' };
+  const byName = (a: FoundApp) => Object.fromEntries(a.env.map((e) => [e.name, e.shape ?? e.value]));
+
+  it('gives those the check asks for in the form it asks, leaves out the optional ones, and never gives a default of the code to a secret', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: ZOD }),
+      'a.js': "import { z } from 'zod';\nconst Env = z.object({\n  PAY_KEY: z\n    .string()\n    .startsWith('pay_'),\n  SESSION_SECRET: z.string().min(40),\n  JWT_SECRET: z.string().default('hunter2hunter2'),\n  TIER: z.enum(['gold', 'silver']),\n  AUTH_ENABLED: z.enum(['false', 'true']),\n  NOTE: z.string().optional(),\n});\nexport const env = Env.parse(process.env);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app)).toEqual({ PAY_KEY: 'text:32:pay_', SESSION_SECRET: 'text:40', TIER: 'gold', AUTH_ENABLED: 'true' });
+    expect(app.chosen).toEqual(['TIER']);
+    expect(JSON.stringify(app)).not.toContain('hunter2');
+  });
+
+  it('reads the check of a workspace package the app depends on, a sample beside the root, and the pair a token is signed with', () => {
+    const found = findApps(repo({
+      'package.json': pkg({ workspaces: ['apps/*', 'packages/*'] }),
+      'package-lock.json': '{"lockfileVersion":3}',
+      'deploy/.env.example': 'STORE_KEY=store_...\nUNASKED=1\n',
+      'apps/api/package.json': pkg({ name: 'api', scripts: { start: 'node a.js' }, dependencies: { express: '1', '@x/env': '*' } }),
+      'apps/api/a.js': "import { env } from '@x/env';\njwt({ secret: { public: Buffer.from(env.PUB, 'base64'),\n private: Buffer.from(env.SIGN, 'base64') }, algorithm: 'RS256' });\napp.listen(1);\n",
+      'packages/env/package.json': pkg({ name: '@x/env', dependencies: { zod: '4' } }),
+      'packages/env/index.ts': "import { z } from 'zod';\nexport const env = z.object({ PUB: z.string(), SIGN: z.string(), STORE_KEY: z.string(), LEVEL: z.string().optional() }).parse(process.env);\nif (process.env.OPEN_DOOR) open();\n",
+    }), '', {});
+    expect(byName(found.apps.find((a) => a.dir === 'apps/api')!)).toEqual({ PUB: 'rsa-public-base64', SIGN: 'rsa-private-base64', STORE_KEY: 'text:32:store_' });
+  });
+
+  it('gives Prisma the address of the VM’s own database, though the code has a default for it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { ...ZOD, '@prisma/client': '6' } }),
+      'prisma/schema.prisma': 'datasource db {\n  provider = "postgresql"\n  url = env("SHOP_DB")\n}\n',
+      'a.js': "import { z } from 'zod';\nz.object({ SHOP_DB: z.string().default('postgresql://shop:pw@shop-db:5432/shop') }).parse(process.env);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app).SHOP_DB).toBe('postgresql://app:app@127.0.0.1:5432/app');
+  });
 
   it('never takes a sample’s word for a setting that turns a protection off', () => {
     const app = only(findApps(repo({
@@ -855,6 +928,29 @@ describe('a copy as strong as the app', () => {
       'a.js': 'process.env.AUTH_DISABLED; process.env.RATE_LIMIT_ENABLED; process.env.SALES_ENABLED; app.listen(1);\n',
     }), '', {}));
     expect(byName(app)).toEqual({ AUTH_DISABLED: 'false', RATE_LIMIT_ENABLED: 'true', SALES_ENABLED: 'false' });
+  });
+
+  it('opens the address Prisma downloads from for an install of a workspace where another member needs it', () => {
+    const files = {
+      'package.json': pkg({ workspaces: ['apps/*', 'packages/*'] }),
+      'package-lock.json': '{"lockfileVersion":3}',
+      'apps/web/package.json': pkg({ name: 'web', scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'apps/web/a.js': 'app.listen(1);\n',
+      'packages/db/package.json': pkg({ name: '@x/db', scripts: { postinstall: 'prisma generate' }, dependencies: { '@prisma/client': '6' } }),
+    };
+    expect(findApps(repo(files), '', {}).apps.find((a) => a.dir === 'apps/web')!.egress).toContain('binaries.prisma.sh');
+    const { 'packages/db/package.json': _, ...without } = files;
+    expect(findApps(repo(without), '', {}).apps.find((a) => a.dir === 'apps/web')!.egress).not.toContain('binaries.prisma.sh');
+  });
+
+  it('names the addresses its code sends requests to, and none it only mentions', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'a.js': "import './load.js';\napp.listen(1);\n",
+      'load.js': "const FROM = 'https://files.shop-data.net/all.json';\nawait fetch(FROM);\n",
+      'text.js': "export const licence = 'https://licences.shop-data.org/mit';\n",
+    }), '', {}));
+    expect(app.reaches).toEqual([{ host: 'files.shop-data.net', file: 'load.js', line: 1 }]);
   });
 
   it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {

@@ -22,6 +22,9 @@ export type Finding = {
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.
   routes?: string[];
+  // What it is about, where the report says so beside its words: a table and its columns, the kind of
+  // payload, or whose query it lets wait for ever.
+  about?: { table?: string; columns?: string[]; payload?: string; waits?: 'pg' };
   // Set on a finding that only says a check did not run: what was left unjudged. It is no problem found.
   notRun?: NotRun;
   // Info the inspector wants a person to look at: a finding it is not sure of, what it took on the owner's word,
@@ -53,7 +56,13 @@ export type InspectorResult = {
   located?: Located[];
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
+  // The kinds of problem its checks judge, when the report lists them.
+  known?: KnownCheck[];
 };
+
+// One check, or several that ran as one, by the rules it reports. quiet: the places it judged and found fine,
+// each with its reason; judgedNothing: it had nothing of its kind to judge, so its silence says nothing.
+export type KnownCheck = { rules: string[]; quiet: { file: string; line?: number; route?: string; reason: string }[]; judgedNothing?: true };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
 export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string };

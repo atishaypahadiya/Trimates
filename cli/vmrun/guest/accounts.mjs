@@ -1,0 +1,338 @@
+// Two people who can sign in to the copy, made by the copy itself:
+//   node accounts.mjs <recipe.live.json> <result> <folder of its own>
+// Through the app's own sign-up, with values made here for this run, or, where that does not open it, with a sign-in its
+// seed has written down. Every request goes to the app in this VM. The result says how it went and holds no value; what
+// signs in stays in the folder, for Kerckhoffs' probe and the counting.
+import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { allTables, claim, fill, refusal, rowsWith } from './count.mjs';
+
+const ROUNDS = 6;
+const MAX_ASKS = 40;
+const MAX_SHUT = 10;
+const MAX_SEED_TRIES = 8;
+const GIVEN = 3;
+const REQUEST_MS = 20_000;
+const MAX_BODY = 1024 * 1024;
+const MAX_WAIT_S = 60;
+// better-auth takes three sign-ins in ten seconds, and Kerckhoffs' two come right after these.
+const REST_MS = 11_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function send(base, { method = 'GET', path, body, session }) {
+  return new Promise((done) => {
+    const url = new URL(base);
+    const host = url.hostname.replace(/^\[|\]$/g, '');
+    if (host !== '127.0.0.1' && host !== '::1') throw new Error('the app is not on this machine');
+    const text = body === undefined ? undefined : JSON.stringify(body);
+    // The path is only ever a path: with a host of its own, new URL would have gone there.
+    const req = request({ host, port: url.port, method, path, agent: false, timeout: REQUEST_MS, headers: { host: url.host, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9', ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
+      const parts = [];
+      let size = 0;
+      const end = () => {
+        const said = Buffer.concat(parts).toString('utf8');
+        let json;
+        try {
+          json = JSON.parse(said);
+        } catch {}
+        done({ status: res.statusCode ?? 0, json, text: said, again: Number(res.headers['retry-after'] ?? res.headers['x-retry-after']), to: String(res.headers.location ?? ''), cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+      };
+      res.on('data', (d) => { size += d.length; if (size > MAX_BODY) res.destroy(); else parts.push(d); });
+      res.on('end', end);
+      res.on('close', end);
+      res.on('error', end);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => done({ status: 0, text: '', to: '', cookies: [] }));
+    req.end(text);
+  });
+}
+
+export function person(which) {
+  const tag = `${which}${randomBytes(5).toString('hex')}`;
+  return { email: `trimates-${tag}@example.com`, user: `trimates${tag}`, password: `Aa1!${randomBytes(9).toString('hex')}` };
+}
+
+// What each kind of field is given, the next one where the app did not take the first. A field of any other name is not
+// guessed at.
+const KINDS = [
+  [/mail|correo/i, (p) => [p.email]],
+  [/pass(?!port)|senha|contrase|pwd/i, (p) => [p.password]],
+  [/user_?name|login|handle|nick|identifier|usuario/i, (p) => [p.user]],
+  [/last_?name|surname|apellido|sobrenome/i, () => ['Tester']],
+  [/name|nome|nombre/i, () => ['Pat Tester']],
+  [/phone|mobile|telefon|celular/i, () => ['+15555550123', '5555550123', '15555550123']],
+  [/terms|accept|agree|consent/i, () => [true, 'true']],
+  [/birth|dob/i, () => ['1990-01-01', '1990-01-01T00:00:00.000Z']],
+  [/country/i, () => ['US']],
+  [/locale|language/i, () => ['en']],
+  [/time_?zone/i, () => ['UTC']],
+  [/company|organi[sz]ation|workspace|team|tenant/i, () => ['Pat Testing']],
+];
+export const valuesFor = (field, p) => KINDS.find(([re]) => re.test(field))?.[1](p);
+const isWho = (f) => KINDS.slice(0, 3).findIndex(([re]) => re.test(f));
+
+const SIGN_UP = ['email', 'password', 'name'];
+const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
+const SAYS_WHERE = new Set(['path', 'field', 'param', 'property', 'instancePath', 'loc', 'key', 'missingProperty']);
+// The fields an app's refusal names, as common checks of a body write them, and those it says it does not take.
+export function fieldsIn(json) {
+  const need = new Set();
+  const extra = new Set();
+  const add = (set, v) => {
+    const last = Array.isArray(v) ? v.filter((x) => typeof x === 'string').at(-1) : v;
+    const f = typeof last === 'string' ? last.split(/[/.]/).at(-1) : '';
+    if (NAME.test(f) && f !== 'body') set.add(f);
+  };
+  const walk = (v, depth) => {
+    if (depth > 6 || !v || typeof v !== 'object') return;
+    if (Array.isArray(v)) return v.slice(0, 50).forEach((x) => (typeof x === 'string' ? said(x) : walk(x, depth + 1)));
+    if (v.code === 'unrecognized_keys' && Array.isArray(v.keys)) return v.keys.forEach((k) => add(extra, k));
+    for (const [k, x] of Object.entries(v).slice(0, 50)) {
+      if (SAYS_WHERE.has(k)) add(need, x);
+      else if (/^(?:errors|fieldErrors|fields|properties)$/.test(k) && x && typeof x === 'object' && !Array.isArray(x)) Object.keys(x).forEach((f) => add(need, f));
+      if (typeof x === 'string') said(x);
+      else walk(x, depth + 1);
+    }
+  };
+  const said = (s) => {
+    // A check that writes its whole list into the message.
+    if (/^\s*[[{]/.test(s) && s.length < 20_000) {
+      try {
+        return walk(JSON.parse(s), 1);
+      } catch {}
+    }
+    for (const m of s.slice(0, 2000).matchAll(/required property '([^']{1,40})'/g)) add(need, m[1]);
+    const unknown = /^Unrecognized keys?(?:\(s\))?(?: in object)?: (.{1,400})/.exec(s);
+    if (unknown) for (const m of unknown[1].matchAll(/['"]([^'"]{1,40})['"]/g)) add(extra, m[1]);
+    for (const m of s.slice(0, 2000).matchAll(/property ([A-Za-z_]\w{0,40}) should not exist/g)) add(extra, m[1]);
+    const m = /^(?:body[/.])?["'`]?([A-Za-z_]\w{0,40})["'`]? (?:is|must|should|cannot|can't|has to)\b/.exec(s);
+    if (m && !/should not exist/.test(s)) add(need, m[1]);
+  };
+  walk(json, 0);
+  for (const f of extra) need.delete(f);
+  return { need: [...need], extra: [...extra] };
+}
+
+const ok = (r) => r.status >= 200 && r.status < 300;
+const CONFIRM = /verif|confirm|activat|check your (?:e-?mail|inbox)/i;
+
+// One POST at a time, each with the fields the last refusal asked for.
+async function fits(base, path, fields, p, session) {
+  let tried = new Map(fields.map((f) => [f, 0]));
+  // For a refusal that names no field: less than was given, then more.
+  const others = [fields.filter((f) => f !== 'name'), [...fields, 'username', 'firstName', 'lastName', 'confirmPassword', 'passwordConfirmation']];
+  let last;
+  for (let i = 0; i < ROUNDS; i++) {
+    const body = Object.fromEntries([...tried].map(([f, n]) => [f, valuesFor(f, p)[n]]));
+    last = await send(base, { method: 'POST', path, body, session });
+    if (last.status === 429 && last.again > 0 && last.again <= MAX_WAIT_S) {
+      await sleep(last.again * 1000 + 200);
+      last = await send(base, { method: 'POST', path, body, session });
+    }
+    if (ok(last)) return { r: last, fields: [...tried.keys()] };
+    if (last.status !== 400 && last.status !== 422) break;
+    const { need, extra } = fieldsIn(last.json);
+    let moved = false;
+    for (const f of extra) moved = tried.delete(f) || moved;
+    for (const f of need) {
+      const values = valuesFor(f, p);
+      if (!values) {
+        if (!tried.has(f) && need.every((x) => !tried.has(x))) return { why: `it wants ${f}, which Trimates does not make up` };
+        continue;
+      }
+      const at = tried.get(f);
+      if (at === undefined) tried.set(f, 0);
+      else if (values[at + 1] !== undefined) tried.set(f, at + 1);
+      else continue;
+      moved = true;
+    }
+    if (!moved && !need.length && others.length) {
+      tried = new Map(others.shift().map((f) => [f, 0]));
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return { why: last.status ? `it answered ${last.status}` : 'it did not answer', status: last.status, r: last };
+}
+
+// A session's token by the name of its field: at the top of the answer, where a brief can name it, or further in.
+export function tokenIn(json) {
+  const is = (k, v) => typeof v === 'string' && /^[\x21-\x7e]{16,4096}$/.test(v) && /token|jwt/i.test(k) && !/refresh|csrf|xsrf/i.test(k);
+  const top = json && typeof json === 'object' ? Object.entries(json) : [];
+  const own = top.find(([k, v]) => is(k, v));
+  if (own) return { field: own[0], value: own[1] };
+  for (const [, v] of top) if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) if (is(k, x)) return { value: x };
+  return undefined;
+}
+
+// Whether a route that turned a stranger away lets this session in. Not found, or a bad id, is past the door.
+async function opens(base, shut, session) {
+  for (const path of shut) {
+    const r = await send(base, { path, session });
+    if (r.status && r.status < 500 && r.status !== 429 && !refusal(r)?.signIn) return true;
+  }
+  return false;
+}
+
+async function enter(base, paths, p, names, shut) {
+  let why = 'the app has no route that signs in, as far as Trimates read';
+  for (const path of paths) {
+    const pass = names.find((f) => isWho(f) === 1) ?? 'password';
+    for (const who of new Set([...names.filter((f) => [0, 2].includes(isWho(f))), 'email', 'username'])) {
+      const got = await fits(base, path, [who, pass], p);
+      if (!got.fields) {
+        why = CONFIRM.test(got.r?.text ?? '') ? 'the app wants the account confirmed by a mail or a code first, and none reaches the VM' : `signing in at ${path}: ${got.why}`;
+        continue;
+      }
+      const body = Object.fromEntries(got.fields.map((f) => [f, isWho(f) === 1 ? '{password}' : [0, 2].includes(isWho(f)) ? '{username}' : undefined]));
+      const whos = got.fields.filter((f) => [0, 2].includes(isWho(f)));
+      const fixed = Object.values(body).every(Boolean) && new Set(whos.map((f) => valuesFor(f, p)[0])).size === 1;
+      const token = tokenIn(got.r.json);
+      for (const session of [got.r.cookies.length ? { cookie: got.r.cookies.join('; ') } : undefined, token ? { bearer: token.value } : undefined]) {
+        if (!session || !(await opens(base, shut, session))) continue;
+        // What a brief can say: every field one of the two, and the token at the top of the answer.
+        const live = fixed && (session.cookie || token.field) ? { method: 'POST', path, body, ...(session.bearer ? { token: token.field } : {}) } : undefined;
+        return { session, live, username: valuesFor(whos[0], p)[0] };
+      }
+      why = `signing in at ${path} answered ${got.r.status}, and what it gave opened no route that wants a sign-in`;
+    }
+  }
+  return { why };
+}
+
+const EMAIL = /['"`]([\w.+-]{1,60}@[\w-]{1,60}(?:\.[\w-]{1,30}){1,3})['"`]/g;
+const PASSWORD = /(?:hash(?:Sync|Password)?\s*\(\s*|(?:password|senha|pwd|pass)\w*["'`]?\s*[:=]\s*(?:await\s+)?(?:[\w.]+\(\s*)?)['"`]([^'"`\s$]{3,72})['"`]/gi;
+// The sign-ins a seed has written down, those that sound like an administrator's last.
+export function seeded(text) {
+  const emails = [...new Set([...text.matchAll(EMAIL)].map((m) => m[1]))].sort((a, b) => /admin|root|owner/i.test(a) - /admin|root|owner/i.test(b));
+  const passwords = [...new Set([...text.matchAll(PASSWORD)].map((m) => m[1]))].filter((p) => !/@/.test(p));
+  return emails.slice(0, 4).flatMap((email) => passwords.slice(0, 2).map((password) => ({ email, user: email, password })));
+}
+
+const OPENS = /pass_?(?:word|wd)|hash$|^(?:(?:access|refresh|session|id)_?)?token$/i;
+// Copies of a few rows, made this person's: with none, whether another may read them is a question about nothing.
+export function give(db, who) {
+  const all = allTables(db);
+  const given = [];
+  for (const users of all) {
+    const key = users.unique.find((u) => u.key && u.cols.length === 1);
+    const id = users.columns.find((c) => c.n === key?.cols[0]);
+    const col = id && users.columns.find((c) => /mail|user|login/i.test(c.name) && /^(?:text|character varying|citext)/.test(c.type) && rowsWith(db, users, c, who).length === 1);
+    if (!col) continue;
+    const me = String(rowsWith(db, users, col, who)[0][id.name]);
+    // What opens an account stays its owner's: with a copy beside it, whose password counts is chance.
+    for (const t of all.filter((x) => !x.columns.some((c) => OPENS.test(c.name)))) for (const l of t.links) {
+      if (l.schema !== users.schema || l.parent !== users.table || l.cols.length !== 1 || t === users) continue;
+      const c = t.columns.find((x) => x.n === l.cols[0]);
+      // A table with one row for each person takes one.
+      if ([GIVEN, 1].some((more) => fill(db, t, 0, { more, set: { [c.name]: me } }).added)) given.push(t.table);
+    }
+  }
+  return [...new Set(given)];
+}
+
+export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], rest = REST_MS, database, env, mark, psql }) {
+  const out = { format: 'trimates-accounts/1', shut: 0, people: 0, given: [] };
+  const shut = [];
+  for (const path of asks.slice(0, MAX_ASKS)) {
+    if (refusal(await send(url, { path }))?.signIn) shut.push(path);
+  }
+  out.shut = shut.length;
+  if (!shut.length) return { said: { ...out, why: 'no route it was asked wanted a sign-in' } };
+  const doors = shut.slice(0, MAX_SHUT);
+  // The project's text only says where it may be; the running app says where it is.
+  let at;
+  for (const b of betterAuth) if (at === undefined && (await send(url, { path: `${b}/ok` })).json?.ok === true) at = b;
+  if (at !== undefined) [signUp, signIn] = [[`${at}/sign-up/email`, ...signUp], [`${at}/sign-in/email`, ...signIn]];
+  const two = async (people, names) => {
+    const got = [];
+    let why;
+    for (const p of people) {
+      const e = await enter(url, signIn, p, names, doors);
+      if (e.session) got.push({ p, ...e });
+      else why ??= e.why;
+      if (got.length === 2 || (!got.length && names.length && why)) break;
+    }
+    return { got, why };
+  };
+  let why = signUp.length ? undefined : 'the app has no route that signs up, as far as Trimates read';
+  let found = [];
+  let way;
+  for (const path of signUp) {
+    const [a, b] = [person('a'), person('b')];
+    const first = await fits(url, path, SIGN_UP, a);
+    const off = first.r?.json?.code === 'EMAIL_PASSWORD_SIGN_UP_DISABLED';
+    const no = off ? "better-auth's sign-up with a mail and a password is off in this project" : first.fields ? undefined : `signing up at ${path}: ${first.why}`;
+    // An app can keep the person and then fail, as when its mail cannot go out: only signing in tells.
+    if (no && (off || !first.r?.status || [404, 405].includes(first.r.status) || !(await two([a], SIGN_UP)).got.length)) {
+      why ??= no;
+      continue;
+    }
+    const fields = first.fields ?? SIGN_UP;
+    const second = await fits(url, path, fields, b);
+    const t = await two(second.fields || no ? [a, b] : [a], fields);
+    if (t.got.length > found.length) [found, way] = [t.got, 'sign-up'];
+    if (found.length === 2) break;
+    why ??= t.why ?? `signing up twice at ${path}: ${second.why}`;
+  }
+  if (found.length < 2) {
+    const written = seeds.filter((s) => !isAbsolute(s) && !s.split('/').includes('..')).flatMap((s) => {
+      try {
+        return seeded(readFileSync(join(dir, s), 'utf8').slice(0, 200_000));
+      } catch {
+        return [];
+      }
+    });
+    const t = await two(written.slice(0, MAX_SEED_TRIES), []);
+    const each = t.got.filter((g, i) => t.got.findIndex((o) => o.p.email === g.p.email) === i);
+    if (each.length > found.length) [found, way] = [each, 'seed'];
+  }
+  if (!found.length) return { said: { ...out, why } };
+  if (at !== undefined) await sleep(rest);
+  const last = found.at(-1);
+  if (database && mark && found.length === 2) {
+    try {
+      const db = claim({ url: database, env, mark, psql });
+      out.given = give(db, last.username);
+      if (!out.given.length && last.p.email !== last.username) out.given = give(db, last.p.email);
+    } catch {}
+  }
+  const live = found.length === 2 && found[0].live && found[1].live ? found[1].live : undefined;
+  return {
+    said: { ...out, way, people: found.length, probe: Boolean(live) },
+    session: last.session,
+    ...(live ? {
+      live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },
+      env: Object.fromEntries(found.flatMap((f, i) => [[`KERCKHOFFS_LIVE_${'AB'[i]}_NAME`, f.username], [`KERCKHOFFS_LIVE_${'AB'[i]}_PASSWORD`, f.p.password]])),
+    } : {}),
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , live, out, folder] = process.argv;
+  const { PG_URL } = await import('./start.mjs');
+  const r = JSON.parse(readFileSync(live, 'utf8'));
+  const dir = join('/srv/app', r.dir ?? '');
+  const keep = (name, text) => writeFileSync(join(folder, name), text, { mode: 0o600 });
+  try {
+    const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, ...(r.mark ? { database: PG_URL, mark: r.mark, env: r.env } : {}) });
+    if (got.session) keep('session.json', JSON.stringify(got.session));
+    if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
+      // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.
+      let brief = { brief: 1 };
+      try {
+        brief = JSON.parse(readFileSync(join(dir, 'kerckhoffs.brief.json'), 'utf8'));
+      } catch {}
+      keep('brief.json', JSON.stringify({ ...brief, live: { ...got.live, ...(brief.live?.examples ? { examples: brief.live.examples } : {}) } }));
+      keep('live.env', Object.entries(got.env).map(([k, v]) => `${k}=${v}\n`).join(''));
+    }
+    writeFileSync(out, JSON.stringify(got.said));
+  } catch (error) {
+    process.stderr.write(`accounts: ${error.message}\n`);
+    writeFileSync(out, JSON.stringify({ format: 'trimates-accounts/1', shut: 0, people: 0, given: [], why: 'the signing in broke off' }));
+  }
+}

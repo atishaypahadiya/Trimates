@@ -72,6 +72,12 @@ export function mayShow(file: string): boolean {
   return ENV_EXAMPLES.has(name) || !(secretName(name) || ENV_FILE.test(name) || KEY_FILE.test(name));
 }
 
+// Whether a file's name alone says it holds a credential, for a reader that may meet any path of a project.
+export const withholds = (file: string) => {
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  return !ENV_EXAMPLES.has(name) && (secretName(name) || ENV_FILE.test(name) || KEY_FILE.test(name));
+};
+
 const HIDDEN = '[hidden]';
 const MAX_READ_CHARS = 200_000;
 // A long run of letters and digits together is what a key looks like, whatever its name says.
@@ -449,7 +455,7 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
     }
     if (Object.keys(env).length > MAX_ENV) throw new Wrong('The recipe has too many settings.');
 
-    const { install: _i, installDir: _d, build: _b, steps: _s, port: _p, shapes: _h, ...carried } = rules;
+    const { install: _i, installDir: _d, build: _b, mayFail: _m, steps: _s, port: _p, shapes: _h, ...carried } = rules;
     const port = p.port ?? (p.folder === lastDir ? last.port : undefined);
     const recipe: TryRecipe = {
       ...carried,
