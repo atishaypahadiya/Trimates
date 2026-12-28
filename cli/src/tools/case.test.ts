@@ -204,7 +204,7 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
     app(cannot);
     const { outcome } = await cannot.check(only);
     expect(cannot.asked[0]!.facts!.find(([l]) => l === "Can't")![1]).toContain('proving on a copy of the app is not available here');
-    expect(outcome.output).toMatch(/^Likely\n- Kerckhoffs csp-missing[\s\S]*nothing is proved: proving on a copy/);
+    expect(outcome.output).toMatch(/^Advice, with no harm seen here: Kerckhoffs csp-missing \(1 report\)[\s\S]*nothing is proved: proving on a copy/);
   });
 
   it('asks what starts the app when it did not start, and starts it with the answer', async () => {
@@ -325,7 +325,7 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
       return { appStarted: true, probeExit: 1, report: live, seen: readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: in64(`/srv/app/${dir}`), argv: in64('node\0server.js\0') }] })! } as Awaited<ReturnType<Prover['run']>>;
     };
     const first = (await s.check(only)).outcome.output;
-    expect(first).toMatch(/^Proved\n- Kerckhoffs csp-missing: apps\/web\/server\.js:1\. On a running copy[\s\S]*\nLikely\n- Kerckhoffs csp-missing: apps\/api\/server\.js:1\n/);
+    expect(first).toMatch(/^Proved\n- Kerckhoffs csp-missing: apps\/web\/server\.js:1\. On a running copy of the app: seen on GET \/: [^\n]*\n\nAdvice, with no harm seen here: Kerckhoffs csp-missing \(1 report\)/);
     expect(first).toMatch(/What command starts apps\/api\?$/);
     started.length = 0;
     works = () => true;
