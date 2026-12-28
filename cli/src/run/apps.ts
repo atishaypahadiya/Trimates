@@ -586,6 +586,12 @@ function readCode(repo: Repo, files: string[]): Code {
     const text = repo.read(file);
     if (text === undefined || text.length > MAX_SOURCE_BYTES) continue;
     for (const m of text.matchAll(/\bprocess\.env(?:\.([A-Z_][A-Z0-9_]*)\b|\[\s*(['"])([A-Z_][A-Z0-9_]*)\2\s*\])/g)) read(text, m, m[1] ?? m[3]!, file);
+    for (const m of text.matchAll(/\{((?:[^{}]|\{[^{}]*\})*)\}\s*=\s*process\.env\b(?!\s*[.[?])/g)) {
+      for (const n of m[1]!.replace(/\/\/.*$/gm, '').matchAll(/(?:^|,)\s*([A-Z_][A-Z0-9_]*)\s*(?::\s*[\w$]+\s*)?(=)?/g)) {
+        add(code.env, n[1]!, file);
+        if (n[2]) code.tested.add(n[1]!);
+      }
+    }
     for (const m of text.matchAll(/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g)) if (!VITE_BUILTIN.has(m[1]!)) read(text, m, m[1]!, file);
     for (const m of text.matchAll(/\bDeno\.env\.get\(\s*(['"])([A-Z_][A-Z0-9_]*)\1\s*\)/g)) read(text, m, m[2]!, file);
     for (const m of text.matchAll(/(?<!process\.)(?<!meta\.)(?<![\w$])env\.([A-Z_][A-Z0-9_]*)\b/g)) {

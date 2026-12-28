@@ -24,22 +24,27 @@ const within = (n: Node, visit: (x: Node) => void) => {
   }
 };
 
-type Use = { asked: Set<string>; required: boolean; vague?: true };
+type Use = { asked: Set<string>; required: boolean; vague?: true; given?: true };
 const MAX_NAMES = 8;
 // What the code does with a setting, under its own name and those it is kept under: the words it compares it with or
 // lists for it, since two values that are neither would agree and say nothing of the one it asks for. required: a check
 // of the settings says it must be there. vague: a word went where what is asked of it was not followed.
+// given: a call was handed it, and a package may ask for words of its own (sameSite: 'none').
 function useOf(files: Files, name: string): Use | undefined {
   const use: Use = { asked: new Set(), required: false };
   const names = [name];
+  const fields = new Set<string>();
   for (let k = 0; k < names.length; k++) {
     if (names.length > MAX_NAMES) return undefined;
     const { all, unread } = mentionsOf(files, names[k]!);
     if (unread || (k === 0 && !all.length)) return undefined;
+    // A field no line reads by its name goes on in its object, to whatever that is handed to.
+    if (fields.has(names[k]!) && !all.some(({ node, above }) => { const o = above.at(-1); return o && ((/MemberExpression$/.test(o.type) && o.property === node) || (o.type === 'ObjectProperty' && above.at(-2)?.type === 'ObjectPattern')); })) use.given = true;
     const keep = (n: string | undefined) => void (n !== undefined && !names.includes(n) && names.push(n));
     for (const { node, above } of all) {
       let at = node;
       let raw = true;
+      let key = false;
       // Only what is read of it: a text that holds its name is none of its values.
       if (node.type === 'StringLiteral' && k > 0) continue;
       for (let i = above.length - 1; i >= 0; i--) {
@@ -57,8 +62,10 @@ function useOf(files: Files, name: string): Use | undefined {
         else if (up.type === 'CallExpression' || up.type === 'NewExpression' || up.type === 'OptionalCallExpression') {
           const fn = called(up.callee);
           const others = [...text(up.callee.object), ...(up.arguments as Node[]).flatMap(text)].filter((w) => w !== names[k]);
-          others.forEach((w) => use.asked.add(w));
-          if (others.length && !(fn && TESTS.test(fn))) use.vague = true;
+          const logs = /^(?:console|log|logger)$/.test(called(up.callee.object ?? up) ?? '');
+          if (!logs && others.length && !(fn && TESTS.test(fn))) use.vague = true;
+          if (!logs && !(fn && TESTS.test(fn)) && at !== up.callee && !key && at.type !== 'StringLiteral') use.given = true;
+          if (!logs) others.forEach((w) => use.asked.add(w));
           if ((up.arguments as Node[]).some((a) => a.type === 'RegExpLiteral') || up.callee.object?.type === 'RegExpLiteral') use.vague = true;
           // A function of the project's own may ask anything of what it is given.
           if (fn && (up.arguments as Node[]).includes(at) && mentionsOf(files, fn).all.some((m) => { const o = m.above.at(-1); return o && ((o.type === 'FunctionDeclaration' && o.id === m.node) || (o.type === 'VariableDeclarator' && o.id === m.node && /Function/.test(o.init?.type ?? ''))); })) use.vague = true;
@@ -66,8 +73,10 @@ function useOf(files: Files, name: string): Use | undefined {
         else if (up.type === 'VariableDeclarator' && up.init === at) keep(up.id.type === 'Identifier' ? up.id.name : undefined);
         else if (up.type === 'AssignmentExpression' && up.right === at) keep(called(up.left));
         else if (up.type === 'ObjectProperty') {
+          if (up.value === at && called(up.key) !== name) fields.add(called(up.key) ?? '');
           if (up.value === at) keep(called(up.key));
           else if (up.key === at) {
+            key = true;
             // { NAME: x } taken apart gives it another name; in a check of the settings the rest says what it may be.
             if (above[i - 1]?.type === 'ObjectPattern') keep(called(up.value.type === 'AssignmentPattern' ? up.value.left : up.value));
             else {
@@ -111,7 +120,7 @@ export function otherWay(files: Files, name: string, value: string | undefined):
     if (asked.some((a) => !Object.hasOwn(YES_NO, a.toLowerCase()) && !/^\d+$/.test(a))) return undefined;
     ways = flip ? [v === low ? flip : v === v.toUpperCase() ? flip.toUpperCase() : flip] : v === '0' || v === '1' ? [v === '0' ? '1' : '0', '1000000'] : [`1${number![2] ?? ''}`, `${Math.min(Number(number![1]) * 1000, 2_000_000_000)}${number![2] ?? ''}`];
   } else {
-    if (use.vague) return undefined;
+    if (use.vague || (use.given && !address && !MAIL.test(v))) return undefined;
     // Names under .test belong to nobody, and the copy reaches none.
     const other = address ? (/^https?$/i.test(address[1]!) ? ['https://other.example.test', 'http://other.example.test'] : [`${address[1]}://other.example.test`]) : [MAIL.test(v) ? 'other@example.test' : 'trimates-other'];
     ways = [...asked.filter((a) => a !== v && !other.some((o) => o.startsWith(a))), ...other, ...(use.required ? [] : [null])];

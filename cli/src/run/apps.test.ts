@@ -635,6 +635,16 @@ describe('what an app needs', () => {
     expect(madeUpValue('DATABASE_URL', ['mysql', 'mongodb'])).toMatch(/^mysql:/);
   });
 
+  it('sees the settings taken out of process.env in one go, and which of them has a value of its own', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }),
+      'server.js': "const {\n  STORE_NAME,\n  REGION: region,\n  THEME = 'dark', // the look, { kept }\n  ...rest\n} = process.env;\nconst { other } = process.env.X_LIST ? a : b;\n",
+    });
+    const names = only(findApps(project, '', {})).env.map((e) => e.name);
+    expect(names).toEqual(expect.arrayContaining(['STORE_NAME', 'REGION']));
+    expect(names).not.toContain('THEME');
+  });
+
   it('leaves the database out of the address where the code writes one after it', () => {
     const project = repo({
       'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }),

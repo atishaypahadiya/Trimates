@@ -55,6 +55,11 @@ describe('the other way of a setting', () => {
     expect(way('gold', "function pick(x) { return x === 'silver'; }\npick(process.env.BETA);")).toBeUndefined();
     expect(way('gold', 'const p = table[process.env.BETA];')).toBeUndefined();
     expect(way('./data')).toBeUndefined();
+    // A package may ask for a word that stands nowhere in the code: here none, strict and lax.
+    expect(way('lax', 'app.use(session({ cookie: { sameSite: process.env.BETA } }));')).toBeUndefined();
+    expect(way('lax', "const site = process.env.BETA;\nres.cookie('a', b, { sameSite: site });")).toBeUndefined();
+    expect(way('lax', 'const options = { sameSite: process.env.BETA };\nres.cookie(name, value, options);')).toBeUndefined();
+    expect(way('lax', "console.log('tier', process.env.BETA);\nif (process.env.BETA === 'none') on();")).toEqual(['none', 'trimates-other', null]);
     expect(way('gold', "const tier = () => process.env.BETA ?? '';\nif (tier() === 'silver') on();")).toBeUndefined();
     expect(way('true', 'function mode() { return process.env.BETA; }')).toBeUndefined();
     expect(way('true', "const on = () => process.env.BETA === 'true';")).toEqual(['false']);
