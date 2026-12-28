@@ -27,6 +27,7 @@
 // it belongs to whoever runs the code. When neither shows, it is said as
 // something to check by hand, with where the reading stopped.
 
+import { keepsOut } from '../lib/sanitizer.js';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk } from '../lib/env.js';
@@ -136,7 +137,8 @@ function mapped(by, f, flow) {
 // is not followed (the page's own textContent, say), this is only a sign.
 const CLEANS = /&lt;|&#60;|&#x3c;|DOMPurify|sanitize-?html|textContent|createTextNode|allowedTags|ALLOWED_(?:TAGS|ATTR)/i;
 const bodyOf = (d) => d.f.text.slice(d.node.start, d.node.end);
-const cleansHtml = (n, name, d) => byLibrary('html', name, d) || (SANITIZER.test(name) || /^(?:codeToHtml|renderToStaticMarkup|renderToString)$/.test(name) || !!d?.node && !d.ext && CLEANS.test(bodyOf(d))) && 'by name';
+// With settings that were not read whole, or that let more through, the library's name is only a sign.
+const cleansHtml = (n, name, d, f, flow, ctx) => (byLibrary('html', name, d) ? !/^process$/.test(name) && keepsOut(n, d.ext, f, flow, ctx) || 'by name' : null) || (SANITIZER.test(name) || /^(?:codeToHtml|renderToStaticMarkup|renderToString)$/.test(name) || !!d?.node && !d.ext && CLEANS.test(bodyOf(d))) && 'by name';
 // One or two letters are no tag.
 const few = (n, name) => name === 'charAt' || /^(?:slice|substring|substr)$/.test(name) && bare(n.arguments[0])?.value === 0 && bare(n.arguments[1])?.value <= 3;
 
@@ -215,7 +217,7 @@ function sinks(flow) {
         pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
         parts: (list, f) => leading(list, f, flow) };
     },
-    html: { clean: (n, name, d) => cleansHtml(n, name, d) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || strippedPlain(re, by), pattern: plain,
+    html: { clean: (n, name, d, f, _, ctx) => cleansHtml(n, name, d, f, flow, ctx) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || strippedPlain(re, by), pattern: plain,
       // Taking tags out by a pattern says the markup is not the app's own, and a pattern misses other ways to write them.
       weak: (re, by) => (re?.type === 'RegExpLiteral' && by?.value === '' && /^<\\?\/?(?:\(\?:)?(?:script|iframe|foreignObject)|\bon\[?\\?[\w-]*\]?.*=/i.test(re.pattern) ? 'markup the app takes tags out of with a pattern of its own' : null) },
     sql: {

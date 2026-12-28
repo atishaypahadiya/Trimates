@@ -21,9 +21,14 @@ import { Modules } from './app/modules.js';
 
 const STEPS = 6000;
 const PUTS = /^(?:push|unshift|add|append|set|splice|fill)$/;
+// Where a value stands and is only read.
+const READS = /^(?:BinaryExpression|TemplateLiteral|IfStatement|WhileStatement|DoWhileStatement|ForStatement|SwitchStatement|SwitchCase|ConditionalExpression|LogicalExpression|SequenceExpression|ExpressionStatement|JSXElement|JSXFragment|(?:Import|Export)(?:Default|Namespace)?Specifier|ExportNamedDeclaration|TS\w+|ArrowFunctionExpression|VariableDeclarator)$/;
+const METHODS = /^(?:join|includes|indexOf|lastIndexOf|has|keys|toString|toLocaleString|toJSON|hasOwnProperty|delete|clear|charAt|charCodeAt|codePointAt|startsWith|endsWith|split|trim|trimStart|trimEnd|replace|replaceAll|toLowerCase|toUpperCase|padStart|padEnd|repeat|substring|substr|match|matchAll|test|exec|search|localeCompare|normalize|toFixed|copyWithin|union|intersection|difference|isSubsetOf|isSupersetOf|getTime|toISOString)$/;
+// They read the settings they are given: see lib/sanitizer.js.
+const SETTLED = /^(?:(?:isomorphic-)?dompurify|sanitize-html|xss|katex)$/;
 const CHANGED = 'it is handed to code that was not followed, which may change it';
 // They read what they are given, and keep nothing of it that code could change.
-const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|fetch|structuredClone|encodeURIComponent|setTimeout|Set|Map|Array|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|createContext|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle|watch|watchEffect|computed)$/;
+const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|Symbol|fetch|structuredClone|encodeURIComponent|setTimeout|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle|watch|watchEffect|computed)$/;
 const ANSWERS = /^(?:json|send|render|status|end|write|log|debug|info|warn|error|trace|includes|indexOf|has|concat|join|test|query|execute|prepare|all|run|stringify|equal|deepEqual|isArray|enum|literal|createTextNode)$/;
 const UNFILLED = 'it is empty where it is made, and what fills it was not seen';
 const DEEP = 60;
@@ -110,7 +115,7 @@ export class Flow {
   }
 
   bind(f) {
-    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map(), refs: new Map(), mine: new Map() });
+    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map(), refs: new Map(), mine: new Map(), selves: [] });
     const add = (map, k, v) => { if (!k) return; if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
     const declare = (scope, name, props) => { const b = new Binding({ name, f, ...props }); if (!scope.names.has(name)) scope.names.set(name, b); return b; };
     const pattern = (scope, p, props, path = []) => {
@@ -125,6 +130,7 @@ export class Flow {
     const visit = (n, scope, parent) => {
       f.parent.set(n, parent);
       if (n.type === 'Identifier') add(f.refs, n.name, n);
+      else if (n.type === 'ThisExpression') f.selves.push(n);
       else if (isMember(n) && bare(n.object).type === 'ThisExpression') add(f.mine, keyName(n.property, n.computed), n);
       let here = scope;
       if (n.type === 'Program' || isFn(n) || /^(?:BlockStatement|ForStatement|ForOfStatement|ForInStatement|CatchClause|SwitchStatement)$/.test(n.type)) here = { up: scope, names: new Map(), fn: isFn(n) || n.type === 'Program' ? n : scope.fn };
@@ -482,13 +488,16 @@ export class Flow {
   // function that it is handed to, in a method of its class, or in a file that takes it in: { path, node, key, pair, f }.
   // Where it goes to code that is not followed, nothing in it is known any more: { path, lost, node, f }.
   // st says where it is held in what is looked at: strip leads to it, before is the part of it, and a copy shares only what lies deeper.
-  placed(refs, f, seen = new Set(), before = [], direct = false) {
+  placed(refs, f, seen = new Set(), before = [], direct = false, root = null) {
     const got = [];
-    for (const r of refs) this.goes(r, f, { before, strip: [], copied: -1 }, seen, direct, got);
+    for (const r of refs) this.goes(r, f, { before, strip: [], copied: -1, root }, seen, direct, got);
     return got;
   }
 
   into(st, key) {
+    // Object.entries(held): a list of pairs, whose second is what it holds.
+    if (st.pairs === 'list') return { ...st, pairs: 'pair' };
+    if (st.pairs === 'pair') return key === '0' ? null : { ...st, pairs: false, before: [...st.before, '*'] };
     if (!st.strip.length) return { ...st, before: [...st.before, key] };
     const [k, ...strip] = st.strip;
     return k === key || k === '*' || key === '*' ? { ...st, strip } : null;
@@ -496,6 +505,7 @@ export class Flow {
 
   // What was found of a holder, said of what it holds.
   heldIn(st, list) {
+    if (st.pairs) return list.flatMap((w) => { const n = st.pairs === 'list' ? 2 : 1; return w.path.length >= n && w.path[n - 1] !== '0' ? this.shared(st, { ...w, path: [...st.before, '*', ...w.path.slice(n)] }) : w.lost ? this.shared(st, { ...w, path: [...st.before, '*'] }) : []; });
     return list.flatMap((w) => {
       const n = st.strip.length;
       if (!st.strip.slice(0, w.path.length).every((k, i) => k === w.path[i] || k === '*' || w.path[i] === '*')) return [];
@@ -510,14 +520,19 @@ export class Flow {
   }
 
   // The names that a pattern gives to it, or to a part of it.
-  under(id, g, st, seen, got) {
-    if (!id || !st) return;
+  under(id, g, st, seen, got, or = null) {
+    if (!id || !st && !or) return;
+    if (!st) { this.under(id, g, or, seen, got); return; }
     if (id.type === 'AssignmentPattern') { this.under(id.left, g, st, seen, got); return; }
     if (id.type === 'TSParameterProperty') { this.under(id.parameter, g, st, seen, got); return; }
     if (id.type === 'ObjectPattern' || id.type === 'ArrayPattern') {
       (id.properties ?? id.elements).forEach((q, i) => {
         if (q?.type === 'RestElement') this.under(q.argument, g, { ...st, copied: Math.max(st.copied, st.strip.length ? -1 : st.before.length) }, seen, got);
-        else if (q) this.under(q.value ?? q, g, this.into(st, id.properties ? keyName(q.key, q.computed) ?? '*' : String(i)), seen, got);
+        else if (q) {
+          const next = this.into(st, id.properties ? keyName(q.key, q.computed) ?? '*' : String(i));
+          // for (const [, one] of map): the second of the pair is what the Map holds.
+          this.under(q.value ?? q, g, next, seen, got, id.elements && i === 1 && !st.pairs ? st : null);
+        }
       });
       return;
     }
@@ -525,47 +540,85 @@ export class Flow {
     const b = this.lookup(this.scopeOf(g, id), id.name);
     if (!b || seen.has(b)) return;
     seen.add(b);
-    got.push(...this.heldIn(st, this.placed(this.refsOf(b, g), g, seen, [], true)));
+    const found = this.placed(this.refsOf(b, g), g, seen, [], true);
+    got.push(...this.heldIn(st, found), ...(or ? this.heldIn(or, found) : []));
   }
 
   goes(e, f, st, seen, direct, got) {
+    const r = e;
     let last = null;
     let how = null;
     let up = f.parent.get(e);
-    const lose = (at = st) => got.push(...this.shared(at, { path: at.before, lost: true, node: e, f }));
+    const lose = (at = st) => got.push(...this.shared(at, { path: at.pairs ? [...at.before, '*'] : at.before, lost: true, node: r, f }));
+    // held.a.b = x under its own name was seen where the name was bound; anything between the two was not.
+    let seenThere = !direct && r.type === 'Identifier';
     for (; up; up = f.parent.get(e)) {
       if (isMember(up) && up.object === e) {
         const key = keyName(up.property, up.computed) ?? '*';
         const call = f.parent.get(up);
         if (isCall(call) && call.callee === up) { how = key; last = up; e = up; up = call; break; }
+        if (isMember(up) && /^(?:length|size)$/.test(key) && !st.strip.length) return;
         const next = this.into(st, key);
         if (!next) return;
         st = next; last = up;
-      } else if (up.type === 'ObjectProperty' && up.value === e) st = { ...st, strip: [keyName(up.key, up.computed) ?? '*', ...st.strip] };
-      else if (up.type === 'ArrayExpression') st = { ...st, strip: ['*', ...st.strip] };
-      else if (up.type === 'SpreadElement') { if (st.strip.length) return; st = { ...st, copied: st.before.length }; e = up; up = f.parent.get(up); if (up?.type === 'ArrayExpression' || up?.type === 'ObjectExpression') { e = up; last = null; continue; } break; }
-      else if (!(WRAP.test(up.type) || up.type === 'ObjectExpression' && e.type === 'ObjectProperty' || up.type === 'LogicalExpression' || up.type === 'ConditionalExpression' && up.test !== e || up.type === 'SequenceExpression' && up.expressions.at(-1) === e)) break;
+      } else if (up.type === 'ObjectProperty' && up.value === e && f.parent.get(up)?.type === 'ObjectExpression') { st = this.inside(st, keyName(up.key, up.computed) ?? '*'); seenThere = false; e = up; up = f.parent.get(up); }
+      else if (up.type === 'ArrayExpression') { st = this.inside(st, '*'); seenThere = false; }
+      else if (up.type === 'SpreadElement') {
+        const to = f.parent.get(up);
+        if (st.strip.length || st.pairs) { lose(); return; }
+        if (to?.type !== 'ArrayExpression' && to?.type !== 'ObjectExpression') { if (this.known(st, f) !== 'plain') lose({ ...st, copied: st.before.length }); return; }
+        st = { ...st, copied: st.before.length }; e = up; up = to; last = null; seenThere = false;
+      } else if (up.type === 'LogicalExpression' || up.type === 'ConditionalExpression' && up.test !== e || up.type === 'SequenceExpression' && up.expressions.at(-1) === e) seenThere = false;
+      else if (!WRAP.test(up.type)) break;
       e = up;
     }
     if (!up) return;
-    if (how !== null) { this.asked(how, up, last, f, st, seen, direct, got, lose); return; }
-    if (up.type === 'AssignmentExpression' && up.left === e) { if (direct && last && !st.strip.length) got.push(...this.shared(st, { path: st.before, node: up.right, f, key: last.computed && st.before.at(-1) === '*' ? last.property : null })); return; }
+    const own = direct || !seenThere;
+    if (how !== null) { this.asked(how, up, last, f, st, seen, own, got, lose); return; }
+    if (up.type === 'AssignmentExpression' && up.left === e) {
+      if (st.strip.length || st.pairs) lose();
+      else if (own && (last || isMember(r) && st.before.length)) got.push(...this.shared(st, { path: st.before, node: up.right, f, key: (last ?? r).computed && st.before.at(-1) === '*' ? (last ?? r).property : null }));
+      return;
+    }
     if (up.type === 'AssignmentExpression' && up.right === e) {
       const to = bare(up.left);
       if (/^(?:Identifier|ObjectPattern|ArrayPattern)$/.test(to.type)) this.under(to, f, st, seen, got);
       else if (isMember(to) && bare(to.object).type === 'ThisExpression' && keyName(to.property, to.computed)) this.onThis(keyName(to.property, to.computed), f, st, seen, got);
       // What a file gives out is looked for in the files that take it in.
-      else if (!/^(?:module\.)?exports\b/.test(f.text.slice(to.start, to.end))) lose();
+      else if (st.strip.length > 1 || !/^(?:module\.)?exports\b/.test(f.text.slice(to.start, to.end))) lose();
       return;
     }
     if (up.type === 'VariableDeclarator' && up.init === e) { this.under(up.id, f, st, seen, got); return; }
     if (up.type === 'AssignmentPattern' && up.right === e) { this.under(up.left, f, st, seen, got); return; }
-    if (/^Class(?:Private)?Property$/.test(up.type) && up.value === e) { this.onThis(keyName(up.key, up.computed), f, st, seen, got); return; }
+    if (/^Class(?:Private)?Property$/.test(up.type) && up.value === e) { if (keyName(up.key, up.computed) && !up.static) this.onThis(keyName(up.key, up.computed), f, st, seen, got); else lose(); return; }
     if (up.type === 'ForOfStatement' && up.right === e) { this.under(up.left.type === 'VariableDeclaration' ? up.left.declarations[0].id : up.left, f, this.into(st, '*'), seen, got); return; }
-    if (up.type === 'ReturnStatement' || up.type === 'ArrowFunctionExpression' && up.body === e) { this.handedBack(up, f, st, seen, direct, got, lose); return; }
-    if (up.type === 'YieldExpression' || up.type === 'ThrowStatement') { lose(); return; }
-    if (!isCall(up) && up.type !== 'NewExpression' || up.callee === e) return;
-    this.toCall(e, up, f, st, seen, direct, got, lose);
+    if (up.type === 'ReturnStatement' || up.type === 'ArrowFunctionExpression' && up.body === e) { this.handedBack(up, f, st, seen, got, lose); return; }
+    if ((isCall(up) || up.type === 'NewExpression') && up.callee !== e) { this.toCall(e, up, f, st, seen, own, got, lose); return; }
+    if (up.type === 'JSXAttribute' || up.type === 'JSXSpreadAttribute') { this.toTag(up, f, st, seen, got, lose); return; }
+    // The forms that only read. Any other, known or not, may change what it is given.
+    if (up.type === 'UnaryExpression' && up.operator === 'delete' && st.before.length && !st.strip.length) { lose({ ...st, before: st.before.slice(0, -1) }); return; }
+    if (up.type === 'TemplateLiteral' && f.parent.get(up)?.type === 'TaggedTemplateExpression' && this.known(st, f) !== 'plain') { lose(); return; }
+    if (READS.test(up.type) || up.type === 'ForInStatement' && up.right === e || isMember(up) && up.property === e || up.type === 'ObjectProperty' && up.key === e || up.type === 'UnaryExpression' && up.operator !== 'delete') return;
+    // A number and nothing else is what ++ leaves.
+    if (up.type === 'UpdateExpression' || isCall(up) && up.callee === e && !last) return;
+    if (up.type === 'ExportDefaultDeclaration' && !st.strip.length) return;
+    if (this.known(st, f) !== 'plain') lose();
+  }
+
+  // It is put under a key of something else, which is looked at from here on.
+  inside(st, key) { return st.pairs ? { ...st, strip: [key, ...st.strip], pairs: false, before: [...st.before, '*'] } : { ...st, strip: [key, ...st.strip] }; }
+
+  // What is known to stand at this part of it.
+  known(st) { return st.root ? this.leaf(st.root.node, st.before, st.root.f) : null; }
+
+  // <Card items={held}>: a component of the project gets it as items.
+  toTag(at, f, st, seen, got, lose) {
+    const el = f.parent.get(at);
+    const name = el?.name;
+    if (name?.type !== 'JSXIdentifier' || /^[a-z]/.test(name.name)) { if (name?.type !== 'JSXIdentifier') lose(); return; }
+    const d = this.def({ type: 'Identifier', name: name.name, start: name.start, end: name.end, loc: name.loc, top: true }, f);
+    const to = at.type === 'JSXAttribute' ? { ...st, strip: [at.name.name, ...st.strip] } : st;
+    if (d?.node && isFn(d.node)) { if (d.node.params[0]) this.under(d.node.params[0], d.f, to, seen, got); } else lose();
   }
 
   onThis(key, f, st, seen, got) {
@@ -576,25 +629,37 @@ export class Flow {
   }
 
   // A method of its own is called: held.push(x), held.map(fn).
-  asked(how, call, last, f, st, seen, direct, got, lose) {
+  asked(how, call, last, f, st, seen, own, got, lose) {
     const args = call.arguments;
+    const plain = () => this.known(st, f) === 'plain';
     if (PUTS.test(how)) {
-      if (direct && !st.strip.length) for (const a of how === 'splice' ? args.slice(2) : /^(?:set|append)$/.test(how) ? args.slice(1) : args) got.push(...this.shared(st, { path: [...st.before, '*'], node: a, f, ...(/^(?:set|append)$/.test(how) ? { key: args[0], pair: true } : {}) }));
+      if (st.strip.length || st.pairs) lose();
+      else if (own) for (const a of how === 'splice' ? args.slice(2) : /^(?:set|append)$/.test(how) ? args.slice(1) : args) got.push(...this.shared(st, { path: [...st.before, '*'], node: a, f, ...(/^(?:set|append)$/.test(how) ? { key: args[0], pair: true } : {}) }));
+      if (/^(?:set|add|fill)$/.test(how)) this.goes(call, f, st, seen, true, got);
       return;
     }
     if (EACH.test(how) || how === 'reduce') {
       const fn = isFn(bare(args[0])) ? { node: bare(args[0]), f } : this.def(args[0], f);
+      const at = how === 'reduce' ? 1 : 0;
       const one = this.into(st, '*');
-      if (isFn(fn?.node)) this.under(fn.node.params[how === 'reduce' ? 1 : 0], fn.f, one, seen, got);
-      else if (one) lose(one);
+      if (isFn(fn?.node)) {
+        this.under(fn.node.params[how === 'sort' ? 1 : at], fn.f, one, seen, got);
+        if (how === 'sort') this.under(fn.node.params[0], fn.f, one, seen, got);
+        this.under(fn.node.params[at + 2], fn.f, st, seen, got);
+        if (fn.node.params.some((x) => x.type === 'RestElement') || fn.node.type !== 'ArrowFunctionExpression' && /\barguments\b/.test(fn.f.text.slice(fn.node.start, fn.node.end))) lose();
+      } else if (one && !(args[0]?.type === 'Identifier' && READERS.test(args[0].name)) && args.length) { if (this.known(one, f) !== 'plain') lose({ ...one, copied: -1 }); }
       if (/^(?:find|findLast)$/.test(how) && one) this.goes(call, f, one, seen, true, got);
-      else if (/^(?:filter|sort)$/.test(how) && !st.strip.length) this.goes(call, f, { ...st, copied: how === 'sort' ? st.copied : st.before.length }, seen, true, got);
+      else if (how === 'filter') this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, seen, true, got);
+      else if (how === 'sort') this.goes(call, f, st, seen, true, got);
       return;
     }
     if (/^(?:at|pop|shift|get)$/.test(how)) { const one = this.into(st, '*'); if (one) this.goes(call, f, one, seen, true, got); return; }
-    if (/^(?:slice|concat|flat|values|toSorted|toReversed)$/.test(how)) { if (!st.strip.length) this.goes(call, f, { ...st, copied: st.before.length }, seen, true, got); return; }
+    if (/^(?:slice|concat|flat|values|toSorted|toReversed)$/.test(how)) { this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, seen, true, got); return; }
+    if (how === 'entries' && !st.strip.length) { this.goes(call, f, { ...st, copied: st.before.length, pairs: 'list' }, seen, true, got); return; }
     if (how === 'reverse') { this.goes(call, f, st, seen, true, got); return; }
-    if (/^(?:__define|call$|apply$|bind$)/.test(how)) lose();
+    // A method that only reads, a method that is written out with it, whose this is looked at by itself, or a word.
+    if (METHODS.test(how) || !st.strip.length && !st.pairs && (plain() || how !== '*' && (this.known({ ...st, before: [...st.before, how] }, f) === 'plain' || isFn(this.def(call.callee, f)?.node)))) return;
+    lose();
   }
 
   // It is given to a call.
@@ -605,13 +670,20 @@ export class Flow {
     const own = (names) => on && this.builtin(on, f, names);
     if (i < 0) return;
     if (own(/^Object$/) && name === 'assign' && i === 0) {
-      if (direct && !st.strip.length) for (const a of call.arguments.slice(1)) got.push(...this.shared(st, { path: st.before, node: a, f }));
+      if (st.strip.length || st.pairs) lose();
+      else if (direct) for (const a of call.arguments.slice(1)) got.push(...this.shared(st, { path: st.before, node: a, f }));
       this.goes(call, f, st, seen, true, got);
       return;
     }
     if (own(/^Object$/) && /^(?:freeze|seal|preventExtensions)$/.test(name)) { this.goes(call, f, st, seen, true, got); return; }
-    if (own(/^Object$/) && /^(?:values|assign)$/.test(name) || own(/^Array$/) && name === 'from' && i === 0) { if (!st.strip.length) this.goes(call, f, { ...st, copied: st.before.length }, seen, true, got); return; }
-    if (own(/^Object$/) && /^(?:keys|entries|fromEntries|hasOwn|is|isFrozen|isSealed|getOwnPropertyNames|getPrototypeOf)$/.test(name) || own(/^(?:JSON|console|Array|Math|Number|String|Buffer|Response|NextResponse|Intl|performance)$/) || own(/^Reflect$/) && /^(?:has|get|ownKeys)$/.test(name)) return;
+    if (own(/^Object$/) && /^(?:values|assign)$/.test(name) || own(/^Array$/) && name === 'from' && i === 0 || !on && /^(?:Set|Array)$/.test(name)) { this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, seen, true, got); return; }
+    // new Map([['a', held]]): what the second of a pair is, the Map holds.
+    if (!on && name === 'Map' && st.strip.length > 1) { this.goes(call, f, { ...st, strip: st.strip.slice(1) }, seen, true, got); return; }
+    if (!on && name === 'Map' && !st.strip.length) { this.goes(call, f, st.pairs ? { ...st, pairs: false } : { ...st, copied: st.before.length }, seen, true, got); return; }
+    if (own(/^Object$/) && name === 'entries') { if (st.strip.length) this.goes(call, f, this.inside({ ...st, strip: st.strip.slice(1) }, '*').strip.length ? { ...st, strip: ['*', '1', ...st.strip.slice(1)] } : st, seen, true, got); else this.goes(call, f, { ...st, copied: st.before.length, pairs: 'list' }, seen, true, got); return; }
+    if (own(/^Promise$/) && /^(?:resolve|all|race|allSettled)$/.test(name)) { this.goes(call, f, st, seen, true, got); return; }
+    if (this.known(st, f) === 'plain' && !st.strip.length) return;
+    if (own(/^Object$/) && /^(?:keys|hasOwn|is|isFrozen|isSealed|getOwnPropertyNames|getPrototypeOf)$/.test(name) || own(/^(?:JSON|console|Math|Number|String|Buffer|Response|NextResponse|Intl|performance)$/) || own(/^Array$/) && /^isArray$/.test(name) || own(/^Reflect$/) && /^(?:has|get|ownKeys)$/.test(name)) return;
     if (!on && READERS.test(name) && [undefined, 'import'].includes(this.lookup(this.scopeOf(f, call), name)?.kind)) return;
     if (name === 'call' && nameOf(on) === 'hasOwnProperty') return;
     // list.push(held): the list has it from here on.
@@ -622,7 +694,9 @@ export class Flow {
       if (b && b.kind !== 'import') { if (!seen.has(b)) { seen.add(b); got.push(...this.heldIn(holder, this.placed(this.refsOf(b, f), f, seen, [], true))); } return; }
       if (s.root?.type === 'ThisExpression' && s.path.length) { this.onThis(s.path[0], f, { ...holder, strip: holder.strip.slice(1) }, seen, got); return; }
     }
+    if (name === 'bind' && bare(call.callee).object && this.isOwnMethod(bare(call.callee).object, f)) return;
     const d = this.def(call.callee, f);
+    if (d?.ext && SETTLED.test(d.ext)) return;
     const fn = d?.node && /^Class/.test(d.node.type) ? d.node.body.body.find((m) => m.kind === 'constructor') : d?.node;
     if (!isFn(fn)) {
       if (!(on && ANSWERS.test(name))) lose();
@@ -630,25 +704,42 @@ export class Flow {
     }
     const q = fn.params[i];
     if (!q || fn.params.slice(0, i + 1).some((x) => x.type === 'RestElement') || call.arguments.slice(0, i).some((a) => a.type === 'SpreadElement')) { if (fn.params.some((x) => x.type === 'RestElement') || call.arguments.slice(0, i).some((a) => a.type === 'SpreadElement') || /\barguments\b/.test(d.f.text.slice(fn.start, fn.end))) lose(); return; }
+    if (fn.type !== 'ArrowFunctionExpression' && /\barguments\b/.test(d.f.text.slice(fn.start, fn.end))) lose();
     this.under(q, d.f, st, seen, got);
     const field = q.type === 'TSParameterProperty' && (q.parameter.name ?? q.parameter.left?.name);
     if (field) this.onThis(field, d.f, st, seen, got);
   }
 
+  // this.run, in run.bind(this).
+  isOwnMethod(n, f) { return isMember(bare(n)) && bare(bare(n).object).type === 'ThisExpression'; }
+
   // A function answers with it: whoever calls the function has it.
-  handedBack(at, f, st, seen, direct, got, lose) {
+  handedBack(at, f, st, seen, got, lose) {
     let fn = at;
     while (fn && !isFn(fn)) fn = f.parent.get(fn);
     if (!fn || seen.has(fn)) return;
     seen.add(fn);
+    if (this.known(st, f) === 'plain' && !st.strip.length) return;
     const up = f.parent.get(fn);
-    if ((isCall(up) || up?.type === 'NewExpression') && up.arguments.includes(fn)) { if (!EACH.test(nameOf(up.callee) ?? '') && !/^(?:reduce|then|catch|finally|get|post|put|patch|delete|all|use|on|once|useEffect|setTimeout|useMemo|useCallback)$/.test(nameOf(up.callee) ?? '')) lose(); return; }
+    if ((isCall(up) || up?.type === 'NewExpression') && up.arguments.includes(fn)) {
+      const how = nameOf(up.callee) ?? '';
+      if (/^(?:useMemo|useState|computed)$/.test(how)) { this.goes(up, f, st, seen, true, got); return; }
+      if (/^(?:map|flatMap)$/.test(how)) { this.goes(up, f, this.inside(st, '*'), seen, true, got); return; }
+      if (!EACH.test(how) && !/^(?:reduce|then|catch|finally|get|post|put|patch|delete|all|use|on|once|useEffect|setTimeout|useCallback|addEventListener)$/.test(how)) lose();
+      return;
+    }
+    if (up?.callee === fn) { this.goes(up, f, st, seen, true, got); return; }
     const name = this.fnName(fn, f);
-    if (!name || fn.kind === 'constructor') return;
+    if (fn.kind === 'constructor') return;
+    if (!name || fn.kind === 'get') { lose(); return; }
     const files = this.isExported(fn, name, f) ? [f, ...this.files.filter((x) => x !== f.file && (this.text(x) ?? '').includes(name)).slice(0, 60).map((x) => this.open(x)).filter(Boolean)] : [f];
-    for (const g of files) for (const c of g.calls.get(name) ?? []) {
-      const d = this.def(c.callee, g);
-      if (d?.node === fn || !d && isMember(bare(c.callee)) && fn.type !== 'FunctionDeclaration' && this.only(name)) this.goes(c, g, st, seen, true, got);
+    for (const g of files) {
+      for (const c of g.calls.get(name) ?? []) {
+        const d = this.def(c.callee, g);
+        if (d?.node === fn || !d && isMember(bare(c.callee)) && fn.type !== 'FunctionDeclaration' && this.only(name)) this.goes(c, g, st, seen, true, got);
+      }
+      // The function itself is handed on: who calls it there was not followed.
+      for (const [c, i] of g.passed.get(name) ?? []) if (!EACH.test(nameOf(c.callee) ?? '') && this.def(c.arguments[i], g)?.node === fn) lose();
     }
   }
 
@@ -661,14 +752,16 @@ export class Flow {
     this.put.set(b, []);
     const init = bare(b.init);
     if (!init || /Literal$|^(?:BinaryExpression|UnaryExpression|ClassExpression)$/.test(init.type) || isFn(init)) return [];
-    const got = this.placed(this.refsOf(b, f), f, new Set([b]), b.path);
-    if (init.type === 'ObjectExpression') for (const [key, refs] of f.mine) got.push(...this.placed(refs.filter((r) => { for (let at = f.parent.get(r); at; at = f.parent.get(at)) { if (at === init) return true; if (/^Class/.test(at.type) && at.body?.type === 'ClassBody') return false; } return false; }), f, new Set([b]), [key], true));
+    const root = { node: init, f };
+    const got = this.placed(this.refsOf(b, f), f, new Set([b]), b.path, false, root);
+    if (init.type === 'ObjectExpression') got.push(...this.placed(f.selves.filter((r) => { for (let at = f.parent.get(r); at; at = f.parent.get(at)) { if (at === init) return true; if (/^Class/.test(at.type) && at.body?.type === 'ClassBody') return false; } return false; }), f, new Set([b]), [], true, root));
     if (/^(?:ObjectExpression|ArrayExpression|NewExpression)$/.test(init.type) && [...f.exports].some(([, e]) => e.name === b.name || bare(e.node)?.name === b.name)) {
       for (const x of this.files) {
         if (x === f.file || !/\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(x) || !(this.text(x) ?? '').includes(b.name)) continue;
         const g = this.open(x);
+        if (!g) { got.push({ path: [], lost: true, node: init, f }); continue; }
         for (const [local, i] of g?.top.names ?? []) {
-          if (i.kind !== 'import') continue;
+          if (i.kind !== 'import' && !(i.kind === 'var' && nameOf(bare(i.init)?.callee) === 'require')) continue;
           const d = this.def({ type: 'Identifier', name: local, top: true }, g);
           if (d?.space === f) got.push(...this.placed(this.refsOf(i, g).filter((r) => { const up = g.parent.get(r); return isMember(up) && keyName(up.property, up.computed) === b.name; }).map((r) => g.parent.get(r)), g, new Set([b]), [], true));
           else if (d?.node === init) got.push(...this.placed(this.refsOf(i, g), g, new Set([b]), [], true));
@@ -677,6 +770,20 @@ export class Flow {
     }
     this.put.set(b, got);
     return got;
+  }
+
+  // Whether what a name stands for is still what it was made as, wherever the name was taken in.
+  untouched(n, f) {
+    let b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
+    let at = f;
+    for (let k = 0; b?.kind === 'import' && k < 6; k++) {
+      const m = this.module(at.file, b.from);
+      const e = m.f?.exports.get(b.want);
+      if (!e?.name) return false;
+      at = m.f;
+      b = at.top.names.get(e.name);
+    }
+    return b?.kind === 'var' && !b.path.length && !b.writes.length && !b.puts.length && !this.others(b, at).length;
   }
 
   fits(w, path) {
@@ -706,6 +813,7 @@ export class Flow {
   // Whether what is asked for may have been changed by code that was not followed.
   changed(w, path, made, f) {
     if (!w.lost || !this.fits(w, path)) return false;
+    if (w.whole) return true;
     const kinds = made.map((m) => this.leaf(m, w.path, f));
     return !(kinds.length && kinds.every((k) => k === 'plain')) && (path.length > w.path.length || kinds.includes('container'));
   }
@@ -865,6 +973,12 @@ export class Flow {
     const id = `${c.f.file}|${c.node.start}|${key}`;
     if (!this.classes.has(id)) {
       const put = this.placed((c.f.mine.get(key) ?? []).filter((r) => this.classAt(r, c.f)?.node === c.node), c.f, new Set([`${c.f.file}|this.${key}`]), [], true);
+      // this[name] = x, keep(this): a field may be changed under no name of its own.
+      const whole = c.f.selves.filter((r) => this.classAt(r, c.f)?.node === c.node && !(isMember(c.f.parent.get(r)) && keyName(c.f.parent.get(r).property, c.f.parent.get(r).computed)));
+      const made = [c.f, ...(c.node.id ? this.files.filter((x) => x !== c.f.file && (this.text(x) ?? '').includes(`new ${c.node.id.name}`)).slice(0, 60).map((x) => this.open(x)).filter(Boolean) : [])].map((g) => [g, (g.calls.get(c.node.id?.name) ?? []).filter((n) => n.type === 'NewExpression' && this.def(n.callee, g)?.node === c.node)]);
+      const of = (list) => list.flatMap((w) => (!w.path.length ? w.lost ? [{ ...w, whole: true }] : [] : w.path[0] === key || w.path[0] === '*' ? [{ ...w, path: w.path.slice(1) }] : []));
+      put.push(...of(this.placed(whole, c.f, new Set(), [], true)));
+      for (const [g, list] of made) put.push(...of(this.placed(list, g, new Set(), [], true)));
       put.push(...this.fromOutside(c, key));
       this.classes.set(id, put);
     }
@@ -1118,7 +1232,7 @@ export class Flow {
     const on = isMember(callee) ? bare(callee.object) : null;
     const d = this.def(callee, f);
     // true where the library that does it is known; 'by name' where only a name says so.
-    const cleans = this.sink.clean?.(n, name, d, f, this);
+    const cleans = this.sink.clean?.(n, name, d, f, this, ctx);
     if (cleans === true) return this.start('fixed', n, f);
     if (isFn(callee)) return this.returns(callee, f, ctx, path, depth, args.map((node) => ({ node, f, ctx })));
     if (d?.node && isFn(d.node)) {
