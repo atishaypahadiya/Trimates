@@ -115,12 +115,15 @@ function gapFor(rule: string, live: Live): string | undefined {
 
 // Files a host applies to what it serves, which the app's own server in the VM never reads.
 const HOST_FILE = /(?:^|\/)(?:_headers|vercel\.json|netlify\.toml|firebase\.json)$/;
+// A header report that any one answer can refute: the header is sent nowhere, or this one is on every response.
+const ON_EVERY_ANSWER = /\b(?:sets|send) no [\w-]+|\bon every response\b/;
 const NO_POLICY = /\b(?:sets|send) no Content-Security-Policy\b/;
 // Why the probe seeing nothing says nothing of this header report: it asked something else.
 function unasked(h: Finding): string | undefined {
   const at = `${h.file}${h.line ? `:${h.line}` : ''}`;
   if (HOST_FILE.test(h.file)) return `${at} is read by the host, and the VM starts the app without it`;
   if (h.rule === 'csp-missing' && !NO_POLICY.test(h.message)) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
+  if (ROUTE_FREE.has(h.rule) && !ON_EVERY_ANSWER.test(h.message)) return `the live probe saw only the answers it asked for, and this report is of what ${at} sends, which may be on others`;
   return undefined;
 }
 

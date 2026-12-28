@@ -1083,7 +1083,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     { check: 'csp-missing', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'No Content-Security-Policy.' },
     { check: 'error-detail', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'Errors are sent whole.' },
   ];
-  const WEB = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'No X-Content-Type-Options.' }];
+  const WEB = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'The project sets no X-Content-Type-Options.' }];
   const live = (statics: typeof API, all: string[], open: string[]) =>
     JSON.stringify({ ...report1(statics), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: all.map((check) => ({ check, method: 'GET', route: '/', outcome: open.includes(check) ? 'seen' : 'not-seen' })) } } }).replace(
       '"findings":[',
