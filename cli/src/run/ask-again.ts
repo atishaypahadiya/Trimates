@@ -143,54 +143,74 @@ export function sameAgain(rows: ProbeRow[], rule: string, where: string[]): 'sam
 }
 
 export type Turn = Record<string, string | null>;
-// The copies to start, with every setting in doubt turned in each: as many as the setting with the most other values has.
-export function roundsOf(ways: Map<string, (string | null)[]>): Turn[] {
-  const most = Math.max(0, ...[...ways.values()].map((w) => w.length));
-  return Array.from({ length: most }, (_, i) => Object.fromEntries([...ways].map(([n, w]) => [n, w[Math.min(i, w.length - 1)] ?? null])));
+type Asked = { rule: string; where: string[]; names: string[] };
+type Values = Record<string, string | null>;
+// Every mix of what these settings may be, but the one the first copy had. Two turned together can hide each other: a
+// limit of 1 says nothing on a copy that switches limits off. A number's own value lies between its two ends, so it is
+// not asked in a mix again.
+function mixesOf(names: string[], ways: Map<string, (string | null)[]>, was: Turn): Values[] {
+  let mixes: Values[] = [{}];
+  for (const n of names) {
+    const own = was[n] ?? null;
+    const others = ways.get(n) ?? [];
+    const ends = others.map((w) => Number.parseInt(w ?? '', 10));
+    const between = names.length > 1 && own !== null && NUMBER.test(own) && ends.length === 2 && ends[0]! < Number.parseInt(own, 10) && Number.parseInt(own, 10) < ends[1]!;
+    mixes = mixes.flatMap((m) => [...others, ...(between ? [] : [own])].map((v) => ({ ...m, [n]: v })));
+    if (mixes.length > MAX_AGAIN + 1) return [];
+  }
+  return mixes.filter((m) => names.some((n) => m[n] !== (was[n] ?? null)));
 }
 
-type Asked = { rule: string; where: string[]; names: string[] };
+// The most copies that asking with these settings can take.
+export function mostAgain(ways: Map<string, (string | null)[]>): number {
+  return ways.size > 1 ? MAX_AGAIN : Math.min(MAX_AGAIN, [...ways.values()][0]?.length ?? 0);
+}
+
 export type Settled = { held: true; said: string } | { held: false; said: string } | undefined;
 const shown = (t: Turn, names: string[]) => names.map((n) => (t[n] === null || t[n] === undefined ? `${n} not set` : `${n}=${t[n]}`)).join(', ');
 
-// Each finding asked again, and what came of it: undefined where the copies gave no answer. run starts one copy with these
-// settings and gives the probe's rows, or undefined when it did not start as the first did.
+// Each finding asked again, and what came of it: undefined where the copies gave no answer or it takes too many. run
+// starts one copy with these settings and gives the probe's rows, or undefined when it did not start as the first did.
 export async function askAgain(findings: Asked[], ways: Map<string, (string | null)[]>, was: Turn, run: (t: Turn) => Promise<ProbeRow[] | undefined>): Promise<Settled[]> {
-  const used = new Map([...ways].filter(([n]) => findings.some((f) => f.names.includes(n))));
-  const rounds = roundsOf(used);
-  const out: Settled[] = findings.map(() => undefined);
-  if (!rounds.length || rounds.length > MAX_AGAIN) return out;
-  let left = MAX_AGAIN;
-  let open = findings.map((_, i) => i);
-  const changed: { i: number; turn: Turn }[] = [];
-  for (const turn of rounds) {
-    if (!open.length) break;
-    left--;
-    const rows = await run(turn);
-    if (!rows) return out;
-    const said = new Map(open.map((i) => [i, sameAgain(rows, findings[i]!.rule, findings[i]!.where)]));
-    for (const i of open) if (said.get(i) === 'other') changed.push({ i, turn });
-    open = open.filter((i) => said.get(i) === 'same');
-  }
-  for (const i of open) {
-    const { names } = findings[i]!;
-    out[i] = { held: true, said: `seen on ${rounds.length + 1} copies, with ${[was, ...rounds].map((t) => shown(t, names)).join('; with ')}` };
-  }
-  // Which one decided it, asked only when there are few enough to ask each.
-  const suspects = [...new Set(changed.flatMap((c) => findings[c.i]!.names))];
-  const single = new Map<string, ProbeRow[]>();
-  if (suspects.length > 1 && suspects.length <= left) {
-    for (const n of suspects) {
-      const turn = changed.find((c) => findings[c.i]!.names.includes(n))!.turn;
-      const rows = await run({ [n]: turn[n] ?? null });
-      if (rows) single.set(n, rows);
+  // One copy answers for findings that hang on different settings, and for the same mix of the same ones.
+  let copies: Values[] = [];
+  const needs = findings.map((f) => mixesOf(f.names, ways, was));
+  const taken = new Set<number>();
+  for (const i of findings.map((_, k) => k).sort((a, b) => needs[a]!.length - needs[b]!.length)) {
+    if (!needs[i]!.length) continue;
+    const next = copies.map((c) => ({ ...c }));
+    const used = new Set<Values>();
+    for (const mix of needs[i]!) {
+      const fits = next.find((c) => !used.has(c) && Object.entries(mix).every(([n, v]) => !Object.hasOwn(c, n) || c[n] === v));
+      const copy = fits ?? {};
+      if (!fits) next.push(copy);
+      Object.assign(copy, mix);
+      used.add(copy);
     }
+    if (next.length > MAX_AGAIN) continue;
+    copies = next;
+    taken.add(i);
   }
-  for (const { i, turn } of changed) {
-    const { rule, where, names } = findings[i]!;
-    const by = names.filter((n) => single.has(n) && sameAgain(single.get(n)!, rule, where) === 'other');
-    const which = by.length ? by : names;
-    out[i] = { held: false, said: `seen on the copy with ${shown(was, which)}, but not with ${shown(turn, which)}; check it by hand, by what your live app has` };
+  const answers = (i: number, c: Values) => needs[i]!.some((m) => findings[i]!.names.every((n) => Object.hasOwn(c, n) && c[n] === m[n]));
+  const rows = new Map<Values, ProbeRow[] | undefined>();
+  const out: Settled[] = findings.map(() => undefined);
+  const said = (i: number, c: Values) => {
+    const r = rows.get(c);
+    return r ? sameAgain(r, findings[i]!.rule, findings[i]!.where) : 'unsure';
+  };
+  for (const c of copies) rows.set(c, await run(Object.fromEntries(Object.entries(c).filter(([n, v]) => v !== (was[n] ?? null)))));
+  for (const i of taken) {
+    const { names } = findings[i]!;
+    const mine = copies.filter((c) => answers(i, c));
+    const other = mine.filter((c) => said(i, c) === 'other');
+    if (other.length) {
+      const turned = (c: Values) => names.filter((n) => c[n] !== (was[n] ?? null));
+      const by = [...other].sort((a, b) => turned(a).length - turned(b).length)[0]!;
+      const which = turned(by);
+      out[i] = { held: false, said: `seen on the copy with ${shown(was, which)}, but not with ${shown(by, which)}; check it by hand, by what your live app has` };
+    } else if (mine.every((c) => said(i, c) === 'same')) {
+      out[i] = { held: true, said: `seen on ${mine.length + 1} copies, with ${[was, ...mine].map((t) => shown(t, names)).join('; with ')}` };
+    }
   }
   return out;
 }

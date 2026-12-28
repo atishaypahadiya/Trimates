@@ -86,16 +86,34 @@ describe('a copy asked again', () => {
     return { out, turns };
   };
 
-  it('holds what is seen whatever the settings are, and says with which', async () => {
-    const { out, turns } = await ask({ A: ['false'], N: ['1', '9000'] }, { A: 'true', N: '9' }, () => true);
-    expect(turns).toEqual([{ A: 'false', N: '1' }, { A: 'false', N: '9000' }]);
-    expect(out).toEqual({ held: true, said: 'seen on 3 copies, with A=true, N=9; with A=false, N=1; with A=false, N=9000' });
+  it('holds what is seen in every mix of the settings, and says with which', async () => {
+    const { out, turns } = await ask({ A: ['false'], B: ['true'] }, { A: 'true', B: 'false' }, () => true);
+    expect(turns).toEqual([{ A: 'false', B: 'true' }, { A: 'false' }, { B: 'true' }]);
+    expect(out).toEqual({ held: true, said: 'seen on 4 copies, with A=true, B=false; with A=false, B=true; with A=false, B=false; with A=true, B=true' });
   });
 
-  it('names the one that decides it, asked alone', async () => {
-    const { out, turns } = await ask({ A: ['false'], B: ['true'] }, { A: 'true', B: 'false' }, (t) => t.B === 'false');
-    expect(turns).toEqual([{ A: 'false', B: 'true' }, { A: 'false' }, { B: 'true' }]);
-    expect(out).toMatchObject({ held: false, said: expect.stringContaining('with B=false, but not with B=true') });
+  it('holds nothing that two settings turned together hide', async () => {
+    // No limit was seen at 100 a minute, nor with limits off; with them on at 1 there is one.
+    const { out, turns } = await ask({ ON: ['false'], N: ['1', '100000'] }, { ON: 'true', N: '100' }, (t) => !(t.ON === 'true' && Number(t.N) < 20));
+    expect(turns).toHaveLength(4);
+    expect(out).toEqual({ held: false, said: 'seen on the copy with N=100, but not with N=1; check it by hand, by what your live app has' });
+  });
+
+  it('names the one that decides it', async () => {
+    const { out } = await ask({ A: ['false'], B: ['true'] }, { A: 'true', B: 'false' }, (t) => t.B === 'false');
+    expect(out).toEqual({ held: false, said: 'seen on the copy with B=false, but not with B=true; check it by hand, by what your live app has' });
+  });
+
+  it('asks findings on different settings on the same copies', async () => {
+    const turns: Turn[] = [];
+    const out = await askAgain([{ rule: 'ssrf', where: [ON], names: ['A'] }, { rule: 'ssrf', where: [ON], names: ['B'] }], new Map([['A', ['false']], ['B', ['true']]]), { A: 'true', B: 'false' }, async (t) => (turns.push(t), [row('seen')]));
+    expect(turns).toEqual([{ A: 'false', B: 'true' }]);
+    expect(out.map((o) => o?.held)).toEqual([true, true]);
+  });
+
+  it('still answers for one finding when the copy another needed did not start', async () => {
+    const out = await askAgain([{ rule: 'ssrf', where: [ON], names: ['A'] }, { rule: 'ssrf', where: [ON], names: ['B'] }], new Map<string, (string | null)[]>([['A', ['false']], ['B', ['x', 'y']]]), { A: 'true', B: 'z' }, async (t) => (t.B === 'y' ? undefined : [row('seen')]));
+    expect(out.map((o) => o?.held)).toEqual([true, undefined]);
   });
 
   it('says of a setting left out that it was not set', async () => {
@@ -106,9 +124,10 @@ describe('a copy asked again', () => {
     expect((await ask({ N: ['1', '9000'] }, { N: '9' }, (t) => Number(t.N) < 100)).out).toMatchObject({ held: false });
   });
 
-  it('settles nothing when the copy does not start, and never starts more than four', async () => {
+  it('settles nothing when the copy does not start, and starts none for more mixes than four', async () => {
     expect((await ask({ A: ['false'] }, { A: 'true' }, () => undefined)).out).toBeUndefined();
     const many = Object.fromEntries(['A', 'B', 'C', 'D', 'E'].map((n) => [n, ['false']]));
-    expect((await ask(many, Object.fromEntries(Object.keys(many).map((n) => [n, 'true'])), () => false)).turns).toHaveLength(1);
+    const { out, turns } = await ask(many, Object.fromEntries(Object.keys(many).map((n) => [n, 'true'])), () => true);
+    expect([out, turns]).toEqual([undefined, []]);
   });
 });

@@ -16,7 +16,7 @@ import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
-import { askAgain, MAX_AGAIN, otherWay, roundsOf } from '../run/ask-again.js';
+import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
@@ -615,8 +615,8 @@ const wholeOf = (r: TryRecipe) =>
 // What the one question says of the VMs a copy of the app is tried in, whichever tool asks it. limit: the minutes each
 // VM is stopped at. besides: what else each may do; more: the most the other ways to start it can add.
 export type VmSaid = { starts: string[]; runs: string; besides: string; otherWays: boolean; more: string; commands: string[]; why: string };
-// The most copies it is asked again on: with one setting, as many as it has other values; with more, each alone too.
-const againOf = (ps: Proving[]) => Math.max(0, ...ps.map((p) => { const n = Object.keys(p.turns ?? {}).length; const all = roundsOf(new Map(Object.entries(p.turns ?? {}))).length; return n > 1 ? MAX_AGAIN : all; }));
+// The most copies it is asked again on.
+const againOf = (ps: Proving[]) => Math.max(0, ...ps.map((p) => mostAgain(new Map(Object.entries(p.turns ?? {})))));
 export function vmSaid(provings: Proving[], limit: number, what = 'that commit'): VmSaid {
   const proving = provings[0];
   if (!proving) return { starts: [], runs: '', besides: '', otherWays: false, more: '', commands: [], why: '' };
