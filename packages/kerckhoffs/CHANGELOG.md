@@ -28,6 +28,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - A field that a class made from another one changes, in any file, no longer counts as written in the code.
 - Changing the defaults of `sanitize-html` or `xss` anywhere in a project puts every call of it by hand, also one with no settings.
 - A redirect whose host is compared after it was resolved against an address, and that is sent on as it came, is by hand: `https:evil.example` passes such a check, and leads to another site from a page served over http. The fix that is named now goes to the address that was compared.
+- `--live` takes an answer as the route's own only where the app answers a path it does not have in another way, now in every framework. An Express router that hangs under another path than its file says answered 404, and `unauthenticated-write` and `auth-rate-limit` read that as the route's own answer.
 - The library's own `defaults` count as harmless settings of `sanitize-html`, and only those of the library itself.
 - An error that is thrown on, or dropped, inside what a route sends is no longer reported as sent to the client.
 - A package for cookies that is imported and never used no longer makes an app one that knows its users by a cookie.
