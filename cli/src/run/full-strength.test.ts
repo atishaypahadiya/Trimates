@@ -22,6 +22,9 @@ describe('whether a setting was read on the way of a request', () => {
     expect(onTheWay(at("const c = { open: process.env.OPEN };"), 'OPEN', ['GET /a'])).toMatch(/reads it/);
     expect(onTheWay(at('process.env.OPEN; const = ;'), 'OPEN', ['GET /a'])).toMatch(/could not read src\/app\.js/);
     expect(onTheWay(at("app.get('/', (c) => c.text(env.OPEN));"), 'OPEN', ['GET /a'])).toMatch(/reads it/);
+    // Named in a message too: the line shown is the one that reads it, whichever comes first.
+    expect(onTheWay(at("const text = 'set OPEN to start';\nconst open = process.env.OPEN;\nthrow new Error('check OPEN');"), 'OPEN', ['GET /a'])).toMatch(/src\/app\.js:2 reads it/);
+    expect(onTheWay(at("const names = ['OPEN'];\nconst open = pick(names);"), 'OPEN', ['GET /a'])).toMatch(/src\/app\.js:1 names it/);
     expect(onTheWay(at("app.get('/other', (c) => c.text(env.OPEN));"), 'OPEN', [])).toMatch(/reads it/);
     expect(onTheWay(at("z.object({ OPEN: z.string() });"), 'OPEN', ['GET /a'])).toMatch(/no place/);
   });

@@ -106,6 +106,9 @@ const onlyListed = ({ node, above }: Mention) => {
   return Boolean(up && /MemberExpression$/.test(up.type) && up.property === node && over?.type === 'ObjectProperty' && nameOf(over.key) === nameOf(node));
 };
 
+// A name in a message or a list says nothing of where its value goes.
+const isRead = ({ node, above }: Mention) => node.type === 'Identifier' || (node.type === 'StringLiteral' && /MemberExpression$/.test(above.at(-1)?.type ?? ''));
+
 // Why a setting may have had a part in the answer to these routes; undefined when it plainly had none.
 export function onTheWay(files: Files, name: string, routes: string[]): string | undefined {
   const { all, unread } = mentionsOf(files, name);
@@ -113,8 +116,9 @@ export function onTheWay(files: Files, name: string, routes: string[]): string |
   const used = all.filter((m) => !onlyListed(m));
   // NODE_ENV is set for the packages an app uses, so an app that never names it has no code of its own that asks.
   if (!used.length) return name === 'NODE_ENV' ? undefined : 'Trimates found no place that says what it is used for';
-  const m = used.find((x) => !outOfTheWay(x, routes));
-  return m && `${m.file}:${m.line} reads it, which may be on the way of that request`;
+  const near = used.filter((x) => !outOfTheWay(x, routes));
+  const m = near.find(isRead) ?? near[0];
+  return m && `${m.file}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
 }
 
 // The settings whose values are neither the project's own for production, nor a default of its code.
