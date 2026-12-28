@@ -108,6 +108,17 @@ function gapFor(rule: string, live: Live): string | undefined {
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
 }
 
+// Files a host applies to what it serves, which the app's own server in the VM never reads.
+const HOST_FILE = /(?:^|\/)(?:_headers|vercel\.json|netlify\.toml|firebase\.json)$/;
+const NO_POLICY = /\b(?:sets|send) no Content-Security-Policy\b/;
+// Why the probe seeing nothing says nothing of this header report: it asked something else.
+function unasked(h: Finding): string | undefined {
+  const at = `${h.file}${h.line ? `:${h.line}` : ''}`;
+  if (HOST_FILE.test(h.file)) return `${at} is read by the host, and the VM starts the app without it`;
+  if (h.rule === 'csp-missing' && !NO_POLICY.test(h.message)) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
+  return undefined;
+}
+
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it
 // was tried on, and saw nothing.
 function notRun(rule: string, live: Live): string | undefined {
@@ -186,7 +197,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
-    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read);
+    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 

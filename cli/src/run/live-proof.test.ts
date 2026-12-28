@@ -49,6 +49,22 @@ const proveLive = (json: string, exit: number | null, host = hostOf(json), scope
 const GET = [{ method: 'GET', route: '/orders/:id' }];
 const states = (out: ReturnType<typeof proveLive>) => ('error' in out ? out.error : out.findings.map((f) => `${f.rule} ${f.proof.state}${f.proof.state === 'couldnt-test' ? `: ${f.proof.reason}` : ''}`));
 
+describe('a header report the live probe has no answer to', () => {
+  const said = (check: string, message: string, file = 'server.js') => states(proveLive(report([{ check, detection: ['config'], message, file }], { live: RAN(check) }), 0))[0];
+
+  it('is not ruled out by a policy being there, when it is about what the policy says or about one page', () => {
+    expect(said('csp-missing', "server.js:2 sets a Content-Security-Policy without object-src 'none', the minimum ASVS 3.4.3 asks for.")).toMatch(/^csp-missing couldnt-test: the live probe sees only whether/);
+    expect(said('csp-missing', 'server.js:2 sets the Content-Security-Policy to a value that the code puts together, so what it says was not judged.')).toMatch(/couldnt-test/);
+    expect(said('csp-missing', 'public/old.html is a page with no Content-Security-Policy: it has none of its own.')).toMatch(/couldnt-test/);
+    expect(said('csp-missing', 'The project serves HTML, and server.js:2 tells helmet() to send no Content-Security-Policy.')).toBe('csp-missing not-reproducible');
+  });
+
+  it('is not ruled out when its line is in a file only the host reads', () => {
+    for (const file of ['public/_headers', 'apps/web/vercel.json', 'netlify.toml', 'firebase.json']) expect(said('csp-unsafe', `${file}:2 allows 'unsafe-inline' for scripts.`, file)).toMatch(new RegExp(`couldnt-test: ${file.replaceAll('.', '\\.')}:2 is read by the host`));
+    expect(said('csp-unsafe', "next.config.js:2 allows 'unsafe-inline' for scripts.", 'next.config.js')).toBe('csp-unsafe not-reproducible');
+  });
+});
+
 describe('findings of an app the run did not start', () => {
   // Three apps in one folder; the run started apps/web, which sends nosniff and a Referrer-Policy and no CSP.
   const ownerOf = (file: string) => /^apps\/([^/]+)\//.exec(file)?.[0].slice(0, -1) ?? '';
@@ -139,7 +155,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('rules out a header finding with no route that a complete live probe did not see', () => {
-    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'] }], { live: RAN('csp-missing') }), 0))).toEqual(['csp-missing not-reproducible']);
+    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'], message: 'The project serves HTML, and its header configuration sets no Content-Security-Policy (looked in server.js).' }], { live: RAN('csp-missing') }), 0))).toEqual(['csp-missing not-reproducible']);
   });
 
   it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
