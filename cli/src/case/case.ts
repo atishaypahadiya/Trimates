@@ -10,25 +10,28 @@ import { scrub } from '../term/errors.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { LIVE } from '../run/live-proof.js';
 import { atRoute, Board, type Checked, type Entry, entryLine, goBack, type Place, type Post, POSTS, rulesOf } from './board.js';
-import { type Answer, Budget, converse, type Ended } from './converse.js';
+import { type Answer, Budget, converse, type Ended, type Thread } from './converse.js';
 import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.js';
 import { weakness } from './evidence.js';
-import { HARNESSES, RULES, STORY_RULES } from './harness.js';
+import { FIRST_ASK, FIRST_RULES, HARNESSES, HELD_AGAINST, LOOK_AGAIN, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
 import { type CopyProof, onRoute, probeSaid, type Prove } from './prove.js';
 import { countable } from '../run/count.js';
-import { asideText, triedOf } from './report.js';
+import { adviceText, asideText, triedOf } from './report.js';
 import type { Snapshot } from './snapshot.js';
-import { type Aside, levelled, READ_PLACES, readStories, setAside, type Story, TELL, untold } from './stories.js';
+import { type Aside, isAdvice, levelled, READ_PLACES, readStories, setAside, type Story, TELL, toldOf, untold } from './stories.js';
 
 // How the model works on a case: one conversation with every harness, or one for each at the same time, which
-// share the board or do not. What the checks do, and what counts as evidence, is the same in all of them.
-export type Way = 'one' | 'apart' | 'board';
+// share the board or do not. first: one conversation that looks by itself, is asked for what it left out, and only then
+// gets the reports of the checks. What the checks do, and what counts as evidence, is the same in all of them.
+export type Way = 'one' | 'apart' | 'board' | 'first';
 
 export type Limits = { tokens: number; ms: number; rounds: number };
 export const LIMITS: Limits = { tokens: 1_500_000, ms: 20 * 60_000, rounds: 40 };
 // The rest is kept for the stories.
 const LOOKING = 2 / 3;
+// Of a look with nothing in hand, so that there is room to hold the reports against it.
+const ALONE = 1 / 2;
 const NUDGES = 2;
 const STORY_ROUNDS = 7;
 // How often the writer of the stories may read, and how many lines around a place it gets.
@@ -79,6 +82,8 @@ export type CaseReport = {
   aside: Aside[];
   // Where those are written out, when the board is kept.
   asideFile?: string;
+  // The reports in no story that are only advice, in full.
+  adviceFile?: string;
   // What the running copy showed, and the reports no try could be made of, each with why; or why there was no copy.
   copy?: CopyProof;
   untried: { n: number; reason: string }[];
@@ -306,8 +311,12 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     const aside = setAside(stories, board);
     const asideFile = o.boardFile && aside.length ? join(dirname(o.boardFile), 'set-aside.txt') : undefined;
     if (asideFile) writeFileSync(asideFile, asideText(aside), { mode: 0o600 });
+    const left = untold(stories, board);
+    const advice = left.filter((e) => isAdvice(e, board.entries));
+    const adviceFile = o.boardFile && advice.length ? join(dirname(o.boardFile), 'advice.txt') : undefined;
+    if (adviceFile) writeFileSync(adviceFile, adviceText(advice), { mode: 0o600 });
     if (closed === undefined) closed = Date.now() - started;
-    const left = waiting();
+    const later = waiting();
     // With no report, what waits is what the model asked about.
     const about = reported.length || !copy || copy.copies.some((c) => c.started) ? undefined : asked.length ? board.get(asked[0]!.n)!.places[0]!.file : toCount[0]?.finding!.file;
     const made: CaseReport = {
@@ -318,9 +327,10 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       away,
       board,
       stories,
-      untold: untold(stories, board),
+      untold: left,
       aside,
       ...(asideFile ? { asideFile } : {}),
+      ...(adviceFile ? { adviceFile } : {}),
       ...(copy ? { copy } : {}),
       untried: [...untried],
       ...(noCopy ? { noCopy } : {}),
@@ -337,13 +347,13 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       sentAgain: budget.again,
       tokensGuessed: budget.guessed,
       ms: closed,
-      ...((left.length || about !== undefined) && !o.signal.aborted ? { again: async (prove: Prove) => {
+      ...((later.length || about !== undefined) && !o.signal.aborted ? { again: async (prove: Prove) => {
         const since = Date.now();
-        const numbers = new Set(left.map((i) => reported[i]!.n));
+        const numbers = new Set(later.map((i) => reported[i]!.n));
         const open = new Set(answered.filter((a) => a.state === 'not-tried').map((a) => a.n));
         untried.splice(0, untried.length, ...untried.filter((u) => !numbers.has(u.n) && !open.has(u.n)));
         answered.splice(0, answered.length, ...answered.filter((a) => !open.has(a.n)));
-        await attempt(prove, left, about);
+        await attempt(prove, later, about);
         settled = true;
         asked.filter((a) => open.has(a.n)).forEach(settle);
         closed! += Date.now() - since;
@@ -361,10 +371,13 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   const copying = typeof o.prove === 'function' && found !== undefined && found.status !== 'error';
   const routes = new Set(found?.routes);
 
+  // With one conversation for the whole of it, the stories are told in it too.
+  let thread: Thread | undefined;
+
   const look = async (trades: Inspector[]) => {
     const reader = makeReader(o.snapshot.at, hide);
     for (const t of trades) readers.set(t, reader);
-    const by = way === 'one' ? 'investigator' : trades[0]!;
+    const by = way === 'one' || way === 'first' ? 'investigator' : trades[0]!;
     const mine = items.filter((i) => trades.includes(i.trade));
     const sees = (e: Entry) => way !== 'apart' || e.by === by;
     let told = board.entries.length;
@@ -465,7 +478,12 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
     };
 
     const list = (some: Item[]) => some.map((i) => `- ${i.what}${i.file ? ` (${i.file}:${i.line})` : ' (find where it is)'}: ${i.ask}`).join('\n');
+    const unanswered = () => {
+      const open = board.entries.filter((e) => e.kind === 'check' && e.by !== COPY && !board.entries.some((x) => x.about === e.n && x.by === by));
+      return open.length && nudges++ < 1 ? `You neither agreed with these nor disputed them: ${open.map((e) => `#${e.n}`).join(' ')}. Do it now, or stop again and they are told as they are.` : undefined;
+    };
     const stillOpen = () => {
+      if (way === 'first') return unanswered();
       const open = mine.filter((i) => i.file && isOpen(i));
       return open.length && nudges++ < NUDGES ? `These are still not looked at. Read each place, or stop again and they are named in the report as not looked at.\n${asData(hide(list(open.slice(0, 40))))}` : undefined;
     };
@@ -475,6 +493,15 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       told = board.entries.length;
       return fresh.length ? `New on the board.\n${asData(boardText(fresh))}` : undefined;
     };
+    if (way === 'first') {
+      thread = { history: [], before: 0 };
+      const again = [...LOOK_AGAIN];
+      const alone = await converse({ brain, system: FIRST_RULES, first: o.request ? o.request.slice(0, 500) : FIRST_ASK, tools: tools.filter((t) => ['list_dir', 'read_file', 'search'].includes(t.name)), answer: (call) => (['list_dir', 'read_file', 'search'].includes(call.name) ? answer(call) : { output: `There is no tool called ${call.name}.`, isError: true }), more: () => again.shift(), budget, share: ALONE, maxRounds: limits.rounds, signal: o.signal, thread });
+      if (alone.why === 'stopped' || alone.why === 'error') return void conversations.push({ trades, ended: alone });
+      told = board.entries.length;
+      const ended = await converse({ brain, system: FIRST_RULES, first: `${HELD_AGAINST}\n\nThe reports of the checks:\n${asData(boardText(board.entries.filter((e) => e.kind !== 'tried')) || 'The checks reported nothing.')}`, tools: canTry ? [...tools, TRY] : tools, answer, news, more: stillOpen, budget, share: LOOKING, maxRounds: limits.rounds, signal: o.signal, thread });
+      return void conversations.push({ trades, ended: ended.why === 'done' ? alone : ended });
+    }
     const ended = await converse({
       brain,
       system: `${RULES}\n\n${trades.map((t) => HARNESSES[t].page).join('\n\n')}${way === 'board' ? '\n\nTwo others look at the same app for the other trades, at the same time. What they post reaches you as you work. A fact you find that matters to them is worth a post, and so is a question.' : ''}`,
@@ -492,7 +519,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   };
 
   o.said?.('looking through the code');
-  await Promise.all((way === 'one' ? [taking] : taking.map((t) => [t])).map(look));
+  await Promise.all((way === 'one' || way === 'first' ? [taking] : taking.map((t) => [t])).map(look));
   if (o.signal.aborted || !board.entries.some((e) => e.kind === 'check' || e.kind === 'problem')) return report([]);
 
   // The stories wait for the copy as long as the reading might have taken: what comes later still raises them.
@@ -506,6 +533,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   o.said?.('writing the report');
   let stories: Story[] = [];
   let tries = 0;
+  let tied = false;
   let reads = 0;
   const reader = makeReader(o.snapshot.at, hide);
   const readAround = (numbers: unknown): Answer => {
@@ -531,18 +559,23 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   };
   const storyEnd = await converse({
     brain,
-    system: STORY_RULES,
-    first: `The board:\n${asData(boardText(board.entries))}`,
+    system: thread ? FIRST_RULES : STORY_RULES,
+    ...(thread ? { thread } : {}),
+    first: thread ? `${STORY_RULES}\n\nWhat was posted, and what the running copy showed. The reports of the checks have the numbers you know them by.\n${asData(boardText(board.entries.filter((e) => e.kind !== 'check' || e.by === COPY)) || 'Nothing.')}` : `The board:\n${asData(boardText(board.entries))}`,
     tools: [READ_PLACES, TELL],
     answer: (call) => {
       if (call.name === READ_PLACES.name) return readAround(call.input.entries);
       if (call.name !== TELL.name) return { output: `There is no tool called ${call.name}.`, isError: true };
       const read = readStories(call.input, board);
       refusedSentences += read.wrong.length;
-      // The second try is taken as far as it stands, and never for less than the first gave.
-      if (read.stories.length >= stories.length) stories = read.stories;
+      // A later try is taken as far as it stands, and never for less than the first gave.
+      if (toldOf(read.stories, board) >= toldOf(stories, board)) stories = read.stories;
       const again = [...read.wrong, ...read.mend];
-      if (!again.length || ++tries > 1) return { output: 'Taken.', last: true };
+      if (!again.length || ++tries > 1) {
+        if (tied || !read.tie.length) return { output: 'Taken.', last: true };
+        tied = true;
+        return { output: `One thing more. These may belong together: ${read.tie.join('; ')}. Read the places if you need to. Join two when one fix closes both, or when the one is what comes of the other. When they stay two, say in beside how they stand to each other: together when a person should mend them together, apart when they only share the code. Then call tell_stories once more with all the stories.`, isError: true };
+      }
       return { output: `Not taken: ${again.slice(0, 20).join('; ')}. Call tell_stories again with all the stories.`, isError: true };
     },
     more: () => (tries++ ? undefined : 'Call tell_stories with the stories, or with none.'),

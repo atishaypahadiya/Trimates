@@ -537,6 +537,58 @@ describe('a case', () => {
     expect(r.open).toEqual([]);
   });
 
+  it('looks first with nothing in hand, is asked for what it left out, and only then gets the reports of the checks', async () => {
+    const LOOKS = 3;
+    const { r, sent } = await run((t) => {
+      if (t.round < LOOKS) return [`Look ${t.round + 1}.`];
+      return [
+        [READ],
+        [post({ kind: 'problem', says: 'GET /orders/:id gives any order.', rule: 'object-ownership', places: [START, END] }), { tool: 'finish', input: {} }],
+        [post({ kind: 'agree', says: 'It reads all of them.', about: 2, places: [{ file: 'src/orders.js', from: 4, to: 4, quote: 'select * from orders' }] }), post({ kind: 'agree', says: 'No owner is asked for.', about: 1, places: [END] }), { tool: 'finish', input: {} }],
+        ['Nothing more.'],
+        [{ tool: 'tell_stories', input: { stories: [story('Any order can be read', [3]), story('The list grows', [2])] } }],
+      ][t.round - LOOKS] ?? ['Done.'];
+    }, { way: 'first' });
+    expect(new Set(sent.map((t) => t.system)).size).toBe(1);
+    for (const t of sent.slice(0, LOOKS)) expect(everything(t)).not.toMatch(/unbounded-query|object-ownership|What must be looked at|Trimates/);
+    expect(heard(sent[1]!)).toMatch(/only for what you have left out/);
+    expect(heard(sent[LOOKS]!)).toMatch(/unbounded-query/);
+    expect(sent.some((t) => /neither agreed with these nor disputed them: #1 #2\./.test(heard(t)))).toBe(true);
+    expect(r.stories.map((s) => [s.title, s.level])).toEqual([['Any order can be read', 'likely'], ['The list grows', 'likely']]);
+  });
+
+  it('gives the first look no tool of the board, even when it asks for one', async () => {
+    const { r } = await run((t) => (t.round === 0 ? [post({ kind: 'problem', says: 'It may be slow.' })] : ['Done.']), { way: 'first' });
+    expect(r.board.entries.every((e) => e.kind === 'check')).toBe(true);
+  });
+
+  it('asks once how two stories on the same lines stand to each other, and says which belong together', async () => {
+    const problem = (says: string) => post({ kind: 'problem', says, rule: 'other', places: [END] });
+    const [one, two] = [story('First', [3]), story('Second', [4])];
+    const told = async (second: object[]) => {
+      const { r, sent } = await run((t) => (trade(t) === 'kerckhoffs' ? ([[READ], [problem('One.'), problem('Two.')]][t.round] ?? ['Done.']) : trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: t.round === 0 ? [one, two] : second } }] : ['Done.']));
+      return { r, asked: sent.filter((t) => trade(t) === 'stories').map(heard).filter((h) => /may belong together/.test(h)) };
+    };
+    const together = await told([{ ...one, beside: [{ story: 2, how: 'together', why: 'Both wait for the same check.' }] }, two]);
+    expect(together.asked).toEqual([expect.stringContaining('stories 1 and 2: both rest on src/orders.js:8')]);
+    expect(reportText(together.r)).toContain('Belongs with “Second”: Both wait for the same check.');
+    expect(reportText((await told([{ ...one, beside: [{ story: 2, how: 'apart', why: 'They only share a line.' }] }, two])).r)).not.toContain('Belongs with');
+    expect((await told([story('Both', [3, 4])])).r.stories.map((s) => s.title)).toEqual(['Both']);
+    // An answer that drops one of them does not cost the person that story.
+    expect((await told([one])).r.stories.map((s) => s.title)).toEqual(['First', 'Second']);
+  });
+
+  it('tells advice in one line, unless the running copy showed it', async () => {
+    const header: Finding = { rule: 'nosniff', severity: 'medium', file: 'src/orders.js', line: 1, message: 'No X-Content-Type-Options.' };
+    const inspect = async (i: Inspector) => (i === 'kerckhoffs' ? result([header, OWNER], [], { routes: ['GET /orders'] }) : (CHECKS[i] ?? { cannot: 'no address was given' }));
+    const plain = reportText((await run(() => ['Done.'], { inspect })).r);
+    expect(plain).toContain('Advice, with no harm seen here: Kerckhoffs nosniff (1 report).');
+    expect(plain).not.toMatch(/- Kerckhoffs nosniff/);
+    const seen: Tried = { at: 0, state: 'seen', on: ['GET /'], finding: header } as Tried;
+    const shown = reportText((await run(() => ['Done.'], { inspect, prove: async () => ({ tried: [seen], copies: [], ask: [], said: [], partial: [], probes: [] }) })).r);
+    expect(shown).toMatch(/^Proved\n- Kerckhoffs nosniff/);
+  });
+
   it('refuses a story that rests on nothing, once, and then takes the ones that stand', async () => {
     const { r, sent } = await run((t) => (trade(t) === 'stories' ? [{ tool: 'tell_stories', input: { stories: [story('Real', [2]), story('Made up', [99]), story('Bare', [])] } }] : ['Done.']));
     expect(r.stories.map((s) => s.title)).toEqual(['Real']);

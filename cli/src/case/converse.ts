@@ -24,6 +24,9 @@ export type Ended = { why: 'done' | 'tokens' | 'minutes' | 'rounds' | 'stopped' 
 
 export type Answer = { output: string; isError?: boolean; last?: true };
 
+// One conversation held in several parts, each with tools and an end of its own.
+export type Thread = { history: ChatMessage[]; before: number };
+
 export type Talk = {
   brain: Brain;
   system: string;
@@ -38,6 +41,7 @@ export type Talk = {
   share?: number;
   maxRounds: number;
   signal: AbortSignal;
+  thread?: Thread;
 };
 
 const CHARS_PER_TOKEN = 4;
@@ -48,8 +52,13 @@ const size = (messages: readonly ChatMessage[]) => JSON.stringify(messages).leng
 export async function converse(o: Talk): Promise<Ended> {
   const { brain, budget, signal } = o;
   const share = o.share ?? 1;
-  const history: ChatMessage[] = [{ role: 'user', content: o.first }];
-  let before = 0;
+  const thread = o.thread ?? { history: [], before: 0 };
+  const { history } = thread;
+  // The part before may have ended at a limit, with an answer to a tool as its last word.
+  const last = history.at(-1);
+  if (last?.role === 'tool') last.results.at(-1)!.output += `\n\n${o.first}`;
+  else if (last?.role === 'user') last.content += `\n\n${o.first}`;
+  else history.push({ role: 'user', content: o.first });
   for (let round = 0; round < o.maxRounds; round++) {
     if (signal.aborted) return { why: 'stopped' };
     const over = budget.over(share);
@@ -69,8 +78,8 @@ export async function converse(o: Talk): Promise<Ended> {
     const spend = () => {
       if (input === undefined && output === undefined) budget.guessed = true;
       const sent = input ?? Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN);
-      budget.again += Math.min(before, sent);
-      before = sent;
+      budget.again += Math.min(thread.before, sent);
+      thread.before = sent;
       budget.spent += sent + (output ?? Math.ceil((text.length + JSON.stringify(calls).length) / CHARS_PER_TOKEN));
     };
     const ending = (): Ended => ({ why: signal.aborted ? 'stopped' : 'minutes' });
@@ -112,16 +121,16 @@ export async function converse(o: Talk): Promise<Ended> {
       continue;
     }
     const results: ToolResult[] = [];
-    let last = false;
+    let ends = false;
     for (const call of calls) {
       const a = o.answer(call, signal);
-      last ||= !!a.last;
+      ends ||= !!a.last;
       results.push({ id: call.id, name: call.name, output: a.output, ...(a.isError ? { isError: true } : {}) });
     }
-    if (last) return { why: 'done' };
-    const news = o.news?.();
+    const news = ends ? undefined : o.news?.();
     if (news) results.at(-1)!.output += `\n\n${news}`;
     history.push({ role: 'tool', results });
+    if (ends) return { why: 'done' };
   }
   return { why: 'rounds' };
 }

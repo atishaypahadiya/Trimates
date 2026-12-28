@@ -5,7 +5,8 @@ export type Said = { text: string; entries: number[] };
 // What a problem would do, the worst first. A model says which, and it only orders the report.
 export const HARMS = ['exposed', 'stops', 'blocked', 'slow', 'rough'] as const;
 export type Harm = (typeof HARMS)[number];
-export type Story = { title: string; harm: Harm; wrong: Said[]; means: Said; fix: Said; level: Level };
+// beside: the stories it belongs to, by their titles, with why.
+export type Story = { title: string; harm: Harm; wrong: Said[]; means: Said; fix: Said; level: Level; beside?: { title: string; why: string }[] };
 
 const LEVELS: readonly Level[] = ['proved', 'likely', 'look'];
 const MAX_STORIES = 40;
@@ -28,7 +29,7 @@ export const TELL: ToolSpec = {
         type: 'array',
         items: {
           type: 'object',
-          properties: { title: { type: 'string', description: 'The problem in a few plain words.' }, harm: { type: 'string', enum: [...HARMS], description: 'exposed: money, data or an account is open to others. stops: the app goes down or loses data. blocked: a person cannot do what they came for. slow: it works, slowly. rough: it annoys.' }, wrong: { type: 'array', items: said, description: 'What is wrong, sentence by sentence.' }, means: { ...said, description: 'What it means for the person.' }, fix: { ...said, description: 'One fix.' } },
+          properties: { title: { type: 'string', description: 'The problem in a few plain words.' }, harm: { type: 'string', enum: [...HARMS], description: 'exposed: money, data or an account is open to others. stops: the app goes down or loses data. blocked: a person cannot do what they came for. slow: it works, slowly. rough: it annoys.' }, wrong: { type: 'array', items: said, description: 'What is wrong, sentence by sentence.' }, means: { ...said, description: 'What it means for the person.' }, fix: { ...said, description: 'One fix.' }, beside: { type: 'array', description: 'Only when you were asked about two stories that you keep apart.', items: { type: 'object', properties: { story: { type: 'integer', description: 'The place of the other story in this list, 1 for the first.' }, how: { type: 'string', enum: ['together', 'apart'], description: 'together: a person should mend them together. apart: they only share the code.' }, why: { type: 'string', description: 'One sentence.' } }, required: ['story', 'how', 'why'] } } },
           required: ['title', 'harm', 'wrong', 'means', 'fix'],
         },
       },
@@ -69,9 +70,27 @@ function readSaid(v: unknown, where: string, board: Board): Said | string {
   return { text: o.text.trim().slice(0, MAX_TEXT), entries: [...new Set(of)] };
 }
 
-// The stories that stand, what is wrong with each that does not, and what to mend in those that do.
-export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[]; mend: string[] } {
-  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'], mend: [] };
+const WIDE = 40;
+const MAX_PAIRS = 12;
+// Two stories that rest on the same report or problem, or on the same lines: they may be one, and only the writer knows.
+function sharing(a: Story, b: Story, board: Board): string | undefined {
+  const of = (s: Story) => [...new Set([...s.wrong, s.fix].flatMap((x) => x.entries))].map((n) => board.get(n)!).filter(isProblem);
+  const [mine, theirs] = [of(a), of(b)];
+  const same = mine.find((e) => theirs.includes(e));
+  if (same) return `both rest on #${same.n}`;
+  for (const p of mine.flatMap((e) => e.places))
+    // A place that is a whole file meets everything in it.
+    for (const q of theirs.flatMap((e) => e.places)) if (p.file === q.file && p.from <= q.to && q.from <= p.to && p.to - p.from < WIDE && q.to - q.from < WIDE) return `both rest on ${p.file}:${Math.max(p.from, q.from)}`;
+  return undefined;
+}
+
+// The stories that stand, what is wrong with each that does not, what to mend in those that do, and the pairs that may
+// be one, each until the writer has said how they stand to each other.
+export function readStories(input: Record<string, unknown>, board: Board): { stories: Story[]; wrong: string[]; mend: string[]; tie: string[] } {
+  if (!Array.isArray(input.stories)) return { stories: [], wrong: ['stories must be a list'], mend: [], tie: [] };
+  const by = new Map<number, Story>();
+  const said = new Set<string>();
+  const beside: { at: number; story: number; why: string }[] = [];
   const mend: string[] = [];
   const stories: Story[] = [];
   const wrong: string[] = [];
@@ -88,10 +107,24 @@ export function readStories(input: Record<string, unknown>, board: Board): { sto
     // It only orders the report, so a story is not lost over it.
     if (!harm) mend.push(`story ${i + 1} has no harm, one of ${HARMS.join(', ')}`);
     mend.push(...what.flatMap((x, j) => mixed(x, `story ${i + 1}, sentence ${j + 1}`, board)));
-    stories.push({ title, harm: harm ?? 'rough', wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
+    by.set(i + 1, { title, harm: harm ?? 'rough', wrong: what, means: means as Said, fix: fix as Said, level: storyLevel(what, board) });
+    stories.push(by.get(i + 1)!);
+    for (const b of (Array.isArray(o.beside) ? o.beside : []) as (Record<string, unknown> | null)[]) {
+      if (!Number.isInteger(b?.story) || typeof b?.why !== 'string' || !b.why.trim()) continue;
+      said.add(`${i + 1} ${b.story}`).add(`${b.story} ${i + 1}`);
+      if (b.how === 'together') beside.push({ at: i + 1, story: b.story as number, why: b.why.trim().slice(0, MAX_TEXT) });
+    }
   });
+  for (const { at, story, why } of beside) {
+    const [one, other] = [by.get(at), by.get(story)];
+    if (one && other && one !== other) (one.beside ??= []).push({ title: other.title, why });
+  }
+  const tie = [...by].flatMap(([i, a]) => [...by].flatMap(([j, b]) => {
+    const why = i < j && !said.has(`${i} ${j}`) ? sharing(a, b, board) : undefined;
+    return why ? [`stories ${i} and ${j}: ${why}`] : [];
+  })).slice(0, MAX_PAIRS);
   if (input.stories.length > MAX_STORIES) wrong.push(`only the first ${MAX_STORIES} stories are taken`);
-  return { stories: inOrder(stories), wrong, mend };
+  return { stories: inOrder(stories), wrong, mend, tie };
 }
 
 const inOrder = (stories: Story[]) => [...stories].sort((a, b) => HARMS.indexOf(a.harm) - HARMS.indexOf(b.harm) || surer(a.level, b.level));
@@ -110,6 +143,13 @@ export function setAside(stories: Story[], board: Board): Aside[] {
     return why && isProblem(entry) && levelOf(entry, board.entries) !== 'proved' && !told.has(entry.n) && !said('agree') ? [{ entry, why }] : [];
   });
 }
+
+// Good to have in any app, and a report of it says no more than that it is not there.
+const ADVICE = new Set(['no-load-shedding', 'pool-sizing', 'cold-start', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers']);
+export const isAdvice = (e: Entry, all: readonly Entry[]) => e.kind === 'check' && levelOf(e, all) !== 'proved' && (ADVICE.has(e.rule!) || (e.rule === 'oversized-payload' && /\bcompress/i.test(e.says)));
+
+// The problems and reports the stories tell of: a list that joins two stories tells no less.
+export const toldOf = (stories: Story[], board: Board) => new Set(stories.flatMap((s) => [...s.wrong, s.means, s.fix].flatMap((x) => x.entries)).filter((n) => isProblem(board.get(n)!))).size;
 
 // What was reported and is in no story, or is surer than every story it is in: listed under them, so nothing is
 // lost by being forgotten or told beside something doubtful.

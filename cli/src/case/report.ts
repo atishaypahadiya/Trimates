@@ -6,7 +6,7 @@ import { type Entry, type Level, levelOf, reportedAt, rulesOf } from './board.js
 import type { CaseReport } from './case.js';
 import type { Ended } from './converse.js';
 import { HARNESSES } from './harness.js';
-import { type Aside, type Said, saidLevel, type Story } from './stories.js';
+import { type Aside, isAdvice, type Said, saidLevel, type Story } from './stories.js';
 
 // What each story and each report came to on the running copy, and what that cost: the numbers a test of it reads.
 export type TriedStory = { title: string; level: Level; tried: 'seen' | 'not seen' | 'not tried'; on: string[]; reasons: string[]; minutes: number; probe: boolean; kinds: string[] };
@@ -65,7 +65,7 @@ function storyText(s: Story, r: CaseReport): string {
   const disputed = entries.some((e) => levelOf(e, r.board.entries) !== 'proved' && r.board.entries.some((o) => o.about === e.n && o.kind === 'dispute' && o.grade !== 'guess'));
   // Said only beside something surer: a story that is all doubtful says so in its heading.
   const marked = (x: Said, mark: string) => (s.level !== 'look' && saidLevel(x, r.board) === 'look' ? `${mark}${x.text}` : x.text);
-  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(tried === 'not tried' ? [] : [tried === 'seen' && s.level !== 'proved' ? `On a running copy of the app the probe saw a problem of this kind${on.length ? ` on ${some(on, SHOWN)}` : ''}, and what it saw is told as proved by itself.` : `On a running copy of the app: ${tried}${tried === 'seen' && on.length ? ` on ${some(on, SHOWN)}` : ''}.`]), ...entries.flatMap((e) => r.board.entries.filter((o) => o.about === e.n && o.kind === 'tried' && o.trade === 'erlang').map((o) => `${o.says}.`)), ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
+  return [`${LEVEL_SAID[s.level]}: ${s.title}`, ...s.wrong.map((x) => marked(x, 'Worth checking, not sure: ')), marked(s.means, 'If the part worth checking holds: '), `Fix: ${s.fix.text}`, ...(s.beside ?? []).map((b) => `Belongs with “${b.title}”: ${b.why}`), `Where: ${places.length ? some(places, 8) : 'no place was named'}`, checks.length ? `Reported by: ${checks.join(', ')}` : 'No check of ours reported it.', ...(tried === 'not tried' ? [] : [tried === 'seen' && s.level !== 'proved' ? `On a running copy of the app the probe saw a problem of this kind${on.length ? ` on ${some(on, SHOWN)}` : ''}, and what it saw is told as proved by itself.` : `On a running copy of the app: ${tried}${tried === 'seen' && on.length ? ` on ${some(on, SHOWN)}` : ''}.`]), ...entries.flatMap((e) => r.board.entries.filter((o) => o.about === e.n && o.kind === 'tried' && o.trade === 'erlang').map((o) => `${o.says}.`)), ...(quiet.length ? [`A check stayed quiet there, and the reason was: ${quiet.join(', ')}`] : []), ...(silent.length ? [`A check that knows this kind of problem reported nothing there: ${silent.join(', ')}`] : []), ...(disputed ? ['The evidence is split: a reading of the code says otherwise.'] : [])].join('\n');
 }
 
 function restText(entries: Entry[], all: readonly Entry[]): string[] {
@@ -101,6 +101,8 @@ const endedSaid = (e: Ended): string | undefined => {
 export const asideText = (aside: Aside[]): string =>
   aside.map(({ entry, why }) => `${entry.kind === 'check' ? `${INSPECTORS[entry.trade!].name} ${entry.rule}` : 'Found by the model'}, ${placesOf(entry).join(', ') || 'no place named'}\n${entry.says}\nSet aside because: ${why.says} (${placesOf(why).join(', ')})\n`).join('\n');
 
+export const adviceText = (entries: Entry[]): string => entries.map((e) => `${INSPECTORS[e.trade!].name} ${e.rule}, ${placesOf(e).join(', ') || 'no place named'}\n${e.says}\n`).join('\n');
+
 function untriedText(r: CaseReport): string[] {
   const by = new Map<string, number>();
   for (const u of r.untried) by.set(u.reason, (by.get(u.reason) ?? 0) + 1);
@@ -112,7 +114,8 @@ export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
   const main = r.stories.filter((s) => s.level !== 'look');
-  const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level);
+  const advice = r.untold.filter((e) => isAdvice(e, r.board.entries));
+  const rest = (level: Level) => r.untold.filter((e) => levelOf(e, r.board.entries) === level && !advice.includes(e));
   const proved = restText(rest('proved'), r.board.entries);
   if (main.length) out.push(main.map((s) => storyText(s, r)).join('\n\n'));
   add(main.length ? 'Also proved, and in no story above' : 'Proved', proved);
@@ -120,6 +123,7 @@ export function reportText(r: CaseReport): string {
   const looks = r.stories.filter((s) => s.level === 'look').map((s) => storyText(s, r));
   const lookRest = restText(rest('look'), r.board.entries);
   if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
+  if (advice.length) out.push(`Advice, with no harm seen here: ${[...new Set(advice.map((e) => `${INSPECTORS[e.trade!].name} ${e.rule}`))].join(', ')} (${count(advice.length, 'report')}).${r.adviceFile ? ` The details are in ${r.adviceFile}.` : ''}`);
   if (!out.length) out.push('Nothing was found. That is not a promise that nothing is there; what was not looked at is below.');
 
   if (r.aside.length) {
