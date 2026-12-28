@@ -107,6 +107,7 @@ export const checkApp: Tool = {
     // Erlang's reports about rows are counted where the copy has a Postgres of its own.
     const rows = taking.includes('erlang') && provings.some((p) => p.recipe?.services?.includes('postgres'));
     const fills = rows ? "; there it fills the tables of the copy's own database with copies of their rows and counts what each request reads" : '';
+    const signs = "; where the app has a sign-up it makes two made-up accounts there, or uses a sign-in the project's seed has written down";
     const vmCosts = `${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM${rows ? `, and at most ${COUNT_MINUTES} more to count rows` : ''}`;
     const decision = await permit.ask(before ? {
       title: `Start ${scope}`,
@@ -115,7 +116,7 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder, which has not changed since the check; what that check found is kept'],
-        ['Runs', `${vm.runs}${vm.besides}${fills}`],
+        ['Runs', `${vm.runs}${vm.besides}${signs}${fills}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ['Sends', provings.some((p) => p.model) && name ? `nothing to read; ${name} is only asked when it does not start, as said above` : 'nothing'],
         ['Changes', 'nothing in your files; git records the copy in .git until it ends'],
@@ -129,7 +130,7 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${signs}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
@@ -195,7 +196,7 @@ export const checkApp: Tool = {
             tell();
           };
         }
-        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting);
+        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting, result.routes ?? []);
         copies = all.catch(() => {});
         return all;
       };

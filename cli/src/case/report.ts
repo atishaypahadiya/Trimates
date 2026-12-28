@@ -146,7 +146,7 @@ export function reportText(r: CaseReport): string {
   const looked = r.items.length - r.open.length;
   add('How it was checked', [
     `Read: ${r.base}.${r.copy?.copies.length ? '' : ' Nothing was run, so nothing is proved.'}`,
-    ...(r.copy?.copies ?? []).map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${count(c.reports.length, 'report')} of Kerckhoffs tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes`),
+    ...(r.copy?.copies ?? []).map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${count(c.reports.length, 'report')} of Kerckhoffs tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`),
     ...(r.copy?.said ?? []),
     ...(checks.length ? [`Checks: ${checks.join('; ')}`] : []),
     ...(r.noBrain ? [] : [`The model looked at ${looked} of ${count(r.items.length, 'place')}; ${count(r.refusedPosts, 'claim')} and ${count(r.refusedSentences, 'sentence')} of its own did not stand and were refused`, `${r.tokensGuessed ? 'About ' : ''}${r.tokens.toLocaleString('en-US')} tokens, ${(r.ms / 60_000).toFixed(1)} minutes`]),

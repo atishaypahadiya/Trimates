@@ -7,11 +7,13 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
+import { give } from '../../vmrun/guest/accounts.mjs';
+// @ts-expect-error the VM's own program, plain JavaScript
 import { askedBy, claim, count, fill, readsIn, refusal, tableOf } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
-const PSQL = [process.env.TRIMATES_PSQL, '/usr/bin/psql', '/opt/homebrew/opt/libpq/bin/psql'].find((p): p is string => Boolean(p && existsSync(p)));
+const PSQL = process.env.TRIMATES_PSQL || ['/usr/bin/psql', '/opt/homebrew/opt/libpq/bin/psql'].find((p): p is string => Boolean(p && existsSync(p)));
 const MARK = 'a'.repeat(32);
 
 describe('the claim on a database', () => {
@@ -191,12 +193,26 @@ insert into halls select id, 'x' from owners;`);
     expect(JSON.stringify(r)).not.toMatch(/person\d|good \d|select/i);
   });
 
+  it('gives a person made in the copy rows of their own, and leaves everyone else theirs', () => {
+    const db = claim({ url, mark: MARK, psql: PSQL });
+    psql(url, "insert into owners (email) values ('new@example.com')");
+    const others = psql(url, "select md5(string_agg(f::text, ',' order by id)) from firsts f");
+    expect(give(db, 'new@example.com').sort()).toEqual(['firsts', 'goods', 'halls']);
+    expect(psql(url, "select count(*) from firsts where owner_id = (select id from owners where email = 'new@example.com')")).toBe('3');
+    expect(psql(url, "select md5(string_agg(f::text, ',' order by id)) from firsts f where owner_id <> (select id from owners where email = 'new@example.com')")).toBe(others);
+    expect(give(db, 'nobody@example.com')).toEqual([]);
+  });
+
   it('keeps what a copied row belongs to, makes every key new, and leaves a table it cannot copy as it was', () => {
     const db = claim({ url, mark: MARK, psql: PSQL });
     const t = tableOf(db, 'public', 'owners');
     const before = Number(psql(url, 'select count(*) from owners'));
-    expect(fill(db, t, before + 500)).toEqual({ rows: before + 500 });
+    expect(fill(db, t, before + 500)).toEqual({ rows: before + 500, added: 500 });
+    // The app's own next row still gets a key of its own.
+    expect(psql(url, "insert into owners (email) values ('next@example.com') returning id > (select max(id) from owners)")).toBe('t');
     expect(psql(url, 'select count(distinct email) = count(*) and max(length(email)) <= 40 from owners')).toBe('t');
-    expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: 4 });
+    const halls = Number(psql(url, 'select count(*) from halls'));
+    expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: halls, why: 'one of its rules lets no copy of a row in' });
+    expect(psql(url, 'select count(*) from halls')).toBe(String(halls));
   });
 });

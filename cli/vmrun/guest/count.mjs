@@ -73,11 +73,13 @@ export function tableOf(db, schema, table) {
   return {
     schema,
     table,
-    columns: rowsOf(db, `select a.attname as name, format_type(a.atttypid, null) as type, a.attnum as n, a.atttypmod as mod, a.attgenerated <> '' as made from pg_attribute a where a.attrelid = ${oid} and a.attnum > 0 and not a.attisdropped order by a.attnum`),
+    columns: rowsOf(db, `select a.attname as name, format_type(a.atttypid, null) as type, a.attnum as n, a.atttypmod as mod, a.attgenerated <> '' as made, pg_get_serial_sequence(${text(full({ schema, table }))}, a.attname) as seq from pg_attribute a where a.attrelid = ${oid} and a.attnum > 0 and not a.attisdropped order by a.attnum`),
     unique: rowsOf(db, `select i.indkey::int2[] as cols, i.indisprimary as key from pg_index i where i.indrelid = ${oid} and (i.indisunique or i.indisexclusion)`),
     links: rowsOf(db, `select k.conkey as cols, k.confkey as theirs, p.relname as parent, n.nspname as schema from pg_constraint k join pg_class p on p.oid = k.confrelid join pg_namespace n on n.oid = p.relnamespace where k.conrelid = ${oid} and k.contype = 'f'`),
   };
 }
+export const allTables = (db) => rowsOf(db, `select n.nspname as schema, c.relname as table from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' limit 300`).map((t) => tableOf(db, t.schema, t.table)).filter(Boolean);
+export const rowsWith = (db, t, c, value) => rowsOf(db, `select * from ${full(t)} where ${name(c.name)} = ${text(value)} limit 2`);
 const countOf = (db, t) => Number(sql(db, `select count(*) from ${full(t)}`).trim());
 
 // A value for a copy that no row has yet, by the column's type, or undefined for a type with no such value.
@@ -92,12 +94,14 @@ function fresh(c) {
 
 // Fills a table up to a number of rows with copies of its own, each new only where it must be. What a row belongs to
 // stays, so one owner's rows grow with the table; spread shares the copies out over the rows of the parents instead.
-export function fill(db, t, upTo, { spread = false } = {}) {
+// more: so many beside those there are, instead. set: columns given one value in every copy, by name.
+export function fill(db, t, upTo, { spread = false, more = 0, set = {} } = {}) {
   const had = countOf(db, t);
   if (!had) return { rows: 0, why: 'it is empty in the copy' };
-  if (had >= upTo) return { rows: had };
+  const need = more ? Math.min(more, had) : upTo - had;
+  if (need <= 0) return { rows: had };
   const linked = new Set(t.links.flatMap((l) => l.cols));
-  const changed = new Map();
+  const changed = new Map(Object.entries(set).map(([c, v]) => [c, `${text(v)}::${t.columns.find((x) => x.name === c).type}`]));
   for (const u of t.unique) {
     const cols = u.cols.map((n) => t.columns.find((c) => c.n === n));
     if (cols.some((c) => !c)) return { rows: had, why: 'one of its rules is on more than plain columns' };
@@ -117,7 +121,6 @@ export function fill(db, t, upTo, { spread = false } = {}) {
   }
   const cols = t.columns.filter((c) => !c.made);
   const top = [...changed].filter(([, v]) => v.startsWith('(m.')).map(([c]) => `max(${name(c)}) as ${name(c)}`);
-  const need = upTo - had;
   try {
     sql(db, `set statement_timeout = '60s';
 insert into ${full(t)} (${cols.map((c) => name(c.name)).join(', ')}) overriding system value
@@ -126,11 +129,12 @@ from (select x.*, row_number() over (order by g) as n, to_hex((extract(epoch fro
 join ${full(t)} t on t.ctid = r.at
 ${top.length ? `cross join (select ${top.join(', ')} from ${full(t)}) m` : ''}
 ${parents.join('\n')};
-analyze ${full(t)};`, { ms: 90_000 });
+${[...changed.keys()].map((c) => [c, t.columns.find((x) => x.name === c).seq]).filter(([, s]) => s).map(([c, s]) => `select setval(${text(s)}::regclass, greatest((select max(${name(c)}) from ${full(t)}), (select last_value from ${s})));\n`).join('')}analyze ${full(t)};`, { ms: 90_000 });
   } catch (error) {
     return { rows: had, why: `the database let no copies in (${error.message})` };
   }
-  return { rows: countOf(db, t) };
+  const rows = countOf(db, t);
+  return { rows, added: rows - had };
 }
 
 const seenBy = (db) => new Map(rowsOf(db, `select s.queryid::text as id, s.query, s.calls, s.rows from pg_stat_statements s join pg_database d on d.oid = s.dbid join pg_roles r on r.oid = s.userid where d.datname = ${text(new URL(db.url).pathname.slice(1))} and r.rolname = current_user`, { on: db.stats }).map((s) => [s.id, s]));
@@ -163,12 +167,12 @@ const READS = /^\s*(?:select|with|\()/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Asked twice, and of each statement the smaller count is taken: a job of the app's that runs beside one of them is not
 // the request's.
-async function cost(db, base, path) {
+async function cost(db, base, path, headers) {
   const took = [];
   let answer;
   for (let i = 0; i < 2; i++) {
     const before = seenBy(db);
-    answer = await get(base, path);
+    answer = await get(base, path, headers);
     const no = refusal(answer);
     if (no) return no;
     await sleep(100);
@@ -213,7 +217,7 @@ function planOf(db, query, gave) {
   }
 }
 
-// The rows a :name in a path can stand for: of the table the part before it names, its key, or the column so named.
+// The rows a :name in a path can stand for, the oldest and the newest, which are those given to a person made here: of the table the part before it names, its key, or the column so named.
 export function idsFor(db, path, tables) {
   const parts = path.split('/');
   const picks = [];
@@ -225,7 +229,7 @@ export function idsFor(db, path, tables) {
     const key = t?.unique.find((u) => u.key && u.cols.length === 1);
     const col = t?.columns.find((c) => c.name.toLowerCase() === p.slice(1).replace(/\W.*$/, '').toLowerCase()) ?? t?.columns.find((c) => c.n === key?.cols[0]);
     if (!col) return [];
-    picks.push(rowsOf(db, `select ${name(col.name)}::text as v from ${full(t)} where ${name(col.name)} is not null order by ctid limit 5`).map((r) => r.v));
+    picks.push(rowsOf(db, `select ${name(col.name)}::text as v from ${full(t)} where ${name(col.name)} is not null order by ctid limit 3`).concat(rowsOf(db, `select ${name(col.name)}::text as v from ${full(t)} where ${name(col.name)} is not null order by ctid desc limit 3`)).map((r) => r.v));
   }
   const tries = Math.max(0, ...picks.map((p) => p.length));
   return Array.from({ length: tries }, (_, n) => { let k = 0; return parts.map((p) => (p.startsWith(':') ? encodeURIComponent(picks[k][n % picks[k++].length] ?? '') : p)).join('/'); });
@@ -234,10 +238,12 @@ export function idsFor(db, path, tables) {
 // Each statement by the number Postgres gives it, never by its words: how often it ran, and the rows it gave each time.
 const numbers = (c) => ({ bytes: c.bytes, statements: c.asked.filter((s) => READS.test(s.query)).slice(0, 60).map((s) => ({ id: s.id, calls: s.calls, rows: Math.round(s.rows / s.calls) })) });
 
-export async function count({ url: base, routes, env = {}, mark, database, psql }) {
+// session: how one of the two people made in the copy signs in, where there is one.
+export async function count({ url: base, routes, env = {}, mark, database, psql, session }) {
+  const headers = { ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) };
   const until = Date.now() + BUDGET_MS;
   const db = claim({ url: database, env, mark, psql });
-  const all = rowsOf(db, `select n.nspname as schema, c.relname as table from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' limit 300`).map((t) => tableOf(db, t.schema, t.table)).filter(Boolean);
+  const all = allTables(db);
   const out = [];
   const open = [];
   const reads = new Map();
@@ -250,13 +256,14 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
     if (!tries.length) { one.why = 'no row in the copy says what its id could be'; continue; }
     let best;
     for (const at of tries) {
-      const c = await cost(db, base, at);
-      if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn) break; continue; }
+      const c = await cost(db, base, at, headers);
+      if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn && !session) break; continue; }
       const total = c.asked.reduce((n, s) => n + s.rows, 0);
       if (!best || total > best.total) best = { at, c, total };
     }
     if (!best) continue;
     delete one.why;
+    delete one.signIn;
     if (!best.c.asked.length) { one.why = 'it asked the database nothing, or kept its answer'; }
     one.first = numbers(best.c);
     one.tables = [];
@@ -285,7 +292,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
     grow(upTo);
     for (const { one, at } of open) {
       if (one.why || Date.now() > until) { one.why ??= 'the time for it ran out'; continue; }
-      const c = await cost(db, base, at);
+      const c = await cost(db, base, at, headers);
       if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
       one[size] = numbers(c);
       gave.set(one, new Map(c.asked.map((s) => [s.id, Math.round(s.rows / s.calls)])));
@@ -293,7 +300,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
   }
   for (const { one, at } of open) {
     if (Date.now() > until) break;
-    const a = await get(base, at, { 'accept-encoding': 'gzip, br' });
+    const a = await get(base, at, { ...headers, 'accept-encoding': 'gzip, br' });
     if (!refusal(a)) one.sent = { bytes: a.bytes, text: /^(?:text\/|application\/(?:json|javascript|xml))/.test(a.type), packed: a.encoded };
   }
   if (Date.now() < until) {
@@ -309,12 +316,16 @@ export async function count({ url: base, routes, env = {}, mark, database, psql 
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , live, out] = process.argv;
+  const [, , live, out, signedIn] = process.argv;
   const { PG_URL } = await import('./start.mjs');
   const r = JSON.parse(readFileSync(live, 'utf8'));
   let result;
+  let session;
   try {
-    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.count.mark, database: PG_URL });
+    session = JSON.parse(readFileSync(signedIn, 'utf8'));
+  } catch {}
+  try {
+    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session });
   } catch (error) {
     result = { format: 'trimates-count/1', why: error instanceof NotOurs ? `nothing was filled: ${error.message}` : 'the counting stopped', tables: {}, routes: [] };
     process.stderr.write(`count: ${error.message}\n`);

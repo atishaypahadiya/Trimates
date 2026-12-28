@@ -1,0 +1,138 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+// @ts-expect-error the VM's own program, plain JavaScript
+import { accounts, fieldsIn, person, seeded, send, tokenIn, valuesFor } from '../../vmrun/guest/accounts.mjs';
+
+const open: Server[] = [];
+const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-seed-')));
+afterAll(() => {
+  open.forEach((s) => s.close());
+  rmSync(dir, { recursive: true, force: true });
+});
+
+type Body = Record<string, unknown>;
+type Said = { status: number; json?: unknown; cookie?: string };
+// An app with one shut route, whose sign-up and sign-in are given. sent: every request it got.
+async function app(on: { up?: (b: Body, users: Map<string, Body>) => Said; in?: (b: Body, users: Map<string, Body>) => Said; lets?: (q: IncomingMessage) => boolean }) {
+  const users = new Map<string, Body>();
+  const sent: string[] = [];
+  const server = createServer((q, s) => {
+    let text = '';
+    q.on('data', (d) => (text += d));
+    q.on('end', () => {
+      sent.push(`${q.method} ${q.url} ${text}`);
+      const body = (text ? JSON.parse(text) : {}) as Body;
+      const lets = on.lets ?? ((r) => r.headers.cookie === 'sid=good');
+      const r: Said = q.url === '/register' && on.up ? on.up(body, users) : q.url === '/login' && on.in ? on.in(body, users) : q.url === '/mine' ? { status: lets(q) ? 200 : 401 } : q.url === '/open' ? { status: 200 } : { status: 404 };
+      s.writeHead(r.status, { 'content-type': 'application/json', ...(r.cookie ? { 'set-cookie': `${r.cookie}; Path=/; HttpOnly` } : {}) }).end(JSON.stringify(r.json ?? {}));
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  open.push(server);
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, sent, users };
+}
+const keep = (b: Body, users: Map<string, Body>): Said => (users.set(String(b.email), b), { status: 201 });
+const check = (b: Body, users: Map<string, Body>): Said => (users.get(String(b.email))?.password === b.password && b.password ? { status: 200, cookie: 'sid=good' } : { status: 401 });
+const DOORS = { dir, signUp: ['/register'], signIn: ['/login'], asks: ['/open', '/mine'] };
+
+describe('two accounts made in the copy', () => {
+  it('are made through the app’s own sign-up, and say how Kerckhoffs signs in without a value', async () => {
+    const a = await app({ up: keep, in: check });
+    const got = await accounts({ url: a.url, ...DOORS });
+    expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'sign-up', probe: true });
+    expect(got.live).toEqual({ signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_A_NAME', password: 'KERCKHOFFS_LIVE_A_PASSWORD' }, b: { username: 'KERCKHOFFS_LIVE_B_NAME', password: 'KERCKHOFFS_LIVE_B_PASSWORD' } } });
+    expect([...a.users.keys()].sort()).toEqual([got.env.KERCKHOFFS_LIVE_A_NAME, got.env.KERCKHOFFS_LIVE_B_NAME].sort());
+    expect([...a.users.keys()].every((e) => e.endsWith('@example.com'))).toBe(true);
+    for (const v of Object.values(got.env)) expect(JSON.stringify([got.said, got.live])).not.toContain(v);
+    expect(got.session).toEqual({ cookie: 'sid=good' });
+  });
+
+  it('are given the fields the app asks for, and none it does not take', async () => {
+    const wants = (b: Body): Said | undefined => {
+      if ('name' in b) return { status: 400, json: { issues: [{ code: 'unrecognized_keys', keys: ['name'], path: [], message: 'Unrecognized key' }] } };
+      const no = ['fullName', 'phone', 'confirmPassword', 'terms'].filter((f) => !(f in b));
+      if (no.length) return { status: 422, json: { error: { fieldErrors: Object.fromEntries(no.map((f) => [f, ['Required']])) } } };
+      return b.phone !== '5555550123' ? { status: 400, json: { errors: [{ path: ['body', 'phone'], message: 'Invalid' }] } } : b.confirmPassword !== b.password ? { status: 400 } : undefined;
+    };
+    const a = await app({ up: (b, u) => wants(b) ?? keep(b, u), in: check });
+    expect((await accounts({ url: a.url, ...DOORS })).said).toMatchObject({ way: 'sign-up', people: 2 });
+  });
+
+  it('are tried with less, then with more, when the app says no and not to what', async () => {
+    const only = (fields: string[]) => (b: Body, u: Map<string, Body>) => (Object.keys(b).sort().join() === fields.sort().join() ? keep(b, u) : { status: 400, json: { error: 'Nope' } });
+    const less = await app({ up: only(['email', 'password']), in: check });
+    expect((await accounts({ url: less.url, ...DOORS })).said).toMatchObject({ people: 2 });
+    const more = await app({ up: (b, u) => ('username' in b && 'firstName' in b ? keep(b, u) : { status: 400 }), in: check });
+    expect((await accounts({ url: more.url, ...DOORS })).said).toMatchObject({ people: 2 });
+    const never = await app({ up: () => ({ status: 400 }), in: check });
+    expect((await accounts({ url: never.url, ...DOORS })).said).toMatchObject({ people: 0, why: 'signing up at /register: it answered 400' });
+    expect(never.sent.filter((s) => s.startsWith('POST')).length).toBeLessThanOrEqual(6);
+  });
+
+  it('use a token where that is the session, and say to a brief only what a brief can say', async () => {
+    const lets = (q: IncomingMessage) => q.headers.authorization === `Bearer ${'t'.repeat(30)}`;
+    const at = (json: unknown) => app({ up: keep, in: (b, u) => ({ ...check(b, u), cookie: undefined, json }) as Said, lets });
+    const top = await accounts({ url: (await at({ refreshToken: 'r'.repeat(30), accessToken: 't'.repeat(30) })).url, ...DOORS });
+    expect([top.said.probe, top.live.signIn.token]).toEqual([true, 'accessToken']);
+    const deep = await accounts({ url: (await at({ data: { token: 't'.repeat(30) } })).url, ...DOORS });
+    expect([deep.said, deep.live, deep.session]).toEqual([expect.objectContaining({ people: 2, probe: false }), undefined, { bearer: 't'.repeat(30) }]);
+  });
+
+  it('are none when the app wants something from outside, or something nobody can make up, and it says which', async () => {
+    const mail = await app({ up: keep, in: () => ({ status: 403, json: { message: 'Please verify your email first' } }) });
+    expect((await accounts({ url: mail.url, ...DOORS })).said).toMatchObject({ people: 0, shut: 1, why: 'the app wants the account confirmed by a mail or a code first, and none reaches the VM' });
+    const code = await app({ up: () => ({ status: 400, json: { message: ["body must have required property 'inviteCode'"] } }), in: check });
+    expect((await accounts({ url: code.url, ...DOORS })).said).toMatchObject({ people: 0, why: 'signing up at /register: it wants inviteCode, which Trimates does not make up' });
+    // A sign-in that says yes and opens nothing is no sign-in.
+    const hollow = await app({ up: keep, in: () => ({ status: 200, cookie: 'sid=bad' }) });
+    expect((await accounts({ url: hollow.url, ...DOORS })).said).toMatchObject({ people: 0, why: expect.stringContaining('opened no route that wants a sign-in') });
+    const free = await app({ up: keep, in: check });
+    expect((await accounts({ url: free.url, ...DOORS, asks: ['/open'] })).said).toMatchObject({ shut: 0, people: 0 });
+    expect(free.sent).toEqual(['GET /open ']);
+  });
+
+  it('are the seed’s where there is no sign-up, read from the project alone', async () => {
+    writeFileSync(join(dir, 'seed.ts'), "const passwordHash = await hash('123456', 1);\nconst list = [{ email: 'admin@example.com' }, { email: 'one@example.com' }, { email: 'two@example.com' }];\n");
+    const a = await app({ in: (b) => (['one@example.com', 'two@example.com', 'admin@example.com'].includes(String(b.email)) && b.password === '123456' ? { status: 200, cookie: 'sid=good' } : { status: 401 }) });
+    const got = await accounts({ url: a.url, ...DOORS, signUp: [], seeds: ['seed.ts'] });
+    expect(got.said).toMatchObject({ way: 'seed', people: 2, probe: true });
+    expect(got.env).toMatchObject({ KERCKHOFFS_LIVE_A_NAME: 'one@example.com', KERCKHOFFS_LIVE_B_NAME: 'two@example.com' });
+    expect(JSON.stringify([got.said, got.live])).not.toMatch(/123456|@example/);
+    for (const seeds of [['../seed.ts'], [join(dir, 'seed.ts')], ['a/../../seed.ts'], ['gone.ts']]) expect((await accounts({ url: a.url, ...DOORS, signUp: [], seeds })).said).toMatchObject({ people: 0, why: 'the app has no route that signs up, as far as Trimates read' });
+  });
+
+  it('are asked for at no address but this machine’s, whatever a path says', async () => {
+    for (const url of ['http://example.com', 'http://localhost:1', 'http://10.0.0.1:80']) await expect(send(url, { path: '/' })).rejects.toThrow('the app is not on this machine');
+    const a = await app({});
+    expect((await send(a.url, { path: '//example.com/x' })).status).toBe(404);
+    expect(a.sent).toEqual(['GET //example.com/x ']);
+  });
+});
+
+describe('what an answer says', () => {
+  it('names the fields of the common ways to refuse a body', () => {
+    expect(fieldsIn({ message: "body must have required property 'email'" }).need).toEqual(['email']);
+    expect(fieldsIn({ message: ['password must be longer than or equal to 8 characters', 'property age should not exist'] })).toEqual({ need: ['password'], extra: ['age'] });
+    expect(fieldsIn({ message: '[{"code":"invalid_type","path":["user_name"],"message":"Required"}]' }).need).toEqual(['user_name']);
+    expect(fieldsIn({ error: { fieldErrors: { cpf: ['x'] } } }).need).toEqual(['cpf']);
+    expect(fieldsIn({ error: { details: [{ path: '', message: 'Unrecognized key: "name"' }] } }).extra).toEqual(['name']);
+    expect(fieldsIn({ message: "Unrecognized key(s) in object: 'name', 'nick'" }).extra).toEqual(['name', 'nick']);
+    expect(fieldsIn('no').need).toEqual([]);
+  });
+  it('makes up no field it does not know, and no two people alike', () => {
+    expect([valuesFor('inviteCode', person('a')), valuesFor('passport', person('a')), valuesFor('role', person('a'))]).toEqual([undefined, undefined, undefined]);
+    expect(person('a')).not.toEqual(person('a'));
+  });
+  it('finds a session’s token and no other', () => {
+    expect(tokenIn({ csrfToken: 'x'.repeat(30), refresh_token: 'x'.repeat(30), token: 'y'.repeat(30) })).toEqual({ field: 'token', value: 'y'.repeat(30) });
+    expect([tokenIn({ token: 'short' }), tokenIn(undefined)]).toEqual([undefined, undefined]);
+  });
+  it('reads a sign-in from a seed only where both halves are written', () => {
+    expect(seeded("email: 'a@example.com', password: await bcrypt.hash('pass word', 10)")).toEqual([]);
+    expect(seeded("{ email: 'a@example.com', password: 'secret1' }")).toEqual([{ email: 'a@example.com', user: 'a@example.com', password: 'secret1' }]);
+    expect(seeded("password: process.env.SEED_PASSWORD, email: 'a@example.com'")).toEqual([]);
+  });
+});

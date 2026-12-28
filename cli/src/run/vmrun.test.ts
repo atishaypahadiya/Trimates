@@ -39,6 +39,20 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/^valid_recipe\ncase \$stage in$/m);
   });
 
+  it("signs people up before the probe, and gives what signs them in to the probe alone", () => {
+    const guest = read('guest/guest.sh');
+    const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = stage.indexOf('as_probe 180 /opt/vmrun/accounts.mjs');
+    expect(at).toBeGreaterThan(stage.indexOf('wall_run'));
+    expect(at).toBeLessThan(stage.indexOf('/opt/vmrun/tool/"${args[@]}"'));
+    // No other settings than those two people's, and none of this Mac's.
+    expect(stage).toContain('[[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a")');
+    expect(stage.match(/people\[@\]/g)).toHaveLength(2);
+    // The project's folder is written as its own user, so a link in it reaches nothing of root's.
+    expect(guest).toMatch(/^project_brief\(\) \{ runuser -u "\$APP_USER" -- sh -c /m);
+    expect(guest).toMatch(/\(\.accounts == null or \(\.control == null and/);
+  });
+
   it("fills the tables last of all, as the probe's user, and never where a fix is judged", () => {
     const guest = read('guest/guest.sh');
     const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
@@ -48,7 +62,7 @@ describe("the proving VM's settings", () => {
     expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
     expect(stage.indexOf('wall_run')).toBeLessThan(at);
     expect(guest).toMatch(/\(\.count == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and/);
-    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json; do$/m);
+    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json; do$/m);
   });
 
   it("reads what the app ships as the app's user, from its standard output, and brings it back under the same cap", () => {
@@ -60,7 +74,7 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json count\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json count\.json accounts\.json; do$/m);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {

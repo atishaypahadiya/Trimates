@@ -62,11 +62,11 @@ async function both(at: { root: string; project: string }) {
       const id = readdirSync(runs).find((d) => readdirSync(join(runs, d)).includes('tried.json'))!;
       const read = (name: string) => readFileSync(join(runs, id, name), 'utf8');
       const board = read('board.jsonl').trim().split('\n').map((l) => JSON.parse(l) as { finding?: { rule: string; file: string } });
-      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number }[]; reports: { n: number; became: string }[]; counted?: { rule: string; became: string; on: string[]; reason: string }[] };
+      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number; signedIn?: string }[]; reports: { n: number; became: string }[]; counted?: { rule: string; became: string; on: string[]; reason: string }[] };
       rmSync(join(runs, id), { recursive: true });
       console.log(outcome.output, JSON.stringify(tried, null, 1));
       const of = (became: string) => tried.reports.filter((r) => r.became === became).map((r) => `${board[r.n - 1]!.finding!.rule} ${board[r.n - 1]!.finding!.file}`).sort();
-      return { seen: of('seen'), notSeen: of('not seen'), started: tried.copies.map((c) => c.started), counted: tried.counted ?? [] };
+      return { seen: of('seen'), notSeen: of('not seen'), started: tried.copies.map((c) => c.started), counted: tried.counted ?? [], signedIn: tried.copies[0]?.signedIn };
     },
   };
 }
@@ -121,10 +121,12 @@ describe.skipIf(!REAL)('counting rows inside a case, on a real copy', () => {
     const at = rowsApp();
     try {
       const { check } = await both(at);
-      const { counted, started } = await check(['itten']);
+      const { counted, started, signedIn } = await check(['itten']);
       const all = counted.map((c) => `${c.rule} ${c.became} ${c.on.join(', ') || c.reason}`);
       expect(started).toEqual([true]);
       expect(all).toEqual(expect.arrayContaining(['unbounded-query seen GET /events', 'unbounded-query not seen GET /latest', 'missing-index seen GET /owners/:id/goods', 'unbounded-query not tried it asks for a sign-in (401)']));
+      // As two people who signed up in the copy: one can read the other's note, and not the other's letter.
+      expect(signedIn).toContain('object-ownership seen on GET /notes/:id, not seen on GET /letters/:id');
       noneLeft();
     } finally {
       rmSync(at.root, { recursive: true, force: true });

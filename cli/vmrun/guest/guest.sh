@@ -42,7 +42,9 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
-    and (.count == null or (.control == null and ((.checks // []) | length) == 0 and ((.services // []) | index("postgres") != null) and (.count.mark | type == "string" and test("^[0-9a-f]{32}$")) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
+    and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
+    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
+    and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
@@ -665,6 +667,10 @@ listeners() {
   jq -n --argjson port "$port" --argjson sockets "$socks" --argjson procs "$procs" '{ port: $port, sockets: $sockets, procs: $procs }'
 }
 
+# In place of the copy's own brief, which it holds with the sign-in added. By the app's user: the folder is the
+# repository's, and as that user a link in it reaches only what the app could already write.
+project_brief() { runuser -u "$APP_USER" -- sh -c 'umask 022 && cd -- "$1" && rm -f kerckhoffs.brief.json && cat > kerckhoffs.brief.json' sh "$1"; }
+
 run_stage() {
   local dir port url
   dir=$WORK/$(recipe '.dir // ""')
@@ -724,9 +730,23 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$live" /srv/probe/control.json || echo "guest: the control stopped" >&2
       jq -n --arg name control --argjson ms "$(( $(now_ms) - cfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     fi
+    # What the running app was given, for the two steps that hold its database's address against it.
+    if [[ -s $OUT/.env-used ]]; then jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chmod 0644 "$live.own"; fi
+    # Two people made in the copy, before the probe: its brief says how they sign in, by names of settings that only the
+    # probe is given.
+    local -a people=()
+    if [[ $(recipe '.accounts != null') == true && -s $live.own ]]; then
+      local afrom; afrom=$(now_ms)
+      as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
+      if [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
+        while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a"); done < /srv/probe/live.env
+      fi
+      jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi
+    fi
     local from; from=$(now_ms)
     probe_exit=0
-    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
+    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin ${people[@]+"${people[@]}"} /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     if [[ -s /srv/probe/report.json ]]; then hidden_json /srv/probe/report.json "$OUT/probe.json"; fi
     # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.
@@ -735,11 +755,10 @@ run_stage() {
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
     # Last of all, since it fills the tables: nothing judges the app after it.
-    if [[ $(recipe '.count != null') == true && -s $OUT/.env-used ]]; then
+    if [[ $(recipe '.count != null') == true && -s $live.own ]]; then
       echo "guest: stage count" >&2
-      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.count" && chmod 0644 "$live.count"
       local nfrom; nfrom=$(now_ms)
-      as_probe 480 /opt/vmrun/count.mjs "$live.count" /srv/probe/count.json || echo "guest: the counting stopped" >&2
+      as_probe 480 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json || echo "guest: the counting stopped" >&2
       jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
     fi
@@ -754,6 +773,7 @@ run_stage() {
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
   [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
+  [[ -s $OUT/accounts.json ]] || echo 'null' > "$OUT/accounts.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
