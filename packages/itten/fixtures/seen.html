@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What a person sees</title>
+<style>
+  body { margin: 0; font: 16px/24px sans-serif; color: #111; background: #fff; }
+  main { padding: 16px; max-width: 288px; }
+  .cut { width: 160px; height: 24px; overflow: hidden; background: #eee; }
+  .cut code { white-space: nowrap; }
+  .beside { position: relative; height: 24px; }
+  .beside .over { position: absolute; left: 176px; top: -24px; }
+  .sheet { position: fixed; top: 0; right: 0; width: 280px; height: 100%; background: #ddd; transform: translateX(100%); }
+  .sheet label { position: absolute; left: 16px; top: 16px; }
+  .sheet input { width: 13px; height: 13px; position: absolute; left: 16px; top: 80px; }
+  .sheet a { position: absolute; left: 20px; top: 82px; font-size: 8px; line-height: 10px; }
+  .pile { position: relative; height: 24px; }
+  .pile span { position: absolute; left: 0; top: 0; }
+  .scroll { position: relative; width: 160px; height: 24px; overflow: auto; }
+  .scroll .out { position: absolute; left: 0; top: 96px; }
+  @keyframes slide { from { transform: translateX(40px); } to { transform: none; } }
+  .reset { animation: slide 400ms; }
+  .odd { width: 100px; height: 20px; background: #ddd; border-radius: 7px; }
+  .kept { animation: slide 400ms; }
+  @media (prefers-reduced-motion: reduce) { .reset { animation-duration: 0.01ms; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="cut" class="cut"><code>a long line of code that its box cuts off at the edge</code></div>
+  <div id="beside" class="beside"><span class="over">Shown</span></div>
+  <div id="scroll" class="scroll"><span>Top</span><span class="out">Far down the list</span></div>
+  <p id="below">Words below the list, where the hidden row would be</p>
+  <p>More words below the list</p>
+  <p id="pile" class="pile"><span>These two lines</span><span>lie on each other</span></p>
+  <p id="reset" class="reset">Moves in, and at once for who asks for less</p>
+  <div style="display:flex"><div class="odd"></div><div class="odd" style="margin-left:13px"></div><div class="odd" style="margin-left:11px"></div></div>
+  <p id="kept" class="kept">Moves in for everyone</p>
+</main>
+<aside id="one" class="sheet"><label>New reader</label><input type="checkbox" aria-label="Active"><a href="#x">Help</a></aside>
+<aside id="two" class="sheet"><label>Edit the book</label></aside>
+<div style="display:grid;gap:24px;margin:24px 0">
+<p style="margin:0;padding:16px;border:1px solid #888;border-radius:8px">A box with one radius.</p>
+<p style="margin:0;padding:16px;border:1px solid #888;border-radius:9px">And one nearly the same.</p>
+</div>
+</body>
+</html>

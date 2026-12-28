@@ -25,7 +25,7 @@ Set spacing in the same unit as type, `rem`, so that when a reader doubles the b
 *Why:* a scale in the type's unit keeps its proportions to the text at every text size. Cites: LAY-05, TYP-03; WCAG 2.2 SC 1.4.4.
 
 ### CRF-02 · Groups sit further apart than their contents
-Strength: MUST · Verified by: `group-ratio` (inspector, for siblings of one kind stacked one under the other); manual: groups set side by side, from the devtools box-model overlay against `spacing.groupRatioMin`
+Strength: MUST · Verified by: `group-ratio` (inspector, for siblings of one kind stacked one under the other), `heading-divider` (inspector, for a heading on the line that closes the section above); manual: groups set side by side, from the devtools box-model overlay against `spacing.groupRatioMin`
 
 The gap between two groups is at least `spacing.groupRatioMin` times the largest gap inside either group.
 
@@ -299,7 +299,7 @@ No line after the first begins with a separator between items (`·`, `•`, `|`,
 | Rule | What it asks | Verified by | Pass |
 |---|---|---|---|
 | CRF-01 | Spacing only from the scale | `spacing-scale` | |
-| CRF-02 | Groups further apart than contents | `group-ratio`; manual: groups side by side | |
+| CRF-02 | Groups further apart than contents | `group-ratio`, `heading-divider`; manual: groups side by side | |
 | CRF-03 | One gap between siblings of one kind | `sibling-gaps` | |
 | CRF-04 | Shared edges, optical exceptions logged | `near-miss-edge` | |
 | CRF-05 | Text trimmed to cap height and baseline | manual: 400% crop, cap-top and baseline gaps | |

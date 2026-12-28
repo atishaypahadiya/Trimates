@@ -2,6 +2,23 @@
 
 What changed in each version of Itten. Rule IDs refer to `protocol/03-craft.md`; check names to `protocol/04-inspect.md`.
 
+## Unreleased
+
+Itten says less that nobody can see. On the pages of 58 public projects, most of its reports were wrong, and nearly all of those compared numbers the page never said it keeps to.
+
+Changed:
+
+- With no design system declared, eleven checks that only compare numbers are info, and each message says how often its check was wrong ([which](protocol/04-inspect.md)). Declare your system and they judge your own rules, as strongly as before.
+- Text a box cuts off, a sheet parked beyond the edge of the screen and a motion that is over in 0.01 ms are no longer reported.
+
+Added:
+
+- `heading-divider` (CRF-02): a heading that starts right under the line above it.
+
+Fixed:
+
+- On a page whose Content-Security-Policy forbids inline styles, `contrast` measured the text against itself.
+
 ## 0.7.0 · 17 December 2026
 
 Itten now reads the page's words and images, and tabs through it. Each writing pattern it reports names a source that tells writers to avoid it; patterns that are only a matter of taste are not checked. The six rules that cited no source now cite one, and FBK-04 is a SHOULD.

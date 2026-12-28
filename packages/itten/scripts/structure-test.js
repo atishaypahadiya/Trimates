@@ -35,7 +35,7 @@ export function unitTests() {
   const fails = [];
   const { system } = loadSystem(join(ROOT, 'fixtures', 'itten.system.json'));
   const text = brief(system, { overrides: [{ rule: 'LAY-10', check: 'near-miss-edge', selector: '.hero h1', value: 'left edge at 24 px', instead: '22 px', reason: 'Optical alignment.', date: '2026-11-15', itten: '0.5.4' }] });
-  for (const want of ['4, 8, 12, 16, 24, 32, 40, 48, 64, 96 px', 'at least 2×', 'margin 16 px', 'accent: #2B5CB8', 'at most 10% of the screen', 'standard (cubic-bezier(0.2, 0, 0, 1))', 'LAY-10 (`near-miss-edge`, `.hero h1`): 22 px instead of left edge at 24 px. Optical alignment.', 'CRF-02 Groups sit further apart than their contents (`group-ratio`, and by hand).']) {
+  for (const want of ['4, 8, 12, 16, 24, 32, 40, 48, 64, 96 px', 'at least 2×', 'margin 16 px', 'accent: #2B5CB8', 'at most 10% of the screen', 'standard (cubic-bezier(0.2, 0, 0, 1))', 'LAY-10 (`near-miss-edge`, `.hero h1`): 22 px instead of left edge at 24 px. Optical alignment.', 'CRF-02 Groups sit further apart than their contents (`group-ratio`, `heading-divider`, and by hand).']) {
     if (!text.includes(want)) fails.push(`the brief does not say "${want}"`);
   }
   const rules = craftRules();

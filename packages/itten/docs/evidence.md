@@ -21,7 +21,7 @@ Quick mode's findings by check: `spacing-unit` <!--n:results.todomvc.quick.byChe
 
 ## The fixtures
 
-The test print plants one or more defects for <!--n:checks-planted-->31<!--/n--> of the <!--n:checks-->47<!--/n--> checks; `timed-out` has its own fixture, `fixtures/hang.html`, the seven checks against what the project declared (new in 0.6.0) have `fixtures/structure.html` and its twin, and the eight checks on the page's text, images and focus (new in 0.7.0) have `fixtures/content.html` and its twin. Of the <!--n:defects-->49<!--/n--> planted defects, <!--n:defects-system-->47<!--/n--> are judged against the system file and <!--n:defects-distinct-->2<!--/n--> without one. The fixtures were written alongside the checks, so they show that the checks work as designed, not how much they find on a site of yours.
+The test print plants one or more defects for <!--n:checks-planted-->31<!--/n--> of the <!--n:checks-->48<!--/n--> checks; `timed-out` has its own fixture, `fixtures/hang.html`, the seven checks against what the project declared (new in 0.6.0) have `fixtures/structure.html` and its twin, and the eight checks on the page's text, images and focus (new in 0.7.0) have `fixtures/content.html` and its twin. Of the <!--n:defects-->49<!--/n--> planted defects, <!--n:defects-system-->47<!--/n--> are judged against the system file and <!--n:defects-distinct-->2<!--/n--> without one. The fixtures were written alongside the checks, so they show that the checks work as designed, not how much they find on a site of yours.
 
 | Measure | Result | Source | When and where | Does CI check it? |
 |---|---|---|---|---|
@@ -98,4 +98,4 @@ CI does not repeat this comparison; the `Compare versions` workflow runs it when
 | Exit codes | The local check | A command runs on a flag it does not know, or an exit code is not the shared one for its report. |
 | Mutation sample | The local check | A mutant of the sample is missed, the clean page reports something, or a mutant that changes nothing counts as caught. |
 
-The local check is `npm run check`. The Full check workflow runs it in CI on every `v*` tag, in three parts side by side, except the timing test and the frozen captures, which need a GPU. It has more parts than this table; the head of `scripts/check.js` lists them all. There are <!--n:test-scripts-->32<!--/n--> test scripts in `scripts/`.
+The local check is `npm run check`. The Full check workflow runs it in CI on every `v*` tag, in three parts side by side, except the timing test and the frozen captures, which need a GPU. It has more parts than this table; the head of `scripts/check.js` lists them all. There are <!--n:test-scripts-->33<!--/n--> test scripts in `scripts/`.
