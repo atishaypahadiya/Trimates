@@ -13,7 +13,7 @@ import { atRoute, Board, type Checked, type Entry, entryLine, goBack, type Place
 import { type Answer, Budget, converse, type Ended, type Thread } from './converse.js';
 import { coverageFor, type Item, lookedAt, renders, sources } from './coverage.js';
 import { weakness } from './evidence.js';
-import { FIRST_ASK, FIRST_RULES, HARNESSES, HELD_AGAINST, LOOK_AGAIN, RULES, STORY_RULES } from './harness.js';
+import { FIRST_ASK, FIRST_RULES, HARNESSES, HELD_AGAINST, LAST_WORD, LOOK_AGAIN, RULES, STORY_RULES } from './harness.js';
 import { makeReader, type Reader } from './reader.js';
 import { type CopyProof, onRoute, probeSaid, type Prove } from './prove.js';
 import { countable } from '../run/count.js';
@@ -30,8 +30,9 @@ export type Limits = { tokens: number; ms: number; rounds: number };
 export const LIMITS: Limits = { tokens: 1_500_000, ms: 20 * 60_000, rounds: 40 };
 // The rest is kept for the stories.
 const LOOKING = 2 / 3;
-// Of a look with nothing in hand, so that there is room to hold the reports against it.
-const ALONE = 1 / 2;
+// What each look with nothing in hand may have spent when it ends, and holding the reports against them.
+const SHARES = [0.3, 0.45, 0.6] as const;
+const HOLDING = 0.85;
 const NUDGES = 2;
 const STORY_ROUNDS = 7;
 // How often the writer of the stories may read, and how many lines around a place it gets.
@@ -494,13 +495,32 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
       return fresh.length ? `New on the board.\n${asData(boardText(fresh))}` : undefined;
     };
     if (way === 'first') {
-      thread = { history: [], before: 0 };
-      const again = [...LOOK_AGAIN];
-      const alone = await converse({ brain, system: FIRST_RULES, first: o.request ? o.request.slice(0, 500) : FIRST_ASK, tools: tools.filter((t) => ['list_dir', 'read_file', 'search'].includes(t.name)), answer: (call) => (['list_dir', 'read_file', 'search'].includes(call.name) ? answer(call) : { output: `There is no tool called ${call.name}.`, isError: true }), more: () => again.shift(), budget, share: ALONE, maxRounds: limits.rounds, signal: o.signal, thread });
-      if (alone.why === 'stopped' || alone.why === 'error') return void conversations.push({ trades, ended: alone });
+      const only = ['list_dir', 'read_file', 'search'];
+      const said: string[] = [];
+      let cut: Ended | undefined;
+      // Each look is a conversation of its own that is handed what was found so far: one that goes on sends all it has
+      // read again each turn, and on a larger app the tokens were gone before anything was reported.
+      for (const [k, ask] of [o.request ? o.request.slice(0, 500) : FIRST_ASK, ...LOOK_AGAIN].entries()) {
+        const mine: Thread = { history: [], before: 0 };
+        const talk = { brain, system: FIRST_RULES, tools: tools.filter((t) => only.includes(t.name)), answer: (call: ToolCall): Answer => (only.includes(call.name) ? answer(call) : { output: `There is no tool called ${call.name}.`, isError: true }), budget, signal: o.signal, thread: mine };
+        const found = said.length ? `\n\nWhat was found so far:\n${asData(said.join('\n\n'))}` : '';
+        let ended = await converse({ ...talk, first: `${ask}${found}`, share: SHARES[k]!, maxRounds: limits.rounds });
+        if (ended.why === 'tokens' || ended.why === 'rounds') {
+          cut = ended;
+          ended = await converse({ ...talk, first: LAST_WORD, tools: [], share: LOOKING, maxRounds: 1 });
+        }
+        const last = mine.history.at(-1);
+        if (last?.role === 'assistant' && last.content.trim()) said.push(hide(last.content));
+        if (ended.why === 'stopped' || ended.why === 'error' || ended.why === 'minutes') {
+          cut = ended;
+          break;
+        }
+      }
+      if (cut?.why === 'stopped' || !said.length) return void conversations.push({ trades, ended: cut ?? { why: 'done' } });
       told = board.entries.length;
-      const ended = await converse({ brain, system: FIRST_RULES, first: `${HELD_AGAINST}\n\nThe reports of the checks:\n${asData(boardText(board.entries.filter((e) => e.kind !== 'tried')) || 'The checks reported nothing.')}`, tools: canTry ? [...tools, TRY] : tools, answer, news, more: stillOpen, budget, share: LOOKING, maxRounds: limits.rounds, signal: o.signal, thread });
-      return void conversations.push({ trades, ended: ended.why === 'done' ? alone : ended });
+      thread = { history: [], before: 0 };
+      const ended = await converse({ brain, system: FIRST_RULES, first: `${HELD_AGAINST}\n\nWhat you found:\n${asData(said.join('\n\n'))}\n\nThe reports of the checks:\n${asData(boardText(board.entries.filter((e) => e.kind !== 'tried')) || 'The checks reported nothing.')}`, tools: canTry ? [...tools, TRY] : tools, answer, news, more: stillOpen, budget, share: HOLDING, maxRounds: limits.rounds, signal: o.signal, thread });
+      return void conversations.push({ trades, ended: ended.why === 'done' ? (cut ?? ended) : ended });
     }
     const ended = await converse({
       brain,

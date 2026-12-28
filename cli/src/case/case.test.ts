@@ -64,6 +64,7 @@ const heard = (t: Turn) => {
   const last = t.messages.at(-1)!;
   return last.role === 'tool' ? last.results.map((r) => r.output).join('\n') : last.role === 'user' ? last.content : '';
 };
+const asked = (t: Turn) => (t.messages[0] as { content: string }).content;
 const everything = (t: Turn) => JSON.stringify(t.messages);
 
 const READ = { tool: 'read_file', input: { path: 'src/orders.js' } };
@@ -538,27 +539,34 @@ describe('a case', () => {
   });
 
   it('looks first with nothing in hand, is asked for what it left out, and only then gets the reports of the checks', async () => {
-    const LOOKS = 3;
     const { r, sent } = await run((t) => {
-      if (t.round < LOOKS) return [`Look ${t.round + 1}.`];
+      const first = asked(t);
+      if (!first.includes('The reports of the checks')) return [`Found in look ${/^Check/.test(first) ? 1 : 2}.`];
       return [
         [READ],
         [post({ kind: 'problem', says: 'GET /orders/:id gives any order.', rule: 'object-ownership', places: [START, END] }), { tool: 'finish', input: {} }],
         [post({ kind: 'agree', says: 'It reads all of them.', about: 2, places: [{ file: 'src/orders.js', from: 4, to: 4, quote: 'select * from orders' }] }), post({ kind: 'agree', says: 'No owner is asked for.', about: 1, places: [END] }), { tool: 'finish', input: {} }],
         ['Nothing more.'],
         [{ tool: 'tell_stories', input: { stories: [story('Any order can be read', [3]), story('The list grows', [2])] } }],
-      ][t.round - LOOKS] ?? ['Done.'];
+      ][t.round] ?? ['Done.'];
     }, { way: 'first' });
-    expect(new Set(sent.map((t) => t.system)).size).toBe(1);
-    for (const t of sent.slice(0, LOOKS)) expect(everything(t)).not.toMatch(/unbounded-query|object-ownership|What must be looked at|Trimates/);
-    expect(heard(sent[1]!)).toMatch(/only for what you have left out/);
-    expect(heard(sent[LOOKS]!)).toMatch(/unbounded-query/);
+    for (const t of sent.slice(0, 3)) expect(everything(t)).not.toMatch(/unbounded-query|object-ownership|What must be looked at|Trimates/);
+    expect(heard(sent[0]!)).toBe("Check this app's security, load and design.");
+    expect(sent.slice(1, 3).map(heard).every((h) => /only for what you have left out/.test(h) && h.includes('Found in look 1.'))).toBe(true);
+    expect(heard(sent[3]!)).toMatch(/Found in look 1[\s\S]*Found in look 2[\s\S]*unbounded-query/);
     expect(sent.some((t) => /neither agreed with these nor disputed them: #1 #2\./.test(heard(t)))).toBe(true);
     expect(r.stories.map((s) => [s.title, s.level])).toEqual([['Any order can be read', 'likely'], ['The list grows', 'likely']]);
   });
 
+  it('asks a look that ran out of tokens for its last word, and says that it was cut', async () => {
+    const { r, sent } = await run((t) => (/^Check/.test(asked(t)) && !/You have read enough/.test(everything(t)) ? [READ, { usage: { input: 40, output: 0 } }] : ['Any order can be read.', { usage: { input: 1, output: 0 } }]), { way: 'first', limits: { tokens: 100 } });
+    expect(sent.filter((t) => /You have read enough/.test(heard(t)))).toHaveLength(1);
+    expect(sent.some((t) => /The reports of the checks/.test(heard(t)) && heard(t).includes('Any order can be read.'))).toBe(true);
+    expect(reportText(r)).toContain('stopped at the token limit');
+  });
+
   it('gives the first look no tool of the board, even when it asks for one', async () => {
-    const { r } = await run((t) => (t.round === 0 ? [post({ kind: 'problem', says: 'It may be slow.' })] : ['Done.']), { way: 'first' });
+    const { r } = await run((t) => (t.round === 0 && !/The reports of the checks/.test(asked(t)) ? [post({ kind: 'problem', says: 'It may be slow.' })] : ['Done.']), { way: 'first' });
     expect(r.board.entries.every((e) => e.kind === 'check')).toBe(true);
   });
 
