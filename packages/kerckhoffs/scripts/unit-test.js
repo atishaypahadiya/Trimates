@@ -3380,6 +3380,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'and not an env file Next.js does not read', { '.env.docker': 'API_SECRET=k3Jx9QpL2vTz\n', Dockerfile: `${build}COPY --from=build /app/.next/standalone ./\n` }, 'nothing');
   says(C, 'the stage a compose file names is shipped', { ...env, Dockerfile: `${build}COPY --from=build /app/dist /srv\n`, 'compose.yaml': 'services:\n  a:\n    build:\n      context: .\n      target: build\n' }, 'problem');
   says(C, 'a stage nothing takes from is left to a person', { ...env, Dockerfile: 'FROM node:22 AS tools\nCOPY . .\nFROM nginx\n' }, 'by hand');
+  says(C, 'the last stage copies an env file whose name a variable ends', { ...env, Dockerfile: `FROM node:22 AS build\nWORKDIR /app\nCOPY . .\nFROM node:22\nARG APP_ENV\nCOPY --from=build /app/dist /srv\nCOPY .env.$APP_ENV .env\n` }, 'problem');
+  says(C, 'the same with braces', { 'server.js': '', Dockerfile: 'FROM node:22\nCOPY .env.${APP_ENV} ./.env\n' }, 'problem');
+  says(C, 'a variable names the whole file, which becomes .env', { 'server.js': '', Dockerfile: 'FROM node:22\nCOPY $CONFIG .env\n' }, 'by hand');
+  says(C, 'the name is filled in as an example', { 'server.js': '', Dockerfile: 'FROM node:22\nARG KIND=example\nCOPY .env.$KIND .env\n' }, 'by hand');
+  says(C, 'the same copy in a stage that is not shipped', { 'server.js': '', Dockerfile: 'FROM node:22 AS build\nWORKDIR /app\nCOPY .env.$APP_ENV .env\nFROM nginx\nCOPY --from=build /app/dist /srv\n' }, 'nothing');
+  says(C, 'a variable in another name is no env file', { 'server.js': '', Dockerfile: 'FROM node:22\nCOPY conf.$APP_ENV.json conf.json\n' }, 'nothing');
   const A = 'secret-build-arg';
   const arg = 'FROM node:22 AS build\nARG NPM_TOKEN\nRUN npm ci\nFROM node:22\nCOPY --from=build /app/dist /app\n';
   says(A, 'an argument of a stage that is not shipped is not in the image', { Dockerfile: arg }, 'nothing');

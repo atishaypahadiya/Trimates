@@ -59,7 +59,7 @@ function settingsOf(node, f, flow, ctx, left = 6) {
   if (n.type !== 'Identifier') return null;
   const b = flow.lookup(flow.scopeOf(f, n), n.name);
   if (b?.kind === 'param') {
-    if (b.path.length || b.other || b.writes.length || b.puts.length) return null;
+    if (b.path.length || b.other || b.writes.length || b.puts.length || !flow.onlyRead(b, f)) return null;
     for (let c = ctx; c; c = c.up) if (c.fn === b.fn) { const a = c.args[b.index]; return a ? settingsOf(a.node, a.f, flow, a.ctx, left - 1) : { none: true }; }
     return null;
   }
@@ -77,5 +77,5 @@ export function keepsOut(call, library, f, flow, ctx) {
   const given = settingsOf(call.arguments[1], f, flow, ctx);
   if (!given) return false;
   if (given.none) return true;
-  return given.node.properties.every((p) => p.type === 'ObjectProperty' && !p.computed && Object.hasOwn(keys, p.key.name ?? p.key.value) && !!keys[p.key.name ?? p.key.value](bare(p.value), own) );
+  return given.node.properties.every((p) => p.type === 'ObjectProperty' && !p.computed && Object.hasOwn(keys, p.key.name ?? p.key.value) && !!keys[p.key.name ?? p.key.value](bare(p.value), own));
 }

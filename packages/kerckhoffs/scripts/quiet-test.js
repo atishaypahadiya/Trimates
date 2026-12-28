@@ -201,6 +201,18 @@ const CASES = [
   ['pii-in-url', 'the email in the address is written in the code', "app.get('/who', async (req, res) => { const r = await fetch('https://api.example.com/find?email=demo@example.com'); res.json(await r.json()); });\n", true],
 ];
 
+// jwt.verify with a function to call back does not throw: only the function knows that the token was wrong.
+const called = (args) => `${layered(`jwt.verify(req.headers.authorization, process.env.S, ${args});`)}`;
+for (const [name, args, quiet] of [
+  ['goes on whatever comes back', '() => next()', 'by hand'], ['goes on with the options before it', "{ algorithms: ['HS256'] }, () => next()", 'by hand'], ['only writes the error down', '(err, user) => { if (err) console.log(err); req.user = user; next(); }', 'by hand'],
+  ['is a name', 'done); function done() { next(); } void (0', 'by hand'], ['refuses on an error', '(err, user) => { if (err) return res.status(401).end(); req.user = user; next(); }', true], ['goes on only without an error', '(err, user) => { if (!err) { req.user = user; next(); } else res.status(401).end(); }', true],
+]) CASES.push(['unauthenticated-write', `the function that jwt.verify calls back ${name}`, called(args), quiet]);
+const limited = (settings) => `import express from 'express';\nconst app = express();\napp.use(express.json());\nimport { rateLimit } from 'express-rate-limit';\nconst LOW = 5;\nconst lim = rateLimit(${settings});\napp.post('/login', lim, async (req, res) => { if (!(await checkPassword(req.body.password))) return res.status(401).end(); res.json({ ok: true }); });\napp.listen(3000);`;
+for (const [settings, quiet] of [
+  ['', true], ['{ windowMs: 60000, limit: 5 }', true], ['{ windowMs: 15 * 60 * 1000, max: 100 }', true], ['{ windowMs: 60000, limit: LOW }', true], ['{ limit: 5, keyGenerator: (req) => req.ip }', true], ['{ limit: 5, keyGenerator: (req) => `${ipKeyGenerator(req.ip)}:${req.body.email}` }', true],
+  ["{ limit: 5, keyGenerator: (req) => String(req.body.email) }", true], ['{ windowMs: 60000, limit: 100000 }', 'by hand'], ['{ windowMs: 100, limit: 50 }', 'by hand'], ['{ max: 0 }', 'by hand'], ['{ limit: Infinity }', 'by hand'], ['{ limit: 5, keyGenerator: () => Math.random() + "" }', 'by hand'], ['{ limit: 5, keyGenerator: (req) => req.ip + Date.now() }', 'by hand'], ['{ limit: 5, keyGenerator: (req) => req.body.nonce }', 'by hand'],
+]) CASES.push(['auth-rate-limit', `rateLimit(${settings})`, limited(settings), quiet, 'src/app.js']);
+
 let failed = 0;
 CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));
