@@ -36,3 +36,21 @@ jobs:
       - run: npm run typecheck -w cli
       - run: npm test -w cli
       - run: npm run pack:check -w cli
+
+  # The tests that need a real Postgres, which GitHub's Mac has not: the version the VM has, as Ubuntu 24.04 brings it.
+  rows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      # --force: the package's os field refuses Linux, and nothing of it but this test runs here.
+      - run: npm ci --ignore-scripts --force
+      - run: npx vitest run src/run/count.test.ts
+        working-directory: cli
+        env:
+          TRIMATES_POSTGRES: /usr/lib/postgresql/16/bin
+          TRIMATES_PSQL: /usr/bin/psql

@@ -9,8 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { askedBy, claim, count, fill, readsIn, refusal, tableOf } from '../../vmrun/guest/count.mjs';
 
-// A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here. Without one these are skipped.
-const BINS = [process.env.TRIMATES_POSTGRES, '/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
+// A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
+const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
 const PSQL = [process.env.TRIMATES_PSQL, '/usr/bin/psql', '/opt/homebrew/opt/libpq/bin/psql'].find((p): p is string => Boolean(p && existsSync(p)));
 const MARK = 'a'.repeat(32);
 
