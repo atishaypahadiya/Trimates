@@ -49,7 +49,7 @@ function defaultAt(node: Node, above: Node[]): string | undefined {
 
 type Mention = { file: string; line: number; node: Node; above: Node[] };
 // Every place the code names a setting; unread: a file that does and could not be read.
-function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: string } {
+export function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: string } {
   const all: Mention[] = [];
   const sources = sourcesOf(files);
   if (sources.length > MAX_FILES) return { all, unread: `${sources.length} files of code` };
@@ -136,7 +136,8 @@ export const runsInProduction = (start: string): boolean => /\bNODE_ENV=["']?pro
 // Answered by a package itself in another way when NODE_ENV is not production, whether or not the app names it.
 const BY_PACKAGE = new Set(['error-detail']);
 // Why what a copy showed of a rule on these routes, or did not, says nothing sure of the app; undefined when it does.
-export type Held = (rule: string, routes: string[], seen: boolean) => string | undefined;
+// names: the settings that say it, NODE_ENV among them; none when it is not for a setting.
+export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[] };
 // What a developer's command often leaves out of its own accord.
 const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
@@ -146,7 +147,9 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     if (!known.has(key)) known.set(key, onTheWay(files, name, routes));
     return known.get(key);
   };
-  return (rule, routes, seen) => {
+  const names = (rule: string, routes: string[], seen: boolean) =>
+    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes)).map((d) => d.name)];
+  const why = (rule: string, routes: string[], seen: boolean) => {
     if (dev && seen && BY_DEVELOPER.has(rule)) return 'it was started with a developer\'s command, which may leave that out where the live app has it';
     if (!production) {
       const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes);
@@ -158,6 +161,7 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     }
     return undefined;
   };
+  return Object.assign(why, { names });
 }
 export const byHand = (seen: boolean, why: string) => `${seen ? 'seen' : 'not seen'} on the copy, but ${why}; check it by hand`;
 export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], held: Held): ProvedFinding[] {

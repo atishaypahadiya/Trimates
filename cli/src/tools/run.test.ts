@@ -591,6 +591,35 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(JSON.stringify(findings)).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
     });
 
+    describe('with a switch from a sample file', () => {
+      const probed = (outcome: string, report = LIVE) => ({ appStarted: true, probeExit: 1, report: report.replace('"notes":[]', `"notes":[],"probed":[{"check":"csp-missing","method":"GET","route":"/","outcome":"${outcome}"}]`) });
+      const without = JSON.stringify({ ...JSON.parse(LIVE), findings: JSON.parse(LIVE).findings.filter((f: { detection?: string[] }) => !f.detection?.includes('live')) });
+      const files = { ...FILES, '.env.example': 'GATEKEEPER=true\n', 'server.js': 'if (process.env.GATEKEEPER) app.use(guard);\napp.listen(1);\n' };
+      const go = async (...vms: Awaited<ReturnType<Prover['run']>>[]) => {
+        const { p, seen } = inTurn(...vms);
+        const { ctx, asked } = withProver({ files }, p);
+        const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+        return { seen, facts: Object.fromEntries(asked[0]!.facts!), findings: outcome.run!.parts[0]!.findings };
+      };
+
+      it('proves what a second copy shows with the switch the other way, as the question said it might', async () => {
+        const { seen, facts, findings } = await go(probed('seen'));
+        expect(seen.map((s) => s.request.recipe.env.GATEKEEPER)).toEqual(['true', 'false']);
+        expect(facts.Runs).toContain('if what it sees may hang on GATEKEEPER');
+        expect(findings.find((f) => f.proof.state === 'proved')!.proof).toEqual({ state: 'proved', turned: 'seen on 2 copies, with GATEKEEPER=true; with GATEKEEPER=false' });
+      });
+
+      it('leaves it to the person where the switch decides it, and where the second copy does not start', async () => {
+        const other = await go(probed('seen'), probed('not-seen', without));
+        expect(other.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(other.findings)).toContain('seen on the copy with GATEKEEPER=true, but not with GATEKEEPER=false');
+        const dead = await go(probed('seen'), down('it needs A'));
+        expect(dead.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(dead.findings)).toContain('its GATEKEEPER is from .env.example');
+        expect(dead.seen).toHaveLength(2);
+      });
+    });
+
     it('gives a line of the Dockerfile it did not run as the first reason, when neither way starts it', async () => {
       const { ctx } = withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs ffmpeg')).p);
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
