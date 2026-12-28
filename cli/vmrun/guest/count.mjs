@@ -1,0 +1,316 @@
+// What a request costs as the tables grow, counted and not timed, on the copy's own Postgres:
+//   node count.mjs <recipe.live.json> <result>
+// Each route gets one ordinary GET at a time. The tables it reads are then filled with copies of rows they hold, and
+// it is asked again. Nothing the project wrote leaves with the result: names of tables and columns, and numbers.
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+export const FEW = 1000;
+export const MANY = 3000;
+// So many rows that reading a whole table and finding a few in it by an index are told apart by the planner.
+const PLENTY = 20_000;
+const MAX_TABLES = 40;
+const MAX_FILLED = 300_000;
+const REQUEST_MS = 60_000;
+const BUDGET_MS = 6 * 60_000;
+const MAX_BODY = 256 * 1024 * 1024;
+const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+export class NotOurs extends Error {}
+
+const parsed = (v) => {
+  try {
+    return /^postgres(?:ql)?:\/\//i.test(v) ? new URL(v) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const ours = new WeakSet();
+const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', timeout: ms, maxBuffer: 1 << 27 });
+
+// The one way to a database that rows may be written to. It must be the one Trimates made in this copy: on this
+// machine, at the address it was made at, the address every setting of the app names, and holding the mark Trimates
+// left in it. url is never the app's own setting.
+export function claim({ url, env = {}, mark, psql = 'psql' }) {
+  const own = parsed(url);
+  if (!own || own.hostname !== '127.0.0.1') throw new NotOurs('the database is not on 127.0.0.1');
+  const port = (u) => u.port || '5432';
+  for (const [name, value] of Object.entries(env)) {
+    const at = parsed(String(value));
+    if (at && !(LOCAL.has(at.hostname) && port(at) === port(own) && at.pathname === own.pathname && !/[?&](?:host|hostaddr|port|dbname|service)=/i.test(at.search))) throw new NotOurs(`${name} names another database than the copy's own`);
+    if (/^(?:PG|DB_|DATABASE_|POSTGRES_)HOST(?:ADDR)?$/.test(name) && !LOCAL.has(String(value))) throw new NotOurs(`${name} names another machine than the copy's own`);
+  }
+  if (!/^[0-9a-f]{32}$/.test(mark ?? '')) throw new NotOurs('there is no mark to know the copy\'s own database by');
+  const r = run(psql, url, `select current_setting('trimates.copy', true), host(inet_server_addr())`, 10_000);
+  if (r.status !== 0) throw new NotOurs('the database could not be asked whether it is the copy\'s own');
+  if (r.stdout.trim() !== `${mark}|127.0.0.1`) throw new NotOurs('the database does not hold the mark of the copy\'s own');
+  const stats = new URL(url);
+  stats.pathname = '/trimates';
+  const db = Object.freeze({ url, stats: stats.href, psql });
+  ours.add(db);
+  return db;
+}
+
+function sql(db, text, { ms = 60_000, on = db.url } = {}) {
+  if (!ours.has(db)) throw new NotOurs('rows go only to a database that was claimed');
+  const r = run(db.psql, on, text, ms);
+  if (r.status !== 0) throw new Error(/ERROR:\s*(.*)/.exec(r.stderr ?? '')?.[1]?.slice(0, 200) ?? 'the database gave no answer');
+  return r.stdout;
+}
+const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
+
+const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
+const text = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const full = (t) => `${name(t.schema)}.${name(t.table)}`;
+
+export function tableOf(db, schema, table) {
+  const [found] = rowsOf(db, `select c.oid::int as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = ${text(schema)} and c.relname = ${text(table)} and c.relkind = 'r'`);
+  if (!found) return undefined;
+  const { oid } = found;
+  return {
+    schema,
+    table,
+    columns: rowsOf(db, `select a.attname as name, format_type(a.atttypid, null) as type, a.attnum as n, a.atttypmod as mod, a.attgenerated <> '' as made from pg_attribute a where a.attrelid = ${oid} and a.attnum > 0 and not a.attisdropped order by a.attnum`),
+    unique: rowsOf(db, `select i.indkey::int2[] as cols, i.indisprimary as key from pg_index i where i.indrelid = ${oid} and (i.indisunique or i.indisexclusion)`),
+    links: rowsOf(db, `select k.conkey as cols, k.confkey as theirs, p.relname as parent, n.nspname as schema from pg_constraint k join pg_class p on p.oid = k.confrelid join pg_namespace n on n.oid = p.relnamespace where k.conrelid = ${oid} and k.contype = 'f'`),
+  };
+}
+const countOf = (db, t) => Number(sql(db, `select count(*) from ${full(t)}`).trim());
+
+// A value for a copy that no row has yet, by the column's type, or undefined for a type with no such value.
+function fresh(c) {
+  const col = `t.${name(c.name)}`;
+  if (/^(?:smallint|integer|bigint|numeric)$/.test(c.type)) return `(m.${name(c.name)} + r.n)`;
+  if (c.type === 'uuid') return 'gen_random_uuid()';
+  if (/^(?:text|character varying|character)$/.test(c.type)) return c.mod > 4 ? `left(${col}, greatest(0, ${c.mod - 4} - 14)) || '-' || r.tag` : `${col} || '-' || r.tag`;
+  if (/^timestamp/.test(c.type)) return `${col} + r.n * interval '1 microsecond'`;
+  return undefined;
+}
+
+// Fills a table up to a number of rows with copies of its own, each new only where it must be. What a row belongs to
+// stays, so one owner's rows grow with the table; spread shares the copies out over the rows of the parents instead.
+export function fill(db, t, upTo, { spread = false } = {}) {
+  const had = countOf(db, t);
+  if (!had) return { rows: 0, why: 'it is empty in the copy' };
+  if (had >= upTo) return { rows: had };
+  const linked = new Set(t.links.flatMap((l) => l.cols));
+  const changed = new Map();
+  for (const u of t.unique) {
+    const cols = u.cols.map((n) => t.columns.find((c) => c.n === n));
+    if (cols.some((c) => !c)) return { rows: had, why: 'one of its rules is on more than plain columns' };
+    if (cols.some((c) => changed.has(c.name))) continue;
+    const c = cols.find((x) => !linked.has(x.n) && !x.made && fresh(x));
+    if (!c) return { rows: had, why: 'one of its rules lets no copy of a row in' };
+    changed.set(c.name, fresh(c));
+  }
+  const parents = [];
+  if (spread) for (const [i, l] of t.links.entries()) if (l.cols.length === 1 && !t.unique.some((u) => u.cols.includes(l.cols[0]) && u.cols.length === 1)) {
+    const c = t.columns.find((x) => x.n === l.cols[0]);
+    const parent = tableOf(db, l.schema, l.parent);
+    const theirs = parent?.columns.find((x) => x.n === l.theirs[0]);
+    if (!c || !theirs || changed.has(c.name)) continue;
+    parents.push(`cross join (select array_agg(v) as v from (select ${name(theirs.name)} as v from ${full(parent)} limit 1000) x) p${i}`);
+    changed.set(c.name, `coalesce(p${i}.v[1 + r.n % greatest(1, cardinality(p${i}.v))], t.${name(c.name)})`);
+  }
+  const cols = t.columns.filter((c) => !c.made);
+  const top = [...changed].filter(([, v]) => v.startsWith('(m.')).map(([c]) => `max(${name(c)}) as ${name(c)}`);
+  const need = upTo - had;
+  try {
+    sql(db, `set statement_timeout = '60s';
+insert into ${full(t)} (${cols.map((c) => name(c.name)).join(', ')}) overriding system value
+select ${cols.map((c) => changed.get(c.name) ?? `t.${name(c.name)}`).join(', ')}
+from (select x.*, row_number() over (order by g) as n, to_hex((extract(epoch from clock_timestamp()) * 1000)::bigint % 1048576) || to_hex(row_number() over (order by g)) as tag from (select o.ctid as at, g from ${full(t)} o cross join generate_series(1, ${Math.ceil(need / had)}) g order by g limit ${need}) x) r
+join ${full(t)} t on t.ctid = r.at
+${top.length ? `cross join (select ${top.join(', ')} from ${full(t)}) m` : ''}
+${parents.join('\n')};
+analyze ${full(t)};`, { ms: 90_000 });
+  } catch (error) {
+    return { rows: had, why: `the database let no copies in (${error.message})` };
+  }
+  return { rows: countOf(db, t) };
+}
+
+const seenBy = (db) => new Map(rowsOf(db, `select s.queryid::text as id, s.query, s.calls, s.rows from pg_stat_statements s join pg_database d on d.oid = s.dbid join pg_roles r on r.oid = s.userid where d.datname = ${text(new URL(db.url).pathname.slice(1))} and r.rolname = current_user`, { on: db.stats }).map((s) => [s.id, s]));
+
+function get(base, path, headers = {}) {
+  return new Promise((done) => {
+    const url = new URL(path, base);
+    const req = request(url, { method: 'GET', agent: false, timeout: REQUEST_MS, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
+      let bytes = 0;
+      const answer = () => done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? '') });
+      res.on('data', (d) => { bytes += d.length; if (bytes > MAX_BODY) res.destroy(); });
+      res.on('end', answer);
+      res.on('error', answer);
+      res.on('close', answer);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => done({ status: 0, bytes: 0, type: '', encoded: false, to: '' }));
+    req.end();
+  });
+}
+
+// signIn: an answer that says to sign in first, which no request here can.
+export function refusal({ status, to }) {
+  if (status >= 200 && status < 300) return undefined;
+  if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
+  return { why: status ? `it answered ${status}` : 'it did not answer' };
+}
+
+const READS = /^\s*(?:select|with|\()/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Asked twice, and of each statement the smaller count is taken: a job of the app's that runs beside one of them is not
+// the request's.
+async function cost(db, base, path) {
+  const took = [];
+  let answer;
+  for (let i = 0; i < 2; i++) {
+    const before = seenBy(db);
+    answer = await get(base, path);
+    const no = refusal(answer);
+    if (no) return no;
+    await sleep(100);
+    took.push(new Map([...seenBy(db)].map(([id, s]) => [id, { query: s.query, calls: s.calls - (before.get(id)?.calls ?? 0), rows: s.rows - (before.get(id)?.rows ?? 0) }]).filter(([, s]) => s.calls > 0)));
+  }
+  const asked = [...took[0]].flatMap(([id, a]) => {
+    const b = took[1].get(id);
+    return b ? [{ id, query: a.query, calls: Math.min(a.calls, b.calls), rows: Math.min(a.rows, b.rows) }] : [];
+  });
+  return { bytes: answer.bytes, asked };
+}
+
+// Which tables a statement reads and how: whole, or by an index; by which of its own columns; how many rows it keeps.
+export function readsIn(plan) {
+  const out = [];
+  const walk = (node, joins) => {
+    const cond = [node['Hash Cond'], node['Join Filter'], node['Merge Cond']].filter(Boolean);
+    const here = cond.length ? [...joins, ...cond] : joins;
+    if (node['Relation Name']) out.push({ schema: node.Schema ?? 'public', table: node['Relation Name'], whole: node['Node Type'] === 'Seq Scan', keeps: node['Plan Rows'], own: [node.Filter, node['Index Cond'], node['Recheck Cond']].filter(Boolean).join(' '), joins: joins.join(' '), alias: node.Alias ?? node['Relation Name'] });
+    // A bitmap scan's index is a node of its own under it, with the condition.
+    for (const k of node.Plans ?? []) walk(k, here);
+  };
+  walk(plan, []);
+  return out;
+}
+const wordIn = (where, word) => new RegExp(`(?<![\\w".])"?${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?(?![\\w"(])`).test(where.replace(/'(?:[^']|'')*'/g, "''"));
+export const askedBy = (read, columns) => columns.filter((c) => {
+  const word = `"?${read.alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?\\."?${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?(?![\\w"])`;
+  return wordIn(read.own, c) || new RegExp(`(?<![\\w"])${word}`).test(`${read.own} ${read.joins}`);
+});
+
+function planOf(db, query) {
+  if (!READS.test(query) || /;\s*\S/.test(query)) return undefined;
+  try {
+    return readsIn(JSON.parse(sql(db, `explain (generic_plan, verbose, format json) ${query}`))[0].Plan);
+  } catch {
+    return undefined;
+  }
+}
+
+// The rows a :name in a path can stand for: of the table the part before it names, its key, or the column so named.
+export function idsFor(db, path, tables) {
+  const parts = path.split('/');
+  const picks = [];
+  for (const [i, p] of parts.entries()) {
+    if (!p.startsWith(':')) continue;
+    const word = (parts[i - 1] ?? '').replace(/-/g, '_').toLowerCase();
+    const forms = new Set([word, `${word}s`, word.replace(/s$/, ''), word.replace(/ies$/, 'y'), word.replace(/es$/, '')].filter(Boolean));
+    const t = tables.find((x) => forms.has(x.table.toLowerCase()) || forms.has(x.table.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase()));
+    const key = t?.unique.find((u) => u.key && u.cols.length === 1);
+    const col = t?.columns.find((c) => c.name.toLowerCase() === p.slice(1).replace(/\W.*$/, '').toLowerCase()) ?? t?.columns.find((c) => c.n === key?.cols[0]);
+    if (!col) return [];
+    picks.push(rowsOf(db, `select ${name(col.name)}::text as v from ${full(t)} where ${name(col.name)} is not null order by ctid limit 5`).map((r) => r.v));
+  }
+  const tries = Math.max(0, ...picks.map((p) => p.length));
+  return Array.from({ length: tries }, (_, n) => { let k = 0; return parts.map((p) => (p.startsWith(':') ? encodeURIComponent(picks[k][n % picks[k++].length] ?? '') : p)).join('/'); });
+}
+
+const most = (list) => Math.max(0, ...list);
+const numbers = (c) => ({ calls: most(c.asked.map((s) => s.calls)), rows: most(c.asked.filter((s) => READS.test(s.query)).map((s) => Math.round(s.rows / s.calls))), statements: c.asked.length, bytes: c.bytes });
+
+export async function count({ url: base, routes, env = {}, mark, database, psql }) {
+  const until = Date.now() + BUDGET_MS;
+  const db = claim({ url: database, env, mark, psql });
+  const all = rowsOf(db, `select n.nspname as schema, c.relname as table from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' limit 300`).map((t) => tableOf(db, t.schema, t.table)).filter(Boolean);
+  const out = [];
+  const open = [];
+  const reads = new Map();
+  for (const route of routes) {
+    const [method, path] = [route.slice(0, route.indexOf(' ')), route.slice(route.indexOf(' ') + 1)];
+    const one = { route };
+    out.push(one);
+    if (method !== 'GET' || /[*[\](){}?]/.test(path)) { one.why = 'only plain reading routes are asked'; continue; }
+    const tries = path.includes('/:') ? idsFor(db, path, all) : [path];
+    if (!tries.length) { one.why = 'no row in the copy says what its id could be'; continue; }
+    let best;
+    for (const at of tries) {
+      const c = await cost(db, base, at);
+      if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn) break; continue; }
+      const total = c.asked.reduce((n, s) => n + s.rows, 0);
+      if (!best || total > best.total) best = { at, c, total };
+    }
+    if (!best) continue;
+    delete one.why;
+    if (!best.c.asked.length) { one.why = 'it asked the database nothing, or kept its answer'; }
+    one.tables = [];
+    for (const s of best.c.asked) for (const r of planOf(db, s.query) ?? []) {
+      const key = `${r.schema}.${r.table}`;
+      if (!one.tables.includes(key)) one.tables.push(key);
+      reads.set(key, all.find((t) => t.schema === r.schema && t.table === r.table));
+    }
+    one.unread = best.c.asked.some((s) => READS.test(s.query) && !planOf(db, s.query)) || undefined;
+    open.push({ one, at: best.at, asked: best.c.asked });
+  }
+  const tables = {};
+  const grow = (upTo, o) => {
+    // A parent first, so there are rows to share the copies out over.
+    const list = [...reads].filter(([, t]) => t).slice(0, MAX_TABLES);
+    if (o?.spread) for (const [, t] of list) for (const l of t.links) { const p = all.find((x) => x.schema === l.schema && x.table === l.parent); if (p) fill(db, p, FEW); }
+    for (const [key, t] of list) {
+      const was = tables[key]?.was ?? countOf(db, t);
+      const to = was > FEW ? was * (upTo / FEW) : upTo;
+      const got = to > MAX_FILLED ? { rows: was, why: 'it holds too many rows already' } : fill(db, t, to, o);
+      tables[key] = { was, rows: got.rows, ...(got.why ?? tables[key]?.why ? { why: got.why ?? tables[key].why } : {}) };
+    }
+  };
+  for (const [size, upTo] of [['few', FEW], ['many', MANY]]) {
+    grow(upTo);
+    for (const { one, at } of open) {
+      if (one.why || Date.now() > until) { one.why ??= 'the time for it ran out'; continue; }
+      const c = await cost(db, base, at);
+      if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
+      one[size] = numbers(c);
+    }
+  }
+  for (const { one, at } of open) {
+    if (Date.now() > until) break;
+    const a = await get(base, at, { 'accept-encoding': 'gzip, br' });
+    if (!refusal(a)) one.sent = { bytes: a.bytes, text: /^(?:text\/|application\/(?:json|javascript|xml))/.test(a.type), packed: a.encoded };
+  }
+  if (Date.now() < until) {
+    grow(PLENTY, { spread: true });
+    for (const { one, asked } of open) {
+      one.reads = asked.flatMap((s) => planOf(db, s.query) ?? []).slice(0, 60).map((r) => {
+        const t = reads.get(`${r.schema}.${r.table}`);
+        return { table: `${r.schema}.${r.table}`, by: askedBy(r, t?.columns.map((c) => c.name) ?? []), whole: r.whole, keeps: r.keeps, rows: tables[`${r.schema}.${r.table}`]?.rows ?? 0 };
+      });
+    }
+  }
+  return { format: 'trimates-count/1', tables, routes: out };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , live, out] = process.argv;
+  const { PG_URL } = await import('./start.mjs');
+  const r = JSON.parse(readFileSync(live, 'utf8'));
+  let result;
+  try {
+    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.count.mark, database: PG_URL });
+  } catch (error) {
+    result = { format: 'trimates-count/1', why: error instanceof NotOurs ? `nothing was filled: ${error.message}` : 'the counting stopped', tables: {}, routes: [] };
+    process.stderr.write(`count: ${error.message}\n`);
+  }
+  writeFileSync(out, JSON.stringify(result));
+}
