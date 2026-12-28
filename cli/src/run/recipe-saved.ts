@@ -143,7 +143,7 @@ export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
 }
 
 export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
-  const { install: _i, build: _b, port: _p, siblings: _s, shapes, ...carried } = rules;
+  const { install: _i, build: _b, mayFail: _m, port: _p, siblings: _s, shapes, ...carried } = rules;
   const kept = Object.entries(rules.env).filter(([n]) => !s.without.includes(n));
   const env: Record<string, string> = Object.fromEntries(kept);
   const made = { ...shapes };

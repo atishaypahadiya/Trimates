@@ -853,10 +853,16 @@ describe('a step only the project’s Dockerfile names', () => {
   it('makes what the start script runs, where there is no build script', () => {
     const made = app({ start: 'node dist/api/main', 'build:production': 'nx build', 'build:docs': 'x' }, 'RUN npm run build:production\nWORKDIR /app/dist/api\nCMD node main');
     expect(made).toMatchObject({ start: 'npm start', build: 'npm run build:production', docker: { startDir: 'dist/api' } });
+    expect(made.mayFail).toBeUndefined();
+  });
+
+  it('leaves an app alone whose built files the repository holds', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node dist/a.js', 'build:all': 'x' }, dependencies: { express: '1' } }), 'dist/a.js': 'app.listen(1);\n', Dockerfile: 'FROM node\nRUN npm run build:all\nCMD node dist/a.js\n' };
+    expect(only(findApps(repo(files), '', {})).build).toBeUndefined();
   });
 
   it('makes the files the source reads, and builds nothing else for it', () => {
-    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js', 'build:docs': 'x' }, 'RUN npm run gen:all && npm run build:docs\nCMD node src/a.js').build).toBe('npm run gen:all');
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js', 'build:docs': 'x' }, 'RUN npm run gen:all && npm run build:docs\nCMD node src/a.js')).toMatchObject({ build: 'npm run gen:all', mayFail: true });
     expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js' }, 'CMD node src/a.js').build).toBeUndefined();
   });
 });

@@ -295,7 +295,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       sha: r.sha,
       dir: r.dir,
       ...(r.recipe.install ? { install: r.recipe.install } : {}),
-      ...(r.recipe.build ? { build: r.recipe.build } : {}),
+      ...(r.recipe.build ? { build: r.recipe.build, ...(r.recipe.mayFail ? { mayFail: true } : {}) } : {}),
       ...(r.recipe.examples?.length ? { examples: r.recipe.examples } : {}),
       ...(r.recipe.siblings?.length ? { siblings: r.recipe.siblings } : {}),
       ...(r.recipe.envFiles?.length ? { envFiles: r.recipe.envFiles } : {}),

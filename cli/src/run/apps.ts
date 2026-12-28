@@ -30,6 +30,7 @@ export type FoundApp = {
   installDir: string;
   install?: string;
   build?: string;
+  mayFail?: true;
   examples?: Example[];
   siblings?: Sibling[];
   // Files its scripts name with --env-file, which Node stops without; made empty, as the settings are given apart.
@@ -693,7 +694,7 @@ const SERVES_ANYWAY = 'if it does serve, put the command that starts it in TRIMA
 const LIBRARY = `a library: its package.json says it is published for other code to import, and no script starts it; ${SERVES_ANYWAY}`;
 const COMMAND_LINE = `a command-line tool: its package.json publishes a command, and no script starts a server; ${SERVES_ANYWAY}`;
 
-type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string; which?: string };
+type Start = { start: string; confidence: Confidence; from: string; text: string; build?: string; mayFail?: true; which?: string };
 
 // A command that runs a file under a build's output folder needs the build first, which a start script carries
 // itself but a Procfile line, a Dockerfile's CMD or package.json's main does not.
@@ -730,10 +731,13 @@ function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker
   const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)))
     || (/\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && pkg?.scripts.predev === undefined && notMade(repo, dir, worker));
   if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) {
+    if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build !== undefined) return found;
     // An app run from its source needs no build, and may still read files its image makes first.
-    const which = found && !('why' in found) && BUILT_OUTPUT.test(found.text) ? /build|compile|generate/ : /^(?:code)?gen(?:erate)?(?![a-z])/;
-    const builds = found && !('why' in found) && found.build === undefined && found.confidence !== 'saved' && build === undefined ? dockerBuilds(repo.read(at(dir, 'Dockerfile')) ?? '', pkg?.scripts ?? {}, which) : [];
-    return found && !('why' in found) && builds.length ? { ...found, build: builds.map((b) => run(pm, b)).join(' && ') } : found;
+    const out = BUILT_OUTPUT.exec(found.text)?.[0].match(/[\w.]+(?=\/$)/)?.[0];
+    // One whose output the repository holds starts as it is.
+    if (out !== undefined && !found.which && !absent(repo, at(dir, out))) return found;
+    const builds = dockerBuilds(repo.read(at(dir, 'Dockerfile')) ?? '', pkg?.scripts ?? {}, out !== undefined ? /build|compile|generate/ : /^(?:code)?gen(?:erate)?(?![a-z])/);
+    return builds.length ? { ...found, build: builds.map((b) => run(pm, b)).join(' && '), ...(out === undefined ? { mayFail: true as const } : {}) } : found;
   }
   return { ...found, build: run(pm, 'build') };
 }
@@ -1333,7 +1337,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(!worker && !SERVER_FRAMEWORKS.has(framework ?? '') && (!serves || listens) ? { ownServer: true as const } : {}),
       ...(!worker && !serves && !listens && !(framework && DEV_SERVER[framework]) && started.confidence !== 'saved' ? { mayBe: pkg?.bins.length ? ('a command-line tool' as const) : ('a library' as const) } : {}),
       ...(inst.installsAs ? { installsAs: inst.installsAs } : {}),
-      ...(started.build ? { build: started.build } : {}),
+      ...(started.build ? { build: started.build, ...(started.mayFail ? { mayFail: true as const } : {}) } : {}),
       ...(examples.length ? { examples } : {}),
       ...(siblings.length ? { siblings } : {}),
       ...(envFiles.length ? { envFiles } : {}),
@@ -1401,7 +1405,7 @@ function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
 export function followingDocker(recipe: AppRecipe, app: FoundApp): AppRecipe | undefined {
   const d = app.docker;
   if (!d) return undefined;
-  const { build: _build, siblings: _siblings, beside: _beside, ...rest } = recipe;
+  const { build: _build, mayFail: _mayFail, siblings: _siblings, beside: _beside, ...rest } = recipe;
   const own = d.install?.run ? d.install : undefined;
   const back = posix.relative(`/${d.startDir}`, `/${app.dir}`);
   return {

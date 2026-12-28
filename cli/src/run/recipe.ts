@@ -11,6 +11,8 @@ import type { NodeMajor } from './node-major.js';
 export type AppRecipe = {
   install?: string;
   build?: string;
+  // The app ran without this build before Trimates knew of it, so it is started though the build fails.
+  mayFail?: true;
   // Settings files copied from their examples after the clone, and packages of the workspace built before the app,
   // each folder and file from the top of the repository.
   examples?: { from: string; to: string }[];

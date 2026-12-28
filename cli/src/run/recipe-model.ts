@@ -455,7 +455,7 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
     }
     if (Object.keys(env).length > MAX_ENV) throw new Wrong('The recipe has too many settings.');
 
-    const { install: _i, installDir: _d, build: _b, steps: _s, port: _p, shapes: _h, ...carried } = rules;
+    const { install: _i, installDir: _d, build: _b, mayFail: _m, steps: _s, port: _p, shapes: _h, ...carried } = rules;
     const port = p.port ?? (p.folder === lastDir ? last.port : undefined);
     const recipe: TryRecipe = {
       ...carried,

@@ -37,7 +37,7 @@ valid_recipe() {
     # Never a folder the system or Trimates uses.
     def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
-    and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
+    and (.mayFail == null or .mayFail == true) and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
     and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql"))
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
@@ -571,10 +571,19 @@ install_stage() {
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
     # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
-    phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"
+    if [[ $(recipe .mayFail) == true ]]; then phase build build_or_go_on "$app" "${envs[@]}"
+    else phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
+}
+
+# A step the app may start without. That it failed goes to start.mjs, which writes it beside what the app lacks.
+build_or_go_on() {
+  local app=$1; shift
+  as_app timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
+  echo "guest: that step failed, and the app is started without it" >&2
+  : > "$OUT/.unmade"
 }
 
 # What the app ships from other origins, for a fix that writes a Content-Security-Policy: its build's output
@@ -684,7 +693,7 @@ run_stage() {
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
   local started; started=$(now_ms)
-  /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
+  TRIMATES_UNMADE=$([[ -e $OUT/.unmade ]] && echo 1) /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
   jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local ready; ready=$(jq -r '.ready == true' "$OUT/.start")

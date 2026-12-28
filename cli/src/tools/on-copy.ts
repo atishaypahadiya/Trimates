@@ -91,7 +91,7 @@ export function recipeOf(a: FoundApp): AppRecipe {
   const env = { ...Object.fromEntries(a.env.map((e) => [e.name, e.value])), ...(a.production ? { NODE_ENV: 'production' } : {}) };
   return {
     ...(a.install ? { install: a.install } : {}),
-    ...(a.build ? { build: a.build } : {}),
+    ...(a.build ? { build: a.build, ...(a.mayFail ? { mayFail: true as const } : {}) } : {}),
     ...(a.examples ? { examples: a.examples } : {}),
     ...(a.siblings ? { siblings: a.siblings } : {}),
     ...(a.envFiles ? { envFiles: a.envFiles } : {}),

@@ -315,6 +315,9 @@ function asApp(dir, env, command) {
   return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, APP_PATH, 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(STEP_MS / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
 }
 
+// A build that may fail, when it did: the app runs without what it makes, so what it does not show proves little.
+export const unmadeSaid = (recipe, failed) => (failed && recipe.build ? `${cut(recipe.build, 60)} failed in the VM, so what it makes is missing` : undefined);
+
 function services(recipe, needs) {
   const want = recipe.services ?? [];
   if (want.includes('postgres')) {
@@ -526,6 +529,8 @@ export async function main(recipePath, resultPath, secretsPath) {
   services(recipe, needs);
   const added = {};
   let env = appEnv(recipe, added);
+  const unmade = unmadeSaid(recipe, process.env.TRIMATES_UNMADE);
+  if (unmade) needs.push(unmade);
   if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
   steps(recipe, dir, env, needs, 'migrate', hide);
   steps(recipe, dir, env, needs, 'seed', hide);
