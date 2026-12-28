@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
@@ -14,6 +14,10 @@ import type { ToolContext } from '../tools/types.js';
 
 // Real VMs, as vm.real.test.ts has them, and only when asked for with TRIMATES_REAL_VM=1: eight in all.
 const REAL = process.env.TRIMATES_REAL_VM === '1';
+
+// TRIMATES_REAL_OUT, a folder outside the repository: what became of each app is kept there, with its board.
+const OUT = process.env.TRIMATES_REAL_OUT;
+if (OUT && !isAbsolute(OUT)) throw new Error('TRIMATES_REAL_OUT is a full path');
 
 // Folders of apps to start, for how many of them come up: read as copies, run only in their VMs, and named by number.
 const APPS = (process.env.TRIMATES_REAL_APPS ?? '').split(delimiter).filter(Boolean);
@@ -56,13 +60,23 @@ async function both(at: { root: string; project: string }) {
       const { outcome } = await runTool({ id: 'r', name: 'start_run', input: { inspectors: ['kerckhoffs'] } }, ctx);
       return outcome.run!.parts[0]!.findings.filter((f) => f.proof.state === 'proved').map((f) => `${f.rule} ${f.file}`).sort();
     },
-    check: async (leave_out = ['erlang', 'itten']) => {
+    check: async (leave_out = ['erlang', 'itten'], keep?: string) => {
+      const began = Date.now();
       const { outcome } = await runTool({ id: 'c', name: 'check_app', input: { leave_out } }, ctx);
       const runs = join(trimatesHome, 'runs');
       const id = readdirSync(runs).find((d) => readdirSync(join(runs, d)).includes('tried.json'))!;
       const read = (name: string) => readFileSync(join(runs, id, name), 'utf8');
       const board = read('board.jsonl').trim().split('\n').map((l) => JSON.parse(l) as { finding?: { rule: string; file: string } });
-      const tried = JSON.parse(read('tried.json')) as { copies: { started: boolean; minutes: number; signedIn?: string }[]; reports: { n: number; became: string }[]; counted?: { rule: string; became: string; on: string[]; reason: string }[] };
+      const tried = JSON.parse(read('tried.json')) as { noCopy?: string; copies: { started: boolean; minutes: number; signedIn?: string; why?: string; app?: string }[]; reports: { n: number; became: string; reason?: string }[]; counted?: { rule: string; became: string; on: string[]; reason: string }[] };
+      if (OUT && keep) {
+        const said = (n: number, reason?: string) => ({ rule: board[n - 1]!.finding!.rule, file: board[n - 1]!.finding!.file, ...(reason ? { reason } : {}) });
+        const all = [...tried.reports, ...(tried.counted ?? [])] as { n: number; became: string; reason?: string }[];
+        const became = (b: string) => all.filter((r) => r.became === b).map((r) => said(r.n, r.reason));
+        mkdirSync(join(OUT, keep), { recursive: true });
+        for (const name of ['board.jsonl', 'tried.json']) cpSync(join(runs, id, name), join(OUT, keep, name));
+        writeFileSync(join(OUT, keep, 'said.txt'), outcome.output);
+        writeFileSync(join(OUT, keep, 'summary.json'), JSON.stringify({ app: keep, noCopy: tried.noCopy, minutes: Math.round((Date.now() - began) / 6000) / 10, copies: tried.copies, proved: became('seen'), cleared: became('not seen'), notTried: became('not tried') }, null, 1));
+      }
       rmSync(join(runs, id), { recursive: true });
       console.log(outcome.output, JSON.stringify(tried, null, 1));
       const of = (became: string) => tried.reports.filter((r) => r.became === became).map((r) => `${board[r.n - 1]!.finding!.rule} ${board[r.n - 1]!.finding!.file}`).sort();
@@ -141,7 +155,7 @@ describe.skipIf(!REAL || !APPS.length)('the proof inside a case, on apps with a 
     cpSync(from, project, { recursive: true, verbatimSymlinks: true });
     try {
       const { check } = await both({ root, project });
-      const { seen, notSeen, started } = await check();
+      const { seen, notSeen, started } = await check(['itten'], `app-${n}`);
       console.log(`app ${n}: ${started.filter(Boolean).length} of ${started.length} copies started, ${seen.length} reports seen, ${notSeen.length} not seen`);
       expect(started.length).toBeGreaterThan(0);
       noneLeft();
