@@ -62,13 +62,14 @@ export function run(root) {
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    for (const q of paramsIn(tokens)) {
-      // URLSearchParams sent as a request body never reaches a URL.
-      if (q.reach === 'body') continue;
+    // URLSearchParams sent as a request body never reaches a URL.
+    const params = [...paramsIn(tokens)].filter((q) => q.reach !== 'body');
+    for (const q of params) {
       const kind = kindOf(q.param);
       if (kind && q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
       const expr = kind && expression(q.toks);
-      if (!expr && kind) proved({ check: CHECK, file, line: q.at.line }, 'what is put there is written in the code', { file, line: q.at.line });
+      // '?email=' + email: the text that ends there has no value of its own, and what is joined to it does.
+      if (!expr && kind && !params.some((o) => o !== q && o.param === q.param && o.at.line === q.at.line && expression(o.toks))) proved({ check: CHECK, file, line: q.at.line }, 'what is put there is written in the code', { file, line: q.at.line });
       if (!expr) continue;
       // The one-time email link: the flow is named in the URL's own text.
       const dev = onlyInDevelopment(tokens, indexOf(tokens, q.at));

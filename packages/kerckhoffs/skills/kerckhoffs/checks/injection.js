@@ -169,8 +169,20 @@ function letsOut(t, f, re = null) {
 }
 // Whether nothing in the value comes from a caller.
 function ours(node, f, flow) {
-  const all = flow.aside(() => flow.at(node, f, null, [], 1));
-  return all.length > 0 && all.every(([, s]) => s.k === 'fixed' || s.k === 'own' || s.k === 'host');
+  const all = flow.all(node, f, null, [], 1);
+  return !!all?.length && all.every((s) => s.k === 'fixed' || s.k === 'own' || s.k === 'host');
+}
+// The first value, and the ones after it for as long as those before may be empty.
+const leading = (list, f, flow) => { const out = []; for (const x of list) { if (typeof x === 'string') break; out.push(x); if (!mayBeEmpty(x, f, flow)) break; } return out; };
+function mayBeEmpty(node, f, flow, left = 4) {
+  const n = bare(node);
+  if (!n || !left) return false;
+  if (n.type === 'StringLiteral') return n.value === '';
+  if (n.type === 'LogicalExpression') return n.operator !== '&&' && mayBeEmpty(n.right, f, flow, left - 1);
+  if (n.type === 'ConditionalExpression') return mayBeEmpty(n.consequent, f, flow, left - 1) || mayBeEmpty(n.alternate, f, flow, left - 1);
+  if (n.type !== 'Identifier') return false;
+  const d = flow.def(n, f);
+  return !!d?.node && d.node !== n && mayBeEmpty(d.node, d.f, flow, left - 1);
 }
 const SAFE_LEAD = /^(?:https?:|mailto:|tel:|sms:|blob:|data:image\/|[/#?.]|[\w-]+\/)/i;
 
@@ -186,7 +198,7 @@ function sinks(flow) {
     // For a redirect the host has to be written out, up to the slash that ends it.
     begins: (arg) => (kind === 'host' ? /^(?:https?:\/\/[^/?#]+[/?#]|\/)/ : /^(?:https?:|\/)/).test(arg?.value ?? ''),
     parts: kind === 'scheme'
-      ? (list) => (typeof list[0] === 'string' ? (SAFE_LEAD.test(list[0]) || list[0].includes(':') && !/^\s*(?:javascript|data|vbscript):/i.test(list[0]) ? [] : list.slice(1).filter((x) => typeof x !== 'string').slice(0, 1)) : [list[0]])
+      ? (list, f) => (typeof list[0] === 'string' ? (SAFE_LEAD.test(list[0]) || list[0].includes(':') && !/^\s*(?:javascript|data|vbscript):/i.test(list[0]) ? [] : list.slice(1).filter((x) => typeof x !== 'string').slice(0, 1)) : leading(list, f, flow))
       // The value may name the host until a slash has closed it.
       : (list) => { const out = []; let text = ''; for (const x of list) { if (typeof x !== 'string') { out.push(x); text += 'x'; continue; } text += x; if (/^(?:[a-z]+:)?\/\/[^/?#]+[/?#]|^[/?#]|^x[/?#]/i.test(text)) break; } return out; },
   });
@@ -201,7 +213,7 @@ function sinks(flow) {
         clean: (n, name, d) => !d?.node && host.clean(n, name, d),
         begins: (arg, t, f) => (arg?.value === '/' ? enough(t, f) : host.begins(arg)),
         pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
-        parts: (list) => (typeof list[0] === 'string' ? [] : [list[0]]) };
+        parts: (list, f) => leading(list, f, flow) };
     },
     html: { clean: (n, name, d) => cleansHtml(n, name, d) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || strippedPlain(re, by), pattern: plain,
       // Taking tags out by a pattern says the markup is not the app's own, and a pattern misses other ways to write them.
@@ -458,8 +470,10 @@ function judge(f, flow, kinds, push) {
   const shell = (n, name, owner, ownerName, args, line) => {
     const runs = !owner && childProcess && /^exec(?:Sync)?$/.test(name) || owner && /^exec(?:Sync)?$/.test(name) && /^(?:child_process|cp|childProcess|proc)$/.test(ownerName ?? '') || !owner && /^execaCommand(?:Sync)?$/.test(name);
     const option = /^(?:spawn|spawnSync|execFile|execFileSync|execa|execaSync)$/.test(name) && args.map(bare).filter((a) => a.type === 'ObjectExpression').flatMap((a) => a.properties).find((p) => (p.key?.name ?? p.key?.value) === 'shell');
+    // { shell: false, ...options }: what is spread after it may turn it on.
+    const over = option && args.map(bare).some((a) => a.type === 'ObjectExpression' && a.properties.includes(option) && a.properties.slice(a.properties.indexOf(option)).some((p) => p.type === 'SpreadElement'));
     if (!runs && !option) return;
-    if (!runs && !canBeOn(option.value) && proved({ check: 'shell-exec', file, line }, 'every value that shell is given here is false', { file, line: lineOf(option) })) return;
+    if (!runs && !over && !canBeOn(option.value) && proved({ check: 'shell-exec', file, line }, 'every value that shell is given here is false', { file, line: lineOf(option) })) return;
     if (runs && !built(args[0])) return;
     const starts = (runs ? args.slice(0, 1) : args.slice(0, 2).filter((a) => bare(a).type !== 'ObjectExpression')).flatMap((a) => flow.starts(a, f, kinds.shell));
     const v = weighed(flow, starts, 'shell', file, '', { check: 'shell-exec', file, line });

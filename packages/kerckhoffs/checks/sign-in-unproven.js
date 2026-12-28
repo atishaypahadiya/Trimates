@@ -27,7 +27,7 @@ import { asksWho, before, behind, byCookie, isRouter, provedByProgram } from '..
 import { flat, isName, isPunct } from '../lib/js.js';
 import { TESTY } from './secret-in-url.js';
 import { Quiet } from '../lib/quiet.js';
-import { callerFor, programFor, proofAsked } from '../lib/proofs.js';
+import { callerFor, everyPlace, bestOf, programFor, proofAsked } from '../lib/proofs.js';
 
 export const CHECK = 'sign-in-unproven';
 const WHO = /^(?:e_?mail|email_?address|user_?name|login|phone(?:_?number)?|user_?id|account_?id|google_?id|github_?id|facebook_?id|apple_?id|provider_?(?:account_?)?id|firebase_?uid|uid|sub|open_?id)$/i;
@@ -92,10 +92,10 @@ export function run(root) {
       });
       if (!looked) continue;
       const issues = (at, c) => { if (/^req(?:uest)?$/.test(c.chain[0] ?? '') && /^(?:login|logIn)$/.test(c.name)) return true; const def = follow.target(at, c); if (def?.ext) return makesSession({ packages: [{ spec: def.ext, name: c.name }], bodies: [] }); return def?.range ? makesSession(follow.reach(def.ctx, def.range, def.within ?? null)) : c.chain.at(-2) === 'jwt' && c.name === 'sign' || c.name === 'SignJWT'; };
-      const issued = callsIn(tokens, from, to).find((c) => c.at >= looked.at && issues(ctx, c));
+      const issued = callsIn(tokens, from, to).filter((c) => c.at >= looked.at && issues(ctx, c)).map((c) => c.at);
       const calls = [...reach.packages, ...reach.lost, ...reach.bodies.flatMap(({ ctx: c, range }) => callsIn(c.tokens, ...range))];
       const quiet = new Quiet({ check: 'sign-in-unproven', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(proofAsked(follow, ctx, from, issued?.at ?? to)) || quiet.weigh(callerFor(follow, { r, ctx, home: ctx, uses }, looked.at)) || quiet.weigh(programFor(follow, ctx, from, looked.at))) continue;
+      if (quiet.weigh(everyPlace(ctx, issued.length ? issued : [to], (k) => bestOf(proofAsked(follow, ctx, from, k), callerFor(follow, { r, ctx, home: ctx, uses }, k), programFor(follow, ctx, from, k))))) continue;
       quiet.sign(calls.some((c) => VERIFIES.test(c.name) || VERIFIES.test(c.chain.filter(Boolean).join('.')) || ASKS_OTHERS.test(c.chain[0] ?? '')), 'something it calls is named like a check of a proof, and that a wrong one is refused was not followed');
       quiet.sign(calls.some((c) => SENDS_MAIL.test(c.name)), 'it sends a mail, which may be what the sign-in rests on');
       quiet.sign(read2.some((x) => PROOF.test(x)), 'it is sent something that may be the proof, and what is done with it was not followed');

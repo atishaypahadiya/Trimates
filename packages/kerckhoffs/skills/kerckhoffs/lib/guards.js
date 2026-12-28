@@ -120,6 +120,27 @@ function takesCookie(all) {
   });
 }
 
+// Whether code hands the browser a cookie that is more than a preference, as a sign-in does.
+export function opensSession(reach) {
+  if (reach.packages.some((c) => SESSION_PACKAGE.test(c.spec) && /^sign_?in/i.test(c.name))) return true;
+  return reach.bodies.some((b) => {
+    const all = tokensOf(b);
+    const jars = new Set(['cookies', 'cookieStore']);
+    all.forEach((t, k) => { if (isName(t, 'cookies') && isPunct(all[k + 1], '(')) { let q = k - 1; while (isName(all[q], 'await') || isPunct(all[q], '(')) q--; if (isPunct(all[q], '=') && all[q - 1]?.type === 'name') jars.add(all[q - 1].value); } });
+    const kept = (open) => { const n = all.slice(open + 1, open + 4).find((t) => t.type === 'str'); return !n || !PREFERENCE.test(n.value); };
+    return all.some((t, k) => {
+      if (t.type === 'str') return /^set-cookie$/i.test(t.value);
+      if (t.type !== 'name') return false;
+      if (/^set_?(?:signed_?)?cookie$/i.test(t.value) && isPunct(all[k + 1], '(')) return !all.slice(k + 2, k + 9).some((x) => x.type === 'str' && PREFERENCE.test(x.value));
+      if (t.value === 'cookie' && dot(all[k - 1]) && isPunct(all[k + 1], '(')) return kept(k + 1);
+      if (t.value === 'session' && dot(all[k - 1]) && isName(all[k - 2], ['req', 'request'])) return isPunct(all[k + 1], '=') || dot(all[k + 1]) && isPunct(all[k + 3], '=');
+      if (t.value !== 'set' || !dot(all[k - 1]) || !isPunct(all[k + 1], '(')) return false;
+      let q = k - 2; while (isPunct(all[q], ')') || isPunct(all[q], '(')) q--;
+      return all[q]?.type === 'name' && jars.has(all[q].value) && kept(k + 1);
+    });
+  });
+}
+
 // Whether code that a route runs knows its caller by what a browser sends by
 // itself: 'yes', 'no', or 'maybe' where a call that could not be followed may.
 export function byCookie(reach) {
@@ -155,7 +176,7 @@ function leaving(tokens, a, b) {
   return -1;
 }
 
-function bodyEnd(tokens, i) {
+export function bodyEnd(tokens, i) {
   if (isPunct(tokens[i], '{')) return closing(tokens, i);
   if (isName(tokens[i], 'return') && (isPunct(tokens[i + 1], ';') || isPunct(tokens[i + 1], '}') || tokens[i + 1]?.line > tokens[i].line)) return i;
   return expressionEnd(tokens, isName(tokens[i], LEAVES) ? i + 1 : i);

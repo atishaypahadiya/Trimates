@@ -20,6 +20,8 @@ import { decode } from './isolate.js';
 import { Modules } from './app/modules.js';
 
 const STEPS = 6000;
+const PUTS = /^(?:push|unshift|add|append|set|splice|fill)$/;
+const UNFILLED = 'it is empty where it is made, and what fills it was not seen';
 const DEEP = 60;
 const CALLERS = 30;
 export const LARGEST = 1_500_000;
@@ -59,6 +61,8 @@ const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const PAGE = /(?:^|\/)(?:page|layout|default|template)\.[jt]sx?$/;
 const FETCH = /^(?:fetch|\$fetch|ofetch|axios|ky|got|request|useFetch|useSWR|useQuery|useSuspenseQuery|useLazyFetch|useMutation|useLoaderData|useRouteLoaderData|useActionData|mutateAsync|\$get|\$post|\$put|\$patch|\$delete|fetchApi|apiFetch|invoke)$/;
 const STORE = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findOne|findAll|findById|findByPk|queryRaw|\$queryRaw|\$queryRawUnsafe|queryRow|maybeSingle|single|toArray|getDocs|getDoc|hgetall|hget|lrange|query|execute|returning|onSnapshot)$/;
+// Their ref, cache, computed and the like hand on what they are given.
+const RENDERS = /^(?:react|preact|vue|@vue\/.*|svelte|solid-js|(?:node:)?(?:path|url|util))(?:\/.*)?$/;
 const NODE = /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/;
 export const TYPED = 'what is typed for the command as it starts or runs';
 const ASKS = /^(?:(?:node:)?readline(?:\/promises)?|prompts|inquirer|@inquirer\/.*|@clack\/prompts|enquirer|commander|yargs|minimist)$/;
@@ -102,7 +106,7 @@ export class Flow {
   }
 
   bind(f) {
-    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map() });
+    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map(), refs: new Map(), mine: new Map() });
     const add = (map, k, v) => { if (!k) return; if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
     const declare = (scope, name, props) => { const b = new Binding({ name, f, ...props }); if (!scope.names.has(name)) scope.names.set(name, b); return b; };
     const pattern = (scope, p, props, path = []) => {
@@ -116,6 +120,8 @@ export class Flow {
     };
     const visit = (n, scope, parent) => {
       f.parent.set(n, parent);
+      if (n.type === 'Identifier') add(f.refs, n.name, n);
+      else if (isMember(n) && bare(n.object).type === 'ThisExpression') add(f.mine, keyName(n.property, n.computed), n);
       let here = scope;
       if (n.type === 'Program' || isFn(n) || /^(?:BlockStatement|ForStatement|ForOfStatement|ForInStatement|CatchClause|SwitchStatement)$/.test(n.type)) here = { up: scope, names: new Map(), fn: isFn(n) || n.type === 'Program' ? n : scope.fn };
       if (n.type === 'Program') f.top = here;
@@ -137,7 +143,7 @@ export class Flow {
       else if (n.type === 'TSInterfaceDeclaration' || n.type === 'TSTypeAliasDeclaration') f.types.set(n.id.name, n);
       else if (isCall(n) || n.type === 'NewExpression') { add(f.calls, nameOf(n.callee), n); n.arguments.forEach((a, i) => { if (a.type === 'Identifier') add(f.passed, a.name, [n, i]); }); }
       else if (n.type === 'JSXOpeningElement') add(f.tags, n.name.type === 'JSXIdentifier' ? n.name.name : n.name.property?.name, n);
-      if (n.type === 'AssignmentExpression' || (isCall(n) && /^(?:push|unshift|add|append|set|assign)$/.test(nameOf(n.callee) ?? ''))) f.loose.push([n, here]);
+      if (n.type === 'AssignmentExpression' || (isCall(n) && /^(?:push|unshift|add|append|set|assign|splice|fill)$/.test(nameOf(n.callee) ?? '')) || /^For(?:Of|In)Statement$/.test(n.type) && n.left.type !== 'VariableDeclaration') f.loose.push([n, here]);
       if (n.type === 'ExportNamedDeclaration') {
         for (const s of n.specifiers) if (s.exported) f.exports.set(s.exported.name ?? s.exported.value, n.source ? { from: n.source.value, want: s.type === 'ExportNamespaceSpecifier' ? '*' : s.local.name ?? s.local.value } : { name: s.local.name });
         const d = n.declaration;
@@ -148,10 +154,23 @@ export class Flow {
       for (const c of children(n)) visit(c, here, n);
     };
     visit(f.program, null, null);
+    // [a, b] = pair, ({ a } = row), for (a of rows): names that were there before.
+    const part = (object, key, at) => ({ type: 'MemberExpression', object, property: { type: 'Identifier', name: key }, computed: key === '*', start: at.start, end: at.end, loc: at.loc });
+    const spread = (p, from, scope) => {
+      if (!p) return;
+      if (p.type === 'Identifier') this.lookup(scope, p.name)?.writes.push(from);
+      else if (isMember(p)) { const s = spine(p); if (s.root?.type === 'Identifier') this.lookup(scope, s.root.name)?.puts.push({ path: s.path, node: from, key: p.computed && s.path.at(-1) === '*' ? p.property : null }); }
+      else if (p.type === 'AssignmentPattern') { spread(p.left, from, scope); spread(p.left, p.right, scope); }
+      else if (p.type === 'RestElement') spread(p.argument, from, scope);
+      else if (p.type === 'ObjectPattern') for (const q of p.properties) q.type === 'RestElement' ? spread(q.argument, from, scope) : spread(q.value, part(from, keyName(q.key, q.computed) ?? '*', q), scope);
+      else if (p.type === 'ArrayPattern') p.elements.forEach((q, i) => q && spread(q, part(from, String(i), q), scope));
+    };
     for (const [n, scope] of f.loose) {
+      if (/^For/.test(n.type)) { if (n.type === 'ForOfStatement') spread(n.left, part(n.right, '*', n.left), scope); else if (n.left.type === 'Identifier') this.lookup(scope, n.left.name)?.writes.push({ type: 'CallExpression', callee: { type: 'MemberExpression', object: { type: 'Identifier', name: 'Object', top: true }, property: { type: 'Identifier', name: 'keys' }, computed: false }, arguments: [n.right], start: n.left.start, end: n.left.end, loc: n.left.loc }); continue; }
       if (n.type === 'AssignmentExpression') {
         const left = bare(n.left);
         if (left.type === 'Identifier') this.lookup(scope, left.name)?.writes.push(n.right);
+        else if (/^(?:Object|Array)Pattern$/.test(left.type)) spread(left, n.right, scope);
         else if (isMember(left)) {
           const { root, path } = spine(left);
           const whole = path.join('.');
@@ -159,7 +178,7 @@ export class Flow {
             const rest = root.name === 'module' ? path.slice(1) : path;
             if (rest.length) f.exports.set(rest[0], { node: n.right });
             else if (bare(n.right).type === 'ObjectExpression') { f.exports.set('default', { node: n.right }); for (const p of bare(n.right).properties) if (p.key) f.exports.set(keyName(p.key, p.computed), { node: p.value ?? p }); } else f.exports.set('default', { node: n.right });
-          } else if (root?.type === 'Identifier') this.lookup(scope, root.name)?.puts.push({ path, node: n.right });
+          } else if (root?.type === 'Identifier') this.lookup(scope, root.name)?.puts.push({ path, node: n.right, key: left.computed && path.at(-1) === '*' ? left.property : null });
         }
       } else {
         const callee = bare(n.callee);
@@ -168,7 +187,7 @@ export class Flow {
         const name = nameOf(callee);
         const target = name === 'assign' ? spine(n.arguments[0]) : { root, path };
         const b = target.root?.type === 'Identifier' && this.lookup(scope, target.root.name);
-        if (b) for (const a of name === 'set' || name === 'assign' || name === 'append' ? n.arguments.slice(1) : n.arguments) b.puts.push({ path: name === 'assign' ? target.path : [...target.path, '*'], node: a });
+        if (b) for (const a of name === 'splice' ? n.arguments.slice(2) : name === 'set' || name === 'assign' || name === 'append' ? n.arguments.slice(1) : n.arguments) b.puts.push({ path: name === 'assign' ? target.path : [...target.path, '*'], node: a, ...(name === 'set' || name === 'append' ? { key: n.arguments[0], pair: true } : {}) });
       }
     }
     return f;
@@ -218,7 +237,7 @@ export class Flow {
       return b.path.reduce((at, p) => at && this.field(at, p, depth + 1), d) ?? (b.path.length ? null : { node: b.init, f, binding: b });
     }
     if (n.type === 'ThisExpression') { for (let at = f.parent.get(n); at; at = f.parent.get(at)) if (/^Class/.test(at.type) && at.body?.type === 'ClassBody') return { node: at, f }; return null; }
-    if (isMember(n)) { const o = this.def(n.object, f, depth + 1); const key = keyName(n.property, n.computed); return o && key ? this.field(o, key, depth + 1) : null; }
+    if (isMember(n)) { const s = spine(n); const held = s.root?.type === 'Identifier' && this.lookup(this.scopeOf(f, s.root), s.root.name); if (held && held.puts.some((w) => w.path.join('.') === s.path.join('.'))) return null; const o = this.def(n.object, f, depth + 1); const key = keyName(n.property, n.computed); return o && key ? this.field(o, key, depth + 1) : null; }
     if (n.type === 'NewExpression') { const c = this.def(n.callee, f, depth + 1); return c?.node && /^Class/.test(c.node.type) ? c : c?.ext ? c : { node: n, f }; }
     if (isCall(n)) {
       const name = nameOf(n.callee);
@@ -251,29 +270,54 @@ export class Flow {
   starts(node, f, sink = {}) {
     this.left = STEPS;
     this.sink = sink;
-    this.active = new Set();
+    this.active = new Map();
     this.found = new Map();
+    this.frames = [frame(0)];
+    this.nested = 0;
     this.at(node, f, null, [], 0);
     return [...this.found.values()];
   }
 
   start(k, node, f, path = [], what = '', checked = false) {
+    this.said();
     const line = node?.loc?.start.line ?? null;
     const field = [...path].reverse().find((p) => /^[A-Za-z_][\w-]*$/.test(p)) ?? null;
     const key = `${k}|${k === 'fixed' ? '' : `${f.file}|${line}|${field}|${what}`}`;
-    if (!this.found.has(key) && this.found.size < 60) this.found.set(key, { k, file: f.file, line, field, what, ...(checked ? { checked } : {}) });
+    if (!this.found.has(key) && (this.found.size < 60 || ![...this.found.values()].some((s) => s.k === k))) this.found.set(key, { k, file: f.file, line, field, what, ...(checked ? { checked } : {}) });
   }
 
   many(nodes, f, ctx, path, depth) { for (const n of nodes) if (n) this.at(n, f, ctx, path, depth); }
+
+  // A long list, of which only words written in the code may go unread.
+  most(nodes, n, f, ctx, path, depth) {
+    this.many(nodes.slice(0, 200), f, ctx, path, depth);
+    if (nodes.slice(200).some((x) => x && !/^(?:String|Numeric|Boolean|Null)Literal$/.test(bare(x).type))) this.start('unknown', n, f, [], 'it is a longer list than this reader follows');
+  }
+
+  said() { const top = this.frames?.at(-1); if (top) top.said = true; }
+
+  // A value that is being followed already: it turns on what is found there.
+  meets(seen) {
+    const top = this.frames.at(-1);
+    const head = seen.open ? seen : seen.said ? null : seen.head;
+    if (head?.open) { if (!top.head || head.level < top.head.level) top.head = head; } else top.said = true;
+  }
 
   at(node, f, ctx, path, depth) {
     const n = bare(node);
     if (!n) return;
     if (--this.left < 0 || depth > DEEP) { this.start('unknown', n, f, path, 'it goes through more code than this reader follows'); return; }
     const key = `${f.file}|${n.start}|${n.end}|${n.type}|${path.join('.')}|${ctx?.id ?? 0}`;
-    if (this.active.has(key)) return;
-    this.active.add(key);
+    if (this.active.has(key)) { this.meets(this.active.get(key)); return; }
+    const own = frame(this.frames.length);
+    this.active.set(key, own);
+    this.frames.push(own);
     this.visit(n, f, ctx, path, depth + 1);
+    // Every value starts somewhere. One that gave nothing would vanish beside a fixed part, and the fixed part would be taken for the whole.
+    if (!own.said && !(own.head && own.head !== own)) this.start('unknown', n, f, path, 'nothing that was read says where it starts');
+    this.frames.pop();
+    own.open = false;
+    if (own.said) this.said(); else this.meets(own);
   }
 
   visit(n, f, ctx, path, depth) {
@@ -286,14 +330,14 @@ export class Flow {
       case 'UnaryExpression': return this.start('fixed', n, f);
       case 'TemplateLiteral': return this.sink.parts ? this.pieces(n, f, ctx, path, depth) : (this.start('fixed', n, f), this.many(n.expressions, f, ctx, [], depth));
       case 'TaggedTemplateExpression': if (/^(?:sql|db|pool|client|tx|trx|prisma)$/i.test(rootName(n.tag) ?? '')) return this.start('stored', n, f, path, 'what a query reads');
-        return this.many(n.quasi.expressions, f, ctx, [], depth), this.start('fixed', n, f);
+        return this.tagged(n, f, ctx, path, depth);
       case 'BinaryExpression':
         if (n.operator !== '+') return this.start('fixed', n, f);
         return this.sink.parts ? this.pieces(n, f, ctx, path, depth) : this.many([n.left, n.right], f, ctx, [], depth);
       case 'LogicalExpression': return this.many(n.operator === '&&' ? [n.right] : [n.left, n.right], f, ctx, path, depth);
       case 'ConditionalExpression': return this.many([n.consequent, n.alternate], f, ctx, path, depth);
       case 'SequenceExpression': return this.at(n.expressions.at(-1), f, ctx, path, depth);
-      case 'AssignmentExpression': return this.at(n.right, f, ctx, path, depth);
+      case 'AssignmentExpression': return this.many(n.operator === '=' ? [n.right] : [n.left, n.right], f, ctx, path, depth);
       case 'YieldExpression': return this.at(n.argument, f, ctx, path, depth);
       case 'SpreadElement': return this.at(n.argument, f, ctx, path, depth);
       case 'ArrayExpression': {
@@ -301,7 +345,7 @@ export class Flow {
         const one = /^\d+$/.test(p ?? '') && !n.elements.some((e) => e?.type === 'SpreadElement') ? n.elements[Number(p)] : null;
         if (!n.elements.length) return this.start('fixed', n, f);
         if (one) return this.at(one, f, ctx, rest, depth);
-        return this.many(n.elements.slice(0, 200), f, ctx, p === '*' || /^\d+$/.test(p ?? '') ? rest : path, depth);
+        return this.most(n.elements, n, f, ctx, p === '*' || /^\d+$/.test(p ?? '') ? rest : path, depth);
       }
       case 'ObjectExpression': {
         const [p, ...rest] = path;
@@ -316,11 +360,12 @@ export class Flow {
           return this.many(named.map((x) => x.value ?? x), f, ctx, rest, depth);
         }
         const spread = n.properties.filter((x) => x.type === 'SpreadElement');
-        if (p && p !== '*') { const loose = n.properties.filter((x) => x.computed && keyName(x.key, true) === null); if (!spread.length && !loose.length) return this.start('fixed', n, f); this.many(spread, f, ctx, path, depth); return this.many(loose.map((x) => x.value ?? x), f, ctx, rest, depth); }
+        if (p && p !== '*') { const loose = n.properties.filter((x) => x.computed && keyName(x.key, true) === null); if (!spread.length && !loose.length) return /^\d+$|\(\)$/.test(p) ? this.start('unknown', n, f, [], 'it is asked for in a way that does not fit the object that was found') : this.start('fixed', n, f); this.many(spread, f, ctx, path, depth); return this.many(loose.map((x) => x.value ?? x), f, ctx, rest, depth); }
         if (!n.properties.length) return this.start('fixed', n, f);
-        return this.many(n.properties.slice(0, 200).map((x) => (x.type === 'SpreadElement' ? x.argument : x.value ?? x)), f, ctx, p === '*' ? rest : path, depth);
+        return this.most(n.properties.map((x) => (x.type === 'SpreadElement' ? x.argument : x.value ?? x)), n, f, ctx, p === '*' ? rest : path, depth);
       }
       case 'ArrowFunctionExpression': case 'FunctionExpression': case 'FunctionDeclaration': case 'ObjectMethod': case 'ClassMethod':
+        if (n.kind === 'get') return this.returns(n, f, ctx, path, depth, []);
         return this.start('fixed', n, f);
       case 'Identifier': return this.name(n, f, ctx, path, depth);
       case 'MemberExpression': case 'OptionalMemberExpression': return this.member(n, f, ctx, path, depth);
@@ -332,13 +377,33 @@ export class Flow {
   }
 
   // What a piece of the reading finds, kept apart from the rest.
-  aside(read) {
-    const [found, active] = [this.found, this.active];
-    this.found = new Map(); this.active = new Set(active);
+  aside(read, whole = false) {
+    const [found, active, frames] = [this.found, this.active, this.frames];
+    const own = frame(frames.length);
+    this.found = new Map(); this.active = new Map(whole ? [] : active); this.frames = whole ? [frame(0)] : [...frames, own];
     read();
     const got = [...this.found];
-    this.found = found; this.active = active;
+    this.found = found; this.active = active; this.frames = frames;
+    if (own.head) this.meets(own);
     return got;
+  }
+
+  // Everything a value starts with, whatever was followed before it; null where questions stand too deep in each other.
+  all(node, f, ctx, path, depth) {
+    if (this.nested > 3) return null;
+    this.nested++;
+    try { return this.aside(() => this.at(node, f, ctx, path, depth), true).map(([, s]) => s); } finally { this.nested--; }
+  }
+
+  keep(got) { for (const [k, s] of got) { this.found.set(k, s); this.said(); } }
+
+  // sql`..`, css`..`: what a tag gives back is its own affair, as with any call.
+  tagged(n, f, ctx, path, depth) {
+    const d = this.def(n.tag, f);
+    if (d?.node && isFn(d.node) && !d.node.generator) return this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, [n.quasi, ...n.quasi.expressions].map((node) => ({ node, f, ctx })));
+    this.many(n.quasi.expressions, f, ctx, [], depth);
+    const raw = isMember(bare(n.tag)) && nameOf(n.tag) === 'raw' && this.builtin(bare(bare(n.tag).object), f, /^String$/);
+    return raw ? this.start('fixed', n, f) : this.start('unknown', n, f, path, `it is what the tag ${nameOf(n.tag) ?? ''} gives`);
   }
 
   builtin(on, f, names) { return on.type === 'Identifier' && names.test(on.name) && !this.lookup(this.scopeOf(f, on), on.name); }
@@ -357,7 +422,7 @@ export class Flow {
 
   // A type is the word of whoever wrote it: nothing holds a value to it as the code runs.
   onItsType(got, n, f) {
-    for (const [k, s] of got) if (s.k === 'request' || s.k === 'person' || s.k === 'fixed' || s.k === 'own' || s.k === 'host') this.found.set(k, s);
+    this.keep(got.filter(([, s]) => s.k === 'request' || s.k === 'person' || s.k === 'fixed' || s.k === 'own' || s.k === 'host'));
     if (got.some(([, s]) => s.k === 'stored' || s.k === 'reply' || s.k === 'unknown') || !got.length) this.start('unknown', n, f, [], 'its type says it is a number or one of a few words, and nothing was seen to hold it to that');
   }
 
@@ -377,8 +442,8 @@ export class Flow {
   props(el, f, ctx, path, depth) {
     const [p, ...rest] = path;
     const own = el.attributes.filter((a) => a.type === 'JSXAttribute' && a.name.name === p);
-    if (own.length) return this.many(own.map((a) => a.value ?? { type: 'BooleanLiteral' }), f, ctx, rest, depth);
-    const spread = el.attributes.filter((a) => a.type === 'JSXSpreadAttribute');
+    const spread = el.attributes.filter((a) => a.type === 'JSXSpreadAttribute' && !(own.length && a.start < own.at(-1).start));
+    if (own.length) { this.many(spread.map((a) => a.argument), f, ctx, path, depth); return this.many(own.map((a) => a.value ?? { type: 'BooleanLiteral' }), f, ctx, rest, depth); }
     if (spread.length) return this.many(spread.map((a) => a.argument), f, ctx, path, depth);
     return p === 'children' || !p ? this.start('unknown', el, f, path, 'it is what the tag holds') : this.start('fixed', el, f);
   }
@@ -388,12 +453,16 @@ export class Flow {
     if (!b) return this.global(n, f, path);
     if (this.guarded(n, f)) return this.start('fixed', n, f);
     if (this.doubt) { const what = this.doubt; this.doubt = null; return this.start('unknown', n, f, [], what, true); }
-    if (b.kind === 'fn' || b.kind === 'class' || b.kind === 'enum') return this.start('fixed', n, f);
+    if (b.kind === 'enum' || !path.length && (b.kind === 'fn' || b.kind === 'class')) return this.start('fixed', n, f);
+    if (b.kind === 'fn' || b.kind === 'class') return this.kept(b, n, f, ctx, path, depth);
     if (b.kind === 'caught') return this.start('unknown', n, f, [], 'it is the text of an error');
     if (b.kind === 'import') return this.imported(b, n, f, path, depth);
     const full = [...b.path, ...path];
     for (const w of b.writes) this.at(w, f, ctx, path, depth);
-    for (const w of b.puts) { if (this.sink.scheme && /^(?:searchParams|search|hash|pathname)$/.test(w.path[0] ?? '')) continue; const [short, long] = w.path.length < path.length ? [w.path, path] : [path, w.path]; if (short.every((p, i) => p === long[i] || p === '*' || long[i] === '*')) this.at(w.node, f, ctx, path.slice(w.path.length), depth); }
+    for (const w of b.puts) if (this.fits(w, path)) this.filled(w, n, f, ctx, path, depth);
+    const more = b.kind === 'var' && b.init ? this.others(b, f) : [];
+    for (const w of more) if (this.fits(w, full)) this.filled(w, n, w.f, null, full, depth);
+    if (b.kind === 'var' && !b.writes.length && !b.puts.length && !more.length && this.empty(b.init, full)) this.start('unknown', n, f, path, UNFILLED);
     if (b.other) this.at(b.other, f, ctx, path, depth);
     if (b.kind === 'param') return this.param(b, n, f, ctx, full, depth);
     if (!b.init) return b.writes.length || b.puts.length ? undefined : b.loop || f.markup || b.declared ? this.start('unknown', n, f, path, 'it is set outside the code that was read') : this.start('fixed', n, f, path, 'a name that nothing gives a value');
@@ -401,6 +470,118 @@ export class Flow {
     const init = bare(b.init);
     if (isCall(init) && /^(?:useState|useReducer|createSignal|useRef|signal)$/.test(nameOf(init.callee) ?? '')) return this.state(b, init, f, ctx, path, depth);
     return this.at(b.init, f, ctx, full, depth);
+  }
+
+  // What is put in an object, a list or a Map at other places than under its own name: through a second name, in a
+  // function that it is handed to, in a method of its class, or in a file that takes it in. { path, node, key, pair, f }
+  placed(refs, f, seen = new Set(), before = [], direct = false) {
+    const got = [];
+    const named = (id, g, path) => {
+      if (id?.type === 'AssignmentPattern') return named(id.left, g, path);
+      if (id?.type === 'ObjectPattern') for (const q of id.properties) { if (q.type !== 'RestElement') named(q.value, g, [...path, keyName(q.key, q.computed) ?? '*']); }
+      if (id?.type !== 'Identifier') return undefined;
+      const b = this.lookup(this.scopeOf(g, id), id.name);
+      if (b && !seen.has(b)) { seen.add(b); got.push(...this.placed(this.refsOf(b, g), g, seen, path, true)); }
+      return undefined;
+    };
+    for (const r of refs) {
+      let e = r;
+      let last = null;
+      const path = [...before];
+      let up = f.parent.get(e);
+      for (; up && (WRAP.test(up.type) || isMember(up) && up.object === e); up = f.parent.get(e)) { if (isMember(up)) { path.push(keyName(up.property, up.computed) ?? '*'); last = up; } e = up; }
+      if (!up) continue;
+      if (up.type === 'AssignmentExpression' && up.left === e) { if (direct && last) got.push({ path, node: up.right, f, key: last.computed && path.at(-1) === '*' ? last.property : null }); continue; }
+      if (up.type === 'AssignmentExpression' && up.right === e) {
+        const to = bare(up.left);
+        if (to.type === 'Identifier') named(to, f, path);
+        else if (isMember(to) && bare(to.object).type === 'ThisExpression') { const key = keyName(to.property, to.computed); const id = `${f.file}|this.${key}`; if (key && !seen.has(id)) { seen.add(id); got.push(...this.placed(f.mine.get(key) ?? [], f, seen, path, true)); } }
+        continue;
+      }
+      if (up.type === 'VariableDeclarator' && up.init === e) { named(up.id, f, path); continue; }
+      if (!isCall(up) && up.type !== 'NewExpression') continue;
+      if (up.callee === e) {
+        const how = path.pop();
+        if (direct && last && PUTS.test(how)) for (const a of how === 'splice' ? up.arguments.slice(2) : /^(?:set|append)$/.test(how) ? up.arguments.slice(1) : up.arguments) got.push({ path: [...path, '*'], node: a, f, ...(/^(?:set|append)$/.test(how) ? { key: up.arguments[0], pair: true } : {}) });
+        continue;
+      }
+      const i = up.arguments.indexOf(e);
+      if (nameOf(up.callee) === 'assign' && i === 0) { if (direct) for (const a of up.arguments.slice(1)) got.push({ path, node: a, f }); continue; }
+      const d = this.def(up.callee, f);
+      const fn = d?.node && /^Class/.test(d.node.type) ? d.node.body.body.find((m) => m.kind === 'constructor') : d?.node;
+      if (i < 0 || !isFn(fn)) continue;
+      const q = fn.params[i];
+      named(q?.type === 'TSParameterProperty' ? q.parameter : q, d.f, path);
+      const own = q?.type === 'TSParameterProperty' && (q.parameter.name ?? q.parameter.left?.name);
+      if (own && !seen.has(`${d.f.file}|this.${own}`)) { seen.add(`${d.f.file}|this.${own}`); got.push(...this.placed(d.f.mine.get(own) ?? [], d.f, seen, path, true)); }
+    }
+    return got;
+  }
+
+  refsOf(b, f) { return (f.refs.get(b.name) ?? []).filter((r) => r !== b.id && !(isMember(f.parent.get(r)) && f.parent.get(r).property === r && !f.parent.get(r).computed) && this.lookup(this.scopeOf(f, r), b.name) === b); }
+
+  // The same for one name, with the files that take it in, and for this.name inside an object that is written out.
+  others(b, f) {
+    this.put ??= new Map();
+    if (this.put.has(b)) return this.put.get(b);
+    this.put.set(b, []);
+    const init = bare(b.init);
+    if (!init || /Literal$|^(?:BinaryExpression|UnaryExpression|ClassExpression)$/.test(init.type) || isFn(init)) return [];
+    const got = this.placed(this.refsOf(b, f), f, new Set([b]));
+    if (init.type === 'ObjectExpression') for (const [key, refs] of f.mine) got.push(...this.placed(refs.filter((r) => { for (let at = f.parent.get(r); at; at = f.parent.get(at)) { if (at === init) return true; if (/^Class/.test(at.type) && at.body?.type === 'ClassBody') return false; } return false; }), f, new Set([b]), [key], true));
+    if (/^(?:ObjectExpression|ArrayExpression|NewExpression)$/.test(init.type) && [...f.exports].some(([, e]) => e.name === b.name || bare(e.node)?.name === b.name)) {
+      for (const x of this.files) {
+        if (x === f.file || !/\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(x) || !(this.text(x) ?? '').includes(b.name)) continue;
+        const g = this.open(x);
+        for (const [local, i] of g?.top.names ?? []) {
+          if (i.kind !== 'import') continue;
+          const d = this.def({ type: 'Identifier', name: local, top: true }, g);
+          if (d?.space === f) got.push(...this.placed(this.refsOf(i, g).filter((r) => { const up = g.parent.get(r); return isMember(up) && keyName(up.property, up.computed) === b.name; }).map((r) => g.parent.get(r)), g, new Set([b]), [], true));
+          else if (d?.node === init) got.push(...this.placed(this.refsOf(i, g), g, new Set([b]), [], true));
+        }
+      }
+    }
+    this.put.set(b, got);
+    return got;
+  }
+
+  fits(w, path) {
+    if (this.sink.scheme && /^(?:searchParams|search|hash|pathname)$/.test(w.path[0] ?? '')) return false;
+    const [short, long] = w.path.length < path.length ? [w.path, path] : [path, w.path];
+    return short.every((p, i) => p === long[i] || p === '*' || long[i] === '*' || long[i] === '#');
+  }
+
+  // Whether what is asked for is made with nothing in it: something fills it, or it would not be asked.
+  empty(node, path = []) {
+    const n = bare(node);
+    if (n?.type === 'ArrayExpression') return !n.elements.length;
+    if (n?.type === 'NewExpression') return /^(?:Map|Set|Array|WeakMap|Object)$/.test(nameOf(n.callee) ?? '') && !n.arguments.length;
+    if (n?.type !== 'ObjectExpression') return false;
+    if (!n.properties.length) return true;
+    const p = path.length && n.properties.find((x) => x.type === 'ObjectProperty' && keyName(x.key, x.computed) === path[0]);
+    return !!p && this.empty(p.value, path.slice(1));
+  }
+
+  // What was put in a place of an object, a list or a Map: o[key] = node, map.set(key, node).
+  filled(w, n, f, ctx, path, depth) {
+    const at = path[w.path.length - 1];
+    const rest = path.slice(w.path.length);
+    const named = at === '#' || w.pair && (path.length < w.path.length || rest[0] === '0' && at !== 'get()');
+    if (named && w.key) this.at(w.key, f, ctx, [], depth);
+    if (at === '#') { if (!w.key) this.start('fixed', n, f); return; }
+    if (w.pair && rest[0] === '0' && at !== 'get()') return;
+    if (!(w.pair && rest[0] === '1' && w.node.type === 'ObjectExpression')) this.at(w.node, f, ctx, rest, depth);
+    // map.get('a').v, and the second of [key, value]: the word before v is no field of what was put there.
+    if (w.pair && rest.length && (at === 'get()' || rest[0] === '1')) this.at(w.node, f, ctx, rest.slice(1), depth);
+  }
+
+  // What is kept on a function or a class itself: A.limit.
+  kept(b, n, f, ctx, path, depth) {
+    const put = b.puts.filter((w) => w.path[0] === path[0] || w.path[0] === '*');
+    for (const w of put) this.at(w.node, f, ctx, path.slice(w.path.length), depth);
+    const m = b.kind === 'class' && b.init.body.body.find((x) => x.static && keyName(x.key, x.computed) === path[0]);
+    if (m) return this.at(m.value ?? m, f, null, path.slice(1), depth);
+    return put.length ? undefined : this.start(/^(?:name|length)$/.test(path[0]) ? 'fixed' : 'unknown', n, f, path, `it is kept on ${b.name}, and what puts it there was not followed`);
   }
 
   state(b, init, f, ctx, path, depth) {
@@ -413,6 +594,7 @@ export class Flow {
     if (!setter) return this.start('unknown', init, f, path, 'it is state this reader does not follow');
     const sets = f.calls.get(setter) ?? [];
     for (const c of sets.slice(0, CALLERS)) { const a = bare(c.arguments[0]); if (isFn(a)) this.returns(a, f, null, path, depth, []); else if (a) this.at(a, f, null, path, depth); }
+    if (sets.length > CALLERS) this.start('unknown', init, f, path, `${setter} is called in more places than this reader follows`);
     if (this.handed(f, setter, sets)) this.start('unknown', init, f, path, `${setter} is handed on, and what it is given there was not followed`);
     if (!sets.length && !first) this.start('fixed', init, f);
   }
@@ -425,12 +607,8 @@ export class Flow {
   }
 
   reaches(node, f, ctx, path, depth) {
-    const [found, active] = [this.found, this.active];
-    this.found = new Map(); this.active = new Set(active);
-    this.at(node, f, ctx, path, depth);
-    const hit = [...this.found.values()].some((s) => s.k === 'request' || s.k === 'person');
-    this.found = found; this.active = active;
-    return hit;
+    const got = this.all(node, f, ctx, path, depth);
+    return !got || got.some((s) => s.k === 'request' || s.k === 'person');
   }
 
   global(n, f, path) {
@@ -503,16 +681,72 @@ export class Flow {
     const c = this.def({ ...bare(n.object) }, f) ?? this.classAt(n, f);
     if (!c) return this.start('unknown', n, f, [key, ...path], 'it is kept on an object whose making was not followed');
     let any = false;
+    const made = [];
     for (const m of c.node.body.body) {
-      if (keyName(m.key, m.computed) === key && m.value) { any = true; this.at(m.value, f, null, path, depth); }
+      if (m.value && keyName(m.key, m.computed) === key) made.push(m.value);
+      if (keyName(m.key, m.computed) === key && (m.value || m.kind === 'get')) { any = true; this.at(m.value ?? m, f, null, path, depth); }
       if (isFn(m) && m.kind === 'constructor') for (const q of m.params) if (q.type === 'TSParameterProperty' && (q.parameter.name ?? q.parameter.left?.name) === key) { any = true; const held = this.lookup(f.scope.get(m), key); this.param(held, q, f, null, path, depth); }
     }
     for (const [w] of f.loose) {
       if (w.type !== 'AssignmentExpression') continue;
       const l = bare(w.left);
-      if (isMember(l) && bare(l.object).type === 'ThisExpression' && keyName(l.property, l.computed) === key) { any = true; this.at(w.right, f, null, path, depth); }
+      if (isMember(l) && bare(l.object).type === 'ThisExpression' && keyName(l.property, l.computed) === key) { any = true; made.push(w.right); this.at(w.right, f, null, path, depth); }
     }
-    if (!any) this.start('unknown', n, f, [key, ...path], 'it is kept on an object whose making was not followed');
+    const { put, all } = this.inClass(c, key);
+    for (const w of put) if (this.fits(w, path)) this.filled(w, n, w.f, null, path, depth);
+    if (!all && made.length && made.every((m) => this.empty(m, path))) this.start('unknown', n, f, path, UNFILLED);
+    if (!any || /\bassign\(\s*this\b|\bthis\[/.test(f.text.slice(c.node.start, c.node.end))) this.start('unknown', n, f, [key, ...path], 'it is kept on an object whose making was not followed');
+  }
+
+  // What the methods of a class put in one of its fields.
+  inClass(c, key) {
+    this.classes ??= new Map();
+    const id = `${c.f.file}|${c.node.start}|${key}`;
+    if (!this.classes.has(id)) {
+      const put = this.placed((c.f.mine.get(key) ?? []).filter((r) => this.classAt(r, c.f)?.node === c.node), c.f, new Set([`${c.f.file}|this.${key}`]), [], true);
+      put.push(...this.fromOutside(c, key));
+      this.classes.set(id, { put, all: put.length });
+    }
+    return this.classes.get(id);
+  }
+
+  // one.name = x, one.names.push(x): what other code puts on an instance, in the files that speak of its class.
+  fromOutside(c, key) {
+    const name = c.node.id?.name;
+    if (!name) return [];
+    const got = [];
+    for (const file of new Set([c.f.file, ...this.files])) {
+      if (file !== c.f.file && !(/\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(file) && new RegExp(`\\.${key.replace(/\$/g, '\\$')}\\b`).test(this.text(file) ?? '') && this.text(file).includes(name))) continue;
+      const g = this.open(file);
+      for (const [n] of g?.loose ?? []) {
+        const call = isCall(n);
+        if (!call && n.type !== 'AssignmentExpression') continue;
+        // Object.assign(one, given): a field of what is given becomes a field of it.
+        const whole = call && nameOf(n.callee) === 'assign' && n.arguments[0]?.type === 'Identifier';
+        const target = whole ? n.arguments[0] : call ? bare(bare(n.callee).object) : bare(n.left);
+        if (!whole && !isMember(target)) continue;
+        const { root, path } = whole ? { root: target, path: [key] } : spine(target);
+        if (root?.type !== 'Identifier' || path[0] !== key) continue;
+        const b = this.lookup(this.scopeOf(g, root), root.name);
+        const d = this.def({ ...root }, g) ?? (b ? this.def({ type: 'Identifier', name: root.name, start: root.start }, g) : null);
+        if (!b || d?.node && d.node !== c.node || d?.ext || d?.space || !d && !this.mayBe(b, c.node, name, g)) continue;
+        if (whole) { for (const a of n.arguments.slice(1)) got.push({ path: [], node: { type: 'MemberExpression', object: a, property: { type: 'Identifier', name: key }, computed: false, start: a.start, end: a.end, loc: a.loc }, f: g }); continue; }
+        const how = call && nameOf(n.callee);
+        const pair = /^(?:set|append)$/.test(how);
+        if (!call) got.push({ path: path.slice(1), node: n.right, f: g, key: target.computed && path.at(-1) === '*' ? target.property : null });
+        else for (const a of how === 'splice' ? n.arguments.slice(2) : pair ? n.arguments.slice(1) : n.arguments) got.push({ path: how === 'assign' ? path.slice(1) : [...path.slice(1), '*'], node: a, f: g, ...(pair ? { key: n.arguments[0], pair } : {}) });
+      }
+    }
+    return got;
+  }
+
+  // Whether a name that is not known to be anything else may hold an instance of the class: by its type, or by what a function is given.
+  mayBe(b, node, name, g) {
+    const type = b.type?.type === 'TSTypeReference' ? b.type.typeName.name : null;
+    if (type) return type === name;
+    if (b.kind !== 'param') return !!b.init && !b.path.length && new RegExp(`\\bnew\\s+${name}\\b`).test(g.text.slice(b.init.start, b.init.end));
+    const fn = this.fnName(b.fn, g);
+    return (g.calls.get(fn) ?? []).some((c) => this.def(c.arguments[b.index], g)?.node === node);
   }
 
   classAt(n, f) { for (let at = f.parent.get(n); at; at = f.parent.get(at)) if (/^Class(?:Declaration|Expression)$/.test(at.type)) return { node: at, f }; return null; }
@@ -620,13 +854,14 @@ export class Flow {
     const alone = fn.type === 'ClassMethod' || fn.type === 'ObjectMethod' || f.parent.get(fn)?.type === 'ObjectProperty';
     const maker = fn.kind === 'constructor' ? this.classAt(fn, f)?.node : null;
     let found = 0;
+    let maybe = null;
     for (const g of reach) {
       const names = new Set([name]);
       for (const [local, x] of g.top.names) if (x.kind === 'import' && (x.want === name || x.want === 'default') && this.def({ type: 'Identifier', name: local, top: true }, g)?.node === fn) names.add(local);
       for (const local of names) {
         for (const c of g.calls.get(local) ?? []) {
           const d = this.def(c.callee, g);
-          if (d?.node ? d.node !== fn && d.node !== maker : !alone || maker || !this.only(name)) continue;
+          if (d?.node ? d.node !== fn && d.node !== maker : !alone || maker || !this.only(name)) { if (!d && alone && !maker) maybe ??= [c, g]; continue; }
           if (++found > CALLERS) break;
           if (b.path[0] === '...') { this.many(c.arguments.slice(b.index), g, null, path.slice(2), depth); continue; }
           const a = c.arguments[b.index];
@@ -647,6 +882,7 @@ export class Flow {
         }
       }
     }
+    if (found && maybe) this.start('unknown', maybe[0], maybe[1], path, `${name}() is called here too, on something that was not followed`);
     // The whole of what a component is given has no field that says what it is.
     if (!found || found > CALLERS) this.start('unknown', n, f, path.length > b.path.length ? path : [], found ? `${name} is used in more places than this reader follows` : `nothing that was read calls ${name}`);
     return undefined;
@@ -680,7 +916,7 @@ export class Flow {
     if (on && EACH.test(name) && b.index > 1) return this.at(on, f, null, path, depth);
     // The second thing forEach gives is a place in a list, and a name in a Map or a query.
     if (on && EACH.test(name)) return name === 'forEach' && (this.bag(on, f) || this.counted(on, f) || this.reaches(on, f, null, ['*'], depth)) ? this.start('unknown', n, f, [], `it is what ${name} gives beside the value`) : this.start('fixed', n, f);
-    if (on && name === 'reduce') return b.index === 1 ? this.at(on, f, null, ['*', ...path], depth) : this.many([call.arguments[1]], f, null, path, depth);
+    if (on && name === 'reduce') { if (b.index === 1) return this.at(on, f, null, ['*', ...path], depth); if (b.index > 1) return this.at(on, f, null, path, depth); this.at(call.arguments[1] ?? on, f, null, call.arguments[1] ? path : ['*', ...path], depth); return this.returns(b.fn, f, null, path, depth, []); }
     if (on && name === 'then') return this.at(on, f, null, path, depth);
     if (name === 'from' && b.index === 0) return this.many([call.arguments[0]], f, null, ['*', ...path], depth);
     const word = bare(call.arguments[0]);
@@ -711,7 +947,7 @@ export class Flow {
   // Whether test() or has() of this is JavaScript's own, which gives true or false.
   tells(on, f) {
     const from = bare(this.def(on, f)?.node ?? on);
-    return from?.type === 'RegExpLiteral' || from?.type === 'NewExpression' && /^(?:RegExp|Set|Map|WeakSet|WeakMap|URLSearchParams|Headers|FormData)$/.test(nameOf(bare(from.callee)) ?? '') || isMember(on) && keyOf(on) === 'searchParams';
+    return from?.type === 'RegExpLiteral' || from?.type === 'NewExpression' && /^(?:RegExp|Set|Map|WeakSet|WeakMap|URLSearchParams|Headers|FormData)$/.test(nameOf(bare(from.callee)) ?? '') || isMember(on) && keyName(on.property, on.computed) === 'searchParams';
   }
 
   call(n, f, ctx, path, depth) {
@@ -731,7 +967,7 @@ export class Flow {
       if (cleans || !this.sink.readsHelpers && /safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
         const got = this.aside(() => this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given));
         if (got.some(([, s]) => s.k === 'request' || s.k === 'person')) this.start('unknown', n, f, [], checkedBy(name), true);
-        for (const [k, s] of got) if (s.k !== 'request' && s.k !== 'person') this.found.set(k, s);
+        this.keep(got.filter(([, s]) => s.k !== 'request' && s.k !== 'person'));
         return undefined;
       }
       return this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given);
@@ -742,9 +978,11 @@ export class Flow {
     if (/^(?:parse|safeParse|parseAsync|safeParseAsync|validate|validateSync)$/.test(name) && on && !(on.type === 'Identifier' && on.name === 'JSON')) {
       const inner = name.startsWith('safe') && path[0] === 'data' ? path.slice(1) : path;
       if (this.schemaSays(on, f, inner)) return this.start('fixed', n, f);
-      return this.many([args[0]], f, ctx, inner, depth);
+      this.many([args[0]], f, ctx, inner, depth);
+      // Only a schema is known to hand back what it was given.
+      return args[0] && this.isSchema(on, f) ? undefined : this.start('unknown', n, f, inner, `it is what ${name}() gives, and what gives it was not followed`);
     }
-    if (name === 'keys') return this.at(args[0] ?? on, f, ctx, ['#'], depth);
+    if (name === 'keys') return this.at(on && !this.builtin(on, f, /^(?:Object|Reflect|Array)$/) ? on : args[0], f, ctx, ['#'], depth);
     if (on && !d?.ext && /^(?:test|has)$/.test(name) && !this.tells(on, f)) return this.start('unknown', n, f, path, `what ${name}() gives back there was not followed`);
     if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
     if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
@@ -761,6 +999,8 @@ export class Flow {
       if (path[0] === 'protocol' || !args[0]) return this.start('host', n, f);
       // Where it leads is what a redirect turns on; a link or a page can take a host's name as text.
       if (/^(?:origin|host|hostname)$/.test(path[0] ?? '') && !this.sink.home && !this.sink.direct || this.sink.scheme && path[0] === 'pathname') return this.start('host', n, f);
+      // new URL('/x', base) leads to the host of base.
+      if (args[1] && (this.sink.home || this.sink.direct) && !/^[a-z][a-z\d+.-]*:/i.test(bare(args[0]).value ?? '')) this.at(args[1], f, ctx, [], depth);
       return this.many([args[0]], f, ctx, /^(?:href|toString)/.test(path[0] ?? '') ? path.slice(1) : path, depth);
     }
     if (n.type === 'NewExpression' && name === 'Date') return this.start('fixed', n, f);
@@ -770,18 +1010,19 @@ export class Flow {
       if (this.sink.strips?.(re, by, f, this)) return this.start('fixed', n, f);
       const weak = this.sink.weak?.(re, by);
       if (weak) return this.start('person', n, f, path, weak);
-      this.many(isFn(by) ? [] : [by], f, ctx, [], depth);
+      this.given(args[1], f, ctx, [], depth, [{ node: on, f, ctx }], on, true);
       return this.at(on, f, ctx, path, depth);
     }
     if (/^(?:map|flatMap)$/.test(name) && on) {
       const g = this.def(args[0], f);
       const rest = path[0] === '*' || /^\d+$/.test(path[0] ?? '') ? path.slice(1) : path;
       if (g?.node && isFn(g.node)) return this.returns(g.node, g.f, ctx, rest, depth, [{ node: { type: 'MemberExpression', object: on, property: { type: 'Identifier', name: '*' }, computed: true, start: on.start, end: on.end, loc: on.loc }, f, ctx }, { node: { type: 'NumericLiteral', value: 0 }, f, ctx }]);
+      if (!(args[0]?.type === 'Identifier' && this.builtin(args[0], f, /^(?:String|Number|Boolean|BigInt|parseInt|parseFloat|encodeURIComponent|Object|Array)$/)) && !this.sink.clean?.({ ...n, callee: args[0] ?? n.callee, arguments: [on] }, nameOf(args[0]) ?? '', g, f, this)) this.start('unknown', n, f, path, `each part goes through ${nameOf(args[0]) ?? 'a function'}, which was not followed`);
       return this.at(on, f, ctx, path, depth);
     }
-    if (name === 'reduce' && on) { const g = bare(args[0]); if (isFn(g)) this.returns(g, f, ctx, path, depth, [{ node: args[1] ?? on, f, ctx }, { node: { type: 'MemberExpression', object: on, property: { type: 'Identifier', name: '*' }, computed: true, start: on.start, end: on.end, loc: on.loc }, f, ctx }]); return undefined; }
-    if (name === 'then' && on && args[0]) { const g = this.def(args[0], f); if (g?.node && isFn(g.node)) return this.returns(g.node, g.f, ctx, path, depth, [{ node: on, f, ctx }]); }
-    if (/^(?:catch|finally)$/.test(name) && on) return this.at(on, f, ctx, path, depth);
+    if (name === 'reduce' && on) { const g = this.def(args[0], f)?.node; if (isFn(g)) this.returns(g, f, ctx, path, depth, [{ node: args[1] ?? on, f, ctx }, { node: { type: 'MemberExpression', object: on, property: { type: 'Identifier', name: '*' }, computed: true, start: on.start, end: on.end, loc: on.loc }, f, ctx }]); return undefined; }
+    if (name === 'then' && on && args[0]) { if (args[1]) this.given(args[1], f, ctx, path, depth, [{ node: { type: 'ThisExpression' }, f, ctx }]); return this.given(args[0], f, ctx, path, depth, [{ node: on, f, ctx }], on); }
+    if (/^(?:catch|finally)$/.test(name) && on) { if (name === 'catch' && args[0]) this.given(args[0], f, ctx, path, depth, [{ node: { type: 'ThisExpression' }, f, ctx }]); return this.at(on, f, ctx, path, depth); }
     if (/^(?:useMemo|computed)$/.test(name) && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, name === 'computed' && path[0] === 'value' ? path.slice(1) : path, depth, []);
     if (/^(?:ref|shallowRef|toRef)$/.test(name)) { if (!args[0]) return this.start('fixed', n, f); return this.at(args[0], f, ctx, path[0] === 'value' ? path.slice(1) : path, depth); }
     if (name === 'defineProps' || name === '$props') return this.start('unknown', n, f, path.length > 1 ? path : [], 'it is given to this component from outside');
@@ -796,8 +1037,26 @@ export class Flow {
     if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() answers`);
     if (STORE.test(name)) return this.start('stored', n, f, path, `what ${name}() reads`);
     if (/^(?:json|text|formData|get|getAll|query|param|header|valid|body|queries|parseBody|arrayBuffer|blob)$/.test(name) && on) return this.at(on, f, ctx, [`${name}()`, ...(/^(?:get|getAll|query|param|header)$/.test(name) && bare(args[0])?.type === 'StringLiteral' ? [bare(args[0]).value] : []), ...path], depth);
+    if (name === 'entries' && (on || args[0])) {
+      const of = on && !this.builtin(on, f, /^Object$/) ? on : args[0];
+      const [p, which, ...rest] = path;
+      if (which !== '1') this.at(of, f, ctx, ['#'], depth);
+      return which === '0' ? undefined : this.at(of, f, ctx, which === '1' ? [p, ...rest] : path.slice(0, 1), depth);
+    }
+    if (name === 'fromEntries') { const [p, ...rest] = path; if (p === undefined || p === '#') this.at(args[0], f, ctx, ['*', '0'], depth); return p === '#' ? undefined : this.at(args[0], f, ctx, p === undefined ? [] : ['*', '1', ...rest], depth); }
+    if (name === 'allSettled') return this.at(args[0], f, ctx, path[1] === 'value' || path[1] === 'reason' ? [path[0], ...path.slice(2)] : path, depth);
+    if (n.type === 'NewExpression' && !on && /^(?:Map|Set|Array|Object|WeakMap|WeakSet|URLSearchParams|Headers|FormData)$/.test(name)) {
+      if (!args.length) return this.start('fixed', n, f);
+      if (name === 'Map' && path[0] === '#') return this.at(args[0], f, ctx, ['*', '0'], depth);
+      // The word map.get() was asked for stands before the field, where it is written out.
+      if (name === 'Map' && path[0] === 'get()') { this.at(args[0], f, ctx, ['*', '1', ...path.slice(1)], depth); return path.length > 1 ? this.at(args[0], f, ctx, ['*', '1', ...path.slice(2)], depth) : undefined; }
+    }
     if (SAME.test(name) || on && /^(?:Array|Object|Promise|String|JSON)$/.test(on.name ?? '')) {
-      if (name === 'exec' && on) return this.many([args[0] ?? on], f, ctx, [], depth);
+      if (name === 'exec' && on) return this.tells(on, f) ? this.many([args[0]], f, ctx, [], depth) : this.start('unknown', n, f, path, 'what exec() gives back there was not followed');
+      if (!on && d?.ext && !RENDERS.test(d.ext)) this.start('unknown', n, f, path, `it is what ${name}() gives, from the package ${d.ext}`);
+      if (name === 'from') for (const a of args.slice(1)) this.given(a, f, ctx, path.slice(1), depth, [{ node: args[0], f, ctx }]);
+      // { length: 2 } only says how many: what each one is comes from the function beside it.
+      if (name === 'from' && args[1] && isFn(bare(args[1])) && bare(args[0])?.type === 'ObjectExpression') return;
       const pure = on && !/^(?:Array|Object|Promise|String|JSON|React)$/.test(on.name ?? '');
       const rest = pure && /^(?:split|match|matchAll|exec|entries)$/.test(name) ? [] : /^(?:find|findLast|at|pop|shift)$/.test(name) ? ['*', ...path] : path;
       if (pure) this.at(on, f, ctx, rest, depth);
@@ -805,6 +1064,21 @@ export class Flow {
     }
     if (/^(?:getElementById|querySelector|closest|createElement)$/.test(name) && /^(?:client|offset|scroll)(?:Width|Height|Top|Left)$/.test(path[0] ?? '')) return this.start('fixed', n, f);
     return this.start('unknown', n, f, path, `it is what ${name || 'a call'}() gives${d?.ext ? `, from the package ${d.ext}` : ''}`);
+  }
+
+  isSchema(on, f) {
+    const node = this.def(on, f)?.node ?? on;
+    const at = this.def(on, f)?.f ?? f;
+    return SCHEMAS.test(this.def({ type: 'Identifier', name: rootName(node), top: true }, at)?.ext ?? '');
+  }
+
+  // What a function handed to a call gives back, where that is a part of the value.
+  given(node, f, ctx, path, depth, args, on = null, words = false) {
+    const g = isFn(bare(node)) ? { node: bare(node), f } : this.def(node, f);
+    if (g?.node && isFn(g.node)) return this.returns(g.node, g.f, g.f === f ? ctx : null, path, depth, args);
+    if (bare(node)?.type === 'Identifier' && this.builtin(bare(node), f, /^(?:String|Number|Boolean|parseInt|parseFloat)$/)) return on ? this.at(on, f, ctx, path, depth) : this.start('fixed', node, f);
+    if (words && !g?.ext) return this.at(node, f, ctx, path, depth);
+    return this.start('unknown', node, f, path, `it is what ${nameOf(node) ?? 'a function'}() gives${g?.ext ? `, from the package ${g.ext}` : ', which was not followed'}`);
   }
 
   // Whether a schema allows only a number or a few words for the field.
@@ -924,12 +1198,8 @@ export class Flow {
 
   // A list or a table whose words are all in the code.
   written(node, f) {
-    const kept = [this.found, this.active];
-    this.found = new Map(); this.active = new Set();
-    this.at(node, f, null, ['*'], 1);
-    const all = [...this.found.values()];
-    [this.found, this.active] = kept;
-    return all.length > 0 && all.every((s) => s.k === 'fixed' || s.k === 'own');
+    const all = this.all(node, f, null, ['*'], 1);
+    return !!all?.length && all.every((s) => s.k === 'fixed' || s.k === 'own');
   }
 
   // Whether a file is run by hand or by a build, never by a server.
@@ -937,6 +1207,7 @@ export class Flow {
   isTool(file) { return TOOL.test(file) || /(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file) || /^#!/.test(this.text(file) ?? ''); }
 }
 
+const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
 const checkedBy = (name) => `${name}() checks it first, and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };

@@ -36,7 +36,7 @@ import { byHand } from '../lib/by-hand.js';
 import { proved } from '../lib/quiet.js';
 import { follower } from '../lib/follow.js';
 import { isRouter } from '../lib/guards.js';
-import { callerFor } from '../lib/proofs.js';
+import { acts, callerFor, everyPlace } from '../lib/proofs.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -208,7 +208,7 @@ export function run(root) {
     if (none) proved(about, 'what is mounted on one path is a set of routes and no check of who is calling', { file, line: tokens[none.call].line });
     if (!shape) return;
     const outside = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.path, p)));
-    const shut = new Map(outside.map((r) => [r, callerFor(follow, { r, ctx, home: ctx, uses }, r.handler.to)]));
+    const shut = new Map(outside.map((r) => [r, everyPlace(ctx, acts(ctx, r.handler.from, r.handler.to), (k) => callerFor(follow, { r, ctx, home: ctx, uses }, k))]));
     const left = outside.filter((r) => !shut.get(r)?.proof);
     if (!left.length && outside.length) proved(about, 'every route outside the guarded paths refuses a stranger by itself', shut.get(outside[0]).at);
     // Left open on purpose, by the project's own brief.
