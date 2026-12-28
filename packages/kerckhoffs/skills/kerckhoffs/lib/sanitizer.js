@@ -44,8 +44,10 @@ const XSS = { whiteList: RULES, allowList: RULES, stripIgnoreTag: flag, stripIgn
 const KATEX = { displayMode: flag, throwOnError: flag, output: (n) => text(n) !== null, errorColor: (n) => text(n) !== null, strict: any, trust: (n) => n.value === false, macros: (n) => n.type === 'ObjectExpression' && !n.properties.length, fleqn: flag, leqno: flag };
 
 const defaults = (n, from) => last(n) === 'defaults' && from(n.object);
-// sanitizeHtml.defaults.allowedTags.push('script'), anywhere in the project.
-const REFILLED = /\b(?:defaults|whiteList)\b(?:\s*\.\s*\w+|\s*\[[^\]]*\])*\s*(?:=(?![=>])|\.\s*(?:push|unshift|splice|add)\s*\()|\bassign\(\s*[\w.]*\b(?:defaults|whiteList)\b/;
+// sanitizeHtml.defaults.allowedTags = false, anywhere in the project, changes every call, the one
+// with no settings too. Under a name of its own, what is done to it later was not followed.
+const REFILLED = /(?<!\b(?:const|let|var)\s+)\b(?:defaults|whiteList)\b(?:\s*\.\s*\w+|\s*\[[^\]]*\])*\s*(?:=(?![=>])|\.\s*(?:push|unshift|splice|add)\s*\()|\bassign\(\s*[\w.]*\b(?:defaults|whiteList)\b|\b(?:const|let|var)\s+[\w$]+\s*=\s*[\w$]+\.(?:defaults|whiteList)\b(?:\.\w+)?\s*(?:[;,\n]|$)|\bdelete\s+[\w.]*\b(?:defaults|whiteList)\b/;
+const LIBRARY = /['"](?:sanitize-html|xss)['"]|\bsanitize\w*\s*\.\s*defaults\b|\b(?:filter)?xss\s*\.\s*whiteList\b/i;
 
 const KNOWN = [
   [/dompurify$/, PURIFY, () => false],
@@ -79,11 +81,11 @@ export function keepsOut(call, library, f, flow, ctx) {
   const [pkg, keys, own] = known;
   if (pkg.test('dompurify') && !(flow.hooked ??= [flow.files.some((x) => { const t = flow.text(x); return !!t && /purify/i.test(t) && /\.\s*(?:setConfig|addHook)\s*\(/.test(t); })])[0] === false) return false;
   if (call.arguments.some((a) => a.type === 'SpreadElement')) return false;
+  if (/sanitize|xss/.test(pkg.source) && (flow.refilled ??= [flow.files.some((x) => { const t = flow.text(x); return !!t && LIBRARY.test(t) && REFILLED.test(t); })])[0]) return false;
   const given = settingsOf(call.arguments[1], f, flow, ctx);
   if (!given) return false;
   if (given.none) return true;
   const from = (n) => pkg.test(flow.def(bare(n), given.f)?.ext ?? '');
   const its = (n) => own(n, from);
-  if (/\b(?:defaults|whiteList)\b/.test(given.f.text) && (flow.refilled ??= [flow.files.some((x) => { const t = flow.text(x); return !!t && /['"](?:sanitize-html|xss)['"]/.test(t) && REFILLED.test(t); })])[0]) return false;
   return given.node.properties.every((p) => (p.type === 'SpreadElement' ? pkg.test('sanitize-html') && defaults(bare(p.argument), from) : p.type === 'ObjectProperty' && !p.computed && Object.hasOwn(keys, p.key.name ?? p.key.value) && !!keys[p.key.name ?? p.key.value](bare(p.value), its)));
 }

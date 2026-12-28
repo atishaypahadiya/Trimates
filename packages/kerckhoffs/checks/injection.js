@@ -43,7 +43,7 @@ import { proved } from '../lib/quiet.js';
 import { Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 
-const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'): if (typeof next !== 'string' || !URL.canParse(next, origin) || new URL(next, origin).origin !== origin) next = '/'. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
+const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'), and go to the address that was compared: const to = typeof next === 'string' && URL.canParse(next, origin) ? new URL(next, origin) : null; res.redirect(to?.origin === origin ? to.href : '/'); Don't send on the value as it came: https:evil.example reads as a path of an https site, and as another site from a page served over http. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
 export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter', 'redirect-filter'];
 const META = {
   'sql-concat': { rule: 'INJ-01', cwe: ['CWE-89'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
@@ -142,16 +142,27 @@ const cleansHtml = (n, name, d, f, flow, ctx) => (byLibrary('html', name, d) ? !
 // One or two letters are no tag.
 const few = (n, name) => name === 'charAt' || /^(?:slice|substring|substr)$/.test(name) && bare(n.arguments[0])?.value === 0 && bare(n.arguments[1])?.value <= 3;
 
+// Whether a value that was parsed with a base goes to the same host when a browser reads it on the page it is on.
+const hostOf = (n) => { try { return n?.type === 'StringLiteral' ? new URL(/^[a-z]+:\/\//i.test(n.value) ? n.value : `http://${n.value}`).host : null; } catch { return null; } };
+// A base that is not the host asked for lets no path of its own by.
+const sameThere = (o, f, flow, wanted) => !o.arguments?.[1] || !!wanted && !!hostOf(bare(o.arguments[1])) && hostOf(bare(o.arguments[1])) !== hostOf(wanted) && !!hostOf(wanted) || /^(?:(?:window|document|self|globalThis)\.)?location\b/.test(f.text.slice(o.arguments[1].start, o.arguments[1].end)) || flow.rooted(f);
+const BASED = 'the host was compared after the value was resolved against an address written here, and a value like https:other.example goes elsewhere from a page on another one';
 // url.protocol, where url is the value or was parsed from it.
-function addressOf(x, is, f, flow, home) {
+function addressOf(x, is, f, flow, home, wanted = null) {
   let m = bare(x);
   for (let k = 0; k < 4; k++) {
     if (m?.type === 'Identifier' && !is(m)) { const b = flow.lookup(flow.scopeOf(f, m), m.name); if (b?.kind !== 'var' || b.writes.length || b.path.length) break; m = bare(b.init); } else if (isCall(m) && called(m) === 'toLowerCase') m = bare(bare(m.callee).object); else break;
   }
   if (!isMember(m) || !(home ? /^(?:origin|host|hostname)$/ : /^(?:protocol|origin|host|hostname)$/).test(keyOf(m) ?? '')) return false;
-  const from = (o) => is(o) || (o?.type === 'NewExpression' || isCall(o)) && o.arguments.some((a) => is(a) || isCall(bare(a)) && bare(a).arguments.some(is));
+  const made = (o) => (o?.type === 'NewExpression' || isCall(o)) && o.arguments.some((a) => is(a) || isCall(bare(a)) && bare(a).arguments.some(is));
   const o = bare(m.object);
-  return from(o) || o.type === 'Identifier' && from(flow.def(o, f)?.node);
+  if (is(o)) return true;
+  const by = made(o) ? { node: o, f } : o.type === 'Identifier' ? flow.def(o, f) : null;
+  if (!by?.node || is(by.node)) return !!by?.node;
+  if (!made(by.node)) return false;
+  if (!home || sameThere(by.node, by.f, flow, wanted)) return true;
+  flow.doubt ??= BASED;
+  return false;
 }
 // What a filter that asks only for a first / still lets out to another site: '//',
 // or '/\\', which a browser reads as the same. null where its code keeps both out.
@@ -194,7 +205,7 @@ function sinks(flow) {
     home: kind === 'host',
     clean: (n, name, d) => kind === 'scheme' && byLibrary('url', name, d) || URL_CHECKER.test(name) && 'by name',
     // Held to something the caller does not send too.
-    equal: (a, b, is, f) => [[a, b], [b, a]].some(([x, y]) => addressOf(x, is, f, flow, kind === 'host') && (y.type === 'StringLiteral' ? !/^(?:javascript|data|vbscript):?$/i.test(y.value) : ours(y, f, flow))),
+    equal: (a, b, is, f) => [[a, b], [b, a]].some(([x, y]) => addressOf(x, is, f, flow, kind === 'host', bare(y)) && (y.type === 'StringLiteral' ? !/^(?:javascript|data|vbscript):?$/i.test(y.value) : ours(y, f, flow))),
     about: (x, is, f) => addressOf(x, is, f, flow, kind === 'host'),
     pattern: (re) => (kind === 'host' ? /^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) && !/[:/]/.test(re.pattern) : /^\^\(?(?:\?:)?(?:https?|https\?|\\\/)/.test(re.pattern) || plain(re) && !/:/.test(re.pattern.replace(/\(\?:/g, '('))),
     // For a redirect the host has to be written out, up to the slash that ends it.

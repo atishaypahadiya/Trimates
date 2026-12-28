@@ -1515,10 +1515,19 @@ export class Flow {
     return false;
   }
 
+  // Whether the value that is asked about is also held to begin with a slash.
+  rooted(f) {
+    if (!this.about || this.about.f !== f) return false;
+    const { sink, doubt, about } = this;
+    this.sink = { begins: (arg) => /^\//.test(arg?.value ?? '') };
+    try { return this.guarded(about.n, f); } finally { this.sink = sink; this.doubt = doubt; this.about = about; }
+  }
+
   // Whether a check that stands before this place, or around it, leaves the
   // value only what is safe there.
   guarded(n, f) {
     this.doubt = null;
+    this.about = { n, f };
     if (n.start === undefined || n.start < 0) return false;
     const text = f.text.slice(n.start, n.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
     for (let at = n, up = f.parent.get(n); up; at = up, up = f.parent.get(up)) {

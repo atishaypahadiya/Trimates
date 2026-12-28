@@ -4682,7 +4682,7 @@ const INJECTION_APPS = [{
       '  res.json(200, { total: rule(Number(req.body.total)) });',
       '});',
       { line: "setTimeout(() => console.log('warm'), 100);", decoy: 'x35-01', title: 'setTimeout with a function' },
-      { line: "app.get('/api/login/done', async (req, res) => { const next = String(req.query.next ?? '/'); res.redirect(URL.canParse(next, 'https://shop.example.test') && new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/'); });", decoy: 'x34-02', title: 'A redirect checked to stay on the site' },
+      { line: "app.get('/api/login/done', async (req, res) => { const next = String(req.query.next ?? '/'); res.redirect(URL.canParse(next, 'https://shop.example.test') && new URL(next, 'https://shop.example.test').origin === 'https://shop.example.test' ? next : '/'); });", expected: 'x34-02', check: 'unsafe-url-scheme', severity: 'info', title: 'Check by hand: a redirect whose origin is compared after it was resolved against this site. https:evil.example then counts as a path of the site, and a page that is served over http sends the visitor to evil.example' },
       '',
       "app.listen(3000, '127.0.0.1');",
     ],

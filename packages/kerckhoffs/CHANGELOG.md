@@ -26,6 +26,8 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - A `Dockerfile` whose last stage copies an environment file by a name with a variable in it, such as `COPY .env.$APP_ENV .env`, is reported.
 - `jwt.verify()` with a callback counts as a refusal only where the callback refuses on an error, and `express-rate-limit` as a limit only with a limit that is low enough and a key that stays the same.
 - A field that a class made from another one changes, in any file, no longer counts as written in the code.
+- Changing the defaults of `sanitize-html` or `xss` anywhere in a project puts every call of it by hand, also one with no settings.
+- A redirect whose host is compared after it was resolved against an address, and that is sent on as it came, is by hand: `https:evil.example` passes such a check, and leads to another site from a page served over http. The fix that is named now goes to the address that was compared.
 - The library's own `defaults` count as harmless settings of `sanitize-html`, and only those of the library itself.
 - An error that is thrown on, or dropped, inside what a route sends is no longer reported as sent to the client.
 - A package for cookies that is imported and never used no longer makes an app one that knows its users by a cookie.

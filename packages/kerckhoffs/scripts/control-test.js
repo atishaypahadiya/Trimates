@@ -764,7 +764,7 @@ for (const signup of [true, false]) {
     const before = readFileSync(f, 'utf8');
     if (!before.includes(from)) throw new Error(`control ${name}: ${from} not in ${file}`);
     writeFileSync(f, before.replace(from, to));
-    return fps(scan(d, { only: ALL })).join();
+    return fps(more(IJ, scan(d, { only: ALL }))).join();
   };
   let got = variant('plus', 'server.js', `db.query("select id, name from products where name ilike '%' || $1 || '%'", [q])`, `db.query("select id, name from products where name ilike '%" + q + "%'")`);
   ok('injection: SQL joined with + is reported', got === 'sql-concat|server.js|1', got);
@@ -774,12 +774,15 @@ for (const signup of [true, false]) {
   ok('injection: a redirect to the request\'s next with no check is reported', got === 'unsafe-url-scheme|server.js|1', got);
   // The fix it names, run as it is written: it must stop what a browser reads
   // as another site, let a path of this one through, and leave nothing to report.
-  const line = /(if \(typeof next .*? next = '\/')/.exec(scan(join(OUT, IJ, 'redirect'), { only: ['unsafe-url-scheme'] }).findings[0]?.kerckhoffs.fix.note ?? '')?.[1];
-  const led = (next) => { try { return new Function('next', 'origin', `${line}; return next;`)(next, 'https://shop.example'); } catch (e) { return `throws ${e.code ?? e.name}`; } };
+  const line = /(const to = typeof next .*?) res\.redirect\((.*?: '\/')\);/.exec(scan(join(OUT, IJ, 'redirect'), { only: ['unsafe-url-scheme'] }).findings[0]?.kerckhoffs.fix.note ?? '');
+  const led = (next) => { try { return new Function('next', 'origin', `${line[1]} return ${line[2]};`)(next, 'https://shop.example'); } catch (e) { return `throws ${e.code ?? e.name}`; } };
   const out = ['//other.example', '/\\other.example', '\\\\other.example', '/\t/other.example', 'https://other.example', 'javascript:alert(1)', 'http://[', 'http://%5B', undefined, ['/a']];
   const passed = out.filter((n) => led(n) !== '/');
+  // On a page served over http a browser reads https:other.example as another site, and over https as a path.
+  const from = (n) => new URL(led(n), 'http://shop.example/login').host;
+  ok('injection: the fix it names for a redirect holds on a page served over http too', !!line && ['https:other.example', 'https:/other.example', '/.//other.example', '/%2e//other.example'].every((n) => from(n) === 'shop.example'), JSON.stringify([line, from('https:other.example')]));
   ok('injection: the fix it names for a redirect lets no other site through, and never throws', !!line && !passed.length, JSON.stringify([line, passed.map((n) => [n, led(n)])]));
-  ok('injection: and still lets a path of the site itself through', !!line && led('/orders?page=2#top') === '/orders?page=2#top');
+  ok('injection: and still lets a path of the site itself through', !!line && new URL(led('/orders?page=2#top'), 'https://shop.example').href === 'https://shop.example/orders?page=2#top');
   const example = /res\.redirect\((.*new URL\(next.*? : '\/')\);/.exec(readFileSync(join(ROOT, 'fixtures', IJ, 'clean', 'server.js'), 'utf8'))?.[1];
   const shown = (next) => { try { return new Function('next', `return ${example};`)(next); } catch (e) { return `throws ${e.code ?? e.name}`; } };
   ok('injection: and the example app does as it says', !!example && out.every((n) => typeof n !== 'string' || shown(n) === '/') && shown('/orders?page=2#top') === '/orders?page=2#top', JSON.stringify([example, out.map(shown)]));
