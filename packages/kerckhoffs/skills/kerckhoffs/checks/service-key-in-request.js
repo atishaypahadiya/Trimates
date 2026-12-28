@@ -21,7 +21,7 @@ import { closing, parts, isName, isPunct, source } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { follower } from '../lib/follow.js';
-import { adminFor } from '../lib/proofs.js';
+import { adminFor, everyPlace } from '../lib/proofs.js';
 import { Quiet } from '../lib/quiet.js';
 import { checked } from '../lib/extension.js';
 
@@ -84,7 +84,7 @@ export function run(root) {
       const h = acting[0];
       const ctx = follow.own(file, text, tokens);
       const quiet = new Quiet({ check: CHECK, file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, h.use, named))) continue;
+      if (quiet.weigh(everyPlace(ctx, acting.flatMap(({ use, client }) => [use, ...(client.name ? tokens.flatMap((t, k) => (k > use && k <= to && isName(t, client.name) && isPunct(tokens[k + 1], '.') && !isPunct(tokens[k - 1], '.') ? [k] : [])) : [])]), (k) => adminFor(follow, { r, ctx, home: ctx, uses }, k, named)))) continue;
       const use = { file, line: tokens[h.use].line };
       const made = { file, line: h.client.line, column: h.client.column };
       const locations = made.line === use.line ? [use] : [use, made];

@@ -48,7 +48,7 @@ import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersO
 import { expressRoutes, madeActions } from '../lib/handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
-import { adminFor, askedByOwner, heldByLayers, heldToThem } from '../lib/proofs.js';
+import { adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1116,7 +1116,7 @@ const CHANGES = /^(?:insert|create|update|upsert|delete|destroy|remove|save|set)
 // Where what was read at token `at` first leaves the handler: in an answer, or
 // handed on together with the response. A check that stands after it refuses
 // nobody. The end of the handler where no such place is seen.
-function firstAnswer(tokens, at, from, to, res) {
+function firstAnswer(tokens, at, from, to, res, since = at) {
   const held = new Set();
   const uses = (a, b) => { for (let k = a; k <= b; k++) if (tokens[k].type === 'name' && held.has(tokens[k].value) && !isPunct(tokens[k - 1], '.') && !isPunct(tokens[k + 1], ':')) return true; return false; };
   for (let k = from; k <= to; k++) {
@@ -1134,7 +1134,7 @@ function firstAnswer(tokens, at, from, to, res) {
       if (at >= eq && at < end || uses(eq + 1, end - 1)) for (let n = k; n < eq; n++) if (tokens[n].type === 'name' && !isName(tokens[n], ['const', 'let', 'var'])) held.add(tokens[n].value);
       continue;
     }
-    if (k < at || !isPunct(tokens[k], '(')) continue;
+    if (k < since || !isPunct(tokens[k], '(')) continue;
     const close = closing(tokens, k);
     if (close < 0 || close > to) continue;
     const answers = isName(tokens[k - 1], ['json', 'send', 'end', 'write', 'render', 'jsonp', 'Response']);
@@ -1275,7 +1275,19 @@ export function run(root) {
       const named = middlewareOf(r, uses).some((m) => m.name && ADMIN.test(m.name)) || g >= 0 && tokens.slice(from, g + 1).some((t) => t.type === 'name' && /^(?:require|ensure|assert)(?:Admin|Staff|Role)/.test(t.value));
       const ids = requestIds(tokens, from, to, req);
       if (!ids.size) continue;
-      const access = accessUsing(tokens, from, to, ids);
+      const heldAt = (one) => {
+        const isId = (t, k, all) => (one.id.includes('.') ? isName(t, req) && one.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, one.id) && !isPunct(all[k - 1], '.'));
+        const holds = ([a, b]) => tokens.slice(a, b + 1).some((t, k, all) => isId(t, k, all) || isName(t, ids.get(one.id).field) && isName(all[k - 2], ['params', 'body', 'query']) && isName(all[k - 4], req));
+        const leaves = eachFrom(one.at, to, (k) => (r.method === 'GET' ? firstAnswer(tokens, one.at, from, to, r.handler.res, k) : firstChange(tokens, k, to)));
+        return [adminFor(follow, { r, ctx, home, uses }, one.at, named), askedByOwner(follow, ctx, from, one.range),
+          everyPlace(ctx, leaves.length ? leaves : [to + 1], (w) => heldToThem(follow, ctx, from, w, (x, at) => { const init = tokens[x[0]]?.type === 'name' ? boundTo(ctx, from, at, tokens[x[0]].value) : null; return holds(x) || !!init && holds(init); })),
+          heldByLayers(follow, { r, home, uses }, ids.get(one.id).field)];
+      };
+      const reached = [];
+      for (let one = accessUsing(tokens, from, to, ids); one; one = accessUsing(tokens, one.range[1] + 1, to, ids)) reached.push(one);
+      // One record held to the caller says nothing of the next that the request names.
+      const open = reached.findIndex((one) => !heldAt(one).some((x) => x?.proof));
+      const access = reached[Math.max(open, 0)];
       if (!access || !authenticatedAt(r, uses, tokens, access.at)) continue;
       judged++;
       const table = tableIn(tokens, access.range[0], access.range[1]);
@@ -1283,12 +1295,9 @@ export function run(root) {
       const quiet = new Quiet({ check: 'object-ownership', file, line: r.line, route: `${r.method} ${r.path}` });
       const change = firstChange(tokens, access.at, to);
       const ownerless = !!cols && !cols.some((c) => OWNER.test(c));
-      if (quiet.weigh(adminFor(follow, { r, ctx, home, uses }, access.at, named))) continue;
-      if (quiet.weigh(askedByOwner(follow, ctx, from, access.range))) continue;
+      if (quiet.weigh(bestOf(...heldAt(access)))) continue;
+      quiet.sign(open > 0, 'another record that the request names is held to the caller here, and whether this one is for everyone who is signed in was not seen');
       const isId = (t, k, all) => (access.id.includes('.') ? isName(t, req) && access.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, access.id) && !isPunct(all[k - 1], '.'));
-      const holds = ([a, b]) => tokens.slice(a, b + 1).some((t, k, all) => isId(t, k, all) || isName(t, ids.get(access.id).field) && isName(all[k - 2], ['params', 'body', 'query']) && isName(all[k - 4], req));
-      if (quiet.weigh(heldToThem(follow, ctx, from, r.method === 'GET' ? firstAnswer(tokens, access.at, from, to, r.handler.res) : change, (x, at) => { const init = tokens[x[0]]?.type === 'name' ? boundTo(ctx, from, at, tokens[x[0]].value) : null; return holds(x) || !!init && holds(init); }))) continue;
-      if (quiet.weigh(heldByLayers(follow, { r, home, uses }, ids.get(access.id).field))) continue;
       const asked = settledFor(follow, ctx, from, change, isId);
       quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
       quiet.sign(namesCaller(tokens, from, to, req), 'the handler names who is calling, and whether the record is held to them was not followed');

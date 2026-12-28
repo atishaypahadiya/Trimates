@@ -158,17 +158,20 @@ export function closedBy(follow, ctx, r, uses, h, node) {
   return null;
 }
 
+export function shutAt(follow, ctx, r, uses, h, node) {
+  const own = h.f.file === ctx.file ? ctx : follow.at(h.f.file);
+  if (!own) return [];
+  const from = own === ctx && r.handler ? r.handler.from : indexAt(own.tokens, h.fn.body.start) + (h.fn.body.type === 'BlockStatement' ? 1 : 0);
+  let w = own.tokens.findIndex((t, i) => i >= from && t.start >= node.loc.start.index);
+  if (w < 0) w = indexAt(own.tokens, node.start);
+  const handler = { ...r.handler, from, to: own.tokens.findLastIndex((t) => t.end <= h.fn.body.end) };
+  return [callerFor(follow, { r: { ...r, handler }, ctx: own, home: ctx, uses }, w), programFor(follow, own, from, w)];
+}
+
 // The same for a check: false on a proof alone, and where only a sign was
 // found, quiet keeps it and the report stands.
 export function closedFor(quiet, follow, ctx, r, uses, h, node) {
-  const own = h.f.file === ctx.file ? ctx : follow.at(h.f.file);
-  if (own) {
-    const from = own === ctx && r.handler ? r.handler.from : indexAt(own.tokens, h.fn.body.start) + (h.fn.body.type === 'BlockStatement' ? 1 : 0);
-    let w = own.tokens.findIndex((t, i) => i >= from && t.start >= node.loc.start.index);
-    if (w < 0) w = indexAt(own.tokens, node.start);
-    const handler = { ...r.handler, from, to: own.tokens.findLastIndex((t) => t.end <= h.fn.body.end) };
-    if (quiet.weigh(callerFor(follow, { r: { ...r, handler }, ctx: own, home: ctx, uses }, w)) || quiet.weigh(programFor(follow, own, from, w))) return false;
-  }
+  if (shutAt(follow, ctx, r, uses, h, node).some((held) => quiet.weigh(held))) return false;
   const closed = closedBy(follow, ctx, r, uses, h, node);
   if (closed === false) quiet.sign(true, 'something in front of it looks like a check of who is calling, and that it refuses a stranger was not followed');
   return closed || null;
@@ -229,11 +232,11 @@ export function run(root) {
       if (!h && read.text.length > LARGEST) { gaps.push(`${file}: too large to follow, so what its routes answer with was not judged`); break; }
       if (!h) continue;
       judged++;
-      let best = null;
+      const all = [];
       for (const a of answersOf(rows, h.fn, h.f, !r.kind)) {
         const carried = rows.carried(a.value);
         const cells = carried.filter((c) => !c.op.write);
-        if (carried.as) best ??= { rank: 1, as: carried.as, node: a.node };
+        if (carried.as) all.push({ rank: 1, as: carried.as, node: a.node });
         if (!cells.length) continue;
         const byOp = Map.groupBy(cells, (c) => c.op);
         for (const [op, own] of byOp) {
@@ -244,11 +247,14 @@ export function run(root) {
           // One row that the code itself names is no way to reach another's.
           if (quiet.proof(picked.how === 'single', 'the row is the one that the code names', { file: op.f.file, line: op.node.loc.start.line })) continue;
           const rank = (picked.how === 'known' || shown ? 0 : 10) + (kinds.has('password') ? 5 : 0) + kinds.size;
-          if (!best || rank > best.rank) best = { rank, op, kinds, picked, node: a.node, cells: own, shown };
+          all.push({ rank, op, kinds, picked, node: a.node, cells: own, shown });
         }
       }
       if (rows.cut) gaps.push(`${file}: what ${r.method} ${r.path} answers with was not followed to its end; the code behind it is too long to follow`);
-      if (!best) continue;
+      if (!all.length) continue;
+      all.sort((a, b) => b.rank - a.rank);
+      // What one answer is held to says nothing of another: the worst that a stranger still gets is the one to judge.
+      const best = all.find((a) => !shutAt(follow, ctx, r, uses, h, a.node).some((held) => held?.proof)) ?? all[0];
       const closed = closedFor(quiet, follow, ctx, r, uses, h, best.node);
       if (closed === false) continue;
       quiet.sign(best.shown, 'a column that says whether a row is public is asked for, and what it lets through was not followed');

@@ -6,7 +6,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { run } from '../checks/injection.js';
+import { Flow } from '../lib/flow.js';
 
 let failed = 0;
 const base = mkdtempSync(join(tmpdir(), 'kerckhoffs-flow-'));
@@ -163,6 +165,146 @@ is('eval: Redis runs Lua, and a type runs nothing', { 'src/a.ts': 'interface Cli
 is('eval: a sum the code made', { 'src/a.ts': "const ops = ['+', '-'];\nexport const sum = () => { const a = Math.floor(Math.random() * 9); const text = a.toString() + ops[1] + '3';\n return eval(text); };" }, []);
 is('eval: a rule from the request', { 'src/a.ts': "app.post('/x', (req, res) => {\n eval(req.body.rule); });" }, 'eval problem src/a.ts:2'.replace('eval', 'dynamic-eval'));
 is('eval: a tool the project carries with it', { '.yarn/releases/yarn-4.0.2.cjs': "module.exports = (x) => new Function('a', x);" }, 'dynamic-eval hand .yarn/releases/yarn-4.0.2.cjs:1');
+
+// Every kind of expression the parser knows gives at least one start, alone and beside a fixed part.
+// 'open' holds something that nobody followed, and has to say so in both places.
+const X = 'ext(1)';
+const KINDS = {
+  StringLiteral: ["'a'"], NumericLiteral: ['1'], BooleanLiteral: ['true'], NullLiteral: ['null'], BigIntLiteral: ['1n'], RegExpLiteral: ['/a/'], DecimalLiteral: null,
+  UpdateExpression: ['n++'], UnaryExpression: ['-n'], ClassExpression: ['class {}'], ArrowFunctionExpression: ['() => 1'], FunctionExpression: ['function () {}'], MetaProperty: ['import.meta'],
+  JSXElement: ['<b/>', 'a.jsx'], JSXFragment: ['<></>', 'a.jsx'], JSXEmptyExpression: null,
+  ArrayExpression: [`[${X}]`, 'open'], ObjectExpression: [`({ a: ${X} })`, 'open'], AssignmentExpression: [`(n ||= ${X})`, 'open'], AwaitExpression: [`(await ${X})`, 'open'], BinaryExpression: [`('a' + ${X})`, 'open'],
+  CallExpression: [X, 'open'], OptionalCallExpression: ['ext?.(1)', 'open'], NewExpression: ['new Ext(1)', 'open'], MemberExpression: [`${X}.a`, 'open'], OptionalMemberExpression: [`${X}?.a`, 'open'], ConditionalExpression: [`(n ? ${X} : 'a')`, 'open'],
+  Identifier: ['unseen', 'open'], ImportExpression: null, LogicalExpression: [`(${X} || 'a')`, 'open'], ParenthesizedExpression: null, SequenceExpression: [`(1, ${X})`, 'open'], Super: null, ThisExpression: ['this.a', 'open', 'MemberExpression'],
+  TaggedTemplateExpression: ['ext`a`', 'open'], TemplateLiteral: [`\`a\${${X}}\``, 'open'], YieldExpression: [`(yield ${X})`, 'open'],
+  TSAsExpression: [`(${X} as string)`, 'open', 'a.ts'], TSSatisfiesExpression: [`(${X} satisfies string)`, 'open', 'a.ts'], TSNonNullExpression: [`${X}!`, 'open', 'a.ts'], TSTypeAssertion: [`(<string>${X})`, 'open', 'a.ts'], TSInstantiationExpression: ['(ext<string>)', 'open', 'a.ts'],
+  ChainExpression: null, TypeCastExpression: null, DoExpression: null, ModuleExpression: null, RecordExpression: null, TupleExpression: null, BindExpression: null, V8IntrinsicIdentifier: null,
+  ArgumentPlaceholder: null, PipelineBareFunction: null, PipelineTopicExpression: null, PipelinePrimaryTopicReference: null, TopicReference: null,
+};
+// Wrapped by another node, no value of its own, or behind an option that lib/parse.js leaves off.
+const NOT_A_VALUE = /^(?:Expression|Literal|ExpressionStatement|JSXExpressionContainer|JSXMemberExpression|TSTypeCastExpression|TSEmptyBodyFunctionExpression|JSXSpreadChild|TSExpressionWithTypeArguments|TSInterfaceHeritage|TSClassImplements|DirectiveLiteral|InterpreterDirective|\w*TypeAnnotation|\w*Type|TSTypeLiteral|TS(?:Literal|TemplateLiteral)Type)$/;
+const known = new Set([...readFileSync(new URL('../vendor/babel-parser/index.cjs', import.meta.url), 'utf8').matchAll(/["'](\w*(?:Expression|Literal)|Identifier|Super|MetaProperty|JSXElement|JSXFragment|TopicReference)["']/g)].map((m) => m[1]).filter((k) => !NOT_A_VALUE.test(k)));
+const untold = [...known].filter((k) => !(k in KINDS));
+const say = (good, name, got) => { if (!good) failed++; console.log(`${good ? 'PASS' : 'FAIL'}  ${name}${good ? '' : `  (${got})`}`); };
+say(known.size > 20 && !untold.length, 'starts: the table below names every kind of expression in the parser', untold.join(', ') || known.size);
+function startsOf(code, file = 'a.jsx') {
+  const root = join(base, String(++count));
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, file), `import { ext, Ext } from 'some-package';\nlet n = 1;\nasync function* all() { const v = ${code}; }`);
+  const flow = new Flow(root, [file]);
+  const f = flow.open(file);
+  if (!f) return null;
+  return flow.starts(f.program.body[2].body.body[0].declarations[0].init, f);
+}
+for (const [kind, row] of Object.entries(KINDS)) {
+  if (!row) continue;
+  const open = row.includes('open');
+  const file = row.find((x) => /^a\./.test(x));
+  for (const code of [row[0], `(${row[0]} || 'a')`, `(n ? 'a' : ${row[0]})`, ...(open ? [`('a' + ${row[0]})`, `\`a\${${row[0]}}\``] : [])]) {
+    const got = startsOf(code, file);
+    say(!!got?.length && got.some((s) => s.k === 'unknown') === open, `starts: ${kind}, as ${code}`, got ? got.map((s) => s.k).join(', ') || 'no start' : 'not read');
+  }
+}
+// A value that only leads back to itself, and one that a loop fills.
+for (const [name, code, want] of [['a name set only from itself', "(() => { let a; a = a.next; return a || 'x'; })()", 'unknown'], ['a word that a loop makes longer', "(() => { let a = ''; for (;;) a = a.trim() + 'x'; return a; })()", 'fixed']]) {
+  const got = startsOf(code)?.map((s) => s.k).join(', ');
+  say(got.split(', ').includes('unknown') === (want === 'unknown') && got !== '', `starts: ${name}`, got);
+}
+
+// The same hole at each place where a value does harm, beside a value that is written in the code.
+const BODY = (code) => `import express from 'express'; import pg from 'pg'; import { exec } from 'node:child_process'; import { Filter } from 'some-filter'; import { ext } from 'some-package';\nconst db = new pg.Pool(); const app = express();\nclass Kept { static limit = '10'; get word() { return 'a'; } }\napp.post('/a', async (req, res) => { ${code} });`;
+const FILTERED = 'const q = new Filter(req.body.x).parse();';
+const YEAR = 'const q = { v: new Date().getFullYear() };';
+const PLACES = {
+  'sql-concat': ['db.query(`SELECT * FROM t WHERE ${Q}`)', 'db.query("SELECT * FROM t WHERE " + Q)', 'db.query(`SELECT * FROM t WHERE ${Q || "true"}`)'],
+  'shell-exec': ['exec("convert " + Q)', 'exec(`convert ${Q || "a"}`)'],
+  'dynamic-eval': ['eval(Q || "1")'],
+  'html-sink': ["document.body.innerHTML = Q || ''", 'document.body.innerHTML = `<b>${Q}</b>`'],
+  'unsafe-url-scheme': ["res.redirect(Q || '/')", "location.href = Q || '/'", "res.redirect(ok ? Q : '/')"],
+};
+const quietOf = (code) => said({ 'src/a.js': BODY(code) });
+for (const [check, list] of Object.entries(PLACES)) for (const place of list) {
+  const got = quietOf(`${FILTERED} ${place.replace('Q', 'q.v')};`);
+  say(got.some((x) => x.startsWith(`${check} hand`)), `${check}: ${place}, of a class from a package`, got.join(', ') || 'nothing');
+  const twin = quietOf(`${YEAR} ${place.replace('Q', 'q.v')};`);
+  say(!twin.length, `${check}: ${place}, of a year`, twin.join(', '));
+}
+// Parts that a call, a loop or an object adds: each with a twin that adds only words of the code.
+const ADDED = {
+  'what replace() puts in': ["'a'.replace(/a/, () => V)"], 'what catch() answers with': ["await Promise.resolve('a').catch(() => V)"], 'what Array.from() makes': ['Array.from({ length: 2 }, () => V)[0]'], 'what ||= puts in': ["(() => { let a = ''; return (a ||= V); })()"],
+  'a getter': ['({ get v() { return V; } }).v'], 'a list taken apart into names': ["(() => { let a = 'a'; [a] = [V]; return a; })()"], 'a loop over a name that was there': ["(() => { let a = 'a'; for (a of [V]) {} return a; })()"], 'what splice() puts in': ["(() => { const a = ['a']; a.splice(0, 0, V); return a[0]; })()"],
+  'what is put on a class': ["(() => { class K { static q = 'a'; } K.q = V; return K.q; })()"], 'the last of a long list': [`[${"'a',".repeat(210)}V].join('')`], 'what a reducer adds': ["['a'].reduce((all, x) => all + V, '')"],
+  'a value out of Object.entries()': ["Object.entries({ a: { v: V } }).map(([, one]) => one.v).join('')"], 'a name out of Object.entries()': ["(() => { const o = {}; o[V] = 1; return Object.entries(o).map(([k]) => k).join(''); })()"], 'the names of an object that is filled': ["(() => { const o = {}; o[V] = 1; return Object.keys(o).join(''); })()"],
+  'what Object.fromEntries() makes': ["Object.fromEntries([['a', { v: V }]]).a.v"], 'what a Map gives by a fixed name': ["(() => { const m = new Map(); m.set('a', { v: V }); return m.get('a').v; })()"], 'what a Map gives by any name': ["(() => { const m = new Map(); m.set('a', { v: V }); return m.get(app.name).v; })()"],
+  'what a Map was made with': ["new Map([['a', { v: V }]]).get('a').v"], 'a loop over a Map': ["(() => { const m = new Map(); m.set('a', { v: V }); let all = ''; for (const [, one] of m) all += one.v; return all; })()"], 'the keys of a Map': ["(() => { const m = new Map(); m.set(V, 1); return [...m.keys()].join(''); })()"],
+  'the values of a Map': ["(() => { const m = new Map(); m.set('a', { v: V }); return [...m.values()].map((one) => one.v).join(''); })()"], 'what Promise.allSettled() gives': ["(await Promise.allSettled([Promise.resolve(V)]))[0].value"], 'the entries of a list': ["[...[V].entries()].map(([, one]) => one).join('')"],
+};
+for (const [name, [code]] of Object.entries(ADDED)) for (const [value, want] of [['req.body.x', true], ["'b'", false]]) {
+  const got = quietOf(`db.query("SELECT * FROM t WHERE " + ${code.replace(/\bV\b/, value)});`);
+  say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: ${name}, ${want ? 'from the request' : 'a word of the code'}`, got.join(', ') || 'nothing');
+}
+// What fills a list, a Set, a Map or an object may stand at another place than the name that is read.
+const RUN = (loop) => `${loop} { await db.query(\`select * from \${x}\`); }`;
+const FILLS = [['a Set', 'new Set()', 'add(V)', 'for (const x of H)'], ['a Map', "new Map()", "set('a', V)", 'for (const x of H.values())'], ['the keys of a Map', 'new Map()', 'set(V, 1)', 'for (const x of H.keys())'], ['a list', '[]', 'push(V)', 'for (const x of H)']];
+const SOMEWHERE = {
+  'in a method, for a field of the class': (init, put, loop, v) => [`class C { held = ${init}; keep(t) { this.held.${put('t')}; } async run() { ${RUN(loop('this.held'))} } }\nconst c = new C(); app.post('/a', async (req, res) => { c.keep(${v}); await c.run(); res.end(); });`],
+  'in a method, for a private field': (init, put, loop, v) => [`class C { #held = ${init}; keep(t) { this.#held.${put('t')}; } async run() { ${RUN(loop('this.#held'))} } }\nconst c = new C(); app.post('/a', async (req, res) => { c.keep(${v}); await c.run(); res.end(); });`],
+  'in a method, for what the constructor made': (init, put, loop, v) => [`class C { constructor() { this.held = ${init}; } keep(t) { const h = this.held; h.${put('t')}; } async run() { ${RUN(loop('this.held'))} } }\nconst c = new C(); app.post('/a', async (req, res) => { c.keep(${v}); await c.run(); res.end(); });`],
+  'in a function it is handed to': (init, put, loop, v) => [`function fill(h, t) { h.${put('t')}; } app.post('/a', async (req, res) => { const held = ${init}; fill(held, ${v}); ${RUN(loop('held'))} res.end(); });`],
+  'through a second name': (init, put, loop, v) => [`app.post('/a', async (req, res) => { const held = ${init}; const other = held; other.${put(v)}; ${RUN(loop('held'))} res.end(); });`],
+  'in a file that takes it in': (init, put, loop, v) => [`export const held = ${init}; app.post('/a', async (req, res) => { ${RUN(loop('held'))} res.end(); });`, `import express from 'express'; import { held } from './a.js'; const r = express.Router(); r.post('/b', (req, res) => { held.${put(v)}; res.end(); }); export default r;`],
+  'in a method of the object that holds it': (init, put, loop, v) => [`const store = { held: ${init}, keep(t) { this.held.${put('t')}; } }; app.post('/a', async (req, res) => { store.keep(${v}); ${RUN(loop('store.held'))} res.end(); });`],
+};
+for (const [where, write] of Object.entries(SOMEWHERE)) for (const [what, init, put, loop] of FILLS) for (const [value, want] of [['req.body.t', true], ["'users'", false]]) {
+  const [one, two] = write(init, (v) => put.replace('V', v), (h) => loop.replace('H', h), value);
+  const got = said({ 'src/a.js': `import express from 'express'; import pg from 'pg'; const db = new pg.Pool(); const app = express(); app.use(express.json());\n${one}`, ...(two ? { 'src/b.js': two } : {}) });
+  say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: ${what} filled ${where}, ${want ? 'from the request' : 'with a word of the code'}`, got.join(', ') || 'nothing');
+}
+for (const code of ["this.state = { t: {}, n: 0 }; } go() { this.state.n = 1; ext(this.state.n); }", "this.state = { t: {}, n: [] }; } go() { ext(this.state.n); }"]) {
+  const got = quietOf(`class C { constructor() { ${code} async run() { await db.query(\`select * from \${this.state.t.v}\`); } }`);
+  say(got.some((x) => x.startsWith('sql-concat')), 'sql-concat: a field of the state that nothing is seen to fill, beside one that is', got.join(', ') || 'nothing');
+}
+for (const [where, write] of Object.entries({
+  'set on the instance': (v) => [`class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }\nconst c = new C(); app.post('/a', async (req, res) => { c.t = ${v}; await c.run(); res.end(); });`],
+  'given by Object.assign() to the instance': (v) => [`class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }\nconst c = new C(); app.post('/a', async (req, res) => { Object.assign(c, { t: ${v} }); await c.run(); res.end(); });`],
+  'put in a list of the instance': (v) => [`class C { t = ['users']; async run() { ${RUN('for (const x of this.t)')} } }\nconst c = new C(); app.post('/a', async (req, res) => { c.t.push(${v}); await c.run(); res.end(); });`],
+  'set in another file': (v) => [`export class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }`, `import express from 'express'; import { C } from './a.js'; const c = new C(); const r = express.Router(); r.post('/b', async (req, res) => { c.t = ${v}; await c.run(); res.end(); }); export default r;`],
+  'set on an instance that a function is given': (v) => [`class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }\nfunction prepare(one, t) { one.t = t; }\nconst c = new C(); app.post('/a', async (req, res) => { prepare(c, ${v}); await c.run(); res.end(); });`],
+})) for (const [value, want] of [['req.body.t', true], ["'orders'", false]]) {
+  const [one, two] = write(value);
+  const got = said({ 'src/a.js': `import express from 'express'; import pg from 'pg'; const db = new pg.Pool(); const app = express(); app.use(express.json());\n${one}`, ...(two ? { 'src/b.js': two } : {}) });
+  say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: a field ${where}, ${want ? 'from the request' : 'a word of the code'}`, got.join(', ') || 'nothing');
+}
+for (const [name, code, want] of [['a parameter that the address is asked to have', "new URL(req.url, 'http://a.example').searchParams.has(req.body.x)", false], ['has() of something that is not followed', 'req.app.known.has(req.body.x)', true]]) {
+  const got = quietOf(`db.query("SELECT * FROM t WHERE " + ${code});`);
+  say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: ${name}`, got.join(', ') || 'nothing');
+}
+// An object or a list of the code that is handed to what is not followed may be changed there; one that is only read may not.
+const HANDED = {
+  '[conf].map(({ s }) => { ext(s); return s; })[0]': { changed: ['ext(conf)'], read: ['for (const { s } of [conf]) ext(s)', 'const { s } = conf; ext(s)'] },
+  'conf.s': { changed: ["ext.set(conf, 's', req.body.v)", 'ext.merge(conf, req.body)', 'ext(conf)', '[conf].forEach((c) => { c.s = req.body.v; })', 'for (const c of [conf]) c.s = req.body.v', "Object.defineProperty(conf, 's', { value: req.body.v })", 'Object.defineProperties(conf, { s: { value: req.body.v } })', "Reflect.set(conf, 's', req.body.v)", "conf.__defineGetter__('s', () => req.body.v)", 'Object.setPrototypeOf(conf, req.body)', 'function fill() { this.s = req.body.v; } fill.call(conf)', 'const held = { conf }; held.conf.s = req.body.v', 'const held = { conf }; ext(held)', 'const all = []; all.push(conf); all[0].s = req.body.v', 'const other = ok ? conf : null; other.s = req.body.v', 'const frozen = ext.same(conf); frozen.s = req.body.v', 'const give = () => conf; give().s = req.body.v', 'req.app.conf = conf', 'const { ...rest } = { conf }; rest.conf.s = req.body.v'],
+    read: ['res.json(conf)', 'console.log(conf)', 'JSON.stringify(conf)', 'Object.keys(conf).length', 'const copy = { ...conf }; copy.s = req.body.v', 'Object.assign({}, conf, req.body)', 'ext(conf.s)', 'ext(`${conf.s}`)', 'const held = { conf }; res.json(held)', 'const show = (c) => c.s; show(conf)', 'if (conf) res.end()', "[conf].map((c) => c.s).join('')", 'structuredClone(conf).s = req.body.v', 'Object.prototype.hasOwnProperty.call(conf, req.body.v)', 'useEffect(() => { res.end(); }, [conf])', 'useMemo(() => 1, [conf, ok])'] },
+  'conf.a.s': { changed: ["ext.set(conf.a, 's', req.body.v)", 'const copy = { ...conf }; copy.a.s = req.body.v'], read: ['ext(conf.b)', 'ext(conf.a.s)'] },
+  'conf.join()': { changed: ['Array.prototype.push.call(conf, req.body.v)', 'Reflect.apply(conf.push, conf, [req.body.v])', 'ext(conf)'], read: ['conf.includes(req.body.v)', 'conf.map((x) => ext(x))', 'new Set(conf).add(req.body.v)', '[...conf].push(req.body.v)', 'conf.slice().push(req.body.v)'] },
+};
+const MADE = { '[conf].map(({ s }) => { ext(s); return s; })[0]': "{ s: 'id' }", 'conf.s': "{ s: 'id' }", 'conf.a.s': "{ a: { s: 'id' }, b: { s: 'x' } }", 'conf.join()': "['id']" };
+for (const [asked, sides] of Object.entries(HANDED)) for (const [side, list] of Object.entries(sides)) for (const code of list) {
+  const got = said({ 'src/a.js': `import express from 'express'; import pg from 'pg'; import { ext } from 'some-package'; const db = new pg.Pool(); const app = express(); app.use(express.json());\nconst conf = ${MADE[asked]};\napp.post('/c', (req, res) => { ${code}; res.end(); });\napp.get('/a', async (req, res) => { res.json(await db.query('select * from t order by ' + ${asked})); });` });
+  say(got.some((x) => x.startsWith('sql-concat')) === (side === 'changed'), `sql-concat: ${asked} after ${code}, which ${side === 'changed' ? 'may change it' : 'only reads it'}`, got.join(', ') || 'nothing');
+}
+for (const [name, code] of [['a list that a package may fill', "const held = []; ext(held, req.body.x);"], ['a list that nothing is seen to fill', 'const held = [];'], ['a list in an object that has another field filled', "const at = { held: [], n: 0 }; at.n = 1; const { held } = at;"]]) {
+  const got = quietOf(`${code} ${RUN('for (const x of held)')}`);
+  say(got.some((x) => x.startsWith('sql-concat')), `sql-concat: ${name}`, got.join(', ') || 'nothing');
+}
+for (const [name, code] of [['a parser of a package, given a fixed word', "ext.parse('a')"], ['a call of a package named like one of the language', "format('a')"], ['a map through a function of a package', "['a'].map(ext).join('')"], ['then() with a function of a package', "await Promise.resolve('a').then(ext)"], ['exec() of something that is no pattern', "ext.exec('a')"]]) {
+  const got = said({ 'src/a.js': BODY(`db.query("SELECT * FROM t WHERE " + ${code});`).replace('{ ext }', '{ ext, format }') });
+  say(got.some((x) => x.startsWith('sql-concat')), `sql-concat: ${name}`, got.join(', ') || 'nothing');
+}
+is('shell: options spread after shell: false', { 'src/a.js': "import { spawn } from 'node:child_process';\nexport const run = (req, options) =>\n spawn(req.body.cmd, [], { shell: false, ...options });" }, 'shell-exec problem src/a.js:3');
+is('shell: options spread before it', { 'src/a.js': "import { spawn } from 'node:child_process';\nexport const run = (req, options) =>\n spawn(req.body.cmd, [], { ...options, shell: false });" }, []);
+is('redirect: an address whose host is the base', { 'src/a.js': BODY("res.redirect(new URL('/x', req.query.to).toString());") }, 'unsafe-url-scheme problem src/a.js:4');
+is('redirect: the same with a base of the code', { 'src/a.js': BODY("res.redirect(new URL('/x', 'https://example.com').toString());") }, []);
+is('redirect: a first part that may be empty', { 'src/a.js': BODY("const at = process.env.BASE || '';\nres.redirect(`${at}${req.query.to}`);") }, 'unsafe-url-scheme problem src/a.js:5');
 
 rmSync(base, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');

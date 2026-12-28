@@ -73,11 +73,19 @@ import { byHand as leftToPerson } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
 import { expressRoutes } from '../lib/handlers.js';
 import { sentNames } from '../lib/standing.js';
-import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
+import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, opensSession, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
-import { programFor, sitesFor } from '../lib/proofs.js';
+import { callerFor, eachFrom, everyPlace, bestOf, programFor, sitesFor } from '../lib/proofs.js';
 
 const NO_COOKIE = 'whoever calls is known by a header that a browser never sends by itself';
+const NOBODY = 'nothing on the way to it reads a cookie, so what another site sends carries the rights of nobody';
+const SIGNS_IN = 'it reads no cookie, and it hands one to whoever sends the request: a page on another site can sign a visitor in to an account that is not theirs';
+// Why no other site can use the caller's rights here: proved, or the reason to ask a person.
+const forged = (follow, way, w) => {
+  if (knownByCookie(follow, way.home, way.r, way.uses, way.ctx) !== 'no') return {};
+  if (everyPlace(way.ctx, w, (k) => callerFor(follow, way, k))?.proof) return { proof: NO_COOKIE };
+  return opensSession(follow.reach(way.ctx, [way.r.handler.from, way.r.handler.to])) ? { why: SIGNS_IN } : { proof: NOBODY };
+};
 const TEST = outsideRoutes(TESTS);
 export const CHECK = 'csrf';
 // What another site can still do where the cookie is not sent along with a
@@ -483,12 +491,14 @@ export function run(root) {
         const w = writesIn(ctx, from, to);
         if (w < 0 || !authenticatedAt(r, uses, tokens, w)) continue;
         const quiet = new Quiet({ check: 'csrf', file, line: r.line, route: `${r.method} ${r.path}` });
-        if (quiet.weigh(programFor(follow, ctx, from, w)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
+        const each = eachFrom(from, to, (k) => writesIn(ctx, k, to));
+        const other = forged(follow, { r, ctx, home, uses }, each);
+        if (quiet.weigh(everyPlace(ctx, each, (k) => programFor(follow, ctx, from, k))) || quiet.proof(!!other.proof, other.proof, { file: ctx.file, line: tokens[from].line })) continue;
         const locations = [{ file, line: r.line }, ...(ctx !== home || tokens[w].line !== r.line ? [{ file: ctx.file, line: tokens[w].line }] : [])];
         const said = reads({ path: r.path, file }, { file: ctx.file, line: tokens[w].line }, locations);
         const little = mild(ctx, r);
         if (sameSiteOf(follow, proj) === 'strict') leftToPerson(said, HELD_BACK.strict);
-        else if (little) leftToPerson(said, little);
+        else if (other.why ?? little) leftToPerson(said, other.why ?? little);
         quiet.tell(said);
         continue;
       }
@@ -497,8 +507,10 @@ export function run(root) {
       const reach = follow.reach(ctx, [from, to]);
       const wrote = writesIn(ctx, from, to);
       const quiet = new Quiet({ check: 'csrf', file, line: r.line, route: `${r.method} ${r.path}` });
-      const at = wrote < 0 ? to : wrote;
-      if (quiet.weigh(sitesFor(follow, { r, ctx, home, uses }, at)) || quiet.weigh(programFor(follow, ctx, from, at)) || quiet.proof(knownByCookie(follow, home, r, uses, ctx) === 'no', NO_COOKIE, { file: ctx.file, line: tokens[from].line })) continue;
+      const each = wrote < 0 ? [to] : eachFrom(from, to, (k) => writesIn(ctx, k, to));
+      const other = forged(follow, { r, ctx, home, uses }, each);
+      if (quiet.weigh(everyPlace(ctx, each, (k) => bestOf(sitesFor(follow, { r, ctx, home, uses }, k), programFor(follow, ctx, from, k)))) || quiet.proof(!!other.proof, other.proof, { file: ctx.file, line: tokens[from].line })) continue;
+      if (other.why) { signs.push([{ ...r, ctx }, other.why]); continue; }
       if (guarded || quiet.seen) { signs.push([{ ...r, ctx }, quiet.seen ?? 'a guard against forged requests is named in it, and that it refuses one was not followed']); continue; }
       const asked = !letsEverySite(follow, proj);
       if (asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)) { later.push(r); continue; }

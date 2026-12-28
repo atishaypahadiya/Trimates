@@ -42,7 +42,7 @@ import { follower } from '../lib/follow.js';
 import { aboutWrite, heldToCaller, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
 import { projectOf } from '../lib/refs.js';
 import { Quiet } from '../lib/quiet.js';
-import { adminFor, heldToThem } from '../lib/proofs.js';
+import { adminFor, everyPlace, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'client-derived-value';
 export const REASONS = quiet(CHECK, {
@@ -609,7 +609,7 @@ export function run(root) {
       const ctx = follow.own(file, text, tokens);
       const who = restrictedTo(follow, ctx, from, found[0].w.at);
       const quiet = new Quiet({ check: 'client-derived-value', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses: appUses }, found[0].w.at, named || who === 'admin'))) continue;
+      if (quiet.weigh(everyPlace(ctx, found.map((h) => h.w.at), (k) => adminFor(follow, { r, ctx, home: ctx, uses: appUses }, k, named || who === 'admin')))) continue;
       const near = { money: takesMoney(follow, projectOf(root, file) ?? '.'), runs: middlewareOf(r, appUses).some((m) => m.name && RUNS_IT.test(m.name)) };
       const words = new Map(found.map((h) => [h, whoseWord(follow, ctx, r, h, near)]));
       const wrong = found.filter((h) => words.get(h) === null);

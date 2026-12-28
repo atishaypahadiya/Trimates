@@ -20,7 +20,7 @@ import { handlerOf, keyOf, ownRoutes } from '../lib/rows.js';
 import { follower } from '../lib/follow.js';
 import { layersOn, layersBefore, limits, notBuilt, NOT_BUILT } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
-import { closedFor } from './unauthenticated-read.js';
+import { shutAt, closedFor } from './unauthenticated-read.js';
 import { TESTY } from './secret-in-url.js';
 
 export const CHECK = 'mail-relay';
@@ -52,8 +52,9 @@ export function run(root) {
       const h = handlerOf(r, file, read.tokens, flow);
       if (!h) continue;
       judged++;
-      const mail = mailsIn(h, flow).find((m) => sent(m.to, m.f).length && m.says.some((n) => sent(n, m.f).some((s) => !ABOUT.test(s.field ?? ''))));
-      if (!mail) continue;
+      const mails = mailsIn(h, flow).filter((m) => sent(m.to, m.f).length && m.says.some((n) => sent(n, m.f).some((s) => !ABOUT.test(s.field ?? ''))));
+      if (!mails.length) continue;
+      const mail = mails.find((m) => !shutAt(follow, ctx, r, uses, h, m.node).some((held) => held?.proof)) ?? mails[0];
       const quiet = new Quiet({ check: 'mail-relay', file, line: r.line, route: `${r.method} ${r.path}` });
       const closed = closedFor(quiet, follow, ctx, r, uses, h, mail.node);
       if (closed === false) continue;

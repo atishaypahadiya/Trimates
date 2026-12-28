@@ -49,7 +49,7 @@ import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
 import { NOT_BUILT, behind, boundTo, guessable, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
-import { adminFor, limitFor, limitIn, programFor } from '../lib/proofs.js';
+import { adminFor, eachFrom, everyPlace, limitFor, limitIn, bestOf, programFor } from '../lib/proofs.js';
 
 // Where a password or a code is first tried, or the end of the handler.
 const firstTry = (tokens, from, to) => callsIn(tokens, from, to).find((c) => /^(?:compare(?:Sync)?|verify\w*|sign_?in\w*|sign_?up\w*|log_?in\w*|authenticate\w*|send\w*)$/i.test(c.name))?.at ?? to;
@@ -1075,8 +1075,9 @@ export function run(root, { only = null } = {}) {
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
       const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       const costly = isAuth ? null : costlyIn(tokens, from, to);
+      const places = costly ? eachFrom(from, to, (k) => costlyIn(tokens, k, to)?.at ?? null) : isAuth ? eachFrom(from, to, (k) => firstTry(tokens, k, to)) : [];
       quiet.about.check = isAuth ? 'auth-rate-limit' : 'costly-unlimited';
-      if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(limitIn(follow, ctx, from, costly?.at ?? firstTry(tokens, from, to))))) continue;
+      if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(everyPlace(ctx, places, (k) => limitIn(follow, ctx, from, k))))) continue;
       const counted = (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
       const first = counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null);
       quiet.sign(first, 'something in it looks like a limit, and that tries are counted and refused was not followed');
@@ -1092,7 +1093,7 @@ export function run(root, { only = null } = {}) {
       const c = costly;
       if (!c) continue;
       const who = restrictedTo(follow, ctx, from, c.at);
-      if (quiet.weigh(adminFor(follow, { r, ctx, home: ctx, uses }, c.at, who === 'admin' || mw.some((m) => m.name && ADMIN.test(m.name)))) || quiet.weigh(programFor(follow, ctx, from, c.at))) continue;
+      if (quiet.weigh(everyPlace(ctx, places, (k) => bestOf(adminFor(follow, { r, ctx, home: ctx, uses }, k, who === 'admin' || mw.some((m) => m.name && ADMIN.test(m.name))), programFor(follow, ctx, from, k))))) continue;
       const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
       const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
         costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),

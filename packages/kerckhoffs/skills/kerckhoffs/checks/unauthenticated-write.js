@@ -46,7 +46,7 @@ import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
-import { asksForCaller, callerFor, programFor } from '../lib/proofs.js';
+import { asksForCaller, bestOf, callerFor, programFor } from '../lib/proofs.js';
 
 const TEST = outsideRoutes(TESTS);
 export const CHECK = 'unauthenticated-write';
@@ -101,6 +101,25 @@ function firstWrite(ctx, from, to) {
     }
   }
   return -1;
+}
+
+// A proof for the first write says nothing of the next: if (user) await log.create(), and then an update
+// for everyone. The first place that writes, or may, and that a stranger still gets to; or null.
+function leftOpen(follow, way, w) {
+  const { ctx, r: { handler: { from, to } } } = way;
+  const { tokens } = ctx;
+  const at = new Map();
+  for (let i = firstWrite(ctx, from, to); i >= 0; i = firstWrite(ctx, i + 1, to)) if (i !== w && onStore(ctx, from, i)) at.set(i, 'writes');
+  const writes = new Map();
+  const leads = (b) => { const key = `${b.ctx.file}:${b.range[0]}`; if (!writes.has(key)) { const i = firstWrite(b.ctx, ...b.range); writes.set(key, i >= 0 && onStore(b.ctx, b.range[0], i)); } return writes.get(key); };
+  for (const c of callsIn(tokens, from, to)) {
+    if (c.at === w || at.has(c.at)) continue;
+    if (c.name === 'rpc' && c.chain.length > 1) { at.set(c.at, 'runs a function of the database'); continue; }
+    const def = follow.target(ctx, c);
+    if (def?.range && !asksForCaller(follow, ctx, c) && follow.reach(def.ctx, def.range, def.within ?? null).bodies.some(leads)) at.set(c.at, 'calls what writes');
+  }
+  for (const [i, does] of [...at].sort((a, b) => a[0] - b[0])) if (!callerFor(follow, way, i)?.proof && !programFor(follow, ctx, from, i)?.proof) return { i, why: `a caller nobody knows is kept from one thing that it writes, and line ${tokens[i].line}, which ${does} too, was not seen to be kept from them` };
+  return null;
 }
 
 const readsSession = (tokens, from, to, req) => flat(tokens, from, to).some((t, k, all) =>
@@ -319,7 +338,9 @@ export function run(root) {
       const layers = layer ? [layer] : r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
       const quiet = new Quiet({ check: 'unauthenticated-write', file, line: r.line, route: `${r.method} ${r.path}` });
       const way = { r, ctx, home, uses, layer };
-      if (quiet.weigh(callerFor(follow, way, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
+      const held = [callerFor(follow, way, w), programFor(follow, ctx, from, w)];
+      const left = held.some((h) => h?.proof) ? leftOpen(follow, way, w) : null;
+      if (left) { quiet.sign(true, left.why); at = { ctx, from, w: left.i }; } else if (quiet.weigh(bestOf(...held))) continue;
       quiet.sign(layer === null, 'it is made by a function whose code was not found');
       quiet.sign(layers.some(asksWho), 'a layer in front of it looks like a check of who is calling');
       const asks = asksAnyone(here >= 0 ? follow.reach(ctx, [from, w]) : reach);
@@ -345,11 +366,13 @@ export function run(root) {
       const reads = readsSession(tokens, from, to, req);
       if (r.method === 'POST' && !reads) continue;
       const ctx = follow.own(file, text, tokens);
-      const w = firstWrite(ctx, from, to);
+      let w = firstWrite(ctx, from, to);
       if (w < 0) continue;
       judged++;
       const quiet = new Quiet({ check: 'unauthenticated-write', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(callerFor(follow, { r, ctx, home, uses }, w)) || quiet.weigh(programFor(follow, ctx, from, w))) continue;
+      const held = [callerFor(follow, { r, ctx, home, uses }, w), programFor(follow, ctx, from, w)];
+      const left = held.some((h) => h?.proof) ? leftOpen(follow, { r, ctx, home, uses }, w) : null;
+      if (left) { quiet.sign(true, left.why); w = left.i; } else if (quiet.weigh(bestOf(...held))) continue;
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line, column: tokens[w].column };
       const locations = write.line === route.line ? [route] : [route, write];

@@ -84,6 +84,7 @@ csrf.js	subject	!authenticatedAt(r, uses, tokens, w)
 csrf.js	elsewhere	r.method === 'GET'
 csrf.js	subject	!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method)
 csrf.js	subject	!authenticatedAt(r, uses, tokens, to)
+csrf.js	elsewhere	other.why
 csrf.js	elsewhere	guarded
 csrf.js	elsewhere	quiet.seen
 csrf.js	subject	asked && !['POST', 'ALL'].includes(r.method) && !overridesMethod(follow, proj)
@@ -254,7 +255,7 @@ mail-relay.js	subject	!/send|mail/i.test(flow.text(file) ?? '')
 mail-relay.js	gap	!read
 mail-relay.js	subject	r.method === 'GET' && r.kind !== 'action'
 mail-relay.js	subject	!h
-mail-relay.js	subject	!mail
+mail-relay.js	subject	!mails.length
 mail-relay.js	elsewhere	closed === false
 mail-relay.js	subject	!o
 mass-assignment.js	subject	t.type !== 'name'
@@ -285,7 +286,6 @@ password-hash-sent.js	subject	!best
 pii-in-url.js	scope	TESTY.test(file)
 pii-in-url.js	gap	text.length > MAX
 pii-in-url.js	gap	(always)
-pii-in-url.js	subject	q.reach === 'body'
 pii-in-url.js	subject	!expr
 privilege-columns.js	subject	!t.rls.on
 privilege-columns.js	subject	!hits.size
@@ -374,7 +374,9 @@ ssrf.js	subject	!calls.length
 unauthenticated-read.js	gap	!read
 unauthenticated-read.js	subject	r.kind === 'action' ? false : r.method !== 'GET'
 unauthenticated-read.js	subject	!h
-unauthenticated-read.js	subject	!best
+unauthenticated-read.js	subject	!cells.length
+unauthenticated-read.js	subject	!kinds.size
+unauthenticated-read.js	subject	!all.length
 unauthenticated-read.js	elsewhere	closed === false
 unauthenticated-read.js	elsewhere	best.as
 unauthenticated-write.js	gap	!read

@@ -6,7 +6,7 @@ import { closing, flat, isName, isPunct, parts } from './js.js';
 import { callsIn, expressionEnd } from './follow.js';
 import { projectOf } from './refs.js';
 import { authMiddleware, authenticatedAt, middlewareOf } from './routes.js';
-import { asksWho, before, boundTo, callerKnown, holding, layersBefore, layersOn, limits, provedByProgram, textsOf, turnsOthersAway } from './guards.js';
+import { asksWho, before, bodyEnd, boundTo, callerKnown, holding, layersBefore, layersOn, limits, provedByProgram, textsOf, turnsOthersAway } from './guards.js';
 
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 // What a function shows is asked by every route that calls it, and is one answer.
@@ -24,6 +24,38 @@ const isOne = (t, list) => list.some((p) => isPunct(t, p));
 const spot = (ctx, k) => ({ file: ctx.file, line: ctx.tokens[k]?.line });
 const yes = (ctx, k, says) => ({ proof: true, at: spot(ctx, k), says });
 const seems = (at, says) => ({ proof: false, at, says });
+
+// The first of several answers that is a proof, or else the first sign.
+export const bestOf = (...answers) => answers.find((a) => a?.proof) ?? answers.find(Boolean) ?? null;
+
+// A proof for one place in a route says nothing of the next: a refusal that stands in a branch keeps nobody
+// from what comes after the branch. Proved only where it is proved for every place.
+export function everyPlace(ctx, places, prove) {
+  const all = [...new Set(places)].sort((a, b) => a - b).map((k) => [k, prove(k)]);
+  const open = all.find(([, got]) => !got?.proof);
+  if (!open) return all[0]?.[1] ?? null;
+  return all.some(([, got]) => got?.proof) ? seems(spot(ctx, open[0]), 'one place in it is held to this, and that the next is too was not seen') : open[1];
+}
+
+// Where a handler does something for whoever calls: it writes, runs a function of the database, or answers with
+// anything but a refusal. A check at the end of a handler says nothing of what was done before it.
+export function acts(ctx, from, to) {
+  const { tokens } = ctx;
+  const refusal = (a, b) => tokens.slice(a, b + 1).some((t) => t.type === 'num' && /^[45]\d\d$/.test(t.value));
+  const got = callsIn(tokens, from, to).filter((c) => {
+    if (!dot(tokens[c.at - 1])) return false;
+    if (/^(?:insert|update|upsert|delete|remove|destroy|create)(?:One|Many)?$|^(?:rpc|save)$/.test(c.name) || /^(?:query|execute|exec|run|raw)$/.test(c.name) && /^\s*(?:with|insert|update|delete|merge|truncate)\b/i.test(tokens[c.args[0]]?.value ?? '')) return true;
+    return /^(?:json|send|sendFile|render|download)$/.test(c.name) && !refusal(c.start, c.args[1]);
+  }).map((c) => c.at);
+  return got.length ? got : [to];
+}
+
+// Every index that find gives from a on, up to b; b itself, which stands for the end, only where there is no other.
+export function eachFrom(a, b, find) {
+  const got = [];
+  for (let next = a, k = find(next); k !== null && k >= next && k <= b; k = find(next)) { got.push(k); next = k + 1; }
+  return got.length > 1 ? got.filter((k) => k < b) : got;
+}
 
 const SESSIONS = /^(?:next-auth|@auth\/|@clerk\/|@supabase\/|better-auth|iron-session|lucia|@workos-inc\/authkit|@kinde-oss\/|@auth0\/|@stackframe\/|supertokens)/;
 const TOKENS = /^(?:jsonwebtoken|jose|@tsndr\/cloudflare-worker-jwt|firebase-admin|google-auth-library|paseto)/;
@@ -248,8 +280,7 @@ function within(follow, ctx, from, w) {
   for (let k = from; k < w; k++) {
     if (!isName(tokens[k], 'if') || !isPunct(tokens[k + 1], '(')) continue;
     const c = closing(tokens, k + 1);
-    let end = c < 0 ? -1 : isPunct(tokens[c + 1], '{') ? closing(tokens, c + 1) : c + 1;
-    if (end === c + 1) for (let d = 0; end < tokens.length; end++) { if (isOne(tokens[end], ['(', '[', '{'])) d++; else if (isOne(tokens[end], [')', ']', '}']) && --d < 0) break; else if (!d && isPunct(tokens[end], ';')) break; }
+    const end = c < 0 ? -1 : bodyEnd(tokens, c + 1);
     if (c < 0 || c > w || end < w || tokens.slice(k + 2, c).some((t) => isOne(t, ['||', '!', '?', ...COMPARE]))) continue;
     const init = tokens[k + 2]?.type === 'name' ? boundTo(ctx, from, k, tokens[k + 2].value) : null;
     if (tokens[k + 2]?.type === 'name' && !isOne(tokens[k + 3], [...EQUAL, ...UNEQUAL]) && (namesCaller(follow, ctx, [k + 2, c - 1]) || init && namesCaller(follow, ctx, init))) return yes(ctx, k, 'it runs only for a caller who is known');
