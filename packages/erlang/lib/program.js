@@ -11,6 +11,8 @@
 // emitted; the program exists for its symbols.
 
 import ts from 'typescript';
+import { extname } from 'node:path';
+import { resolver } from './aliases.js';
 
 export { ts };
 
@@ -31,8 +33,8 @@ const OPTIONS = {
   resolveJsonModule: false,
   jsx: ts.JsxEmit.Preserve,
   // The import aliases of Next.js and Vite templates, @/x and ~/x, for a
-  // file at the root or under src/. A project's own tsconfig paths are not
-  // read.
+  // file at the root or under src/, where the project's own configuration
+  // (lib/aliases.js) does not say.
   paths: { '@/*': [`${ROOT}/*`, `${ROOT}/src/*`], '~/*': [`${ROOT}/*`, `${ROOT}/src/*`] },
 };
 
@@ -60,6 +62,13 @@ export function build(files) {
     directoryExists: (d) => d === ROOT || [...byAbs.keys()].some((f) => f.startsWith(`${d}/`)),
     realpath: (f) => f,
   };
+  const own = resolver(files);
+  const seen = ts.createModuleResolutionCache(ROOT, (f) => f, OPTIONS);
+  host.resolveModuleNameLiterals = (names, containing, redirected, options) => names.map(({ text }) => {
+    const to = own(text, relOf(containing));
+    if (to) return { resolvedModule: { resolvedFileName: abs(to), extension: extname(to), isExternalLibraryImport: false } };
+    return ts.resolveModuleName(text, containing, options, host, seen);
+  });
   const program = ts.createProgram({ rootNames: [...byAbs.keys()], options: OPTIONS, host });
   const checker = program.getTypeChecker();
   return { program, checker, sourceFile: (rel) => program.getSourceFile(abs(rel)) };

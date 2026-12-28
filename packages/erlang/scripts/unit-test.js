@@ -39,7 +39,7 @@ function subject(files) {
   }
   return dir;
 }
-const scanOf = (dir, only = ['no-timeout']) => scan(dir, { only });
+const scanOf = (dir, only = ['no-timeout'], weigh = false) => scan(dir, { only, weigh });
 const summary = (r) => r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line} ${f.erlang.fix.kind}`).join('; ') || 'none';
 
 // expect: a list of [severity, file, line, fix kind] in report order, or [].
@@ -1196,6 +1196,14 @@ console.log('\nretry-policy: libraries and loops');
   const tryLoop = (header, wait, extra = '') => `  ${extra}${header} {\n    try {\n      return (await axios.get('http://up.test/a', { timeout: 2000 })).data;\n    } catch (err) {\n      if (attempt >= 3 || err.response?.status < 500) throw err;\n      ${wait}\n    }\n  }`;
   expectFindings('A doubling delay variable with no jitter: error, wrapped in Math.random()', { 'app.js': lp('', tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await new Promise((r) => setTimeout(r, delay)); delay *= 2;', 'let delay = 100;\n  ')) }, [['error', 'app.js', 7, 'auto']], RP);
   expectAutoFixHolds('  Math.random() * Math.min(10_000, delay) holds', { 'app.js': lp('', tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await new Promise((r) => setTimeout(r, delay)); delay *= 2;', 'let delay = 100;\n  ')) }, RP);
+  const goes = (name, body, want) => { const r = scanOf(subject({ 'app.js': lp('', body) }), RP); ok(name, r.status === 'complete' && r.findings.some((f) => f.erlang.issue === 'backoff' || /with no wait/.test(f.message)) === want, summary(r)); };
+  const asks = (first, call, onFail = '') => `  const parts = req.query.host.split('.');\n  ${first}\n    try {\n      const r = await axios.get(${call}, { timeout: 2000 });\n      if (r.data.length) return r.data[0];\n    } catch (err) { ${onFail} }\n  }`;
+  goes('A loop that asks for another name each pass is no retry', asks('for (let i = 0; i < parts.length; i++) {\n    const name = parts.slice(i).join(".");', '`http://up.test/zones?name=${name}`'), false);
+  goes('  one that takes the next address when one fails is none', asks('let at = parts[0];\n  for (let i = 1; i < 4; i++) {', 'at', 'at = parts[i];'), false);
+  goes('  one that only counts its attempts in the address is a retry', asks('for (let i = 0; i < 4; i++) {', '`http://up.test/zones?try=${i}`'), true);
+  goes('  one that goes round a short list of hosts again and again is a retry', asks('for (let i = 0; i < 9; i++) {', 'parts[i % parts.length]'), true);
+  goes('  one whose address changes only on success is a retry', "  let at = req.query.at;\n  for (let i = 0; i < 4; i++) {\n    try {\n      const r = await axios.get(at, { timeout: 2000 });\n      if (!r.data.next) return r.data;\n      at = r.data.next;\n    } catch (err) {}\n  }", true);
+  goes('  one that asks two things, one of them the same each pass, is a retry', asks('for (let i = 0; i < 4; i++) {\n    const name = parts[i];', "'http://up.test/a').then(() => axios.get(name)", ''), true);
   expectFindings('A jittered wait that does not grow: warning', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';", tryLoop('for (let attempt = 0; attempt < 4; attempt++)', 'await sleep(Math.random() * 1000);')) }, [['warning', 'app.js', 6, 'auto']], RP);
   expectFindings('A do-while with a counter capped in its condition and jittered backoff: nothing', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';", "  let attempt = 0;\n  do {\n    try {\n      return (await axios.get('http://up.test/a', { timeout: 2000 })).data;\n    } catch (err) {\n      if (err.response?.status < 500) throw err;\n      await sleep(Math.random() * Math.min(10_000, 100 * 2 ** attempt));\n    }\n    attempt++;\n  } while (attempt < 3);\n  throw new Error('down');") }, [], RP);
   expectFindings('A retry loop around a project function that calls fetch is a retry', { 'app.js': lp("import { setTimeout as sleep } from 'node:timers/promises';\nasync function up() { const r = await fetch('http://up.test/a', { signal: AbortSignal.timeout(2000) }); if (r.status >= 400 && r.status < 500) throw Object.assign(new Error('4xx'), { status: r.status }); if (!r.ok) throw new Error('5xx'); return r.json(); }", "  for (let attempt = 0; attempt < 3; attempt++) {\n    try {\n      return await up();\n    } catch (err) {\n      if (err.status) throw err;\n      await sleep(250);\n    }\n  }") }, [['error', 'app.js', 7, 'auto']], RP);
@@ -1899,6 +1907,275 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   const dir = subject({ 'big.js': `export const s = '${'x'.repeat(1024 * 1024)}';\n` });
   const r = scanOf(dir);
   ok('A file over 1 MiB is not read as source: partial, with the reason in Erlang\'s own words', r.status === 'partial' && /big\.js: not read, an error stopped it \(larger than \d+ bytes/.test(r.reason), r.reason);
+}
+
+// What is left to check by hand (lib/doubt.js).
+{
+  const APP = "import express from 'express';\nimport fs from 'node:fs';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.use(express.json());\n";
+  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent'; };
+  const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
+  const notes = "app.post('/n', async (q, r) => r.json(await prisma.note.create({ data: q.body })));\n";
+  is('no-timeout: a call a route waits for is a problem', said({ 'a.js': `${APP}app.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/a')).json()); });\n` }, 'no-timeout'), 'error');
+  is('no-timeout: one no request was seen to wait for, in a module of the server, stays a problem', said({ 'src/pay.js': "export const pay = () => fetch('https://pay.example/a');\n" }, 'no-timeout'), 'error');
+  is('no-timeout: mail a route waits for, over a transport with no time limits, is a problem', said({ 'mail.js': "import nodemailer from 'nodemailer';\nexport const mailer = nodemailer.createTransport({ host: 'smtp.example' });\n", 'a.js': `import { mailer } from './mail.js';\n${APP}app.post('/a', async (q, r) => { await mailer.sendMail({ to: q.body.to }); r.json({}); });\n` }, 'no-timeout'), 'warning');
+  is('no-timeout: a transport with its own limits is not', said({ 'mail.js': "import nodemailer from 'nodemailer';\nexport const mailer = nodemailer.createTransport({ host: 'smtp.example' , connectionTimeout: 5000, socketTimeout: 10000 });\n", 'a.js': `import { mailer } from './mail.js';\n${APP}app.post('/a', async (q, r) => { await mailer.sendMail({ to: q.body.to }); r.json({}); });\n` }, 'no-timeout'), 'silent');
+  is('no-timeout: mail nobody waits for is not', said({ 'mail.js': "import nodemailer from 'nodemailer';\nexport const mailer = nodemailer.createTransport({ host: 'smtp.example' });\n", 'a.js': `import { mailer } from './mail.js';\n${APP}app.post('/a', async (q, r) => { mailer.sendMail({ to: q.body.to }).catch(console.error); r.json({}); });\n` }, 'no-timeout'), 'silent');
+  is('no-timeout: a transport that sends nothing is not', said({ 'mail.js': "import nodemailer from 'nodemailer';\nexport const mailer = nodemailer.createTransport({ host: 'smtp.example' , jsonTransport: true });\n", 'a.js': `import { mailer } from './mail.js';\n${APP}app.post('/a', async (q, r) => { await mailer.sendMail({ to: q.body.to }); r.json({}); });\n` }, 'no-timeout'), 'silent');
+  is('no-timeout: mail through Resend that a route waits for is a problem', said({ 'a.js': `import { Resend } from 'resend';\n${APP}const box = new Resend(process.env.KEY);\napp.post('/a', async (q, r) => { await box.emails.send({ to: q.body.to }); r.json({}); });\n` }, 'no-timeout'), 'warning');
+  is('no-timeout: Resend raced against a timer is not', said({ 'a.js': `import { Resend } from 'resend';\n${APP}const box = new Resend(process.env.KEY);\napp.post('/a', async (q, r) => { await Promise.race([box.emails.send({ to: q.body.to }), new Promise((_, no) => setTimeout(no, 5000))]); r.json({}); });\n` }, 'no-timeout'), 'silent');
+  is('no-timeout: one in a browser component is by hand', said({ 'app/a/form.tsx': "'use client';\nexport default function F() { return <a onClick={() => fetch('/x')} />; }\n" }, 'no-timeout'), /^by hand: it is in code of the browser/);
+  is('no-timeout: one a server page waits for, through a component it renders, is a problem', said({ 'app/a/page.tsx': "import { Stats } from '../../ui/stats';\nexport default async function Page() { return <main><Stats /></main>; }\n", 'ui/stats.tsx': "export async function Stats() { const r = await fetch('https://pay.example/a'); return <p>{r.status}</p>; }\n" }, 'no-timeout'), 'error');
+  is('unbounded-query: all rows of a table the app adds to are a problem', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany()));\n` }, 'unbounded-query'), 'error');
+  is("unbounded-query: one owner's rows are by hand", said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { userId: q.query.user } })));\n` }, 'unbounded-query'), /^by hand: it reads the rows of one userId/);
+  is('unbounded-query: a fixed value in the filter is nobody\'s rows', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { kindId: 3 } })));\n` }, 'unbounded-query'), /^by hand: it reads only the rows whose kindId is one fixed value/);
+  is('unbounded-query: the rows of the parents a list names are by hand', said({ 'm/1.sql': 'create table posts (id int primary key);\ncreate table hooks (id int primary key, post_id int references posts(id), body text);\n', 'w.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/o', async (c) => { const ids = c.req.query('ids').split(','); const marks = ids.map(() => '?').join(', '); return c.json((await c.env.DB.prepare(`select body from hooks where post_id in (${marks})`).bind(...ids).all()).results); });\napp.post('/o', async (c) => { await c.env.DB.prepare('insert into hooks (body) values (?)').bind('x').run(); return c.json({}); });\nexport default app;\n" }, 'unbounded-query'), /^by hand: it reads the rows of one post_id/);
+  const window = (where, pre = '') => said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => { ${pre}r.json(await prisma.note.findMany({ where: { ${where} } })); });\n` }, 'unbounded-query');
+  is('unbounded-query: rows between two moments counted from the clock are by hand', window('at: { gte: new Date(now - 18e5), lt: new Date(now + 108e5) }', 'const now = Date.now(); '), /^by hand: it reads only the rows whose at comes after a moment counted from the clock/);
+  is('unbounded-query: a moment the request can set is no window', window('at: { gte: q.query.since ? new Date(q.query.since) : new Date(Date.now() - 18e5) }'), 'error');
+  is('unbounded-query: rows older than now are most of the table', window('at: { lt: new Date() }'), 'error');
+  is('unbounded-query: a number compared with a number is no window', window('size: { gte: 3 }'), 'error');
+  const since = (text, args = '') => said({ 'a.js': `import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.post('/t', async (q, r) => { await pool.query('insert into notes (body) values ($1)', [q.body.t]); r.end(); });\napp.get('/t', async (q, r) => r.json((await pool.query("${text}"${args})).rows));\n` }, 'unbounded-query');
+  is('unbounded-query: SQL that counts a moment from the clock is by hand', since("select body from notes where made_at > now() - interval '7 days'"), /^by hand: it reads only the rows whose made_at/);
+  is('unbounded-query: a moment handed to SQL is by hand', since('select body from notes where made_at >= $1', ', [new Date(Date.now() - 6e5)]'), /^by hand: it reads only the rows whose made_at/);
+  is('unbounded-query: SQL whose span the request sets is a problem', since("select body from notes where made_at > now() - $1::interval", ', [q.query.span]'), 'error');
+  is('unbounded-query: SQL that multiplies the span by the request is a problem', since("select body from notes where made_at > now() - interval '1 day' * $1", ', [q.query.days]'), 'error');
+  is('unbounded-query: a table only a seed fills is by hand', said({ 'a.js': `${APP}app.get('/n', async (q, r) => r.json(await prisma.country.findMany()));\n`, 'prisma/seed.js': 'await prisma.country.create({ data: {} });\n' }, 'unbounded-query'), /^by hand: nothing in the app was seen to add rows/);
+  is('unbounded-query: the catalogue is as long as the schema', said({ 'a.js': "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.get('/t', async (q, r) => r.json((await pool.query('select table_name from information_schema.tables')).rows));\n" }, 'unbounded-query'), 'silent');
+  const sql = 'create table users (id serial primary key);\ncreate table todos (id serial primary key, user_id int references users (id));\n';
+  is('missing-index: a foreign key nothing looks up by is by hand', said({ 'm/001.sql': sql, 'a.js': APP }, 'missing-index'), /^by hand: no query here/);
+  const CAR = "model User {\n  id String @id\n}\n"; const TRIP = "model Trip {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id])\n}\n"; const HEAD = 'datasource db {\n  provider = "postgresql"\n}\n';
+  const trips = `${APP}app.post('/t', async (q, r) => r.json(await prisma.trip.create({ data: q.body })));\napp.get('/t', async (q, r) => r.json(await prisma.trip.findMany({ where: { userId: q.query.u }, take: 20 })));\n`;
+  is('missing-index: a Prisma schema in several files is read whole', said({ 'prisma/schema.prisma': HEAD, 'prisma/car/user.prisma': CAR, 'prisma/car/trip.prisma': TRIP, 'a.js': trips }, 'missing-index'), /^warning/);
+  is('missing-index: a Prisma schema of one app among several is read', said({ 'apps/api/prisma/schema.prisma': HEAD + CAR + TRIP, 'apps/api/a.js': trips }, 'missing-index'), /^warning/);
+  ok('missing-index: one with migrations is read from them, once', scanOf(subject({ 'apps/api/prisma/schema.prisma': HEAD + CAR + TRIP, 'apps/api/prisma/migrations/1/migration.sql': 'CREATE TABLE "User" ("id" TEXT PRIMARY KEY);\nCREATE TABLE "Trip" ("id" TEXT PRIMARY KEY, "userId" TEXT REFERENCES "User"("id"));\n', 'apps/api/a.js': trips }), ['missing-index'], true).findings.every((f) => !f.where.locations[0].file.endsWith('.prisma')));
+  is('missing-index: one a query builder looks up by is a problem', said({ 'm/001.sql': sql, 'a.ts': 'export const mine = (db, id) => db.select().from(todos).where(eq(todos.userId, id));\n' }, 'missing-index'), 'warning');
+  is('blocking-work: one look at the disk is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.json(fs.existsSync('/x')));\n` }, 'blocking-work'), /^by hand: it touches the disk once/);
+  is('blocking-work: one for each of a list is a problem', said({ 'a.js': `${APP}app.post('/a', (q, r) => { for (const f of q.body.files) fs.writeFileSync('/x/' + f.name, f.text); r.end(); });\n` }, 'blocking-work'), 'warning');
+  is('blocking-work: a copy that calls itself is a problem', said({ 'a.js': `${APP}function copy(a, b) { for (const e of fs.readdirSync(a)) copy(a + e, b + e); }\napp.post('/a', (q, r) => { copy('/x', '/y'); r.end(); });\n` }, 'blocking-work'), 'warning');
+  const pgApp = "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\n";
+  is('unbounded-query: one row for each group is by hand', said({ 'a.js': `${pgApp}app.get('/t', async (q, r) => r.json((await pool.query('select kind, count(*) from notes group by kind')).rows));\n` }, 'unbounded-query'), /^by hand: it gives one row for each group/);
+  is('unbounded-query: a LIMIT at a computed placeholder is one', said({ 'a.js': `${pgApp}app.get('/t', async (q, r) => { const args = ['a', 50]; r.json((await pool.query(\`select * from notes where kind = $1 limit $\${args.length}\`, args)).rows); });\n` }, 'unbounded-query'), 'silent');
+  is('no-timeout: a pool of a script is by hand', said({ 'scripts/move.js': "import pg from 'pg';\nconst pool = new pg.Pool();\nawait pool.query('select 1');\n" }, 'no-timeout'), /^by hand: it is in a script/);
+  is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
+  is('pool-sizing: a client over Accelerate holds no connection', said({ 'a.js': "import { PrismaClient } from '@prisma/client/edge';\nimport { withAccelerate } from '@prisma/extension-accelerate';\nimport express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { const prisma = new PrismaClient().$extends(withAccelerate()); r.json(await prisma.note.count()); });\n" }, 'pool-sizing'), 'silent');
+  is('no-load-shedding is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), /^by hand: whether a cap is needed/);
+}
+
+// Drizzle (lib/drizzle.js).
+{
+  const TABLES = "import { pgTable, text, integer, uuid, index, boolean, timestamp } from 'drizzle-orm/pg-core';\nexport const boats = pgTable('boats', { id: uuid('id').primaryKey(), hull: text('hull').unique(), harbourId: uuid('harbour_id').references(() => harbours.id), built: integer('built'), launchedAt: timestamp('launched_at'), afloat: boolean('afloat') });\nexport const harbours = pgTable('harbours', { id: uuid('id').primaryKey(), name: text('name') });\nexport const visits = pgTable('visits', { id: uuid('id').primaryKey(), userId: uuid('user_id'), boatId: uuid('boat_id').references(() => boats.id) }, (t) => [index('v').on(t.boatId)]);\n";
+  const app = (body) => ({ 'schema.ts': TABLES, 'a.ts': `import { Hono } from 'hono';\nimport { z } from 'zod';\nimport { and, count, eq, gt, inArray, desc, lt, sql } from 'drizzle-orm';\nimport * as schema from './schema';\nimport { boats, harbours, visits } from './schema';\nconst app = new Hono<any>();\napp.post('/n', async (c) => { const db = c.get('db'); await db.insert(boats).values(await c.req.json()); await db.insert(visits).values({}); return c.json({}) });\napp.get('/a/:id', async (c) => { const db = c.get('db'); ${body} });\nexport default app;\n` });
+  const said = (body, check) => { const f = scanOf(subject(app(body)), [check], true).findings; return f.map((x) => `${x.erlang.byHand ? 'by hand' : x.severity}${check === 'missing-index' ? ` ${x.erlang.table}.${x.erlang.index[0]}` : ''}`).sort().join('; ') || 'silent'; };
+  const is = (name, body, check, want) => { const got = said(body, check); ok(`Drizzle: ${name}`, got === want, got); };
+  const U = 'unbounded-query';
+  is('every row of a table the app adds to is a problem', 'return c.json(await db.select().from(boats))', U, 'error');
+  is('through a namespace too', 'return c.json(await db.select().from(schema.boats).orderBy(desc(schema.boats.built)))', U, 'error');
+  is('query.findMany without a limit is a problem', 'return c.json(await db.query.boats.findMany({ with: { harbour: true } }))', U, 'error');
+  is('query.findMany with a limit is silent', 'return c.json(await db.query.boats.findMany({ limit: 20 }))', U, 'silent');
+  is('a limit is silent', 'return c.json(await db.select().from(boats).limit(20))', U, 'silent');
+  is('a limit the request sets is a problem', 'return c.json(await db.select().from(boats).limit(Number(c.req.query("limit"))))', U, 'error');
+  is('one the rules cap is silent', 'const { limit } = z.object({ limit: z.coerce.number().int().max(100) }).parse(c.req.query()); return c.json(await db.select().from(boats).limit(limit))', U, 'silent');
+  is('a unique key is silent', 'return c.json(await db.select().from(boats).where(and(eq(boats.id, c.req.param("id")), eq(boats.afloat, true))))', U, 'silent');
+  is('a list of keys is silent', 'return c.json(await db.select().from(boats).where(inArray(boats.id, ["a"])))', U, 'silent');
+  is("a user's own rows are by hand", 'return c.json(await db.select().from(visits).where(eq(visits.userId, c.req.param("id"))))', U, 'by hand');
+  is("one boat's visits are read by hand: the schema says the boat is their parent", 'return c.json(await db.select().from(visits).where(eq(visits.boatId, c.req.param("id"))))', U, 'by hand');
+  is('a count is silent', 'const [n] = await db.select({ n: count() }).from(boats); return c.json(n)', U, 'silent');
+  is('rows since a moment counted from the clock are by hand', 'return c.json(await db.select().from(boats).where(gt(boats.launchedAt, sql`now() - interval \'90 days\'`)))', U, 'by hand');
+  is('rows since a moment the request names are a problem', 'return c.json(await db.select().from(boats).where(gt(boats.launchedAt, new Date(c.req.query("since")))))', U, 'error');
+  is('rows since as many days ago as the request says are a problem', 'const days = Number(c.req.query("days")); return c.json(await db.select().from(boats).where(gt(boats.launchedAt, new Date(Date.now() - days * 864e5))))', U, 'error');
+  is('all rows up to now are a problem', 'return c.json(await db.select().from(boats).where(lt(boats.launchedAt, new Date())))', U, 'error');
+  {
+    const files = app('return c.json([])');
+    files['b.ts'] = "import { Hono } from 'hono';\nimport { boats as table } from './schema';\nconst app = new Hono<any>();\napp.get('/b', async (c) => c.json(await c.get('db').select().from(table)));\napp.post('/b', async (c) => { await c.get('db').insert(table).values({}); return c.json({}); });\nexport default app;\n";
+    files['a.ts'] = files['a.ts'].replace('await db.insert(boats).values(await c.req.json());', '');
+    const got = scanOf(subject(files), [U], true).findings.map((x) => (x.erlang.byHand ? x.erlang.byHand.why : x.severity)).join('; ');
+    ok('Drizzle: rows added under another name for the table are rows the app adds', got === 'error', got);
+  }
+  is('the first of a where is silent', 'const [b] = await db.select().from(boats).where(eq(boats.built, 1990)); return c.json(b)', U, 'silent');
+  is('a where that cannot be read is silent', 'return c.json(await db.select().from(boats).where(pick(c)))', U, 'silent');
+  is('a filter with no index is a problem, and a foreign key nothing uses is by hand', 'return c.json(await db.select().from(boats).where(eq(boats.built, 1990)).limit(5))', 'missing-index', 'by hand boats.harbour_id; warning boats.built');
+  is('an indexed one is silent', 'return c.json(await db.select().from(visits).where(eq(visits.boatId, "a")).limit(5))', 'missing-index', 'by hand boats.harbour_id');
+  is('a join on a bare foreign key is a problem', 'return c.json(await db.select().from(harbours).innerJoin(boats, eq(boats.harbourId, harbours.id)).limit(5))', 'missing-index', 'warning boats.harbour_id');
+  is('a foreign key its parent is loaded through is a problem', 'return c.json(await db.query.harbours.findMany({ limit: 5, with: { boats: true } }))', 'missing-index', 'warning boats.harbour_id');
+  is('a query for each row is a problem', 'const all = await db.select().from(boats).limit(20); for (const b of all) { await db.select().from(visits).where(eq(visits.boatId, b.id)); } return c.json({})', 'n-plus-one', 'error');
+  is('two reads of different tables are not the same read', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(visits).where(eq(visits.boatId, "1")); return c.json([a, b])', 'no-cache', 'silent');
+  is('the same read twice is', 'const a = await db.select().from(boats).where(eq(boats.id, "1")); const b = await db.select().from(boats).where(eq(boats.id, "1")); return c.json([a, b])', 'no-cache', 'warning');
+  is('what a clock runs is not run by the request that sets it', 'cron.schedule("0 0 * * *", async () => { for (const b of await db.select().from(boats)) await db.insert(visits).values(b); }); return c.json({})', 'per-row-writes', 'silent');
+  is('a write for each row of the body is by hand', 'for (const b of await c.req.json()) { await db.insert(boats).values(b); } return c.json({})', 'per-row-writes', 'by hand');
+}
+
+// Handlers beside Express and Fastify routes (lib/handlers.js).
+{
+  const slow = "(await fetch('https://pay.example/a', { signal: AbortSignal.timeout(9) })).ok && fs.readdirSync('/x')";
+  const seen = (files) => scanOf(subject(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, `import fs from 'node:fs';\n${v}`]))), ['blocking-work']).findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`).concat(f.where.endpoints ? [] : [/ that (.*?) runs?:/.exec(f.message)?.[1]])).sort().join();
+  const hono = "import { Hono } from 'hono';\n";
+  const is = (name, files, want) => { const got = seen(files); ok(name, got === want, got); };
+  is('Hono: routes chained on an app mounted in another, whose base path counts', { 'app.ts': `${hono}import { users } from './users';\nconst app = new Hono().basePath('/api');\napp.route('/users', users);\nexport default app;\n`, 'users.ts': `${hono}export const users = new Hono().get('/', async (c) => c.json(${slow})).post('/:id', async (c) => c.json(${slow}));\n` }, 'GET /api/users,POST /api/users/:id');
+  is('Hono: a class method handed over in an arrow, and one that is bound', { 'app.ts': `${hono}class Users {\n  async index(c) { return c.json(${slow}); }\n  async show(c) { return c.json(${slow}); }\n}\nconst u = new Users();\nconst make = () => { const app = new Hono(); return app; };\nconst app = make();\napp.get('/a', (c) => u.index(c));\napp.get('/b', u.show.bind(u));\n` }, 'GET /a,GET /b');
+  is('Hono: on, openapi and middleware', { 'app.ts': `import { OpenAPIHono, createRoute } from '@hono/zod-openapi';\nconst app = new OpenAPIHono();\nconst one = createRoute({ method: 'get', path: '/x/{id}' });\napp.openapi(one, async (c) => c.json(${slow}));\napp.on(['PUT', 'POST'], '/y', async (c) => c.json(${slow}));\napp.use('*', async (c, next) => { ${slow}; await next(); });\n` }, 'GET /x/:id,POST /y,PUT /y,a Hono middleware');
+  is("A Worker's fetch, and Bun.serve", { 'w.ts': `export default { async fetch(request, env) { return Response.json(${slow}); } };\n`, 'b.ts': `Bun.serve({ port: 1, fetch: async (req) => Response.json(${slow}) });\n` }, "the Worker's fetch handler,the server's fetch handler");
+  is('A Fastify hook, for all routes and in the options of one', { 'a.ts': `import fastify from 'fastify';\nconst app = fastify();\nconst who = async (req) => { ${slow}; };\napp.addHook('onRequest', async (req) => { ${slow}; });\napp.get('/a', { preHandler: [who] }, async () => ({}));\n` }, 'the Fastify onRequest hook,the Fastify preHandler hook');
+  is('An Express handler inside a wrapper', { 'a.js': `import express from 'express';\nconst app = express();\nconst wrap = (fn) => (q, r, n) => fn(q, r).catch(n);\napp.get('/a', wrap(async (q, r) => { r.json(${slow}); }));\n` }, 'GET /a');
+  is('A Map called app is no Hono app', { 'a.js': `const app = new Map();\napp.get('/a', async (c) => ${slow});\n` }, '');
+}
+
+// The project's own tests (lib/tests.js).
+{
+  const server = "import express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/' + q.query.id)).json()); });\napp.listen(3000);\n";
+  const at = (files) => scanOf(subject(files)).findings.filter((f) => f.check === 'no-timeout').map((f) => f.where.locations[0].file).sort().join();
+  ok('A test is known by its name, its runner, its suite, or its folder, and nothing in it is reported', at({ 'src/app.js': server, 'src/app.test.js': server, 'src/__tests__/a.js': server, 'src/check.js': `import { test } from 'vitest';\n${server}`, 'src/old.js': `${server}describe('a', () => {\n  it('b', () => {});\n});\n`, 'test/stub.mjs': server, 'e2e/mock-pay.mjs': server }) === 'src/app.js');
+  ok('A folder called tests is the app where the app imports it, routes live there, or it is what is started',
+    at({ 'package.json': JSON.stringify({ scripts: { start: 'node test/serve.js' } }), 'src/app.js': "import '../tests/exams.js';\n", 'tests/exams.js': server, 'tests/unused.js': server, 'src/routes/tests/index.js': server, 'test/serve.js': server }) === 'src/routes/tests/index.js,test/serve.js,tests/exams.js');
+  ok('What the app says of testing makes it no test', at({ 'src/quiz.js': `${server}export const kinds = { describe: 'a', it: 'b' };\nexport const test = (a) => a;\n`, 'src/latest.js': server }) === 'src/latest.js,src/quiz.js');
+  ok('The report says how many files were tests', scanOf(subject({ 'a.js': server, 'a.test.js': server })).erlang.scope.tests === 1);
+}
+
+// What was not read or could not be judged is said, and the code behind a
+// wrapper, a helper or another file is followed before it is left out.
+{
+  const PG = "import pg from 'pg';\nexport const pool = new pg.Pool({ max: 5, connectionTimeoutMillis: 900, query_timeout: 900 });\n";
+  const PRISMA = "import { PrismaClient } from '@prisma/client';\nexport const prisma = new PrismaClient();\n";
+  const SCHEMA = 'model Order {\n  id Int @id\n  total Int\n}\n';
+  const ALL = 'await prisma.order.findMany()';
+  const appOf = (body, top = '') => `import express from 'express';\nimport { prisma } from './db.js';\n${top}const app = express();\n${body}\napp.listen(3000);\n`;
+  const route = `app.get('/o', async (q, r) => { r.json(${ALL}); });`;
+  const run = (files, only) => scan(subject(files), { only, weigh: false });
+  const checksOf = (files, only) => run(files, only).findings.map((f) => `${f.severity} ${f.check}`).join();
+  const left = (files, only = ['unbounded-query']) => run(files, only).erlang.notJudged ?? [];
+  const says = (name, files, kind, places, only) => { const got = left(files, only).find((x) => x.kind === kind); ok(name, got?.count === places.length && got.places.join() === places.slice(0, 3).join() && got.what.length > 20, JSON.stringify(left(files, only))); };
+  const is = (name, files, only, want) => { const got = checksOf(files, only); ok(name, got === want, got || 'nothing'); };
+  const base = { 'db.js': PRISMA };
+
+  console.log('What was left out is said');
+  ok('A run that read everything says nothing was left out', left({ ...base, 'a.js': appOf(route) }).length === 0, JSON.stringify(left({ ...base, 'a.js': appOf(route) })));
+  says('A folder named as build output that holds source is named', { ...base, 'a.js': appOf(route), 'app/api/coverage/route.js': 'export const GET = async () => Response.json({});\n', 'app/api/coverage/sum.js': '' }, 'folder', ['app/api/coverage']);
+  ok('A build folder .gitignore names is output, and not said', left({ ...base, 'a.js': appOf(route), '.gitignore': '/dist\ncoverage/\n', 'dist/a.js': route, 'coverage/b.js': '' }).length === 0);
+  says('Files of a kind no check reads are named', { ...base, 'a.js': appOf(route), 'web/Page.vue': '<script>setInterval(() => fetch("/api/n"), 1000)</script>' }, 'file-type', ['web/Page.vue']);
+  says('A read no known handler runs is named', { ...base, 'a.js': appOf(route), 'jobs.js': `import { prisma } from './db.js';\nexport const sweep = async () => ${ALL};\n` }, 'no-handler', ['jobs.js:2']);
+  says('A query of a client that is not recognised is named', { ...base, 'a.js': appOf(route), 'b.js': "import { store } from '@acme/data';\nexport const all = () => store.order.findMany();\n" }, 'client', ['b.js:2']);
+  ok('An array is no client: list.find is not named', left({ ...base, 'a.js': appOf(`${route}\nconst xs = [1]; xs.find((x) => x); xs.map((x) => x).filter(Boolean);`) }).length === 0);
+  says('A database package Erlang does not read is named where it is imported', { 'a.js': "import express from 'express';\nimport mongoose from 'mongoose';\nconst app = express();\napp.get('/', (q, r) => r.json({}));\n" }, 'package', ['a.js:2']);
+  ok('Many places: the count is whole, and three are shown', (() => { const x = left(Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((k) => [`${k}.vue`, '']))).find((y) => y.kind === 'file-type'); return x?.count === 5 && x.places.length === 3; })());
+  {
+    const dir = subject({ 'a.vue': '' });
+    const r = spawnSync(process.execPath, [join(ROOT, 'bin', 'erlang.js'), dir, '--out', join(dir, 'r.json')], { encoding: 'utf8' });
+    ok('A run with nothing to report says what was left out, before its summary', /^Not judged: 1 [^\n]*a\.vue\.\ncomplete: 0 failing/.test(r.stdout), r.stdout.trim());
+  }
+  {
+    const broken = { CHECK: 'blocking-work', run: () => ({ findings: [], run: {}, incomplete: ['a.js: not read, an error stopped it (Error)'] }) };
+    ok('Every check gives back the files an error stopped', scan(subject({ 'a.js': '' }), { modules: [broken] }).status === 'partial'
+      && readdirSync(join(ROOT, 'checks')).every((f) => /incomplete/.test(readFileSync(join(ROOT, 'checks', f), 'utf8'))), readdirSync(join(ROOT, 'checks')).filter((f) => !/incomplete/.test(readFileSync(join(ROOT, 'checks', f), 'utf8'))).join());
+  }
+
+  console.log('Followed further');
+  const U = ['unbounded-query'];
+  const next = (text) => ({ 'app/api/o/route.js': `import { prisma } from '../../../db.js';\n${text}\n`, ...base });
+  is('Next.js: a route inside a wrapper is a handler', next(`import { withAuth } from '@acme/auth';\nexport const GET = withAuth(async () => Response.json(${ALL}));`), U, 'error unbounded-query');
+  is('Next.js: a route exported under another name is a handler', next(`async function handler() { return Response.json(${ALL}); }\nexport { handler as GET, handler as POST };`), U, 'error unbounded-query');
+  is('Next.js: what a page reads on the server is asked by a request', { ...base, 'app/api/x/route.js': 'export const GET = () => Response.json({});\n', 'app/orders/page.jsx': `import { prisma } from '../../db.js';\nexport default async function Page() { const rows = ${ALL}; return <ul>{rows.map((r) => <li>{r.total}</li>)}</ul>; }\n` }, U, 'error unbounded-query');
+  is('Next.js: a page of the browser\'s is not', { ...base, 'app/api/x/route.js': 'export const GET = () => Response.json({});\n', 'app/orders/page.jsx': `'use client';\nimport { prisma } from '../../db.js';\nexport default async function Page() { const rows = ${ALL}; return rows.length; }\n` }, U, '');
+  is('Express: a path put together from a constant is a route', { ...base, 'a.js': appOf('const API = "/v1";\napp.get(`${API}/o`, async (q, r) => { r.json(await prisma.order.findMany()); });') }, U, 'error unbounded-query');
+  is('Express: a setting read with app.get is no route', { ...base, 'a.js': appOf('const name = "port";\nconsole.log(app.get(name));') }, U, '');
+  is('Prisma: a client a function makes', { 'db.js': "import { PrismaClient } from '@prisma/client';\nconst make = () => new PrismaClient();\nexport const prisma = globalThis.prisma ?? make();\n", 'a.js': appOf(route) }, U, 'error unbounded-query');
+  is('Prisma: a client kept in a property', { ...base, 'a.js': appOf("const orders = new Orders(prisma);\napp.get('/o', async (q, r) => { r.json(await orders.list()); });", 'class Orders {\n  constructor(db) { this.db = db; }\n  list() { return this.db.order.findMany(); }\n}\n') }, U, 'error unbounded-query');
+  is('Prisma: a client declared as a class field', { ...base, 'a.ts': `import express from 'express';\nimport { PrismaClient } from '@prisma/client';\nclass Orders {\n  constructor(private readonly db: PrismaClient) {}\n  list() { return this.db.order.findMany(); }\n}\nconst app = express();\nconst orders = new Orders(new PrismaClient());\napp.get('/o', async (q, r) => { r.json(await orders.list()); });\n` }, U, 'error unbounded-query');
+  is('Prisma: a client of another package, on a model the schema has', { 'schema.prisma': SCHEMA, 'a.js': `import express from 'express';\nimport { prisma } from '@acme/db';\nconst app = express();\n${route}\n` }, U, 'error unbounded-query');
+  is('Prisma: a findMany of something else is not Prisma', { 'schema.prisma': SCHEMA, 'a.js': "import express from 'express';\nimport { store } from '@acme/db';\nconst app = express();\napp.get('/o', async (q, r) => { r.json(await store.pages.findMany()); });\n" }, U, '');
+
+  const L = ['n-plus-one'];
+  const each = (made) => ({ ...base, 'a.js': appOf(`app.post('/o', async (req, r) => { ${made} for (const id of ids) await prisma.order.findFirst({ where: { total: id } }); r.json({}); });`) });
+  is('A list filled from the request is as long as the request', each('const ids = []; for (const i of req.body.items) ids.push(i.id);'), L, 'error n-plus-one');
+  is('A list given another value is judged by that one too', each('let ids = []; ids = await prisma.order.findMany({ take: 500 });'), L, 'error n-plus-one');
+  is('A list of three that gets one more stays short', each('const ids = [1, 2, 3]; ids.push(4);'), L, '');
+  is('A list that is only cut stays short', each('const ids = [1, 2, 3]; ids.pop();'), L, '');
+  is('An object spread from the request is as long as the request', each('const ids = Object.keys({ ...req.body });'), L, 'error n-plus-one');
+
+  const P = ['pool-exhaustion'];
+  const held = (helper, body) => ({ 'db.js': PG, 'a.js': `import express from 'express';\nimport { pool } from './db.js';\n${helper}\nconst app = express();\napp.post('/o', async (q, r) => { const client = await pool.connect(); ${body} r.json({}); });\n` });
+  is('A client given to a function that only asks with it is still the caller\'s', held("const put = async (c, id) => { await c.query('insert into o values ($1)', [id]); };", 'await put(client, 1); client.release();'), P, 'error pool-exhaustion');
+  is('A client given to a function that releases it is not', held("const put = async (c) => { try { await c.query('select 1'); } finally { c.release(); } };", 'await put(client);'), P, '');
+  is('A client given to a function that hands it to one that releases it is not', held("const done = (c) => c.release();\nconst put = async (c) => { try { await c.query('select 1'); } finally { done(c); } };", 'await put(client);'), P, '');
+  is('A client given to a function that keeps it is not', held('const open = new Set();\nconst put = (c) => { open.add(c); };', 'put(client);'), P, '');
+  is('A client given to a package is not', held("import { track } from '@acme/pg';", 'track(client);'), P, '');
+
+  const Q = { 'm/1.sql': 'create table posts (id int primary key, slug text unique, title text);\ncreate table comments (id int primary key, post_id int, body text);\ncreate table authors (id int primary key, name text);\n' };
+  const asked = (sql) => ({ 'db.js': PG, ...Q, 'a.js': `import express from 'express';\nimport { pool } from './db.js';\nconst app = express();\napp.get('/o', async (q, r) => { r.json((await pool.query('${sql}', [q.query.id])).rows); });\n` });
+  is('SQL: a key of one table does not bound the many rows joined to it', asked('select c.body from posts p join comments c on c.post_id = p.id where p.id = $1'), U, 'error unbounded-query');
+  is('SQL: a key of one table bounds what is joined by a key of its own', asked('select p.title, a.name from posts p join authors a on a.id = p.author_id where p.id = $1'), U, '');
+  is('SQL: a key in a subquery does not bound the query around it', asked('select body from comments where post_id in (select id from posts where slug = $1)'), U, 'error unbounded-query');
+  is('SQL: a limit in a subquery does not bound the query around it', asked('select body from comments where post_id in (select id from posts limit 5)'), U, 'error unbounded-query');
+  is('SQL: a limit on the query itself does', asked('select body from comments where post_id in (select id from posts) limit 5'), U, '');
+
+  // Prepared statements: Cloudflare's D1, and SQLite inside the process.
+  const worker = (body, more = {}) => ({ ...Q, ...more, 'w.js': `import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/o', async (c) => { ${body} });\nexport default app;\n` });
+  is('D1: every row of a table', worker("const { results } = await c.env.DB.prepare('select body from comments').all(); return c.json(results);"), U, 'error unbounded-query');
+  is('D1: a page size the client chooses, through bind', worker("const { results } = await c.env.DB.prepare('select body from comments order by id limit ?').bind(c.req.query('n')).all(); return c.json(results);"), U, 'error unbounded-query');
+  is('D1: a limit written down', worker("const { results } = await c.env.DB.prepare('select body from comments limit 50').all(); return c.json(results);"), U, '');
+  is('D1: first gives one row', worker("return c.json(await c.env.DB.prepare('select body from comments').first());"), U, '');
+  is('D1: a column with no index', worker("return c.json(await c.env.DB.prepare('select body from comments where body = ? limit 5').bind('x').all());"), ['missing-index'], 'warning missing-index');
+  is('D1: a query for each row', worker("const { results } = await c.env.DB.prepare('select id from posts limit 90').all(); for (const p of results) await c.env.DB.prepare('select body from comments where post_id = ? limit 9').bind(p.id).all(); return c.json({});"), ['n-plus-one'], 'error n-plus-one');
+  const lite = (body) => ({ ...Q, 'a.js': `import express from 'express';\nimport Database from 'better-sqlite3';\nconst db = new Database('x.db');\nconst every = db.prepare('select body from comments');\nconst one = db.prepare('select body from comments where id = ?');\nconst app = express();\napp.get('/o', (q, r) => { ${body} });\n` });
+  is('SQLite: a statement kept in a variable', lite('r.json(every.all());'), U, 'error unbounded-query');
+  is('SQLite: no round trip, so a query for each row is not reported', lite('r.json(Object.keys(q.query).map((k) => one.get(k)));'), ['n-plus-one'], '');
+  is('What is prepared and is no SQL is no query', worker("const kit = { prepare: (x) => ({ all: () => [x] }) }; return c.json(kit.prepare('select a colour from the list').all());"), U, '');
+
+  // Fastify's own calls that hand the same app back.
+  const typed = (made) => ({ ...Q, 'db.js': PG, 'r.ts': `import type { FastifyInstance } from 'fastify';\nimport { pool } from './db.js';\nexport async function routes(app: FastifyInstance) {\n  ${made}\n  router.get('/o', async () => (await pool.query('select body from comments')).rows);\n}\n` });
+  is('Fastify: routes on what withTypeProvider gives back', typed('const router = app.withTypeProvider<Zod>();'), U, 'error unbounded-query');
+  is('Fastify: and after a compiler was set on it', typed('const router = app.setValidatorCompiler(v).withTypeProvider<Zod>();'), U, 'error unbounded-query');
+  is('Fastify: what a call of the project makes of the app is not taken for it', typed('const router = app.jobs();'), U, 'info unbounded-query');
+  is('Fastify: a plugin\'s app by its type, whatever its name', { ...Q, 'db.js': PG, 'r.ts': "import type { FastifyInstance } from 'fastify';\nimport { pool } from './db.js';\nexport async function routes(f: FastifyInstance) {\n  f.get('/o', async () => (await pool.query('select body from comments')).rows);\n}\n" }, U, 'error unbounded-query');
+
+  const T3 = { 'm/3.sql': 'create table hooks (id integer primary key, active integer not null default 1, tries integer not null default 0, post_id integer references posts(id), body text);\ncreate index on hooks (post_id);\n' };
+  const hook = (where, more = '') => ({ ...worker(`return c.json((await c.env.DB.prepare('select body from hooks where ${where} limit 5').bind(3)${more}.all()).results);`), ...T3 });
+  is('SQLite: no index is asked for on a flag kept as a number', hook('active = 1'), ['missing-index'], '');
+  is('SQLite: one is on a number the request gives', hook('tries = ?'), ['missing-index'], 'warning missing-index');
+  is('SQLite: and on what stands beside a flag', hook('active = 1 and body = ?'), ['missing-index'], 'warning missing-index');
+  const among = (sql) => ({ ...worker(`const ids = c.req.query('ids').split(','); const marks = ids.map(() => '?').join(', '); return c.json((await c.env.DB.prepare(\`${sql}\`).bind(...ids).all()).results);`), ...T3 });
+  is('SQL: rows by a list of their own keys are as many as the list', among('select body from hooks where id in (${marks})'), U, '');
+  is('SQL: every row but those of a list is a problem', among('select body from hooks where post_id not in (${marks})'), U, 'error unbounded-query');
+
+  // What an auth library calls back while it answers a request.
+  const signs = (body) => ({ 'auth.ts': `import { betterAuth } from 'better-auth';\nimport { emailOTP } from 'better-auth/plugins';\nimport { Resend } from 'resend';\nconst resend = new Resend(process.env.KEY);\nconst post = (to: string) => resend.emails.send({ from: 'a@b.c', to, subject: 'x', text: 'y' });\nconst app = { get() {} };\n${body}\n` });
+  is('better-auth: a mail it asks for is waited for by a request', signs("export const auth = betterAuth({ emailAndPassword: { enabled: true, sendResetPassword: async ({ user }) => { await post(user.email); } } });"), ['no-timeout'], 'warning no-timeout');
+  is('better-auth: one a plugin of its asks for, in options kept in a variable', signs("const options = { plugins: [emailOTP({ async sendVerificationOTP({ email }) { await post(email); } })] };\nexport const auth = betterAuth(options);"), ['no-timeout'], 'warning no-timeout');
+  is('better-auth: a function beside it that nothing calls', signs("export const auth = betterAuth({ emailAndPassword: { enabled: true } });\nexport async function weekly() { await post('a@b.c'); }"), ['no-timeout'], '');
+
+  // Imports by a name of the project's own.
+  const lib = (at, names) => ({ [`${at}db.js`]: PRISMA, ...names });
+  const list = (dir, spec) => ({ [`${dir}a.js`]: `import express from 'express';\nimport { prisma } from '${spec}';\nconst app = express();\n${route}\n` });
+  is('An alias of the project\'s tsconfig is followed', { ...lib('src/data/', { 'tsconfig.json': '{ // paths\n "compilerOptions": { "baseUrl": ".", "paths": { "$data/*": ["src/data/*"], }, } }' }), ...list('src/', '$data/db') }, U, 'error unbounded-query');
+  is('One an app of many inherits is too', { ...lib('apps/web/lib/', { 'apps/web/tsconfig.json': '{ "extends": "./base.json" }', 'apps/web/base.json': '{ "compilerOptions": { "paths": { "$lib/*": ["./lib/*"] } } }' }), ...list('apps/web/', '$lib/db') }, U, 'error unbounded-query');
+  is('A #name of package.json is followed, to what it is built from', { ...lib('src/', { 'package.json': '{ "imports": { "#database": { "types": "./dist/db.d.ts", "default": "./dist/db.js" } } }' }), ...list('src/', '#database') }, U, 'error unbounded-query');
+  is('A package of the same repository is followed', { ...lib('packages/db/src/', { 'packages/db/package.json': '{ "name": "@acme/db", "exports": { "./client": "./src/db.js" } }' }), ...list('apps/api/', '@acme/db/client') }, U, 'error unbounded-query');
+  is('A package that is not of the repository is not', { ...lib('src/', {}), ...list('src/', '@other/db') }, U, '');
+
+  is('A read whose pool changes with each pass is not the same read', { 'db.js': PG, 'a.js': "import express from 'express';\nimport { pool } from './db.js';\nconst pools = { eu: pool, us: pool };\nconst poolOf = (r) => pools[r] ?? pool;\nconst app = express();\napp.get('/o', async (q, r) => { let n = 0; for (const x of Object.keys(q.query)) { const p = poolOf(x); n += (await p.query('select n from t where id = 1')).rows[0].n; } r.json(n); });\n" }, ['no-cache'], '');
+  // What the readers said of such queries: one parent's rows and a fixed value are seldom the whole table.
+  const weighed = (files) => scan(subject(files), { only: U }).findings.map((f) => `${f.severity} ${f.erlang.byHand?.why ?? ''}`.trim()).join();
+  const REL = { 'schema.prisma': 'model Case {\n  id Int @id\n  exports Export[]\n}\nmodel Export {\n  id Int @id\n  caseId Int\n  kind String\n  chat_id Int\n  case Case @relation(fields: [caseId], references: [id])\n  @@unique([kind, chat_id])\n}\n' };
+  const of = (where) => ({ ...base, ...REL, 'a.js': appOf(`app.get('/o', async (q, r) => { r.json(await prisma.export.findMany({ where: ${where} })); });\napp.post('/o', async (q, r) => { await prisma.export.create({ data: q.body }); r.json({}); });`) });
+  const held1 = (name, files, want) => { const got = weighed(files); ok(name, got.includes(want), got || 'nothing'); };
+  held1('The rows of one parent, by a relation the schema declares, are read by hand', of('{ caseId: Number(q.query.id) }'), 'info it reads the rows of one caseId');
+  held1('A column that only sounds like one is a problem still', of('{ chat_id: Number(q.query.id) }'), 'error');
+  held1('The rows of one fixed kind are read by hand', of("{ kind: 'pdf' }"), 'info it reads only the rows whose kind is');
+  held1('What is not deleted is still the whole table', of('{ deleted: false }'), 'error');
+  held1('What is published is too', of("{ kind: 'published' }"), 'error');
+  is('Prisma: a key of two columns, both given, is one row', of('{ kind: q.query.k, chat_id: Number(q.query.id) }'), U, '');
+  const T2 = { 'm/2.sql': 'create table envs (app_id int not null, name text not null, val text, unique (app_id, name));\n' };
+  is('SQL: a key of two columns, both given, is one row', { ...asked('select val from envs where app_id = $1 and name = $2'), ...T2 }, U, '');
+  // One warning in each is the app's own: it compresses nothing.
+  is('SQL: every column of the one row a key of two names is no pile of them', { ...asked('select * from envs where app_id = $1 and name = $2'), ...T2 }, ['oversized-payload'], 'warning oversized-payload');
+  is('SQL: every column of one row, joined to one by its key', asked('select c.*, p.title from comments c join posts p on p.id = c.post_id where c.id = $1'), ['oversized-payload'], 'warning oversized-payload');
+  is('SQL: every column of one row, joined to the many that point at it', asked('select p.*, c.body from posts p join comments c on c.post_id = p.id where p.id = $1'), ['oversized-payload'], 'warning oversized-payload,warning oversized-payload');
+  is('SQL: one of the two is not', { ...asked('select val from envs where app_id = $1'), ...T2 }, U, 'error unbounded-query');
+  is('SQL: sums with a case around them give one row', asked('select count(*) as n, case when count(*) = 0 then 0 else sum(id)::float / count(*) end as r from comments where id > $1'), U, '');
+  is('SQL: a count over a window gives every row', asked('select body, count(*) over () as n from comments where body > $1'), U, 'error unbounded-query');
+  const size = (made, more = {}) => ({ ...base, ...more, 'a.js': appOf(`app.get('/o', async (req, r) => { ${made} r.json(await prisma.order.findMany({ take: limit })); });`) });
+  is('A page size only held above nothing has no maximum', size('const n = Number(req.query.limit); const limit = n > 0 ? n : 20;'), U, 'error unbounded-query');
+  is('A page size held below a number has one', size('const n = Number(req.query.limit); const limit = n < 100 ? n : 100;'), U, '');
+  is('A maximum in the rules of another route is not this one\'s', size('const limit = Number(req.query.limit);', { 'upload.js': "import { z } from 'zod';\nexport const Upload = z.object({ limit: z.number().max(5) });\n" }), U, 'error unbounded-query');
+  is('A maximum in the rules this route holds its request to is', { ...base, 'rules.js': "import { z } from 'zod';\nexport const List = z.object({ limit: z.coerce.number().max(50) });\n", 'a.js': appOf("app.get('/o', async (req, r) => { const { limit } = List.parse(req.query); r.json(await prisma.order.findMany({ take: limit })); });", "import { List } from './rules.js';\n") }, U, '');
 }
 
 // Fit quality (scripts/fit-margin.js; the owner, 21 November 2026).

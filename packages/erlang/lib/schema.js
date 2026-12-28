@@ -18,10 +18,11 @@
 // Scanned with indexOf and anchored patterns only: schema files are input
 // Erlang does not control.
 
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OUTPUT_DIRS } from './sources.js';
 import { excluded } from './scope.js';
+import { prismaFiles, prismaHome } from './prisma-files.js';
 import { perFile, decode } from './isolate.js';
 
 const PRISMA_SCALARS = new Set(['String', 'Int', 'BigInt', 'Float', 'Decimal', 'Boolean', 'DateTime', 'Json', 'Bytes']);
@@ -53,13 +54,15 @@ export function readSchema(root, gaps) {
   };
   walk(root, '');
   sqlFiles.sort((a, b) => (a[1] < b[1] ? -1 : 1));
-  // Prisma writes its own migrations from schema.prisma: read the schema,
-  // not them, when there is one.
-  const prismaSchemas = ['prisma/schema.prisma', 'schema.prisma'].filter((r) => existsSync(join(root, r)) && !excluded(join(root, r)));
-  const dir = join(root, 'prisma', 'schema');
-  if (existsSync(dir) && !excluded(dir)) { try { for (const f of readdirSync(dir).sort()) if (f.endsWith('.prisma')) prismaSchemas.push(`prisma/schema/${f}`); } catch { /* none readable */ } }
+  // Prisma writes its own migrations from its schema: at the root the schema
+  // is read, not them. In one app of many they are read where there are any,
+  // since only they name the columns as the database does.
+  const own = (home, rel) => rel.startsWith(`${home}/migrations/`);
+  const rootHome = (home) => home === 'prisma' || home === '.';
+  const prismaSchemas = prismaFiles(root).filter((r) => rootHome(prismaHome(r)) || !sqlFiles.some(([, f]) => own(prismaHome(r), f)));
+  const atRoot = prismaSchemas.some((r) => rootHome(prismaHome(r)));
   for (const [abs, rel] of sqlFiles) {
-    if (prismaSchemas.length && /(^|\/)prisma\/migrations\//.test(rel)) continue;
+    if (atRoot && own('prisma', rel)) continue;
     perFile(gaps, rel, () => parseSql(decode(readFileSync(abs)), rel, sql));
   }
   const prisma = { models: new Map(), provider: null, relationMode: null, files: [] };
@@ -70,6 +73,25 @@ export function readSchema(root, gaps) {
 // Whether an index on t starts with col (any of cols).
 export function leads(t, cols) {
   return t.indexes.some((ix) => cols.includes(ix.cols[0]));
+}
+
+// The table SQL calls name (lower case), in the SQL files or as a model's own.
+export const tableNamed = (schema, name) => (name ? schema.sql.get(name) ?? [...schema.prisma.models.values()].find((m) => (m.map ?? m.name).toLowerCase() === name) ?? null : null);
+// Whether values for these columns name one row: a unique key of t has no other.
+export const keyHeld = (t, cols) => !!t?.indexes.some((ix) => ix.unique && ix.cols.length && ix.cols.every((c) => cols.includes(c)));
+
+// Whether every table of a statement's join gives one row: a key of its own is
+// held to a value, or to a column of a table that gives one row. `pinned` has
+// the names held to a value, `tables` the table of each name.
+export function oneRowEach(low, pinned, lead, tables, uniqueColumns) {
+  const joins = [...low.matchAll(/\bjoin\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on\b|using\b)(\w+))?/g)].map((j) => j[2] ?? j[1]);
+  const one = new Set(pinned);
+  const same = [...low.matchAll(/"?(\w+)"?\."?(\w+)"?\s*=\s*"?(\w+)"?\."?(\w+)"?/g)].flatMap((m) => [[m[1], m[2], m[3]], [m[3], m[4], m[1]]]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [a, col, b] of same) if (!one.has(a) && one.has(b) && uniqueColumns(tables.get(a)).has(col)) { one.add(a); grew = true; }
+  }
+  return [lead, ...joins].every((t) => one.has(t));
 }
 
 // ---- SQL ----
@@ -138,7 +160,10 @@ function parseSql(raw, file, tables) {
     const col = ident(m[1]);
     const type = m[2].toLowerCase().replace(/"/g, '');
     const s = item.toLowerCase();
-    t.columns.set(col, { type, ...at(pos), low: LOW_SELECTIVITY_SQL.test(type) });
+    // SQLite keeps yes and no as numbers. A counter starts at 0 too, so the
+    // query has to compare with 0 or 1 as well before it is taken for one.
+    const flag = /int/.test(type) && /\bdefault\s+\(?[01]\)?(?![\d.])/.test(s);
+    t.columns.set(col, { type, ...at(pos), low: LOW_SELECTIVITY_SQL.test(type), ...(flag ? { flag } : {}) });
     if (/\bprimary\s+key\b/.test(s)) t.indexes.push({ cols: [col], unique: true, file, line: at(pos).line });
     else if (/\bunique\b/.test(s)) t.indexes.push({ cols: [col], unique: true, file, line: at(pos).line });
     const r = s.match(/\breferences\s+(?:"?\w+"?\.)?"?(\w+)"?/);

@@ -37,10 +37,12 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, evalObject, lookup, symbolAt } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
+import { looksUp } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
 import { readSchema, leads } from '../lib/schema.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'missing-index';
@@ -58,7 +60,11 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const H = findHandlers(cx, rels, gaps, brief);
   const schema = readSchema(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
-  const { dbCall } = databases(cx);
+  const { dbCall, drizzle } = databases(cx, prismaFacts(root, gaps).models);
+  // drizzle-kit writes its migrations from the tables in the code. Where both
+  // are there an index in either counts, as one may be newer.
+  const twins = new Map();
+  for (const t of drizzle.tables) { const made = schema.sql.get(t.name); if (made && made.columns.size) { made.indexes.push(...t.indexes); twins.set(t, made); } else twins.set(t, t); }
   const stats = { files: files.size, handlers: H.handlers.length, tables: schema.sql.size + schema.prisma.models.size, sqlFiles: schema.sqlFiles.length, queries: 0, skipped: { unreadable: 0, unknownTable: 0, smallTable: 0, outsideRequests: 0, indexed: 0 }, notes: H.notes };
   const groups = new Map();
   const isSmall = (t) => small.has(t.name.toLowerCase()) || (t.map && small.has(t.map.toLowerCase()));
@@ -76,12 +82,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   }
 
   function query(d) {
-    const needs = d.db === 'supabase-js' ? supabaseNeeds(d) : d.db === 'prisma' && d.model ? prismaNeeds(d) : sqlNeeds(d);
+    const needs = d.db === 'supabase-js' ? supabaseNeeds(d) : d.db === 'drizzle' ? drizzleNeeds(d) : d.db === 'prisma' && d.model ? prismaNeeds(d) : sqlNeeds(d);
     if (needs === null) { stats.skipped.unreadable++; return; }
     if (!needs.length) return;
     stats.queries++;
     const reach = H.reach(d.node);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', d.node); return; }
     for (const need of resolveJoins(needs)) {
       const t = need.table;
       if (isSmall(t)) { stats.skipped.smallTable++; continue; }
@@ -112,6 +118,31 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (filters.length) return [{ table: t, any: filters, how: 'filter', suggest: order && paged && !filters.includes(order) ? [filters[0], order] : [filters[0]] }];
     if (order && paged) return [{ table: t, any: [order], how: 'order', suggest: [order] }];
     return [];
+  }
+
+  // Drizzle: what its where holds, its sort where it stops early, its joins.
+  function drizzleNeeds(d) {
+    if (d.method === 'insert') return [];
+    const many = d.steps[0].name.startsWith('find') ? evalObject(cx, d.steps[0].args[0]) : null;
+    const where = many ? lookup(many, 'where').value : d.steps.find((s) => s.name === 'where')?.args[0];
+    const held = where ? drizzle.holds(where, many ? d.table : null) : [];
+    if (held === null) return null;
+    const real = (t) => twins.get(t);
+    const has = (t, c) => { const col = real(t).columns.get(c); return !!col && !col.low; };
+    const filters = new Map();
+    for (const h of held) if (has(h.table, h.col)) { const t = real(h.table); if (!filters.has(t)) filters.set(t, []); if (!filters.get(t).includes(h.col)) filters.get(t).push(h.col); }
+    const sorted = many ? null : unwrap(d.steps.find((s) => s.name === 'orderBy')?.args[0]);
+    const by = sorted && drizzle.column(ts.isCallExpression(sorted) ? sorted.arguments[0] : sorted);
+    const order = by && has(by.table, by.col) && d.steps.some((s) => s.name === 'limit') ? by : null;
+    const needs = [...filters].map(([t, any]) => ({ table: t, any, how: 'filter', suggest: order && real(order.table) === t && !any.includes(order.col) ? [any[0], order.col] : [any[0]] }));
+    if (!where && order) needs.push({ table: real(order.table), any: [order.col], how: 'order', suggest: [order.col] });
+    for (const s of d.steps.filter((x) => /Join$/.test(x.name))) {
+      const on = unwrap(s.args[1]);
+      if (!on || !ts.isCallExpression(on) || on.expression.getText() !== 'eq') continue;
+      const [a, b] = [...on.arguments].map((x) => drizzle.column(x));
+      if (a && b) needs.push({ how: 'join', pair: [[real(a.table), a.col], [real(b.table), b.col]], filters });
+    }
+    return needs;
   }
 
   // Prisma: { table, any, suggest, how } per model the call reads by.
@@ -167,7 +198,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   // SQL: the statement's text, then its tables, filters, joins and sort.
   function sqlNeeds(d) {
-    const raw = d.db === 'pg' ? textOf(d.node.arguments[0], 0) : textOf(d.node.template, 0);
+    const raw = d.sql ? textOf(d.sql, 0) : d.db === 'pg' ? textOf(d.node.arguments[0], 0) : textOf(d.node.template, 0);
     if (raw === null) return null;
     const s = raw.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/'(?:[^']|'')*'/g, "''").replace(/\s+/g, ' ').trim().toLowerCase();
     if (!/^(select|update|delete)\b/.test(s)) return /^(insert|with|merge|copy|begin|commit|rollback|set)\b/.test(s) ? (s.startsWith('with') ? null : []) : null;
@@ -204,7 +235,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         if (m.index > 0 && /[\w(."$]/.test(whereText[m.index - 1])) continue;
         const t = colOf(m[1], m[2]);
         const c = t?.columns.get(m[2]);
-        if (!t || c.low) continue;
+        if (!t || c.low || c.flag && /=\s*$/.test(m[0]) && /^\s*[01]\b/.test(whereText.slice(m.index + m[0].length))) continue;
         if (!filters.has(t)) filters.set(t, []);
         if (!filters.get(t).includes(m[2])) filters.get(t).push(m[2]);
       }
@@ -259,7 +290,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   const provider = schema.prisma.provider;
   const prismaFks = provider === 'mysql' || schema.prisma.relationMode === 'prisma' ? [] : [...schema.prisma.models.values()];
-  for (const t of [...schema.sql.values(), ...prismaFks]) {
+  const drizzleFks = [...twins].filter(([t, real]) => t === real && t.dialect !== 'mysql').map(([t]) => t);
+  for (const t of [...schema.sql.values(), ...prismaFks, ...drizzleFks]) {
     if (isSmall(t)) continue;
     for (const fk of t.fks) {
       if (leads(t, [fk.cols[0]])) continue;
@@ -285,7 +317,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const tableName = t.kind === 'prisma' ? t.name : t.name;
     const declared = t.indexes.length ? `indexes start with ${[...new Set(t.indexes.map((i) => i.cols[0].replace(/^expr:/, '')))].join(', ')}` : 'it declares no index';
     const parts = [];
-    const db = t.kind === 'prisma' && !['postgresql', 'cockroachdb'].includes(provider) ? 'the database' : 'PostgreSQL';
+    const db = t.dialect === 'sqlite' ? 'SQLite' : t.kind === 'prisma' && !['postgresql', 'cockroachdb'].includes(provider) ? 'the database' : 'PostgreSQL';
     if (uses.length) {
       const u = uses[0];
       const who = locs[0].symbol ?? (u.reach.length ? `The ${u.reach[0].label} handler` : 'Module code');
@@ -301,14 +333,16 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (unsure) message += ' Unknown: Erlang found no request handler, so whether a request runs this is unknown (name entry points under handlers in erlang.config.json).';
     const eps = [];
     for (const u of uses) for (const h of u.reach) if (h.endpoint && !eps.some((x) => x.method === h.endpoint.method && x.route === h.endpoint.route)) eps.push(h.endpoint);
+    const doubt = uses.length || looksUp(files, [t.name, t.map, t.prop], g.col) ? null : `no query here was seen to look rows up by it, so only a delete or a key change in ${g.fk.ref} would`;
     findings.push({
-      severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
+      doubt, severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
       keyParts: [t.kind, t.name, g.col],
-      extension: { strength: STRENGTH, client: t.kind === 'prisma' ? 'prisma' : uses.some((u) => u.db === 'supabase-js') ? 'supabase-js' : 'pg', table: tableName, index: cols, ...(unsure ? { unresolved: true } : {}), fix: fixFor(t, cols) },
+      extension: { strength: STRENGTH, client: t.kind !== 'sql' ? t.kind : uses.map((u) => u.db).find((x) => ['supabase-js', 'd1', 'sqlite'].includes(x)) ?? 'pg', table: tableName, index: cols, ...(unsure ? { unresolved: true } : {}), fix: fixFor(t, cols) },
     });
   }
 
   function fixFor(t, cols) {
+    if (t.kind === 'drizzle') { const inCode = cols.map((c) => `table.${[...t.props].find(([, sql]) => sql === c)?.[0] ?? c}`); return { kind: 'guided', locations: [{ file: t.file, line: t.line }], note: `Add an index to the table's third argument, such as index('${t.name}_${cols.join('_')}_idx').on(${inCode.join(', ')}), and write the migration with drizzle-kit generate. On a large table in production, create it with CREATE INDEX CONCURRENTLY outside a transaction.` }; }
     if (t.kind === 'prisma') {
       return { kind: 'auto', edits: [{ file: t.file, line: t.closeLine, column: 1, length: 0, replace: `  @@index([${cols.join(', ')}])\n` }], note: `Run prisma migrate dev to write the migration. On a large table in production, edit it to CREATE INDEX CONCURRENTLY (outside a transaction), so writes are not blocked while the index builds.` };
     }
@@ -335,11 +369,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   }
 
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const base = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.severity,
@@ -350,6 +385,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: f.locations, ...(f.endpoints.length ? { endpoints: f.endpoints } : {}) },
       extension: f.extension,
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

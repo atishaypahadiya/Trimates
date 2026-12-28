@@ -216,7 +216,7 @@ The list grows as checks are built. Each entry names the check it protects.
 
 What the built checks do not cover, by decision. None of these is planned work; each is recorded so a clean report is not read as covering it.
 
-- **Drizzle.** Scope is raw SQL through `pg`, Prisma and, from 0.4.0, supabase-js. Drizzle queries are not recognised by any check, so code that uses only Drizzle gets no `n-plus-one`, `per-row-writes` or `unbounded-query` findings.
+- **Drizzle.** Queries on tables declared in TypeScript are read by `n-plus-one`, `per-row-writes`, `unbounded-query`, `missing-index` and `no-cache`. No fixture is written in it yet: the cases are in `scripts/unit-test.js`.
 
 Known false negatives:
 

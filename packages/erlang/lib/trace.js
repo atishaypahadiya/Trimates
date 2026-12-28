@@ -59,6 +59,13 @@ export function tracer(cx, { H, callers, dbCall }) {
     return null;
   }
 
+  // A property of a handler's parameter that the request did not bring.
+  function ownPart(e) {
+    const of = ts.isPropertyAccessExpression(e) ? unwrap(e.expression) : null;
+    const from = of && ts.isIdentifier(of) ? declOf(cx, of)?.decl : null;
+    return !!from && H.requestParam(from) && !H.requestPart(from, e.name.text);
+  }
+
   // How many items a list has, as far as it can be traced: { kind, node,
   // text } with kind fixed, unknown, request or query; node is the query a
   // list of rows comes from.
@@ -68,10 +75,12 @@ export function tracer(cx, { H, callers, dbCall }) {
     if (!e || depth > MAX_DEPTH) return unknown;
     if (ts.isAwaitExpression(e)) return sizeOf(e.expression, depth + 1);
     if (ts.isArrayLiteralExpression(e)) return most(e.elements.filter(ts.isSpreadElement).map((s) => sizeOf(s.expression, depth + 1)), e.elements.length > FIXED_MAX ? { kind: 'count', text: `${e.elements.length} items` } : { kind: 'fixed' });
-    if (ts.isObjectLiteralExpression(e) || ts.isStringLiteralLike(e) || ts.isNumericLiteral(e) || ts.isTemplateExpression(e)) return { kind: 'fixed' };
+    if (ts.isObjectLiteralExpression(e)) return most(e.properties.filter(ts.isSpreadAssignment).map((s) => sizeOf(s.expression, depth + 1)), { kind: 'fixed' });
+    if (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e) || ts.isTemplateExpression(e)) return { kind: 'fixed' };
     if (ts.isConditionalExpression(e)) return most([sizeOf(e.whenTrue, depth + 1), sizeOf(e.whenFalse, depth + 1)]);
     if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind)) return most([sizeOf(e.left, depth + 1), sizeOf(e.right, depth + 1)]);
     if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
+      if (ownPart(e)) return unknown;
       const base = sizeOf(e.expression, depth + 1);
       return base.kind === 'fixed' ? unknown : { ...base, text: base.kind === 'request' ? short(e) : base.text };
     }
@@ -89,6 +98,7 @@ export function tracer(cx, { H, callers, dbCall }) {
           return e.arguments[0] ? sizeOf(e.arguments[0], depth + 1) : unknown;
         }
         if (SAME_LIST.has(callee.name.text)) return sizeOf(callee.expression, depth + 1);
+        if (ownPart(callee)) return unknown;
         const base = sizeOf(callee.expression, depth + 1);
         if (base.kind === 'request') return { ...base, text: short(e) };
       }
@@ -112,7 +122,8 @@ export function tracer(cx, { H, callers, dbCall }) {
     if (ts.isVariableDeclaration(d)) {
       const stmt = d.parent?.parent;
       if (stmt && (ts.isForOfStatement(stmt) || ts.isForInStatement(stmt)) && stmt.initializer === d.parent) return sizeOf(stmt.expression, depth + 1);
-      return d.initializer ? sizeOf(d.initializer, depth + 1) : unknown;
+      const later = grown(d, depth);
+      return d.initializer || later.length ? most([...(d.initializer ? [sizeOf(d.initializer, depth + 1)] : []), ...later]) : unknown;
     }
     if (ts.isParameter(d)) {
       if (H.requestParam(d)) return { kind: 'request', text: short(e) };
@@ -124,6 +135,50 @@ export function tracer(cx, { H, callers, dbCall }) {
       return sites.length ? most(sites.map((c) => (c.arguments[i] ? sizeOf(c.arguments[i], depth + 1) : { kind: 'fixed' }))) : unknown;
     }
     return unknown;
+  }
+  // What else a list becomes after it is declared: given another value, or
+  // added to, once for each item of the loops around the place that adds.
+  const busy = new Set();
+  const growths = new Map();
+  function grown(d, depth) {
+    if (busy.has(d) || !ts.isIdentifier(d.name)) return [];
+    if (!growths.has(d)) growths.set(d, growthOf(d));
+    busy.add(d);
+    try { return growths.get(d).map((g) => (g.value ? sizeOf(g.value, depth + 1) : g.over ? sizeOf(g.over, depth + 1) : g.size)); } finally { busy.delete(d); }
+  }
+  function growthOf(d) {
+    const out = [];
+    const visit = (n) => {
+      if (ts.isIdentifier(n) && n !== d.name && n.text === d.name.text && declOf(cx, n)?.decl === d) {
+        const p = n.parent;
+        if (ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken) out.push({ value: p.right });
+        const call = ts.isPropertyAccessExpression(p) && p.expression === n && ['push', 'unshift'].includes(p.name.text) && ts.isCallExpression(p.parent) ? p.parent : null;
+        const put = ts.isElementAccessExpression(p) && p.expression === n && ts.isBinaryExpression(p.parent) && p.parent.left === p ? p.parent : null;
+        if (call) for (const a of call.arguments) if (ts.isSpreadElement(a)) out.push({ value: a.expression });
+        if (call || put) out.push(...around(call ?? put, d));
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(d.getSourceFile());
+    return out;
+  }
+  // The loops around a node, up to the function its list is declared in.
+  function around(node, d) {
+    const out = [];
+    const holds = (n) => d.getStart() >= n.getStart() && d.end <= n.end;
+    for (let child = node, n = node.parent; n && !holds(n); child = n, n = n.parent) {
+      if ((ts.isForOfStatement(n) || ts.isForInStatement(n)) && child === n.statement) out.push({ over: n.expression });
+      else if (ts.isForStatement(n) && child === n.statement) out.push(boundOf(n));
+      else if ((ts.isWhileStatement(n) || ts.isDoStatement(n)) && child === n.statement) out.push({ size: { kind: 'unknown', text: d.name.text } });
+      else if (ts.isFunctionLike(n)) { const cb = callbackOf(n); if (cb) out.push({ over: cb.over }); }
+    }
+    return out;
+  }
+  function boundOf(loop) {
+    const c = unwrap(loop.condition);
+    const to = c && ts.isBinaryExpression(c) ? unwrap(c.right) : null;
+    if (to && ts.isNumericLiteral(to)) return { size: Number(to.text.replaceAll('_', '')) <= FIXED_MAX ? { kind: 'fixed' } : { kind: 'count', text: `${to.text} iterations` } };
+    return to && ts.isPropertyAccessExpression(to) && to.name.text === 'length' ? { over: to.expression } : { size: { kind: 'unknown', text: short(loop.expression ?? loop) } };
   }
   function most(list, empty = { kind: 'unknown' }) {
     if (!list.length) return empty;

@@ -43,6 +43,7 @@ import { perFile } from '../lib/isolate.js';
 import { findHandlers, functionOf } from '../lib/handlers.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { replaceNode, insertProperty, appendArgument } from '../lib/fix.js';
+import { leftOut } from '../lib/left-out.js';
 
 export const CHECK = 'retry-policy';
 export const CHECKS = [CHECK, 'retry-budget'];
@@ -100,7 +101,7 @@ export function analyse(root, { handlers: brief = [] } = {}) {
     retriers.push(s);
     if (!issues.length) return;
     const reach = reachOf(s);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', s.node); return; }
     for (const i of issues) report(s, i, reach);
   });
 
@@ -221,6 +222,7 @@ export function analyse(root, { handlers: brief = [] } = {}) {
     if (!shape) return null;
 
     const counters = counterSymbols(node);
+    if (outbound.every((c) => asksAnother(c, node, counters, tryStmt))) return null;
     const issues = [];
     const capped = attemptCap(node, counters);
     const failLines = shape === 'catch' ? [tryStmt.catchClause] : [okIf];
@@ -254,6 +256,41 @@ export function analyse(root, { handlers: brief = [] } = {}) {
     const all = retriesEverything(node, shape, tryStmt, okIf, outbound);
     if (all) issues.push({ rule: 'RTY-06', issue: 'status', severity: 'warning', policy, what: `${all.why}, so 400, 401 and 404 replies are sent again though they cannot succeed${/retry-after/i.test(enclosingFn(node)?.getText() ?? '') ? '' : ', and 429 and 503 are retried without reading Retry-After'}`, fix: guided(all.lines, 'Give up at once on 4xx replies other than 408 and 429; retry network errors, 429 and 5xx, honouring Retry-After.') });
     return issues;
+  }
+  // Whether the call asks for another thing on each pass, after a failure too:
+  // a walk along a list, a redirect followed. An address that only has the
+  // count in it, or that comes round again, asks for the same.
+  function asksAnother(call, node, counters, tryStmt) {
+    const at = call.arguments[0];
+    if (!at) return false;
+    const always = new Set([node.statement, tryStmt?.catchClause.block].filter(Boolean));
+    const counted = (n) => { let hit = false; const v = (x) => { if (ts.isIdentifier(x) && counters.includes(cx.checker.getSymbolAtLocation(x))) hit = true; if (!hit) ts.forEachChild(x, v); }; v(n); return hit; };
+    const walks = (n) => {
+      if (ts.isElementAccessExpression(n)) return counted(n.argumentExpression) && !/%/.test(n.argumentExpression.getText());
+      return ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['slice', 'at'].includes(n.expression.name.text) && n.arguments.some((a) => counted(a) && !/%/.test(a.getText()));
+    };
+    const moved = (sym) => {
+      let hit = false;
+      within(node.statement, node, (n) => {
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && cx.checker.getSymbolAtLocation(n.left) === sym
+          && ts.isExpressionStatement(n.parent) && always.has(n.parent.parent) && (!tryStmt || n.parent.parent !== node.statement || n.pos < tryStmt.pos)) hit = true;
+      });
+      return hit;
+    };
+    let found = false;
+    const visit = (n, depth) => {
+      if (found || depth > 4) return;
+      if (walks(n)) { found = true; return; }
+      if (ts.isIdentifier(n)) {
+        const sym = cx.checker.getSymbolAtLocation(n);
+        const d = declOf(cx, n)?.decl;
+        if (sym && moved(sym)) { found = true; return; }
+        if (d && ts.isVariableDeclaration(d) && d.initializer && inside(d, node.statement)) visit(d.initializer, depth + 1);
+      }
+      ts.forEachChild(n, (c) => visit(c, depth));
+    };
+    visit(at, 0);
+    return found;
   }
   // Whether the loop retries every failed reply: { why, lines } or null.
   function retriesEverything(node, shape, tryStmt, okIf, outbound) {
@@ -706,7 +743,7 @@ export function analyse(root, { handlers: brief = [] } = {}) {
       if (!inner) return;
       stats.layered = (stats.layered ?? 0) + 1;
       const reach = reachOf(s);
-      if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+      if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', s.node); return; }
       const outer = attemptsOf(s);
       const total = typeof outer === 'number' && typeof inner.attempts === 'number' ? outer * inner.attempts : outer === 'unbounded' || inner.attempts === 'unbounded' ? 'unbounded' : undefined;
       const call = (inner.via ?? inner.node).getText().replace(/\s+/g, ' ');

@@ -25,13 +25,18 @@
 // Fixes are guided: which columns the caller uses, which endpoint to batch
 // behind, and whether a proxy compresses are judgements.
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { excluded } from '../lib/scope.js';
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, origin, isLib, isGlobal, symbolAt, functionName, declOf, evalObject, lookup } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { proxyFiles } from '../lib/proxies.js';
 import { findHandlers } from '../lib/handlers.js';
-import { databases, sqlFacts, splitTop } from '../lib/db.js';
+import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
+import { leftOut } from '../lib/left-out.js';
+import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -51,8 +56,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
-  const db = databases(cx);
+  const db = databases(cx, prismaFacts(root, gaps).models);
   const sql = sqlFacts(root, gaps);
+  const schema = readSchema(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
   const stats = { files: files.size, handlers: H.handlers.length, selects: 0, apps: 0, pageLoops: 0, proxyCompresses: [], skipped: { boundedByKey: 0, smallTable: 0, outsideRequests: 0, fixedList: 0, compressed: 0 }, notes: [...H.notes] };
   const findings = [];
@@ -86,15 +92,26 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const list = low.match(/^\(?\s*select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/);
     if (!list || !splitTop(list[1]).some((c) => /^(\w+\.)?\*$/.test(c.trim()))) return null;
     stats.selects++;
+    // A star over a query that names its columns gives those.
+    if (/\bfrom\s*\(/.test(low) && low.indexOf('from') === low.search(/\bfrom\s*\(/)) return null;
     const from = low.match(/\bfrom\s+"?(?:\w+"?\.)?"?(\w+)"?/);
     const table = from?.[1] ?? null;
     if (table && small.has(table)) { stats.skipped.smallTable++; return null; }
     if (/\blimit\s+1\b/.test(low)) { stats.skipped.boundedByKey++; return null; }
     const where = low.match(/\bwhere\b([\s\S]*?)(?:\border\s+by\b|\bgroup\s+by\b|\blimit\b|\bfor\s+update\b|$)/);
+    // A key of one table does not bound the rows joined to it.
     if (where && !/\bor\b/.test(where[1])) {
-      for (const m of where[1].matchAll(/(?:"?\w+"?\.)?"?(\w+)"?\s*=\s*(\$\d+|''|\d+)/g)) {
-        if (uniqueColumns(table).has(m[1])) { stats.skipped.boundedByKey++; return null; }
+      const tables = new Map();
+      for (const j of low.matchAll(/\b(?:from|join)\s+"?(?:\w+"?\.)?"?(\w+)"?(?:\s+(?:as\s+)?(?!on\b|using\b|where\b|join\b|left\b|right\b|inner\b|outer\b|full\b|cross\b|natural\b|order\b|group\b|limit\b)(\w+))?/g)) { tables.set(j[2] ?? j[1], j[1]); }
+      const lead = [...tables.keys()][0];
+      const held = new Map();
+      const pinned = new Set();
+      for (const m of where[1].matchAll(/(?:"?(\w+)"?\.)?"?(\w+)"?\s*=\s*(\$\d+|''|\d+)/g)) {
+        const name = m[1] ?? lead;
+        held.set(name, [...held.get(name) ?? [], m[2]]);
+        if (uniqueColumns(tables.get(name)).has(m[2]) || keyHeld(tableNamed(schema, tables.get(name)), held.get(name))) pinned.add(name);
       }
+      if (pinned.size && oneRowEach(low, pinned, lead, tables, uniqueColumns)) { stats.skipped.boundedByKey++; return null; }
     }
     return { table };
   }
@@ -223,7 +240,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
             const star = d.db === 'pg' ? selectStar(d) : supabaseStar(d);
             if (star) {
               const reach = H.reach(n);
-              if (H.handlers.length && !reach.length) stats.skipped.outsideRequests++;
+              if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); }
               else findings.push({ rule: 'DAT-04', kind: 'select-star', node: n, reach, keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'select-star'],
                 message: `${who(n, reach)} selects every column${star.table ? ` of ${star.table}` : ''} (${d.db === 'pg' ? 'SELECT *' : "select('*')"}) in a statement that can return many rows${reach.length ? `, for ${[...new Set(reach.map((h) => h.label))].join(' and ')}` : ''}. Each column the caller does not use is sent once per row, from the database and in the response (DAT-04).`,
                 fix: { kind: 'guided', locations: [{ file: fileOf(n), line: lineOf(n) }], note: SELECT_NOTE } });
@@ -252,6 +269,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
 
   // Proxies in the repository that compress.
   for (const { file, text } of proxyFiles(root, gaps)) if (/\bgzip\s+on\b/.test(text) || /^\s*encode\b/m.test(text)) stats.proxyCompresses.push(file);
+  // Vercel and Netlify compress what an app of theirs answers.
+  for (const file of ['vercel.json', 'netlify.toml']) for (const dir of new Set(['', ...apps.map((a) => fileOf(a.node).split('/').slice(0, -1)).flatMap((p) => p.map((_, i) => `${p.slice(0, i + 1).join('/')}/`))])) if (existsSync(join(root, dir, file)) && !excluded(join(root, dir, file))) stats.proxyCompresses.push(`${dir}${file}`);
+  if ([...files.values()].some((t) => /['"]onSend['"]/.test(t) && /createGzip|createBrotli|gzipSync|brotliCompress|[cC]ompress\w*Hook/.test(t))) compressed = true;
   stats.apps = apps.length;
   if (compressed || stats.proxyCompresses.length) stats.skipped.compressed += apps.length;
   else if (H.handlers.length || apps.length) {
@@ -287,5 +307,5 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
   });
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

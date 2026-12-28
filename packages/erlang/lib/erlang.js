@@ -30,7 +30,10 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
+import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
+import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
 import * as unboundedQuery from '../checks/unbounded-query.js';
@@ -121,10 +124,12 @@ const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
 
 // `only` limits the run to the named checks; `modules` replaces the list of
-// check modules (for controls). A check returns { findings, run,
-// incomplete? }: any incomplete entry makes the report partial. An error that
+// check modules (for controls); `weigh` false leaves out what turns a finding
+// into one to check by hand (lib/doubt.js), for tests of what a check reads. A
+// check returns { findings, run, doubts?, incomplete? }, doubts a Map from a
+// fingerprint to why: any incomplete entry makes the report partial. An error that
 // escapes a check stops that check only; the report is partial and names it.
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -140,18 +145,23 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, ...(scope.handlers.length ? { handlers: scope.handlers } : {}), ...(scope.smallTables.length ? { smallTables: scope.smallTables } : {}), ...(scope.database ? { database: scope.database } : {}), notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
+  startLeftOut();
   try {
+    run.scope.tests = readSources(root).tests.length;
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
       let r;
       try { r = c.run(root, { started, handlers: scope.handlers, smallTables: scope.smallTables, database: scope.database }); } catch (e) {
         incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
         continue;
       }
-      findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+      const kept = only ? r.findings.filter((f) => only.includes(f.check)) : r.findings;
+      findings.push(...kept.map((f) => { const why = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check]); return why ? byHand(f, why) : f; }));
       run.checks[namesOf(c).join('+')] = r.run;
       incomplete.push(...(r.incomplete ?? []));
     }
   } finally { leave(); }
+  const notJudged = taken();
+  if (notJudged.length) run.notJudged = notJudged;
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
 }
@@ -206,6 +216,7 @@ export function main(args = process.argv.slice(2)) {
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
   }
+  if (r.erlang?.notJudged) console.log(sentence(r.erlang.notJudged));
   console.log(`${summaryOf(r)}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
   process.exit(exitCode(r));
 }

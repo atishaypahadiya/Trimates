@@ -35,7 +35,7 @@ import { unwrap, declOf, origin, isLib, isGlobal, evalObject, lookup, symbolAt, 
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers, functionOf } from '../lib/handlers.js';
-import { databases } from '../lib/db.js';
+import { databases, prismaFacts } from '../lib/db.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'client-load';
@@ -59,7 +59,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   const cx = { ...build(files), files };
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
-  const { dbCall } = databases(cx);
+  const { dbCall } = databases(cx, prismaFacts(root, gaps).models);
   const stats = { files: files.size, effects: 0, intervals: 0, queries: 0, sockets: 0, skipped: {} };
   const found = [];
 
@@ -253,7 +253,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     return H.handlers.find((h) => {
       if (!h.endpoint || !['GET', null].includes(h.endpoint.method)) return false;
       const want = h.endpoint.route.split('/').filter(Boolean);
-      return want.length === parts.length && want.every((w, i) => w.startsWith(':') || w === parts[i] || parts[i].includes('\u0000') && parts[i].replace(/\u0000/g, '') === '');
+      return want.length === parts.length && (!want.length || want.some((w) => !w.startsWith(':'))) && want.every((w, i) => w.startsWith(':') || w === parts[i] || parts[i].includes('\u0000') && parts[i].replace(/\u0000/g, '') === '');
     }) ?? null;
   }
   const reads = new Map();
