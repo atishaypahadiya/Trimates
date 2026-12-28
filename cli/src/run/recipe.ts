@@ -27,6 +27,8 @@ export type AppRecipe = {
   env: Record<string, string>;
   appDir?: string;
   installDir?: string;
+  // The file store Trimates runs itself in place of the project's MinIO or S3: its port, and the setting that names it.
+  store?: Store;
   services?: ('postgres' | 'redis' | 'mysql' | 'mongodb')[];
   migrate?: string[];
   seed?: string[];
@@ -46,6 +48,8 @@ export type AppRecipe = {
   // The start command runs a web page's dev server and a server beside it, so the page answering is not enough.
   beside?: true;
 };
+
+export type Store = { port: number; name: string };
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const PLACEHOLDER = 'trimates-placeholder';

@@ -14,6 +14,8 @@ The report has one note with every route whose code never asks who is calling, s
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.
 
+An app that keeps its files in MinIO or S3 gets a small store of Trimates' own in the VM. What is seen on a route that may use it is listed to check by hand.
+
 ## 0.5.0
 
 ### Whole repositories

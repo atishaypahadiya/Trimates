@@ -106,6 +106,7 @@ export function recipeOf(a: FoundApp): AppRecipe {
     appDir: a.dir,
     installDir: a.installDir,
     services: a.services,
+    ...(a.store ? { store: a.store } : {}),
     migrate: a.migrate,
     seed: a.seed,
     devVars: a.runtime === 'worker',
@@ -143,6 +144,8 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
   };
   return first!.how === 'rules' ? proving : startedWith(proving, first!);
 }
+
+export const standInSaid = (p: Proving): string[] => (p.recipe?.store ? [`${p.app?.label ?? 'The app'} kept its files in a stand-in Trimates runs in the VM, not in the project's own store, so what was seen on a route that may use it is to check by hand.`] : []);
 
 // The proving as it is once it starts the app this way, for its proof, its reproofs and what the run says of it.
 function startedWith(p: Proving, plan: Pick<StartPlan, 'recipe' | 'from' | 'runs' | 'sure' | 'saved' | 'how'>): Proving {

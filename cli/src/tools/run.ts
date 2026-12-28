@@ -34,7 +34,7 @@ import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
-import { checksOf, COMMAND, findStarts, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { checksOf, COMMAND, findStarts, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -660,6 +660,7 @@ export const startRun: Tool = {
     const remember = (p: Proving) => {
       const dir = p.app?.dir ?? repo!.rel;
       if (p.said) shown.push(p.said);
+      shown.push(...standInSaid(p));
       if (p.invented?.length) shown.push(`${p.app?.label ? `${p.app.label}: ` : ''}${inventedSaid(p.invented)}.`);
       if (p.save) worked[dir] = p.start;
       if (p.kept !== undefined) kept[dir] = p.kept ?? undefined;

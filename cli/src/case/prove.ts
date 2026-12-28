@@ -4,7 +4,7 @@ import { partResult } from '../run/proof.js';
 import { otherApp, type ProbeRow, seenLive } from '../run/live-proof.js';
 import { appName } from '../run/started-app.js';
 import type { ProvedFinding, RunWorktree } from '../run/types.js';
-import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-copy.js';
+import { type Proving, proveOnCopy, shareOut, shownAsOnMac, standInSaid } from '../tools/on-copy.js';
 import type { ToolContext } from '../tools/types.js';
 import { accountsFor, accountsSaid, betterAuthAt, type AccountsMade } from '../run/accounts.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -80,6 +80,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
     }
     if (proved.ask) out.ask.push(several ? `What command starts ${app.app}?` : 'What command starts your app?');
     if (p.said) out.said.push(p.said);
+    out.said.push(...standInSaid(p));
     if (proved.part.partial) out.partial.push(`${app.app ? `${app.app}: ` : ''}${proved.part.partial}`);
     for (const t of p.app?.talksTo ?? []) if (provings.some((o) => o.app?.dir === t)) out.partial.push(`${appName(p.app!.dir)} calls ${appName(t)}, which was not running beside it`);
   }

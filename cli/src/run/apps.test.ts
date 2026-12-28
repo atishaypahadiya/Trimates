@@ -635,6 +635,23 @@ describe('what an app needs', () => {
     expect(madeUpValue('DATABASE_URL', ['mysql', 'mongodb'])).toMatch(/^mysql:/);
   });
 
+  it('points a file store at the one Trimates runs, in the form the project writes its address', () => {
+    const store = (deps: Record<string, string>, example: string, code = '') => {
+      const app = only(findApps(repo({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', ...deps } }), '.env.example': example, 'server.js': code }), '', {}));
+      return [app.store, Object.fromEntries(app.env.map((e) => [e.name, e.value]))];
+    };
+    const minio = { minio: '^8' };
+    const aws = { '@aws-sdk/client-s3': '^3' };
+    expect(store(minio, 'MINIO_ENDPOINT=localhost\nMINIO_PORT=9300\nMINIO_USE_SSL=true\nMINIO_BUCKET=pics\n')).toEqual([{ port: 9300, name: 'MINIO_ENDPOINT' }, { MINIO_ENDPOINT: '127.0.0.1', MINIO_PORT: '9300', MINIO_USE_SSL: 'false', MINIO_BUCKET: 'pics' }]);
+    expect(store(aws, 'S3_ENDPOINT=https://abc.r2.cloudflarestorage.com\n')).toEqual([{ port: 9000, name: 'S3_ENDPOINT' }, { S3_ENDPOINT: 'http://127.0.0.1:9000' }]);
+    expect(store(minio, 'MINIO_ENDPOINT=minio:9010\n')).toEqual([{ port: 9010, name: 'MINIO_ENDPOINT' }, { MINIO_ENDPOINT: '127.0.0.1:9010' }]);
+    // Read with a fallback, which is not there in the VM.
+    expect(store(aws, '', "const at = process.env.S3_ENDPOINT || 'http://localhost:9000';")).toEqual([{ port: 9000, name: 'S3_ENDPOINT' }, { S3_ENDPOINT: 'http://127.0.0.1:9000' }]);
+    // Amazon's own, or no client of a store at all.
+    expect(store(aws, 'AWS_REGION=eu-west-1\n')[0]).toBeUndefined();
+    expect(store({}, 'S3_ENDPOINT=https://x.example\n')[0]).toBeUndefined();
+  });
+
   it('sees the settings taken out of process.env in one go, and which of them has a value of its own', () => {
     const project = repo({
       'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }),

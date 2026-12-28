@@ -8,7 +8,7 @@ import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
 import { developed } from './production-headers.js';
 import { saysProduction } from './shipped-settings.js';
-import { type AppRecipe, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
+import { type AppRecipe, type Store, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 import { strongValue, weakens } from './weakens.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
@@ -46,6 +46,7 @@ export type FoundApp = {
   env: EnvVar[];
   devVars: EnvVar[];
   services: Service[];
+  store?: Store;
   unsupported: string[];
   migrate: string[];
   seed: string[];
@@ -539,6 +540,30 @@ const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(
 function databaseAt(url: string, services: Service[]): string | undefined {
   const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb|mongodb(?:\+srv)?):\/\//i.exec(url)?.[1]!.toLowerCase();
   return !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : kind.startsWith('mongodb') ? served('MONGODB_URL', services) : served('MYSQL_URL', services);
+}
+
+const STORE_CLIENT = ['minio', '@aws-sdk/client-s3', 'aws-sdk', 'nestjs-minio-client', 'nestjs-minio'];
+const STORE = /^(?:MINIO|S3|AWS|R2|SPACES|STORAGE|OBJECT_STORAGE|FILE_STORAGE)_(?:\w+_)?(?:(ENDPOINT(?:_UR[LI](?:_S3)?)?|END_POINT|HOST)|(PORT)|((?:USE_)?(?:SSL|TLS|SECURE)))$/;
+// Points an app's file store at the one Trimates runs in the VM, where a setting says where it is. Without one it is
+// Amazon's own, whose address no setting changes.
+function storeFor(deps: ReadonlySet<string>, env: Map<string, EnvVar>, read: Map<string, string>, avoid: number[]): Store | undefined {
+  if (!STORE_CLIENT.some((d) => deps.has(d))) return undefined;
+  const at = [...new Set([...env.keys(), ...read.keys()])].flatMap((name) => { const m = STORE.exec(name); return m ? [{ name, kind: m[1] ? ('end' as const) : m[2] ? ('port' as const) : ('ssl' as const) }] : []; });
+  const ends = at.filter((a) => a.kind === 'end');
+  if (!ends.length) return undefined;
+  const alone = at.some((a) => a.kind === 'port') || (deps.has('minio') && !STORE_CLIENT.slice(1, 3).some((d) => deps.has(d)));
+  const said = [...at.filter((a) => a.kind === 'port').map((a) => env.get(a.name)?.value), ...ends.map((e) => /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|minio):(\d+)/.exec(env.get(e.name)?.value ?? '')?.[1])].map(Number);
+  const port = [...said, 9000, 9100].find((n) => Number.isInteger(n) && n > 1024 && n < 65536 && !avoid.includes(n))!;
+  const put = (name: string, value: string) => env.set(name, { name, value, from: env.get(name)?.from ?? read.get(name) ?? '' });
+  // In the form the project writes it: a whole address, a host with its port, or a host alone.
+  const address = (name: string) => {
+    const was = env.get(name)?.value ?? '';
+    const made = !was || was === madeUpValue(name, []);
+    if (made ? !alone : /^https?:\/\//.test(was)) return `http://127.0.0.1:${port}`;
+    return /:\d+$/.test(was) ? `127.0.0.1:${port}` : '127.0.0.1';
+  };
+  for (const a of at) put(a.name, a.kind === 'port' ? String(port) : a.kind === 'ssl' ? 'false' : address(a.name));
+  return { port, name: ends[0]!.name };
 }
 
 function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
@@ -1287,6 +1312,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const port = worker
       ? (portIn(started.text) ?? worker.port ?? 8787)
       : (portIn(started.text) ?? frameworkPort(started.text, viteConfigPort) ?? (code.readsPort ? undefined : code.listenPort));
+    const store = worker ? undefined : storeFor(pkg?.all ?? new Set(), env, code.env, [port ?? 3000, 5432, 6379, 3306, 27017]);
     ports.set(dir, { ...(port !== undefined ? { port } : {}), targets });
 
     const runIfSafe = (name: string) => (scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) ? run(inst.pm, name) : undefined);
@@ -1363,6 +1389,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       env: [...env.values()].sort(sorted),
       devVars: [...devVars.values()].sort(sorted),
       services,
+      ...(store ? { store } : {}),
       unsupported,
       migrate,
       seed,

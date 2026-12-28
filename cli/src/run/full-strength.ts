@@ -177,12 +177,13 @@ export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) 
 
 // The settings of a copy whose values are plain and not the VM's own services: a secret made up for the copy is as good
 // as the app's, and its databases are where they must be.
-export function givenOf(recipe: { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown> }, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
+export function givenOf(recipe: { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string } }, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
   const services = recipe.services ?? [];
   const its = (n: string, v: string) => madeUpValue(n, services) !== madeUpValue(n, []) || services.some((s) => VALUE_KINDS.some((k) => k.startsWith(`${s}.`) && valueAs(k) === v));
   // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
   const plain = (n: string, v = strongValue(n) ?? MADE_UP) => !/^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n) && !(secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined));
-  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
+  const store = recipe.store?.name;
+  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
   // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
   return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
 }

@@ -348,6 +348,11 @@ function services(recipe, needs) {
   }
   if (want.includes('mongodb') && (sh('systemctl', ['start', 'mongod']).status !== 0 || sh('/usr/local/bin/node', ['/opt/vmrun/mongo.mjs']).status !== 0)) needs.push('MongoDB could not be set up in the VM');
   if (want.includes('redis') && sh('systemctl', ['start', 'redis-server']).status !== 0) needs.push('Redis could not be started in the VM');
+  if (recipe.store) {
+    const port = String(recipe.store.port);
+    sh('systemd-run', ['--quiet', '--unit', 'trimates-store', '-p', 'User=nobody', '-p', 'MemoryMax=512M', '/usr/local/bin/node', '/opt/vmrun/store.mjs', port]);
+    if (sh('curl', ['-s', '-o', '/dev/null', '--retry', '20', '--retry-delay', '1', '--retry-connrefused', `http://127.0.0.1:${port}/`]).status !== 0) needs.push("the stand-in for its file store could not be started in the VM");
+  }
 }
 
 // Written by the app's user, never by root: the folder is the repository's, and a .dev.vars or a folder on the
