@@ -56,7 +56,7 @@ describe("the proving VM's settings", () => {
   it("fills the tables last of all, as the probe's user, and never where a fix is judged", () => {
     const guest = read('guest/guest.sh');
     const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
-    const at = stage.indexOf('as_probe 480 /opt/vmrun/count.mjs');
+    const at = stage.indexOf('as_probe 580 /opt/vmrun/count.mjs');
     expect(at).toBeGreaterThan(stage.indexOf('/opt/vmrun/tool/"${args[@]}"'));
     expect(at).toBeGreaterThan(stage.indexOf('control.mjs more'));
     expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);

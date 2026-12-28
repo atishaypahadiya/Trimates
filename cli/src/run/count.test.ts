@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { askedBy, claim, count, fill, readsIn, refusal, tableOf } from '../../vmrun/guest/count.mjs';
+import { askedBy, claim, count, fill, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -191,6 +191,31 @@ insert into halls select id, 'x' from owners;`);
     expect(mine.keeps).toBeLessThan(mine.rows / 10);
     expect(of('GET /each').reads.find((x: { table: string }) => x.table === 'public.parts')).toMatchObject({ by: ['good_id'], found: ['good_id'], whole: false });
     expect(JSON.stringify(r)).not.toMatch(/person\d|good \d|select/i);
+  });
+
+  it('holds the tables a route reads, and says whether its request gives up', async () => {
+    const db = claim({ url, mark: MARK, psql: PSQL });
+    let asked: ChildProcess | undefined;
+    const slow = createServer((q, s) => {
+      if (q.url === '/kept') return void s.end('[]');
+      asked = spawn(PSQL!, ['-X', '-q', '-A', '-t', '-d', url, '-c', 'select count(*) from goods'], { stdio: 'ignore', env: { ...process.env, PGOPTIONS: q.url === '/bounded' ? '-c statement_timeout=700' : '' } });
+      asked.on('close', (code) => s.writeHead(code ? 500 : 200).end());
+    });
+    await new Promise<void>((ok) => slow.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(slow.address() as { port: number }).port}`;
+    const goods = [tableOf(db, 'public', 'goods')];
+    try {
+      expect(await hold(db, goods, at, '/endless', { ms: 2500 })).toEqual({ held: true, reached: true, ended: false });
+      // Let go again: the same request is answered.
+      expect((await fetch(`${at}/endless`)).status).toBe(200);
+      expect(await hold(db, goods, at, '/bounded', { ms: 2500 })).toEqual({ held: true, reached: true, ended: true });
+      expect(await hold(db, goods, at, '/kept', { ms: 2500 })).toEqual({ held: true, reached: false, ended: true });
+      await expect(hold({ url, psql: PSQL }, goods, at, '/kept', { ms: 500 })).rejects.toThrow('claimed');
+      expect(psql(url, "select count(*) from pg_stat_activity where application_name = 'trimates-hold'")).toBe('0');
+    } finally {
+      asked?.kill();
+      slow.close();
+    }
   });
 
   it('gives a person made in the copy rows of their own, and leaves everyone else theirs', () => {

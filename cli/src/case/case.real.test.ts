@@ -124,7 +124,7 @@ describe.skipIf(!REAL)('counting rows inside a case, on a real copy', () => {
       const { counted, started, signedIn } = await check(['itten']);
       const all = counted.map((c) => `${c.rule} ${c.became} ${c.on.join(', ') || c.reason}`);
       expect(started).toEqual([true]);
-      expect(all).toEqual(expect.arrayContaining(['unbounded-query seen GET /events', 'unbounded-query not seen GET /latest', 'missing-index seen GET /owners/:id/goods', 'unbounded-query not tried it asks for a sign-in (401)']));
+      expect(all).toEqual(expect.arrayContaining(['unbounded-query seen GET /events', 'unbounded-query not seen GET /latest', 'missing-index seen GET /owners/:id/goods', 'no-timeout seen GET /events', 'unbounded-query not tried it asks for a sign-in (401)']));
       // As two people who signed up in the copy: one can read the other's note, and not the other's letter.
       expect(signedIn).toContain('object-ownership seen on GET /notes/:id, not seen on GET /letters/:id');
       noneLeft();

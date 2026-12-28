@@ -54,7 +54,9 @@ const withAbout: Shape = (written, finding) => {
   const name = (v: unknown) => (typeof v === 'string' && NAME.test(v) ? v : undefined);
   const [table, payload] = [name(e.table), name(e.payload)];
   const columns = Array.isArray(e.index) && e.index.length <= 32 && e.index.every(name) ? (e.index as string[]) : undefined;
-  return table || payload ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}) } } : finding;
+  // A pool with a limit on its queries and none on connecting is reported too, and is another matter.
+  const waits = e.client === 'pg' && typeof written.message === 'string' && written.message.includes('no statement_timeout or query_timeout');
+  return table || payload || waits ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}) } } : finding;
 };
 
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

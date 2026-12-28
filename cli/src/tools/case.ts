@@ -106,7 +106,7 @@ export const checkApp: Tool = {
     if (before && !provings.length) return fail(`The app was not started: ${noCopy}.`);
     // Erlang's reports about rows are counted where the copy has a Postgres of its own.
     const rows = taking.includes('erlang') && provings.some((p) => p.recipe?.services?.includes('postgres'));
-    const fills = rows ? "; there it fills the tables of the copy's own database with copies of their rows and counts what each request reads" : '';
+    const fills = rows ? "; there it fills the tables of the copy's own database with copies of their rows and counts what each request reads, or holds a table for a minute to see whether a request gives up" : '';
     const signs = "; where the app has a sign-up it makes two made-up accounts there, or uses a sign-in the project's seed has written down";
     const vmCosts = `${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM${rows ? `, and at most ${COUNT_MINUTES} more to count rows` : ''}`;
     const decision = await permit.ask(before ? {

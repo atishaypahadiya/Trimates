@@ -33,6 +33,17 @@ describe('what the counts say of a report', () => {
     expect(judgeCount(unbounded, [unbounded], read({ why: 'it asks for a sign-in (401)', signIn: true }))).toMatchObject({ state: 'not-tried', reason: 'it asks for a sign-in (401)' });
     expect(judgeCount(unbounded, [unbounded], read({}, { why: 'nothing was filled' }))).toMatchObject({ state: 'not-tried', reason: 'nothing was filled' });
   });
+  it('sees a pool with no limit on a query by a request that waited as long as its table was held', () => {
+    const pool = f('no-timeout', { routes: undefined, about: { waits: 'pg' } });
+    const held = (over: object) => read({}, { held: { route: 'GET /things', held: true, reached: true, ended: false, seconds: 60, ...over } });
+    expect(judgeCount(pool, [pool], held({}))).toEqual({ state: 'seen', reason: 'with its table held, GET /things was still waiting for Postgres after 60 seconds', on: ['GET /things'] });
+    expect(judgeCount(pool, [pool], held({ ended: true }))).toMatchObject({ state: 'not-seen' });
+    for (const over of [{ reached: false, ended: true }, { reached: false }, { held: false }]) expect(state(pool, held(over))).toBe('not-tried');
+    expect(state(pool, read({}))).toBe('not-tried');
+    // Which of two pools the request used is not known.
+    expect(state(pool, held({}), [pool, f('no-timeout', { line: 9, about: { waits: 'pg' } })])).toBe('not-tried');
+    expect([countable(pool), countable(f('no-timeout'))]).toEqual([true, false]);
+  });
   it('sees a missing index only where few of many rows are found by reading all of them', () => {
     const missing = f('missing-index', { about: { table: 'things', columns: ['owner_id', 'at'] } });
     const at = (over: object) => read({ reads: [{ table: 'public.things', by: ['owner_id'], found: [], whole: true, keeps: 20, rows: 20_000, ...over }] });

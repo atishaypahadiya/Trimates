@@ -3,6 +3,7 @@ import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, read
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AccountsInput } from './accounts.js';
+import type { CountInput } from './count.js';
 import type { ControlInput } from './control.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
@@ -17,7 +18,7 @@ export const APP_PORT = 3000;
 export const RUN_MINUTES = 25;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const ACCOUNTS_MS = 3 * 60_000;
-export const COUNT_MINUTES = 8;
+export const COUNT_MINUTES = 10;
 const COUNT_MS = COUNT_MINUTES * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
@@ -256,7 +257,7 @@ export type VmRequest = {
   control?: ControlInput;
   // Count what these routes cost as the tables grow, on the copy's own Postgres, once the probe is done
   // (vmrun/guest/count.mjs).
-  count?: { routes: string[] };
+  count?: CountInput;
   // Make two people who can sign in to the copy, before the probe (vmrun/guest/accounts.mjs).
   accounts?: AccountsInput;
   // What the copy's own Postgres is known by, made for this run alone: rows go to no other.

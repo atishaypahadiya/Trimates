@@ -8,7 +8,7 @@ import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-c
 import type { ToolContext } from '../tools/types.js';
 import { accountsFor, accountsSaid, betterAuthAt, type AccountsMade } from '../run/accounts.js';
 import { commitFiles } from '../run/commit-files.js';
-import { behindSignIn, type Counted, judgeCount, routesToAsk } from '../run/count.js';
+import { behindSignIn, type Counted, judgeCount, routesToAsk, waitsForQueries } from '../run/count.js';
 
 // What became of one report on the running copy. at: its place among the reports that were tried; without one, it is
 // something only the running copy showed. on: the routes it was seen on. copy: which copy it was tried on.
@@ -60,7 +60,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       continue;
     }
     const began = Date.now();
-    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, counting?.findings.length ? routesToAsk(counting.findings, counting.routes)  : undefined, people);
+    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, counting?.findings.length ? { routes: routesToAsk(counting.findings, counting.routes), ...(counting.findings.some(waitsForQueries) ? { slow: true as const } : {}) } : undefined, people);
     const signedIn = proved.report ? accountsSaid(proved.accounts, proved.probe?.rows ?? []) : undefined;
     const where = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
     tell(proved.part.findings, (i) => where[i]?.where ?? [], out.copies.length);

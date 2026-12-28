@@ -2,7 +2,7 @@
 //   node count.mjs <recipe.live.json> <result>
 // Each route gets one ordinary GET at a time. The tables it reads are then filled with copies of rows they hold, and
 // it is asked again. Nothing the project wrote leaves with the result: names of tables and columns, and numbers.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,7 @@ const MAX_TABLES = 40;
 const MAX_FILLED = 300_000;
 const REQUEST_MS = 60_000;
 const BUDGET_MS = 6 * 60_000;
+const HELD_MS = 60_000;
 const MAX_BODY = 256 * 1024 * 1024;
 const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -239,7 +240,46 @@ export function idsFor(db, path, tables) {
 const numbers = (c) => ({ bytes: c.bytes, statements: c.asked.filter((s) => READS.test(s.query)).slice(0, 60).map((s) => ({ id: s.id, calls: s.calls, rows: Math.round(s.rows / s.calls) })) });
 
 // session: how one of the two people made in the copy signs in, where there is one.
-export async function count({ url: base, routes, env = {}, mark, database, psql, session }) {
+const HOLDER = 'trimates-hold';
+// One request while the tables it reads are locked, which is a database that does not answer. No time is measured: a
+// request with a limit of its own ends, and one without waits for as long as they are held.
+// reached: whether a query of someone else's was seen to wait for them.
+export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {}) {
+  const held = `select count(*)::int as n from pg_locks l join pg_stat_activity a using (pid) where a.application_name = ${text(HOLDER)} and l.mode = 'AccessExclusiveLock' and l.granted and l.relation is not null`;
+  const waiting = `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and application_name <> ${text(HOLDER)}`;
+  const ask = (q) => rowsOf(db, q, { ms: 10_000 })[0].n;
+  ask(held);
+  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PGAPPNAME: HOLDER } });
+  holder.on('error', () => {});
+  holder.stdin.on('error', () => {});
+  holder.stdin.end(`set lock_timeout = '10s'; begin; lock table ${tables.map(full).join(', ')} in access exclusive mode; select pg_sleep(${Math.ceil(ms / 1000) + 60});`);
+  try {
+    let locked = false;
+    for (let i = 0; i < 60 && !locked; i++) if (!(locked = ask(held) >= tables.length)) await sleep(200);
+    if (!locked) return { held: false, reached: false, ended: false };
+    let ended = false;
+    const req = request(new URL(path, base), { agent: false, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => { res.resume(); res.on('close', () => { ended = true; }); });
+    req.on('error', () => { ended = true; });
+    req.end();
+    let reached = false;
+    let last = 0;
+    for (const until = Date.now() + ms; Date.now() < until && !ended; await sleep(300)) {
+      last = ask(waiting);
+      reached ||= last > 0;
+    }
+    // Still waiting, and not for the tables: for something else.
+    const still = ended || ask(waiting) > 0;
+    const gone = ended;
+    req.destroy();
+    return { held: true, reached: reached && still, ended: gone };
+  } finally {
+    // Its connection, and not only psql: the sleep would hold the tables without it.
+    rowsOf(db, `select pg_terminate_backend(pid) as n from pg_stat_activity where application_name = ${text(HOLDER)}`, { ms: 10_000 });
+    holder.kill();
+  }
+}
+
+export async function count({ url: base, routes, env = {}, mark, database, psql, session, slow = false }) {
   const headers = { ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) };
   const until = Date.now() + BUDGET_MS;
   const db = claim({ url: database, env, mark, psql });
@@ -312,7 +352,15 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
       });
     }
   }
-  return { format: 'trimates-count/1', tables, routes: out };
+  // Last, since the app may not come back from it.
+  let held;
+  const first = open.find(({ one }) => one.tables.length && one.tables.every((t) => reads.get(t)));
+  if (slow && first) {
+    try {
+      held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers })) };
+    } catch {}
+  }
+  return { format: 'trimates-count/1', tables, routes: out, ...(held ? { held } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -325,7 +373,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     session = JSON.parse(readFileSync(signedIn, 'utf8'));
   } catch {}
   try {
-    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session });
+    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session, slow: r.count.slow === true });
   } catch (error) {
     result = { format: 'trimates-count/1', why: error instanceof NotOurs ? `nothing was filled: ${error.message}` : 'the counting stopped', tables: {}, routes: [] };
     process.stderr.write(`count: ${error.message}\n`);

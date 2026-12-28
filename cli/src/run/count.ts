@@ -7,12 +7,17 @@ type Statement = { id: string; calls: number; rows: number };
 type Numbers = { bytes: number; statements: Statement[] };
 type Read = { table: string; by: string[]; found: string[]; whole: boolean; keeps: number; rows: number };
 type Route = { route: string; why?: string; signIn?: true; tables: string[]; first?: Numbers; few?: Numbers; many?: Numbers; sent?: { bytes: number; text: boolean; packed: boolean }; reads: Read[] };
-export type Counted = { why?: string; tables: Record<string, { rows: number; why?: string }>; routes: Route[] };
+// One request, sent while the tables it reads were held: whether a query was seen to wait, and whether it gave up.
+type Held = { route: string; held: boolean; reached: boolean; ended: boolean; seconds: number };
+// slow: also hold what one request reads, for a report of a pool whose queries may wait for ever.
+export type CountInput = { routes: string[]; slow?: true };
+export type Counted = { held?: Held; why?: string; tables: Record<string, { rows: number; why?: string }>; routes: Route[] };
 export type CountSaid = { state: 'seen' | 'not-seen' | 'not-tried'; reason: string; on: string[] };
 
 const MAX_ROUTES = 60;
-export const COUNTS: ReadonlySet<string> = new Set(['unbounded-query', 'n-plus-one', 'missing-index', 'oversized-payload']);
-export const countable = (f: Finding) => !f.notRun && COUNTS.has(f.rule) && (f.rule !== 'missing-index' || Boolean(f.about?.table && f.about.columns?.length)) && (f.rule !== 'oversized-payload' || f.about?.payload === 'uncompressed');
+export const COUNTS: ReadonlySet<string> = new Set(['unbounded-query', 'n-plus-one', 'missing-index', 'oversized-payload', 'no-timeout']);
+export const waitsForQueries = (f: Finding) => f.rule === 'no-timeout' && f.about?.waits === 'pg';
+export const countable = (f: Finding) => !f.notRun && COUNTS.has(f.rule) && (f.rule !== 'missing-index' || Boolean(f.about?.table && f.about.columns?.length)) && (f.rule !== 'oversized-payload' || f.about?.payload === 'uncompressed') && (f.rule !== 'no-timeout' || waitsForQueries(f));
 
 const PLAIN = /^GET \/[^*[\](){}?#\s]{0,200}$/;
 // The routes the reports are on come first, then the app's others: a missing index names a table and no route.
@@ -62,7 +67,9 @@ export function readCount(text: string, say: (s: string) => string): Counted | u
       }),
     }];
   });
-  return { ...(str(o.why) ? { why: say(o.why) } : {}), tables, routes };
+  const h = obj(o.held);
+  const held = h && str(h.route) && PLAIN.test(h.route) && num(h.seconds) ? { route: h.route, held: h.held === true, reached: h.reached === true, ended: h.ended === true, seconds: h.seconds } : undefined;
+  return { ...(held ? { held } : {}), ...(str(o.why) ? { why: say(o.why) } : {}), tables, routes };
 }
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
@@ -119,12 +126,21 @@ function packed(counted: Counted): CountSaid | string {
   return { state: 'seen', reason: `asked for a compressed answer, it sent ${n(Math.max(...plain.map((r) => r.sent!.bytes)))} bytes of text as they are`, on: plain.map((r) => r.route) };
 }
 
+function waits(all: Finding[], counted: Counted): CountSaid | string {
+  const h = counted.held;
+  if (!h?.held) return 'no table a request reads could be held';
+  if (all.filter(waitsForQueries).length > 1) return 'more than one pool is reported, and which one the request used is not known';
+  if (!h.reached) return `with its table held, ${h.route} was not seen to wait for Postgres`;
+  if (h.ended) return { state: 'not-seen', reason: `with its table held, ${h.route} gave up by itself within ${n(h.seconds)} seconds`, on: [h.route] };
+  return { state: 'seen', reason: `with its table held, ${h.route} was still waiting for Postgres after ${n(h.seconds)} seconds`, on: [h.route] };
+}
+
 // all: every report that could be counted, since two on one route have to be told apart.
 export function judgeCount(f: Finding, all: Finding[], counted: Counted): CountSaid {
   const none = (reason: string): CountSaid => ({ state: 'not-tried', reason, on: [] });
   if (counted.why) return none(counted.why);
-  if (f.rule === 'missing-index' || f.rule === 'oversized-payload') {
-    const said = f.rule === 'missing-index' ? index(f, counted) : packed(counted);
+  if (f.rule === 'missing-index' || f.rule === 'oversized-payload' || f.rule === 'no-timeout') {
+    const said = f.rule === 'missing-index' ? index(f, counted) : f.rule === 'no-timeout' ? waits(all, counted) : packed(counted);
     return typeof said === 'string' ? none(said) : said;
   }
   if (!f.routes?.length) return none('it is on no route that could be asked');

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // One route that gives every row, one that asks a view no reader of the code can see the limit of, one that looks rows
-// up by a column with no index, and one behind a sign-in nobody can pass. With an account of its own, one user can read
+// up by a column with no index, a pool whose queries may wait for ever, and one behind a sign-in nobody can pass. With an account of its own, one user can read
 // another's note, and not another's letter.
 const SERVER = `import Fastify from 'fastify';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -75,7 +75,7 @@ await app.listen({ port: Number(process.env.PORT ?? 3000), host: '127.0.0.1' });
 `;
 const DB = `import pg from 'pg';
 
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10, statement_timeout: 5000, connectionTimeoutMillis: 2000 });
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 2000 });
 `;
 const TABLES = `create table owners (id serial primary key, name text not null);
 create table goods (id serial primary key, owner_id int not null references owners (id), name text not null);
