@@ -11,6 +11,8 @@ import type { NodeMajor } from './node-major.js';
 export type AppRecipe = {
   install?: string;
   build?: string;
+  // The app ran without this build before Trimates knew of it, so it is started though the build fails.
+  mayFail?: true;
   // Settings files copied from their examples after the clone, and packages of the workspace built before the app,
   // each folder and file from the top of the repository.
   examples?: { from: string; to: string }[];
@@ -25,7 +27,9 @@ export type AppRecipe = {
   env: Record<string, string>;
   appDir?: string;
   installDir?: string;
-  services?: ('postgres' | 'redis' | 'mysql')[];
+  // The file store Trimates runs itself in place of the project's MinIO or S3: its port, and the setting that names it.
+  store?: Store;
+  services?: ('postgres' | 'redis' | 'mysql' | 'mongodb')[];
   migrate?: string[];
   seed?: string[];
   devVars?: boolean;
@@ -44,6 +48,8 @@ export type AppRecipe = {
   // The start command runs a web page's dev server and a server beside it, so the page answering is not enough.
   beside?: true;
 };
+
+export type Store = { port: number; name: string };
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const PLACEHOLDER = 'trimates-placeholder';
@@ -175,15 +181,15 @@ export function guessRecipe(dir: string, start: string, read = inFolder(dir)): A
 const HEADING = '## Start command';
 
 // The databases a person names under "## Services", one a line, as the VM's own advice tells them to: postgres,
-// redis or mysql, the ones Trimates runs there. Anything else in the section is not read.
-export function servicesIn(text: string | undefined): ('postgres' | 'redis' | 'mysql')[] {
+// redis, mysql or mongodb, the ones Trimates runs there. Anything else in the section is not read.
+export function servicesIn(text: string | undefined): NonNullable<AppRecipe['services']> {
   const lines = (text ?? '').split('\n');
   const at = lines.findIndex((l) => l.trim() === '## Services');
   if (at < 0) return [];
-  const out = new Set<'postgres' | 'redis' | 'mysql'>();
+  const out = new Set<'postgres' | 'redis' | 'mysql' | 'mongodb'>();
   for (let i = at + 1; i < lines.length && !/^#{1,2} /.test(lines[i]!); i++) {
-    const word = /^\s*(?:[-*]\s+)?`?(postgres(?:ql)?|redis|mysql)`?\s*$/i.exec(lines[i]!)?.[1]?.toLowerCase();
-    if (word) out.add(word === 'redis' || word === 'mysql' ? word : 'postgres');
+    const word = /^\s*(?:[-*]\s+)?`?(postgres(?:ql)?|redis|mysql|mongodb)`?\s*$/i.exec(lines[i]!)?.[1]?.toLowerCase();
+    if (word) out.add(word === 'redis' || word === 'mysql' || word === 'mongodb' ? word : 'postgres');
   }
   return [...out];
 }

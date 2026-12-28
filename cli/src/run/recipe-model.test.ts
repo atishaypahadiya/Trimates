@@ -243,7 +243,10 @@ describe('a proposal', () => {
     expect(why(check({ folder: 'package.json' }))).toMatch(/not in the commit/);
   });
   it('is refused with another service or a port out of range', () => {
-    expect(why(check({ services: ['mongodb'] }))).toMatch(/other than/);
+    expect(why(check({ services: ['oracle'] }))).toMatch(/other than/);
+    // Its download is named in the question only for a project that uses it.
+    expect(why(check({ services: ['mongodb'] }))).toMatch(/needs MongoDB, which this run does not download/);
+    expect(recipe(checkProposal({ files: files(REPO), rules: { ...RULES, services: ['mongodb'] }, proposal: good({ services: ['mongodb'] }) })).services).toEqual(['mongodb']);
     for (const port of [0, 65536, 1.5, '3000', -1]) expect(why(check({ port }))).toMatch(/port/);
     expect(recipe(check({ port: 4000 })).port).toBe(4000);
   });
@@ -333,7 +336,7 @@ describe('a setting', () => {
     };
     expect(get([{ name: 'SQLHOST', as: 'mysql.host' }, { name: 'SQLPASSWORD', as: 'mysql.password' }, { name: 'SQLPORT', as: 'mysql.port' }, { name: 'USEREDIS', as: 'false' }])).toMatchObject({ SQLHOST: '127.0.0.1', SQLPASSWORD: madeUpValue('MYSQL_PASSWORD', ['mysql']), SQLPORT: '3306', USEREDIS: 'false' });
     expect(get([{ name: 'SQLHOST', as: 'mysql.host' }], [])).toMatch(/does not list mysql/);
-    for (const as of ['evil.example', 'mysql.socket', 'mongodb.host', '', 5, { x: 1 }]) expect(get([{ name: 'SQLHOST', as }])).toMatch(/not a kind Trimates knows/);
+    for (const as of ['evil.example', 'mysql.socket', 'mongodb.socket', '', 5, { x: 1 }]) expect(get([{ name: 'SQLHOST', as }])).toMatch(/not a kind Trimates knows/);
     expect(get([{ name: 'SQLHOST', as: 'mysql.host', leaveOut: true }])).toMatch(/both/);
   });
   it('is never one that would make the copy weaker than the app, named by the model or by a line of the project', () => {
@@ -469,11 +472,11 @@ describe('one proposal', () => {
     expect(t.started).toBeUndefined();
   });
   it('tells the next try why the last was refused', async () => {
-    const bad = { recipe: good({ services: ['mongodb'] }) };
+    const bad = { recipe: good({ services: ['oracle'] }) };
     const ask = scripted(bad, bad, { recipe: good() });
     await nextTries({ files: files(REPO), rules: RULES, failed: { log: 'x' }, ask, attempt: async () => ({ started: true }), hide: (s) => s, signal });
     expect(lastSaid(ask.seen[0]!)).not.toContain('service other than');
-    expect(lastSaid(ask.seen[2]!)).toContain('The recipe asks for a service other than postgres, redis or mysql.');
+    expect(lastSaid(ask.seen[2]!)).toContain('The recipe asks for a service other than postgres, redis, mysql or mongodb.');
   });
   it('says each way the model gives nothing in one sentence', async () => {
     expect(await proposeRecipe(input(scripted({ refused: true, tokens: 5 })))).toMatchObject({ why: SAID.refused, end: true, tokens: 5 });

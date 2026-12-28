@@ -38,7 +38,8 @@ export type DockerPlace = { file: string; context: string; target?: string; name
 type Instruction = { op: string; args: string; line: number };
 type Stage = { name?: string; from: string; base?: number; at: number; list: Instruction[] };
 type Mapping = { at: string; to: string };
-type Place = { dirs: Mapping[]; files: Map<string, string>; cwd: string; vars: Record<string, string>; env: Record<string, string> };
+// copies: files the steps copy to a place of their own, by that place, with where the repository has them.
+type Place = { dirs: Mapping[]; files: Map<string, string>; copies: Map<string, string>; cwd: string; vars: Record<string, string>; env: Record<string, string> };
 
 const MAX_LINES = 2000;
 const MAX_TEXT = 256 * 1024;
@@ -383,6 +384,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
         else learn(p, to, rel);
       } else if (known !== rel && !inside(known, rel) && !(rel === '' && !file)) {
         // Its place in the image is not its place in the repository: here a copy is really made.
+        if (file) p.copies.set(target, rel);
         const what = globbed ? `${rel ? `${rel}/` : ''}${src.slice(base.length)}` : rel;
         if (/^[\w@%+=:,./*?-]+$/.test(what)) step(p, '', file || globbed ? `${folderOf(isDir ? (repoPath(p, to) ?? '') : parent(known))}cp -R ${what} ${quote(known || '.')}` : `mkdir -p ${quote(known || '.')} && cp -R ${quote(rel)}/. ${quote(known || '.')}/`, x.line);
       }
@@ -392,7 +394,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
   for (const i of [...used].sort((a, b) => a - b)) {
     const s = stages[i]!;
     const base = s.base !== undefined ? places.get(s.base) : undefined;
-    const p: Place = { dirs: [...(base?.dirs ?? [])], files: new Map(base?.files), cwd: base?.cwd ?? '/', vars: {}, env: { ...(base?.env ?? {}) } };
+    const p: Place = { dirs: [...(base?.dirs ?? [])], files: new Map(base?.files), copies: new Map(base?.copies), cwd: base?.cwd ?? '/', vars: {}, env: { ...(base?.env ?? {}) } };
     places.set(i, p);
     for (const x of s.list) {
       const vars = { ...args, ...p.vars, ...p.env };
@@ -505,10 +507,13 @@ function startOf(entry: Instruction | undefined, cmd: Instruction | undefined, c
       script = body;
       w = [shell ? w[0]! : by === 'node' || by === 'bun' ? by : by === 'bash' ? 'bash' : 'sh', local(rel), ...w.slice(at + 1)];
     }
+    const copy = rel === undefined && w[at]?.startsWith('/') ? p.copies.get(posix.normalize(w[at]!)) : undefined;
+    if (copy !== undefined) script = repo.read(copy);
     start = w.map((a, i) => (i > 0 && a.startsWith('/') && there(a) !== undefined ? local(there(a)!) : a)).map(quote).join(' ');
   }
   start = start.replace(/[ \t]+/g, ' ').trim();
   if (!COMMAND.test(start)) return { why: 'the command that starts it is not one printable line of at most 300 characters' };
+  if (/^(?:sleep\s+\S+|tail\s+-[fF]\s+\S+)$/.test(start)) return { why: 'its command only keeps the container open to work in' };
   return { start, dir, line, ...(script !== undefined ? { script } : {}) };
 }
 
@@ -617,8 +622,9 @@ export function dockerPlaces(repo: DockerRepo, appDir: string): DockerPlace[] {
 
 // How surely a Dockerfile starts this app and not another of the repository: what its command names says most, then the
 // folder it starts in, then the folder it stands in, and what it only builds says least. 0 is not at all.
-export function fits(f: Followed, appDir: string, name: string): number {
+// made: the folder it starts in is not in the repository, so its build makes it.
+export function fits(f: Followed, appDir: string, name: string, made = false): number {
   const names = (text: string) => text.split(/[\s'"=]+/).some((w) => inside(clean(w.replace(/^\/[\w-]+\//, '')), appDir) || inside(clean(w), appDir) || (name.length > 2 && w === name));
-  if (appDir === '') return f.startDir === '' ? 3 : 0;
+  if (appDir === '') return f.startDir === '' ? 3 : made ? 1 : 0;
   return names(f.starts) ? 5 : inside(f.startDir, appDir) ? 4 : inside(f.file, appDir) ? 2 : names(f.builds) ? 1 : 0;
 }

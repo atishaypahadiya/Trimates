@@ -20,6 +20,12 @@ type Header = { name: string; value: string; at: string };
 type Rule = { matches: (path: string) => boolean; headers: Header[]; detached: string[]; vouches: boolean };
 
 const DEV = /\bdev\b|\b(?:ng|vue-cli-service|webpack)\s+serve\b|webpack-dev-server|\bvite\b(?!\s+(?:build|preview)\b)/;
+// A command for working on the app, which can leave protections out: watching it, or a server of the framework's own for
+// that. A Worker has no other command on a machine, and wrangler runs the code it deploys.
+export const developed = (start: string) => {
+  const s = start.replace(/\bwrangler(?:\s+pages)?\s+dev\b/g, 'wrangler');
+  return DEV.test(s) || /\b(?:nodemon|ts-node-dev|develop)\b|\s--watch\b|\s(?:tsx|bun)\s+watch\b|^(?:tsx|bun)\s+watch\b/.test(s);
+};
 // Servers that read the host's header files themselves, so what they did not send, the live site does not either.
 const APPLIES_ITSELF = /\b(?:wrangler\s+pages\s+dev|netlify\s+dev|vercel\s+dev|firebase\s+(?:serve|emulators))\b/;
 const STRICT_REFERRER = new Set(['no-referrer', 'same-origin', 'strict-origin', 'strict-origin-when-cross-origin']);

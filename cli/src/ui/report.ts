@@ -109,10 +109,11 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
     const can = whatYouCanDo(printable(f.proof.reason));
     // One that was seen, or looked for, has been tested: only what that is worth is open.
-    return `${/^(?:not )?seen on the copy, but /.test(f.proof.reason) ? '' : 'not tested: '}${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
+    return `${/^(?:not )?seen on the copy(?:, but| with) /.test(f.proof.reason) ? '' : 'not tested: '}${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
   }
   if (section === 'Ruled out' && f.proof.state === 'not-reproducible' && f.proof.reason) return printable(f.proof.reason);
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.dev) return 'seen only on the dev server, which your live site does not run';
+  if (section === 'Proved' && f.proof.state === 'proved' && f.proof.turned) return `${printable(f.proof.turned)}${f.proof.unset ? ', and without NODE_ENV=production, since the app did not start with it' : ''}`;
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.unset) return 'seen on a copy that ran without NODE_ENV=production, since the app did not start with it';
   return undefined;
 }
@@ -175,7 +176,7 @@ function folded(rows: Row[], expanded: boolean): Row[] {
 // The one thing a person can do about why the app did not start, where Trimates knows it; otherwise nothing is said.
 export function whatYouCanDo(why: string): string | undefined {
   if (/could not tell how to start the app/.test(why)) return 'Add the command that starts it to TRIMATES.md, under ## Start command';
-  const service = /it needs (Postgres|Redis|MySQL), and nothing in the repository said so/.exec(why)?.[1];
+  const service = /it needs (Postgres|Redis|MySQL|MongoDB), and nothing in the repository said so/.exec(why)?.[1];
   if (service) return `Add ${service.toLowerCase()} to TRIMATES.md, under ## Services`;
   if (/its start command runs [\w.-]+, which is not installed in the VM/.test(why)) return 'Put a start command that runs on Node in TRIMATES.md, under ## Start command';
   if (/entry-point file at .{0,80}(?:dist|build|out)\/.{0,80} was not found|a module could not be found \((?:\.\/)?(?:[\w@.-]+\/){0,4}(?:dist|build|out)\//.test(why)) return 'Put its build before the start command in TRIMATES.md, under ## Start command';

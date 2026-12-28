@@ -1,3 +1,5 @@
+import { recipeOf } from '../tools/on-copy.js';
+import { plansFor } from './start-plans.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -268,7 +270,7 @@ describe('what Trimates will run', () => {
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).services).toEqual([]);
-    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mysql\n- mongodb\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis', 'mysql']);
+    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mysql\n- mongodb\n- oracle\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis', 'mysql', 'mongodb']);
     expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\nWe use postgres.\n' }), '', {})).services).toEqual([]);
     // Just written, not yet committed: it counts, as a start command there does.
     const fresh = repo(app);
@@ -543,6 +545,7 @@ describe('what an app needs', () => {
 
   it('makes up values that are never real and always the same', () => {
     expect(madeUpValue('DATABASE_URL', ['postgres'])).toBe('postgresql://app:app@127.0.0.1:5432/app');
+    for (const name of ['CORS_ORIGIN', 'CORS_ORIGINS', 'ALLOWED_ORIGINS']) expect(madeUpValue(name, [])).toBe('http://127.0.0.1:9');
     expect(madeUpValue('DATABASE_URL', [])).toBe('http://127.0.0.1:9/');
     expect(madeUpValue('REDIS_URL', ['redis'])).toBe('redis://127.0.0.1:6379');
     expect(madeUpValue('STRIPE_WEBHOOK_ENDPOINT', [])).toBe('http://127.0.0.1:9/');
@@ -614,7 +617,71 @@ describe('what an app needs', () => {
       'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', mysql2: '^3', knex: '^3' } }),
       'docker-compose.yml': 'services:\n  db:\n    image: mongo:7\n  cache:\n    image: "redis:7-alpine"\n',
     });
-    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis', 'mysql'], unsupported: ['MongoDB'] });
+    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis', 'mysql', 'mongodb'], unsupported: [] });
+    const other = repo({ 'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', '@prisma/client': '^6' } }), 'prisma/schema.prisma': 'datasource db {\n  provider = "cockroachdb"\n  url = env("DATABASE_URL")\n}\n' });
+    expect(only(findApps(other, '', {}))).toMatchObject({ services: [], unsupported: ['CockroachDB'] });
+  });
+
+  it('runs MongoDB where the app uses it, and points its address at the VM whatever it is called', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }),
+      '.env.example': 'MONGO=mongodb+srv://u:p@cluster0.example.mongodb.net/shop?retryWrites=true\nMONGO_HOST=db\nMONGO_PORT=27018\nMONGO_DB=shop\nMONGO_USER=root\nMONGO_PASSWORD=\n',
+      'server.js': 'mongoose.connect(process.env.MONGODB_URI); connect(process.env.DB_URI); connect(process.env.DATABASE_URL);\n',
+    });
+    const app = only(findApps(project, '', {}));
+    expect(app).toMatchObject({ services: ['mongodb'], unsupported: [] });
+    const at = 'mongodb://127.0.0.1:27017/app';
+    expect(Object.fromEntries(app.env.map((e) => [e.name, e.value]))).toEqual({ MONGO: at, MONGO_HOST: '127.0.0.1', MONGO_PORT: '27017', MONGO_DB: 'app', MONGO_USER: 'app', MONGO_PASSWORD: 'app', MONGODB_URI: at, DB_URI: at, DATABASE_URL: at });
+    expect(madeUpValue('MONGODB_URI', [])).toBe('http://127.0.0.1:9/');
+    expect(madeUpValue('DATABASE_URL', ['mysql', 'mongodb'])).toMatch(/^mysql:/);
+  });
+
+  it('guesses the one file at the top that listens, where no script starts it and main names a file that is not there', () => {
+    const start = (files: Record<string, string>) => {
+      const found = findApps(repo({ 'package.json': pkg({ main: 'index.js', scripts: { test: 'exit 1' }, dependencies: { express: '^4' } }), ...files }), '', {});
+      return found.apps[0] ? [found.apps[0].start, found.apps[0].from] : found.question;
+    };
+    const listens = "const app = require('express')();\napp.listen(3000);\n";
+    expect(start({ 'app.js': listens, 'config/db.js': 'x' })).toEqual(['node app.js', 'a guess from app.js, the one file at the top that listens']);
+    // Two that do, or one that says it only in a comment, leave the question.
+    expect(start({ 'app.js': listens, 'admin.js': listens })).toMatch(/what command starts it/);
+    expect(start({ 'app.js': '// app.listen(3000);\n' })).toMatch(/what command starts it/);
+    expect(start({ 'app.test.js': listens })).toMatch(/what command starts it/);
+  });
+
+  it('points a file store at the one Trimates runs, in the form the project writes its address', () => {
+    const store = (deps: Record<string, string>, example: string, code = '') => {
+      const app = only(findApps(repo({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', ...deps } }), '.env.example': example, 'server.js': code }), '', {}));
+      return [app.store, Object.fromEntries(app.env.map((e) => [e.name, e.value]))];
+    };
+    const minio = { minio: '^8' };
+    const aws = { '@aws-sdk/client-s3': '^3' };
+    expect(store(minio, 'MINIO_ENDPOINT=localhost\nMINIO_PORT=9300\nMINIO_USE_SSL=true\nMINIO_BUCKET=pics\n')).toEqual([{ port: 9300, name: 'MINIO_ENDPOINT' }, { MINIO_ENDPOINT: '127.0.0.1', MINIO_PORT: '9300', MINIO_USE_SSL: 'false', MINIO_BUCKET: 'pics' }]);
+    expect(store(aws, 'S3_ENDPOINT=https://abc.r2.cloudflarestorage.com\n')).toEqual([{ port: 9000, name: 'S3_ENDPOINT' }, { S3_ENDPOINT: 'http://127.0.0.1:9000' }]);
+    expect(store(minio, 'MINIO_ENDPOINT=minio:9010\n')).toEqual([{ port: 9010, name: 'MINIO_ENDPOINT' }, { MINIO_ENDPOINT: '127.0.0.1:9010' }]);
+    // Read with a fallback, which is not there in the VM.
+    expect(store(aws, '', "const at = process.env.S3_ENDPOINT || 'http://localhost:9000';")).toEqual([{ port: 9000, name: 'S3_ENDPOINT' }, { S3_ENDPOINT: 'http://127.0.0.1:9000' }]);
+    // Amazon's own, or no client of a store at all.
+    expect(store(aws, 'AWS_REGION=eu-west-1\n')[0]).toBeUndefined();
+    expect(store({}, 'S3_ENDPOINT=https://x.example\n')[0]).toBeUndefined();
+  });
+
+  it('sees the settings taken out of process.env in one go, and which of them has a value of its own', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4' } }),
+      'server.js': "const {\n  STORE_NAME,\n  REGION: region,\n  THEME = 'dark', // the look, { kept }\n  ...rest\n} = process.env;\nconst { other } = process.env.X_LIST ? a : b;\n",
+    });
+    const names = only(findApps(project, '', {})).env.map((e) => e.name);
+    expect(names).toEqual(expect.arrayContaining(['STORE_NAME', 'REGION']));
+    expect(names).not.toContain('THEME');
+  });
+
+  it('leaves the database out of the address where the code writes one after it', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }),
+      'server.js': 'mongoose.connect(`${process.env.MONGODB_URI}/${DB_NAME}`); other(process.env.MONGO_URL + "/logs"); third(process.env.MONGO_URI);\n',
+    });
+    expect(Object.fromEntries(only(findApps(project, '', {})).env.map((e) => [e.name, e.value]))).toEqual({ MONGODB_URI: 'mongodb://127.0.0.1:27017', MONGO_URL: 'mongodb://127.0.0.1:27017', MONGO_URI: 'mongodb://127.0.0.1:27017/app' });
   });
 
   it('reads a Worker from wrangler.jsonc, keeping its bindings and vars out of what is made up', () => {
@@ -845,8 +912,79 @@ describe('files shaped to stall the reading', () => {
   });
 });
 
-describe('a copy as strong as the app', () => {
-  const byName = (a: FoundApp) => Object.fromEntries(a.env.map((e) => [e.name, e.value]));
+describe('a step only the project’s Dockerfile names', () => {
+  const app = (scripts: Record<string, string>, docker: string) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'src/a.js': 'app.listen(1);\n', Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\n${docker}` }), '', {}));
+
+  it('makes what the start script runs, where there is no build script', () => {
+    const made = app({ start: 'node dist/api/main', 'build:production': 'nx build', 'build:docs': 'x' }, 'RUN npm run build:production\nWORKDIR /app/dist/api\nCMD node main');
+    expect(made).toMatchObject({ start: 'npm start', build: 'npm run build:production', docker: { startDir: 'dist/api' } });
+    expect(made.mayFail).toBeUndefined();
+  });
+
+  it('leaves an app alone whose built files the repository holds', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node dist/a.js', 'build:all': 'x' }, dependencies: { express: '1' } }), 'dist/a.js': 'app.listen(1);\n', Dockerfile: 'FROM node\nRUN npm run build:all\nCMD node dist/a.js\n' };
+    expect(only(findApps(repo(files), '', {})).build).toBeUndefined();
+  });
+
+  it('makes the files the source reads, and builds nothing else for it', () => {
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js', 'build:docs': 'x' }, 'RUN npm run gen:all && npm run build:docs\nCMD node src/a.js')).toMatchObject({ build: 'npm run gen:all', mayFail: true });
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js' }, 'CMD node src/a.js').build).toBeUndefined();
+  });
+});
+
+describe('the project’s production command', () => {
+  const app = (scripts: Record<string, string>, more: Record<string, string> = {}) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'a.js': 'app.listen(1);\n', ...more }), '', {}));
+  const ways = (a: FoundApp) => plansFor(a, recipeOf(a), undefined).map((p) => p.recipe.start);
+
+  it('comes before a developer’s, whichever script has it', () => {
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'node dist/a.js', build: 'tsc' })).toMatchObject({ start: 'npm run start:prod', build: 'npm run build' });
+    expect(app({ start: 'nodemon a.js', prod: 'node a.js' }).start).toBe('npm run prod');
+    expect(app({ start: 'node a.js', 'start:prod': 'pm2 start a.js' }).start).toBe('npm start');
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'nodemon --prod a.js' }).start).toBe('npm run dev');
+  });
+
+  it('is the Dockerfile’s where no script has one', () => {
+    const docker = (cmd: string) => ({ Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\nCMD ${cmd}` });
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('node a.js')))).toEqual(['node a.js', 'npm run dev']);
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('npx nodemon a.js')))).toEqual(['npm run dev', 'npx nodemon a.js']);
+  });
+});
+
+describe('the settings an app checks before it starts', () => {
+  const ZOD = { express: '1', zod: '4' };
+  const byName = (a: FoundApp) => Object.fromEntries(a.env.map((e) => [e.name, e.shape ?? e.value]));
+
+  it('gives those the check asks for in the form it asks, leaves out the optional ones, and never gives a default of the code to a secret', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: ZOD }),
+      'a.js': "import { z } from 'zod';\nconst Env = z.object({\n  PAY_KEY: z\n    .string()\n    .startsWith('pay_'),\n  SESSION_SECRET: z.string().min(40),\n  JWT_SECRET: z.string().default('hunter2hunter2'),\n  TIER: z.enum(['gold', 'silver']),\n  AUTH_ENABLED: z.enum(['false', 'true']),\n  NOTE: z.string().optional(),\n});\nexport const env = Env.parse(process.env);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app)).toEqual({ PAY_KEY: 'text:32:pay_', SESSION_SECRET: 'text:40', TIER: 'gold', AUTH_ENABLED: 'true' });
+    expect(app.chosen).toEqual(['TIER']);
+    expect(JSON.stringify(app)).not.toContain('hunter2');
+  });
+
+  it('reads the check of a workspace package the app depends on, a sample beside the root, and the pair a token is signed with', () => {
+    const found = findApps(repo({
+      'package.json': pkg({ workspaces: ['apps/*', 'packages/*'] }),
+      'package-lock.json': '{"lockfileVersion":3}',
+      'deploy/.env.example': 'STORE_KEY=store_...\nUNASKED=1\n',
+      'apps/api/package.json': pkg({ name: 'api', scripts: { start: 'node a.js' }, dependencies: { express: '1', '@x/env': '*' } }),
+      'apps/api/a.js': "import { env } from '@x/env';\njwt({ secret: { public: Buffer.from(env.PUB, 'base64'),\n private: Buffer.from(env.SIGN, 'base64') }, algorithm: 'RS256' });\napp.listen(1);\n",
+      'packages/env/package.json': pkg({ name: '@x/env', dependencies: { zod: '4' } }),
+      'packages/env/index.ts': "import { z } from 'zod';\nexport const env = z.object({ PUB: z.string(), SIGN: z.string(), STORE_KEY: z.string(), LEVEL: z.string().optional() }).parse(process.env);\nif (process.env.OPEN_DOOR) open();\n",
+    }), '', {});
+    expect(byName(found.apps.find((a) => a.dir === 'apps/api')!)).toEqual({ PUB: 'rsa-public-base64', SIGN: 'rsa-private-base64', STORE_KEY: 'text:32:store_' });
+  });
+
+  it('gives Prisma the address of the VM’s own database, though the code has a default for it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { ...ZOD, '@prisma/client': '6' } }),
+      'prisma/schema.prisma': 'datasource db {\n  provider = "postgresql"\n  url = env("SHOP_DB")\n}\n',
+      'a.js': "import { z } from 'zod';\nz.object({ SHOP_DB: z.string().default('postgresql://shop:pw@shop-db:5432/shop') }).parse(process.env);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app).SHOP_DB).toBe('postgresql://app:app@127.0.0.1:5432/app');
+  });
 
   it('never takes a sample’s word for a setting that turns a protection off', () => {
     const app = only(findApps(repo({
@@ -855,6 +993,29 @@ describe('a copy as strong as the app', () => {
       'a.js': 'process.env.AUTH_DISABLED; process.env.RATE_LIMIT_ENABLED; process.env.SALES_ENABLED; app.listen(1);\n',
     }), '', {}));
     expect(byName(app)).toEqual({ AUTH_DISABLED: 'false', RATE_LIMIT_ENABLED: 'true', SALES_ENABLED: 'false' });
+  });
+
+  it('opens the address Prisma downloads from for an install of a workspace where another member needs it', () => {
+    const files = {
+      'package.json': pkg({ workspaces: ['apps/*', 'packages/*'] }),
+      'package-lock.json': '{"lockfileVersion":3}',
+      'apps/web/package.json': pkg({ name: 'web', scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'apps/web/a.js': 'app.listen(1);\n',
+      'packages/db/package.json': pkg({ name: '@x/db', scripts: { postinstall: 'prisma generate' }, dependencies: { '@prisma/client': '6' } }),
+    };
+    expect(findApps(repo(files), '', {}).apps.find((a) => a.dir === 'apps/web')!.egress).toContain('binaries.prisma.sh');
+    const { 'packages/db/package.json': _, ...without } = files;
+    expect(findApps(repo(without), '', {}).apps.find((a) => a.dir === 'apps/web')!.egress).not.toContain('binaries.prisma.sh');
+  });
+
+  it('names the addresses its code sends requests to, and none it only mentions', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'a.js': "import './load.js';\napp.listen(1);\n",
+      'load.js': "const FROM = 'https://files.shop-data.net/all.json';\nawait fetch(FROM);\n",
+      'text.js': "export const licence = 'https://licences.shop-data.org/mit';\n",
+    }), '', {}));
+    expect(app.reaches).toEqual([{ host: 'files.shop-data.net', file: 'load.js', line: 1 }]);
   });
 
   it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {

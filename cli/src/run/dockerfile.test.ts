@@ -59,12 +59,22 @@ COPY ./docker/entrypoint.sh /shop/
 WORKDIR /shop/apps/api
 CMD [ "/shop/entrypoint.sh" ]`, files));
     expect(runs(f)).toEqual([': npm run build', ': mkdir -p dist/apps/api && cp -R package-lock.json dist/apps/api/package-lock.json', 'dist/apps/api: npm ci', ': mkdir -p dist && cp -R docker/entrypoint.sh dist/entrypoint.sh']);
-    expect(f).toMatchObject({ startDir: 'dist/apps/api', links: [{ at: '/shop', to: 'dist' }] });
+    expect(f).toMatchObject({ startDir: 'dist/apps/api', links: [{ at: '/shop', to: 'dist' }], migrates: true });
+    expect(f.starts).toContain('npx prisma migrate deploy');
+    // The folder it starts in is made by its build, so it is of the top.
+    expect(fits(f, '', 'top', true)).toBeGreaterThan(0);
+    expect(fits(f, '', 'top')).toBe(0);
   });
 
   it('runs an entry script kept among the system’s programs from its place in the repository', () => {
     const f = ok(read('FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\nCOPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh\nENTRYPOINT ["dumb-init", "--", "entrypoint.sh"]\nCMD ["node", "x.js"]', { 'docker/entrypoint.sh': '#!/usr/bin/env bash\nnode migrate.js\nexec "$@"' }));
     expect(f).toMatchObject({ start: 'bash docker/entrypoint.sh node x.js', migrates: true });
+  });
+
+  it('is no way to start an app when it only keeps a container open to work in', () => {
+    for (const c of ['sleep infinity', 'tail -f /dev/null']) expect(read(`FROM node:22\nWORKDIR /app\nRUN npm ci\nCMD ${c}`)).toHaveProperty('why');
+    expect(read('FROM node:22\nWORKDIR /app\nRUN npm ci', {}, { command: 'sleep infinity' })).toHaveProperty('why');
+    expect(ok(read('FROM node:22\nWORKDIR /app\nCMD sleep 5 && node a.js')).start).toBe('sleep 5 && node a.js');
   });
 
   it('names a line it does not run, and says nothing of one that only tidies the image', () => {

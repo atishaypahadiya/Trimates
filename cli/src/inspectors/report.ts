@@ -1,4 +1,4 @@
-import { type Finding, type Severity } from './types.js';
+import type { Finding, KnownCheck, Severity } from './types.js';
 
 // report/1 and finding/1: the one format Itten, Kerckhoffs and Erlang all write, defined by Itten's schemas
 // (pinned by Kerckhoffs 0.6.0 at Itten v0.3.5; read 2026-12-18). A report has status complete, partial or
@@ -97,4 +97,29 @@ export function findingsFromOutput(lines: string[]): Finding[] {
     out.push({ rule: rule!, severity: SEVERITY_OF[sev!]!, file: (at ? at[1] : where) || '(no location)', ...(line ? { line } : {}), message: message! });
   }
   return out;
+}
+
+const RULE = /^[a-z][a-z0-9-]{1,60}$/;
+
+// The checks an inspector says it ran, from its own part of the report (kerckhoffs.checks, erlang.checks),
+// where checks that ran as one share a name joined with +.
+export function knownChecks(json: string, specialist: string): KnownCheck[] {
+  let checks: unknown;
+  try {
+    checks = (JSON.parse(json) as Record<string, { checks?: unknown }>)[specialist]?.checks;
+  } catch {
+    return [];
+  }
+  if (!checks || typeof checks !== 'object') return [];
+  return Object.entries(checks as Record<string, { judged?: unknown; quiet?: unknown } | null>).flatMap(([name, ran]) => {
+    const rules = name.split('+').filter((r) => RULE.test(r));
+    if (!rules.length) return [];
+    const quiet = (Array.isArray(ran?.quiet) ? ran.quiet : []).slice(0, 2000).flatMap((q: Record<string, unknown> | null) => {
+      const file = text(q?.file, 500);
+      if (!file) return [];
+      const route = `${text(q?.method, 20)} ${text(q?.path, 500)}`;
+      return [{ file, ...(Number.isInteger(q?.line) ? { line: q!.line as number } : {}), ...(ROUTE.test(route) ? { route } : {}), reason: text(q?.reason, 200) ?? 'no reason given' }];
+    });
+    return [{ rules, quiet, ...(ran?.judged === 0 ? { judgedNothing: true as const } : {}) }];
+  });
 }

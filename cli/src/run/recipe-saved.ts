@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
 import { type AppRecipe, readOwn, writeOwn } from './recipe.js';
-import type { Shape } from './env-shape.js';
+import { SHAPE, type Shape } from './env-shape.js';
 import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
 import { weakens } from './weakens.js';
 
@@ -29,7 +29,6 @@ const HEADING = '## Start recipes';
 const MAX_TEXT = 64 * 1024;
 const COMMAND = /^[\x20-\x7e]{1,300}$/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const SHAPE = /^(?:pem|pem-base64|uuid|number|(?:base64|hex):[1-9][0-9]{0,2})$/;
 const GIVEN_BY_VM = /^(?:PORT|HOST|HOSTNAME|CI|PATH|HOME|PWD|__proto__|npm_.*)$/;
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -37,7 +36,7 @@ const isFolder = (x: unknown): x is string => typeof x === 'string' && (x === ''
 const isCommand = (x: unknown): x is string => typeof x === 'string' && COMMAND.test(x);
 const listOf = <T>(x: unknown, is: (v: unknown) => v is T, max = 20): x is T[] => Array.isArray(x) && x.length <= max && x.every(is);
 const isPlaced = (x: unknown): x is { folder: string; run: string } => isObject(x) && isFolder(x.folder) && isCommand(x.run);
-const isService = (x: unknown): x is Service => x === 'postgres' || x === 'redis' || x === 'mysql';
+const isService = (x: unknown): x is Service => x === 'postgres' || x === 'redis' || x === 'mysql' || x === 'mongodb';
 const isName = (x: unknown): x is string => typeof x === 'string' && NAME.test(x) && !GIVEN_BY_VM.test(x);
 
 function read(x: unknown): SavedRecipe | undefined {
@@ -144,7 +143,7 @@ export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
 }
 
 export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
-  const { install: _i, build: _b, port: _p, siblings: _s, shapes, ...carried } = rules;
+  const { install: _i, build: _b, mayFail: _m, port: _p, siblings: _s, shapes, ...carried } = rules;
   const kept = Object.entries(rules.env).filter(([n]) => !s.without.includes(n));
   const env: Record<string, string> = Object.fromEntries(kept);
   const made = { ...shapes };

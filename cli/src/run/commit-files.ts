@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { gitEnv } from '../tools/shell.js';
 
 // The files of one commit, read from git's objects and never from the folder: what a run asks the person to agree to
@@ -80,5 +81,23 @@ export function commitFiles(root: string, commit: string): CommitFiles | undefin
     },
     load,
     missed: () => missed,
+  };
+}
+
+// The files of a folder as they stand, for code nobody has committed: those listed, over a commit's when there is one. A
+// file listed and not there is one the person took away.
+export function standingFiles(root: string, listed: string[], over?: CommitFiles): CommitFiles {
+  const stat = (rel: string) => lstatSync(join(root, rel), { throwIfNoEntry: false });
+  const changed = new Map(listed.map((rel) => [rel, stat(rel)?.isFile() === true]));
+  return {
+    top: root,
+    files: [...(over?.files.filter((f) => !changed.has(f)) ?? []), ...[...changed].flatMap(([rel, there]) => (there ? [rel] : []))],
+    read: (rel) => {
+      if (!changed.has(rel)) return over?.read(rel);
+      const s = stat(rel);
+      return s?.isFile() && s.size <= MAX_BYTES ? readFileSync(join(root, rel), 'utf8') : undefined;
+    },
+    load: (rels) => over?.load(rels.filter((r) => !changed.has(r))),
+    missed: () => over?.missed() ?? false,
   };
 }

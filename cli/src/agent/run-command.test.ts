@@ -15,14 +15,15 @@ describe('a run the model declined to start', () => {
 
 describe('/run', () => {
   it('is a check, or with fix a check that fixes what it proves, and nothing else', () => {
-    expect(runCommand('/run')).toEqual({ inspectors: ['kerckhoffs'] });
-    expect(runCommand('/run  fix ')).toEqual({ inspectors: ['kerckhoffs'], fix: true });
+    expect(runCommand('/run')).toEqual({ name: 'check_app', input: {} });
+    expect(runCommand('/run  fix ')).toEqual({ name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } });
+    expect(runCommand('/run ~/my shop')).toEqual({ name: 'check_app', input: { target: '~/my shop' } });
     for (const t of ['/running', '/run all', '/run fix it', 'please /run', 'run fix']) expect(runCommand(t)).toBeUndefined();
   });
 
   it('makes one call and then says who was asked, never asking the model', async () => {
     const model = new FakeBrain('openai', 'gpt-6.3-astra');
-    const brain = withoutModel(model, { inspectors: ['kerckhoffs'], fix: true });
+    const brain = withoutModel(model, { name: 'start_run', input: { inspectors: ['kerckhoffs'], fix: true } });
     const parts = async (messages: Parameters<typeof brain.stream>[1]) => {
       const all = [];
       for await (const p of brain.stream('', messages, new AbortController().signal)) if (p.type !== 'usage') all.push(p);
