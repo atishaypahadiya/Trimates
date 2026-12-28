@@ -259,13 +259,13 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const path of r.at ?? [fill(r.path)]) { res = await send({ method: r.method, path, ...opts }); if (![400, 422].includes(res.status) || !r.path.includes(':')) return res; }
     return res;
   };
-  // Whether a followed app answers a path it does not have in the same way:
-  // then nothing shows that the route was reached.
+  // Whether the app answers a path it does not have in the same way: then
+  // nothing shows that the route was reached. A router may hang under another
+  // path than its own file says.
   const strangers = new Map();
   const answered = { yes: 0, no: 0 };
   const same = (res) => `${res.status} ${res.text.replaceAll(res.path, '')}`;
   const unreached = async (check, r, res, opts) => {
-    if (!r.app) return false;
     const first = r.path.split('/')[1];
     const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
     const key = `${r.method} ${opts.as ?? ''} ${path}`;
@@ -623,15 +623,20 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (!may('auth-rate-limit', r, 'account')) { ran('limiter-spoofable-key', r.method, r.path, 'skipped', r.may('account', false)); continue; }
       tested.push(r.path);
       await each(`rate limits POST ${r.path}`, async () => {
+      const missed = async (get, opts) => {
+        const asked = http.sent();
+        const lost = await unreached('auth-rate-limit', r, await get(), opts);
+        aside += http.sent() - asked;
+        if (lost) ran('limiter-spoofable-key', r.method, r.path, 'unclear', 'nothing shows that the route was reached');
+        return lost;
+      };
       if (r.app) {
         const opts = { body: { email: 'kerckhoffs-probe-0@example.invalid', username: 'kerckhoffs-probe-0', password: 'kerckhoffs-probe-wrong-password' } };
-        const before = http.sent();
-        const lost = await unreached('auth-rate-limit', r, await send({ method: 'POST', path: r.path, ...opts }), opts);
-        aside += http.sent() - before;
-        if (lost) { ran('limiter-spoofable-key', r.method, r.path, 'unclear', 'nothing shows that the route was reached'); return; }
+        if (await missed(() => send({ method: 'POST', path: r.path, ...opts }), opts)) return;
       }
       let limited = null;
       let fell = null;
+      let answer = null;
       let body = null;
       let attempts = 0;
       let ignored = null;
@@ -653,6 +658,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         for (let k = 0; k <= BURST && !limited && !fell; k++) {
           const res = await send({ method: 'POST', path: r.path, body });
           attempts++;
+          answer = res;
           times.push(res.ms);
           const h = limitHeaders(res.headers);
           if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
@@ -670,6 +676,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         }
       }
       if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx answer, never a 5xx, so it was not`);
+      // Asked last: an attempt more would count against a limiter that is there.
+      if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
       ran('auth-rate-limit', r.method, r.path);
       if (!limited && !fell) ran('limiter-spoofable-key', r.method, r.path, 'skipped', 'nothing limits it, so there is no limiter key to spoof');
@@ -738,7 +746,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
 
-  if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ')} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
+  if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ') || 'the project\'s'} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
   for (const p of probed) {
     if (p.outcome) continue;
     p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';

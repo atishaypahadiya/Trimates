@@ -837,6 +837,25 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
   }
   {
+    // An Express router hung under another path than its file says. Express
+    // answers the path as written with its own 404, which is not the handler's.
+    const one = join(UNIT, 'live-express-mounted');
+    mkdirSync(one, { recursive: true });
+    writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.2.1"}}\n');
+    writeFileSync(join(one, 'server.js'), "const router = require('express').Router();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
+    const express = createServer((req, res) => {
+      const own = req.method === 'DELETE' && /^\/orders\/[^/]+$/.test(req.url);
+      res.writeHead(404, { 'content-type': own ? 'application/json' : 'text/html; charset=utf-8' });
+      res.end(own ? '{"error":"no such order"}' : `<pre>Cannot ${req.method} ${req.url}</pre>`);
+    });
+    await new Promise((done) => express.listen(0, '127.0.0.1', done));
+    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${express.address().port}`).target, only: ['unauthenticated-write', 'auth-rate-limit'] });
+    express.close();
+    const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
+    ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
+    ok("live: and a 404 that is the handler's own still does", p.findings.some((f) => f.check === 'unauthenticated-write' && f.where.endpoints.some((e) => e.route === '/orders/:id')) && on('unauthenticated-write', '/orders/:id')?.outcome === 'seen', JSON.stringify(p.probed));
+  }
+  {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
     const readme = readFileSync(join(dirname(PSL_FILE), 'README.md'), 'utf8');
     const hash = createHash('sha256').update(readFileSync(PSL_FILE)).digest('hex');
@@ -901,7 +920,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
         const n = (seen.get(key) ?? 0) + 1;
         seen.set(key, n);
         const total = [...seen].filter(([k]) => k.startsWith(`${req.url} `)).reduce((a, [, v]) => a + v, 0);
-        const { status = 401, headers = {}, wait = 0 } = respond(req.url, who, n, total, req.headers) ?? {};
+        const { status = 401, headers = {}, wait = 0 } = req.url.includes('kerckhoffs-no-such-path') ? { status: 404 } : respond(req.url, who, n, total, req.headers) ?? {};
         await new Promise((done) => setTimeout(done, wait));
         inFlight--;
         res.writeHead(status, { 'content-type': 'application/json', ...headers });
