@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AgentRuns } from '../agents/runs.js';
 import { detectInspectors } from '../inspectors/index.js';
@@ -13,6 +13,9 @@ import type { ToolContext } from '../tools/types.js';
 
 // Real VMs, as vm.real.test.ts has them, and only when asked for with TRIMATES_REAL_VM=1: seven in all.
 const REAL = process.env.TRIMATES_REAL_VM === '1';
+
+// Folders of apps to start, for how many of them come up: read as copies, run only in their VMs, and named by number.
+const APPS = (process.env.TRIMATES_REAL_APPS ?? '').split(delimiter).filter(Boolean);
 
 const page = (...headers: string[]) =>
   ["const http = require('node:http');", 'http.createServer((req, res) => {', "  res.setHeader('content-type', 'text/html');", ...headers, "  res.end('<!doctype html><title>shop</title><h1>shop</h1>');", '}).listen(Number(process.env.PORT), process.env.HOSTNAME);', ''].join('\n');
@@ -110,4 +113,21 @@ describe.skipIf(!REAL)('the proof inside a case, on real copies', () => {
       rmSync(at.root, { recursive: true, force: true });
     }
   }, 80 * 60_000);
+});
+
+describe.skipIf(!REAL || !APPS.length)('the proof inside a case, on apps with a database', () => {
+  it.each(APPS.map((from, i) => ({ from, n: i + 1 })))('starts app $n, or says why not', async ({ from, n }) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-app-')));
+    const project = join(root, 'app');
+    cpSync(from, project, { recursive: true, verbatimSymlinks: true });
+    try {
+      const { check } = await both({ root, project });
+      const { seen, notSeen, started } = await check();
+      console.log(`app ${n}: ${started.filter(Boolean).length} of ${started.length} copies started, ${seen.length} reports seen, ${notSeen.length} not seen`);
+      expect(started.length).toBeGreaterThan(0);
+      noneLeft();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 160 * 60_000);
 });
