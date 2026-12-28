@@ -635,6 +635,19 @@ describe('what an app needs', () => {
     expect(madeUpValue('DATABASE_URL', ['mysql', 'mongodb'])).toMatch(/^mysql:/);
   });
 
+  it('guesses the one file at the top that listens, where no script starts it and main names a file that is not there', () => {
+    const start = (files: Record<string, string>) => {
+      const found = findApps(repo({ 'package.json': pkg({ main: 'index.js', scripts: { test: 'exit 1' }, dependencies: { express: '^4' } }), ...files }), '', {});
+      return found.apps[0] ? [found.apps[0].start, found.apps[0].from] : found.question;
+    };
+    const listens = "const app = require('express')();\napp.listen(3000);\n";
+    expect(start({ 'app.js': listens, 'config/db.js': 'x' })).toEqual(['node app.js', 'a guess from app.js, the one file at the top that listens']);
+    // Two that do, or one that says it only in a comment, leave the question.
+    expect(start({ 'app.js': listens, 'admin.js': listens })).toMatch(/what command starts it/);
+    expect(start({ 'app.js': '// app.listen(3000);\n' })).toMatch(/what command starts it/);
+    expect(start({ 'app.test.js': listens })).toMatch(/what command starts it/);
+  });
+
   it('points a file store at the one Trimates runs, in the form the project writes its address', () => {
     const store = (deps: Record<string, string>, example: string, code = '') => {
       const app = only(findApps(repo({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', ...deps } }), '.env.example': example, 'server.js': code }), '', {}));

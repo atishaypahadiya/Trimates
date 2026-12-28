@@ -815,6 +815,15 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
     const start = `${pm === 'bun' ? 'bun' : 'node'} ${main}`;
     return { start, confidence: 'guess', from: "a guess from package.json's main", text: start };
   }
+  if (SERVER_DEPS.some((d) => pkg?.deps.has(d))) {
+    const tops = files.filter((f) => dirOf(f) === dir && (pm === 'bun' ? SOURCE : /\.[cm]?js$/).test(f) && !NOT_SOURCE.test(f) && /^[\w.-]{1,100}$/.test(posix.basename(f)));
+    const listen = tops.filter((f) => /^(?!\s*(?:\/\/|\*)).*\.listen\s*\(/m.test(repo.read(f) ?? ''));
+    if (listen.length === 1) {
+      const file = posix.basename(listen[0]!);
+      const start = `${pm === 'bun' ? 'bun' : 'node'} ${file}`;
+      return { start, confidence: 'guess', from: `a guess from ${file}, the one file at the top that listens`, text: start };
+    }
+  }
   return undefined;
 }
 
