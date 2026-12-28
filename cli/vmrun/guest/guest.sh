@@ -43,7 +43,7 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
-    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
+    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
     and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))

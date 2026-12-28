@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsFor, accountsSaid, readAccounts } from './accounts.js';
+import { accountsFor, betterAuthAt, accountsSaid, readAccounts } from './accounts.js';
 
 describe('two people in the copy', () => {
   it('are looked for only at routes that sign a person up or in, and only where there is a way to both', () => {
@@ -9,6 +9,20 @@ describe('two people in the copy', () => {
     expect(accountsFor(['POST /login', 'GET /me'], [])).toBeUndefined();
     expect(accountsFor(['POST /login', 'GET /me'], ['db/seed.js'])).toMatchObject({ signUp: [], seeds: ['db/seed.js'] });
     expect(accountsFor(['POST /register', 'GET /me'], ['db/seed.js'])).toBeUndefined();
+  });
+
+  it('are looked for at better-auth where the project uses it, at every path its code names', () => {
+    const texts: Record<string, string> = {
+      'package.json': '{"dependencies":{"better-auth":"^1.4.0"}}',
+      'src/auth.ts': "export const auth = betterAuth({ basePath: '/v1/identity', emailAndPassword: { enabled: true } });",
+      'src/app.ts': "app.on(['GET', 'POST'], '/auth/*', (c) => auth.handler(c.req.raw)); app.get('/author', x);",
+      'src/other.ts': "fetch('/elsewhere/auth')",
+      'src/app.test.ts': "auth.handler; get('/tested/auth')",
+    };
+    const files = { files: Object.keys(texts), read: (f: string) => texts[f], load: () => {} };
+    expect(betterAuthAt(files)).toEqual(['/api/auth', '/v1/identity', '/auth', '/api/v1/identity']);
+    expect(betterAuthAt({ ...files, read: (f) => (f === 'package.json' ? '{"dependencies":{"better-auth-ui":"1"}}' : texts[f]) })).toEqual([]);
+    expect(accountsFor(['GET /me'], [], ['/api/auth'])).toEqual({ signUp: [], signIn: [], asks: ['/me'], seeds: [], betterAuth: ['/api/auth'] });
   });
 
   it('are read back as numbers and names of tables, with nothing else taken', () => {

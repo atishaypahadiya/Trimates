@@ -1,6 +1,8 @@
+import type { CommitFiles } from './commit-files.js';
+
 // The two people Trimates makes in the copy (vmrun/guest/accounts.mjs): which of the app's routes to try, and what came
 // of it.
-export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[] };
+export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[]; betterAuth?: string[] };
 // way: how they came to be. shut: how many of the routes asked wanted a sign-in. probe: whether a brief could say to
 // Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'.
 export type AccountsMade = { people: number; shut: number; way?: 'sign-up' | 'seed'; why?: string; probe: boolean; given: string[] };
@@ -13,7 +15,8 @@ const SEED = /(?:^|\/)(?:seeds?\/[^/]+|[^/]*seed[^/]*)\.(?:[cm]?[jt]s|sql|json)$
 const PATH = /^\/[\x21-\x7e]{0,200}$/;
 
 // routes: as Kerckhoffs lists them. files: the commit's, from the top of the repository, those under the app's folder.
-export function accountsFor(routes: string[], files: string[]): AccountsInput | undefined {
+// betterAuth: from betterAuthAt.
+export function accountsFor(routes: string[], files: string[], betterAuth: string[] = []): AccountsInput | undefined {
   const of = (method: string) => routes.flatMap((r) => (r.startsWith(`${method} `) && PATH.test(r.slice(method.length + 1)) ? [r.slice(method.length + 1)] : []));
   const posts = of('POST').filter((p) => !NOT.test(p));
   const signIn = posts.filter((p) => IN.test(p)).slice(0, 3);
@@ -22,7 +25,25 @@ export function accountsFor(routes: string[], files: string[]): AccountsInput | 
   const signUp = (named.length ? named : posts.filter((p) => USERS.test(p))).slice(0, 3);
   const asks = of('GET').filter((p) => !/[*(){}?#[\]]/.test(p)).sort((a, b) => Number(a.includes(':')) - Number(b.includes(':'))).map((p) => p.replace(/:[^/]+/g, '0')).slice(0, 40);
   const seeds = files.filter((f) => SEED.test(f) && /^[A-Za-z0-9._@/-]{1,300}$/.test(f)).slice(0, 10);
-  return signIn.length && asks.length && (signUp.length || seeds.length) ? { signUp, signIn, asks, seeds } : undefined;
+  if (!asks.length || !(betterAuth.length || (signIn.length && (signUp.length || seeds.length)))) return undefined;
+  return { signUp, signIn, asks, seeds, ...(betterAuth.length ? { betterAuth } : {}) };
+}
+
+const CODE = /\.[cm]?[jt]sx?$/;
+const NOT_APP = /(?:^|\/)(?:node_modules|tests?|__tests__|e2e)\/|\.(?:test|spec|d)\.[cm]?[jt]sx?$/;
+const MOUNT = /['"`]((?:\/[\w.-]{1,40}){0,4}\/[\w-]{0,20}auth)(?:\/[^'"`]{0,20})?['"`]/gi;
+const BASE = /\bbasePath\s*:\s*['"`]((?:\/[\w.-]{1,40}){1,5})\/?['"`]/g;
+// Where better-auth may be in an app that uses it. Words of the code, not a reading of it: the running app is asked at
+// each which one it is.
+export function betterAuthAt(files: Pick<CommitFiles, 'files' | 'read' | 'load'>): string[] {
+  const packages = files.files.filter((f) => /(?:^|\/)package\.json$/.test(f) && !NOT_APP.test(f)).slice(0, 200);
+  files.load(packages);
+  if (!packages.some((f) => /"better-auth"\s*:/.test(files.read(f) ?? ''))) return [];
+  const code = files.files.filter((f) => CODE.test(f) && !NOT_APP.test(f)).slice(0, 3000);
+  files.load(code);
+  const texts = code.map((f) => files.read(f) ?? '').filter((t) => /better-?auth|auth\.handler/i.test(t));
+  const named = [BASE, MOUNT].flatMap((re) => texts.flatMap((t) => [...t.matchAll(re)].map((m) => m[1]!)));
+  return [...new Set(['/api/auth', ...named, ...named.filter((p) => !p.startsWith('/api/')).map((p) => `/api${p}`)])].slice(0, 12);
 }
 
 export function readAccounts(text: string, say: (s: string) => string): AccountsMade | undefined {

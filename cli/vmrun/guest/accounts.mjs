@@ -17,6 +17,10 @@ const MAX_SEED_TRIES = 8;
 const GIVEN = 3;
 const REQUEST_MS = 20_000;
 const MAX_BODY = 1024 * 1024;
+const MAX_WAIT_S = 60;
+// better-auth takes three sign-ins in ten seconds, and Kerckhoffs' two come right after these.
+const REST_MS = 11_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function send(base, { method = 'GET', path, body, session }) {
   return new Promise((done) => {
@@ -25,7 +29,7 @@ export function send(base, { method = 'GET', path, body, session }) {
     if (host !== '127.0.0.1' && host !== '::1') throw new Error('the app is not on this machine');
     const text = body === undefined ? undefined : JSON.stringify(body);
     // The path is only ever a path: with a host of its own, new URL would have gone there.
-    const req = request({ host, port: url.port, method, path, agent: false, timeout: REQUEST_MS, headers: { host: url.host, origin: url.origin, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9', ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
+    const req = request({ host, port: url.port, method, path, agent: false, timeout: REQUEST_MS, headers: { host: url.host, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9', ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
       const end = () => {
@@ -34,7 +38,7 @@ export function send(base, { method = 'GET', path, body, session }) {
         try {
           json = JSON.parse(said);
         } catch {}
-        done({ status: res.statusCode ?? 0, json, text: said, to: String(res.headers.location ?? ''), cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+        done({ status: res.statusCode ?? 0, json, text: said, again: Number(res.headers['retry-after'] ?? res.headers['x-retry-after']), to: String(res.headers.location ?? ''), cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
       };
       res.on('data', (d) => { size += d.length; if (size > MAX_BODY) res.destroy(); else parts.push(d); });
       res.on('end', end);
@@ -71,6 +75,7 @@ const KINDS = [
 export const valuesFor = (field, p) => KINDS.find(([re]) => re.test(field))?.[1](p);
 const isWho = (f) => KINDS.slice(0, 3).findIndex(([re]) => re.test(f));
 
+const SIGN_UP = ['email', 'password', 'name'];
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
 const SAYS_WHERE = new Set(['path', 'field', 'param', 'property', 'instancePath', 'loc', 'key', 'missingProperty']);
 // The fields an app's refusal names, as common checks of a body write them, and those it says it does not take.
@@ -124,6 +129,10 @@ async function fits(base, path, fields, p, session) {
   for (let i = 0; i < ROUNDS; i++) {
     const body = Object.fromEntries([...tried].map(([f, n]) => [f, valuesFor(f, p)[n]]));
     last = await send(base, { method: 'POST', path, body, session });
+    if (last.status === 429 && last.again > 0 && last.again <= MAX_WAIT_S) {
+      await sleep(last.again * 1000 + 200);
+      last = await send(base, { method: 'POST', path, body, session });
+    }
     if (ok(last)) return { r: last, fields: [...tried.keys()] };
     if (last.status !== 400 && last.status !== 422) break;
     const { need, extra } = fieldsIn(last.json);
@@ -204,6 +213,7 @@ export function seeded(text) {
   return emails.slice(0, 4).flatMap((email) => passwords.slice(0, 2).map((password) => ({ email, user: email, password })));
 }
 
+const OPENS = /pass_?(?:word|wd)|hash$|^(?:(?:access|refresh|session|id)_?)?token$/i;
 // Copies of a few rows, made this person's: with none, whether another may read them is a question about nothing.
 export function give(db, who) {
   const all = allTables(db);
@@ -214,7 +224,8 @@ export function give(db, who) {
     const col = id && users.columns.find((c) => /mail|user|login/i.test(c.name) && /^(?:text|character varying|citext)/.test(c.type) && rowsWith(db, users, c, who).length === 1);
     if (!col) continue;
     const me = String(rowsWith(db, users, col, who)[0][id.name]);
-    for (const t of all) for (const l of t.links) {
+    // What opens an account stays its owner's: with a copy beside it, whose password counts is chance.
+    for (const t of all.filter((x) => !x.columns.some((c) => OPENS.test(c.name)))) for (const l of t.links) {
       if (l.schema !== users.schema || l.parent !== users.table || l.cols.length !== 1 || t === users) continue;
       const c = t.columns.find((x) => x.n === l.cols[0]);
       // A table with one row for each person takes one.
@@ -224,7 +235,7 @@ export function give(db, who) {
   return [...new Set(given)];
 }
 
-export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], database, env, mark, psql }) {
+export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], rest = REST_MS, database, env, mark, psql }) {
   const out = { format: 'trimates-accounts/1', shut: 0, people: 0, given: [] };
   const shut = [];
   for (const path of asks.slice(0, MAX_ASKS)) {
@@ -233,6 +244,10 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   out.shut = shut.length;
   if (!shut.length) return { said: { ...out, why: 'no route it was asked wanted a sign-in' } };
   const doors = shut.slice(0, MAX_SHUT);
+  // The project's text only says where it may be; the running app says where it is.
+  let at;
+  for (const b of betterAuth) if (at === undefined && (await send(url, { path: `${b}/ok` })).json?.ok === true) at = b;
+  if (at !== undefined) [signUp, signIn] = [[`${at}/sign-up/email`, ...signUp], [`${at}/sign-in/email`, ...signIn]];
   const two = async (people, names) => {
     const got = [];
     let why;
@@ -249,13 +264,17 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   let way;
   for (const path of signUp) {
     const [a, b] = [person('a'), person('b')];
-    const first = await fits(url, path, ['email', 'password', 'name'], a);
-    if (!first.fields) {
-      why ??= `signing up at ${path}: ${first.why}`;
+    const first = await fits(url, path, SIGN_UP, a);
+    const off = first.r?.json?.code === 'EMAIL_PASSWORD_SIGN_UP_DISABLED';
+    const no = off ? "better-auth's sign-up with a mail and a password is off in this project" : first.fields ? undefined : `signing up at ${path}: ${first.why}`;
+    // An app can keep the person and then fail, as when its mail cannot go out: only signing in tells.
+    if (no && (off || !first.r?.status || [404, 405].includes(first.r.status) || !(await two([a], SIGN_UP)).got.length)) {
+      why ??= no;
       continue;
     }
-    const second = await fits(url, path, first.fields, b);
-    const t = await two(second.fields ? [a, b] : [a], first.fields);
+    const fields = first.fields ?? SIGN_UP;
+    const second = await fits(url, path, fields, b);
+    const t = await two(second.fields || no ? [a, b] : [a], fields);
     if (t.got.length > found.length) [found, way] = [t.got, 'sign-up'];
     if (found.length === 2) break;
     why ??= t.why ?? `signing up twice at ${path}: ${second.why}`;
@@ -273,6 +292,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     if (each.length > found.length) [found, way] = [each, 'seed'];
   }
   if (!found.length) return { said: { ...out, why } };
+  if (at !== undefined) await sleep(rest);
   const last = found.at(-1);
   if (database && mark && found.length === 2) {
     try {

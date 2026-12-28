@@ -197,7 +197,10 @@ insert into halls select id, 'x' from owners;`);
     const db = claim({ url, mark: MARK, psql: PSQL });
     psql(url, "insert into owners (email) values ('new@example.com')");
     const others = psql(url, "select md5(string_agg(f::text, ',' order by id)) from firsts f");
+    // With another's password row beside their own, whose password opens the account is chance.
+    psql(url, "create table logins (id serial primary key, owner_id int not null references owners (id), \"passwordHash\" text); insert into logins (owner_id, \"passwordHash\") select id, 'x' from owners limit 1");
     expect(give(db, 'new@example.com').sort()).toEqual(['firsts', 'goods', 'halls']);
+    psql(url, 'drop table logins');
     expect(psql(url, "select count(*) from firsts where owner_id = (select id from owners where email = 'new@example.com')")).toBe('3');
     expect(psql(url, "select md5(string_agg(f::text, ',' order by id)) from firsts f where owner_id <> (select id from owners where email = 'new@example.com')")).toBe(others);
     expect(give(db, 'nobody@example.com')).toEqual([]);

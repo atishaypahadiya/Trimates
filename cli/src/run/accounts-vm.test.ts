@@ -14,9 +14,9 @@ afterAll(() => {
 });
 
 type Body = Record<string, unknown>;
-type Said = { status: number; json?: unknown; cookie?: string };
+type Said = { status: number; after?: string; json?: unknown; cookie?: string };
 // An app with one shut route, whose sign-up and sign-in are given. sent: every request it got.
-async function app(on: { up?: (b: Body, users: Map<string, Body>) => Said; in?: (b: Body, users: Map<string, Body>) => Said; lets?: (q: IncomingMessage) => boolean }) {
+async function app(on: { at?: string; up?: (b: Body, users: Map<string, Body>) => Said; in?: (b: Body, users: Map<string, Body>) => Said; lets?: (q: IncomingMessage) => boolean }) {
   const users = new Map<string, Body>();
   const sent: string[] = [];
   const server = createServer((q, s) => {
@@ -24,10 +24,11 @@ async function app(on: { up?: (b: Body, users: Map<string, Body>) => Said; in?: 
     q.on('data', (d) => (text += d));
     q.on('end', () => {
       sent.push(`${q.method} ${q.url} ${text}`);
+      if (q.headers.origin) sent.push(`from ${q.headers.origin}`);
       const body = (text ? JSON.parse(text) : {}) as Body;
       const lets = on.lets ?? ((r) => r.headers.cookie === 'sid=good');
-      const r: Said = q.url === '/register' && on.up ? on.up(body, users) : q.url === '/login' && on.in ? on.in(body, users) : q.url === '/mine' ? { status: lets(q) ? 200 : 401 } : q.url === '/open' ? { status: 200 } : { status: 404 };
-      s.writeHead(r.status, { 'content-type': 'application/json', ...(r.cookie ? { 'set-cookie': `${r.cookie}; Path=/; HttpOnly` } : {}) }).end(JSON.stringify(r.json ?? {}));
+      const r: Said = q.url === `${on.at ?? ''}/ok` && on.at ? { status: 200, json: { ok: true } } : q.url === (on.at ? `${on.at}/sign-up/email` : '/register') && on.up ? on.up(body, users) : q.url === (on.at ? `${on.at}/sign-in/email` : '/login') && on.in ? on.in(body, users) : q.url === '/mine' ? { status: lets(q) ? 200 : 401 } : q.url === '/open' ? { status: 200 } : { status: 404 };
+      s.writeHead(r.status, { 'content-type': 'application/json', ...(r.after ? { 'x-retry-after': r.after } : {}), ...(r.cookie ? { 'set-cookie': `${r.cookie}; Path=/; HttpOnly` } : {}) }).end(JSON.stringify(r.json ?? {}));
     });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -36,6 +37,7 @@ async function app(on: { up?: (b: Body, users: Map<string, Body>) => Said; in?: 
 }
 const keep = (b: Body, users: Map<string, Body>): Said => (users.set(String(b.email), b), { status: 201 });
 const check = (b: Body, users: Map<string, Body>): Said => (users.get(String(b.email))?.password === b.password && b.password ? { status: 200, cookie: 'sid=good' } : { status: 401 });
+const mounted = (at: string, on: Omit<Parameters<typeof app>[0], 'at'>) => app({ ...on, at });
 const DOORS = { dir, signUp: ['/register'], signIn: ['/login'], asks: ['/open', '/mine'] };
 
 describe('two accounts made in the copy', () => {
@@ -48,6 +50,8 @@ describe('two accounts made in the copy', () => {
     expect([...a.users.keys()].every((e) => e.endsWith('@example.com'))).toBe(true);
     for (const v of Object.values(got.env)) expect(JSON.stringify([got.said, got.live])).not.toContain(v);
     expect(got.session).toEqual({ cookie: 'sid=good' });
+    // An app holds an origin it is sent against its own address, often localhost in its settings.
+    expect(a.sent.filter((s) => s.startsWith('from'))).toEqual([]);
   });
 
   it('are given the fields the app asks for, and none it does not take', async () => {
@@ -92,6 +96,31 @@ describe('two accounts made in the copy', () => {
     const free = await app({ up: keep, in: check });
     expect((await accounts({ url: free.url, ...DOORS, asks: ['/open'] })).said).toMatchObject({ shut: 0, people: 0 });
     expect(free.sent).toEqual(['GET /open ']);
+  });
+
+  it('are made where the sign-up keeps the person and then fails, as when its mail cannot go out', async () => {
+    const a = await app({ up: (b, u) => (u.has(String(b.email)) ? { status: 400, json: { message: 'exists' } } : (keep(b, u), { status: 400, json: { message: 'the mail could not be sent' } })), in: check });
+    expect((await accounts({ url: a.url, ...DOORS })).said).toMatchObject({ way: 'sign-up', people: 2, probe: true });
+  });
+
+  it('wait where the app says how long, and not for longer than a minute', async () => {
+    let calls = 0;
+    const soon = await app({ up: keep, in: (b, u) => (++calls === 2 ? { status: 429, after: '1' } : check(b, u)) });
+    expect((await accounts({ url: soon.url, ...DOORS })).said).toMatchObject({ people: 2 });
+    const late = await app({ up: keep, in: () => ({ status: 429, after: '900' }) });
+    expect((await accounts({ url: late.url, ...DOORS })).said).toMatchObject({ people: 0, why: expect.stringContaining('it answered 429') });
+  });
+
+  it('use better-auth’s own routes, at the path where the running app has it', async () => {
+    const at = (on: Parameters<typeof mounted>[1]) => mounted('/v1/auth', on);
+    const got = await accounts({ url: (await at({ up: keep, in: check })).url, dir, asks: ['/mine'], betterAuth: ['/api/auth', '/v1/auth'], rest: 0 });
+    expect(got.said).toMatchObject({ way: 'sign-up', people: 2, probe: true });
+    expect(got.live.signIn).toEqual({ method: 'POST', path: '/v1/auth/sign-in/email', body: { email: '{username}', password: '{password}' } });
+    const off = await at({ up: () => ({ status: 400, json: { code: 'EMAIL_PASSWORD_SIGN_UP_DISABLED', message: 'Email and password sign up is not enabled' } }), in: () => ({ status: 400, json: { code: 'EMAIL_PASSWORD_DISABLED', message: 'Email and password is not enabled' } }) });
+    expect((await accounts({ url: off.url, dir, asks: ['/mine'], betterAuth: ['/v1/auth'], rest: 0 })).said).toMatchObject({ people: 0, why: "better-auth's sign-up with a mail and a password is off in this project" });
+    const none = await app({});
+    expect((await accounts({ url: none.url, dir, asks: ['/mine'], betterAuth: ['/api/auth'] })).said).toMatchObject({ people: 0 });
+    expect(none.sent.filter((s) => s.startsWith('POST'))).toEqual([]);
   });
 
   it('are the seed’s where there is no sign-up, read from the project alone', async () => {
