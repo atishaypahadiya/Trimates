@@ -1,5 +1,5 @@
 import { madeUpValue, type Service, VALUE_KINDS, valueAs } from './apps.js';
-import { type Node, programOf, walk } from './js-tree.js';
+import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { secretSetting } from './recipe-model.js';
 import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
 import { strongValue } from './weakens.js';
@@ -16,6 +16,7 @@ export type Doubt = { name: string; from: string };
 const SOURCE = /\.[cm]?[jt]sx?$/i;
 const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|playwright)\/|\.(?:test|spec|stories|d)\.[cm]?[jt]sx?$/i;
 const MAX_FILES = 3000;
+const MAX_MENTIONS = 500;
 const MADE_UP = 'trimates-made-up-';
 
 const sourcesOf = (files: Files) => files.files.filter((f) => SOURCE.test(f) && !TEST.test(f));
@@ -57,9 +58,13 @@ function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: stri
     if (text === undefined || text.length > MAX_CHARS) return { all, unread: file };
     if (!word(name).test(text)) continue;
     const program = programOf(file, text);
-    if (!program || !walk(program, (node, above) => void (names(node, name) && all.push({ file, line: node.loc?.start.line ?? above.at(-1)?.loc?.start.line ?? 0, node, above })))) return { all, unread: file };
+    if (!program || !walk(program, (node, at) => {
+      if (!names(node, name)) return;
+      const above = all.length < MAX_MENTIONS ? aboveOf(at) : [];
+      all.push({ file, line: node.loc?.start.line ?? above.at(-1)?.loc?.start.line ?? 0, node, above });
+    })) return { all, unread: file };
   }
-  return { all };
+  return all.length > MAX_MENTIONS ? { all, unread: `all ${all.length} places that name it` } : { all };
 }
 
 const METHODS = /^(?:get|post|put|patch|delete|options|head|all|on|route)$/i;
@@ -161,5 +166,6 @@ export function givenOf(recipe: { env: Record<string, string>; services?: Servic
   // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
   const plain = (n: string, v = strongValue(n) ?? MADE_UP) => !/^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n) && !(secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined));
   const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
-  return [...given, ...added.filter((n) => plain(n) && !Object.hasOwn(recipe.env, n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
+  // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
+  return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
 }

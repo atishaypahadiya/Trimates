@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { placeholder, strongValue as inGuest } from '../../vmrun/guest/start.mjs';
+import { placeholder, strongValue as inGuest, madeFor, moreFor, weakens as weakensInGuest } from '../../vmrun/guest/start.mjs';
 import { madeUpValue } from './apps.js';
 import { strongValue, weakens } from './weakens.js';
 
@@ -26,6 +26,13 @@ describe('a setting that would make the copy weaker than the app', () => {
   });
 
   it('is told by one rule in both places', () => {
-    for (const [n] of [...WEAK, ...FINE]) expect([n, inGuest(n)]).toEqual([n, strongValue(n)]);
+    for (const [n, v] of [...WEAK, ...FINE]) expect([n, inGuest(n), weakensInGuest(n, v)]).toEqual([n, strongValue(n), weakens(n, v)]);
+  });
+
+  it('is not given in the VM either, for a form it needs or a value its log lists', () => {
+    expect(madeFor({ shapes: { DISABLE_AUTH: 'number', WORKERS: 'number' } })).toEqual({ WORKERS: '1' });
+    const more = (log: string) => moreFor(log, {}, {}, { reshaped: new Set(), spared: true });
+    expect(more('"NODE_ENV" must be one of [development, production]')).toEqual({ NODE_ENV: 'production' });
+    expect(more('"AUTH_ENABLED" must be one of [false, true]')).toEqual({ AUTH_ENABLED: 'true' });
   });
 });

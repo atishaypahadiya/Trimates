@@ -28,18 +28,27 @@ export function programOf(file: string, text: string): Node | undefined {
   }
 }
 
-// Every node with those above it, nearest last. False when there were too many to visit them all.
+// A node and the one it is in. Shared by all below it: a list of its own for each would take the square of the depth.
+export type Place = { node: Node; in?: Place; depth: number };
+// Those above a node, nearest last.
+export function aboveOf(at: Place): Node[] {
+  const out: Node[] = [];
+  for (let p = at.in; p; p = p.in) out.push(p.node);
+  return out.reverse();
+}
+
+// Every node, with its place. False when there were too many, or too deep, to visit them all.
 const MAX_NODES = 200_000;
-export function walk(root: Node, visit: (n: Node, above: Node[]) => void): boolean {
-  const left: { node: Node; above: Node[] }[] = [{ node: root, above: [] }];
+const MAX_DEPTH = 1000;
+export function walk(root: Node, visit: (n: Node, at: Place) => void): boolean {
+  const left: Place[] = [{ node: root, depth: 0 }];
   for (let n = 0; left.length; n++) {
-    if (n >= MAX_NODES) return false;
-    const { node, above } = left.pop()!;
-    visit(node, above);
-    const next = [...above, node];
-    for (const [k, v] of Object.entries(node)) {
+    const at = left.pop()!;
+    if (n >= MAX_NODES || at.depth > MAX_DEPTH) return false;
+    visit(at.node, at);
+    for (const [k, v] of Object.entries(at.node)) {
       if (k === 'loc' || !v || typeof v !== 'object') continue;
-      for (const x of Array.isArray(v) ? v : [v]) if (x && typeof x === 'object' && typeof x.type === 'string') left.push({ node: x as Node, above: next });
+      for (const x of Array.isArray(v) ? v : [v]) if (x && typeof x === 'object' && typeof x.type === 'string') left.push({ node: x as Node, in: at, depth: at.depth + 1 });
     }
   }
   return true;

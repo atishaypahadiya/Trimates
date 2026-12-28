@@ -50,6 +50,17 @@ describe('where a value came from', () => {
     expect(givenOf({ env, services: ['postgres'] }, { OPEN: '.env.example' }, ['LATE', 'LATE_SECRET'])).toEqual([{ name: 'OPEN', value: 'yes', from: 'from .env.example' }, { name: 'AUTH_MODE', value: 'none', from: 'chosen by a model' }, { name: 'MODE', value: 'x', from: 'chosen by a model' }, { name: 'LATE', from: 'made up by Trimates' }]);
   });
 
+  it('goes by what the VM gave it last, not by what the recipe held', () => {
+    expect(givenOf({ env: { TIER: 'gold' } }, { TIER: 'Dockerfile' }, ['TIER'])).toEqual([{ name: 'TIER', from: 'made up by Trimates' }]);
+  });
+
+  it('is not judged from code nested too deep, and says so in time', () => {
+    const t0 = Date.now();
+    expect(onTheWay(at(`x = ${'['.repeat(3000)}process.env.OPEN${']'.repeat(3000)};`), 'OPEN', ['GET /a'])).toMatch(/could not read src\/app\.js/);
+    expect(onTheWay(at(`x = ${'process.env.OPEN + '.repeat(5000)}1;`), 'OPEN', ['GET /a'])).toBeDefined();
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+
   it('knows a project that says it runs in production mode', () => {
     expect(saysProduction(files({ 'package.json': '{"scripts":{"start":"NODE_ENV=production node a.js"}}' }), '')).toBe(true);
     expect(saysProduction(files({ 'package.json': PKG, 'fly.toml': '[env]\nNODE_ENV = "production"\n' }), '')).toBe(true);
