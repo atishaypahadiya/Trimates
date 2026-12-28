@@ -35,7 +35,7 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, declOf, nameOf, symbolAt, evalObject, lookup, isGlobal, isRequire, origin } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
-import { addsTo } from '../lib/doubt.js';
+import { addsTo, onlyPrepares } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers, functionOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
@@ -57,6 +57,7 @@ const REDUCERS = new Set(['reduce', 'reduceRight', 'length', 'some', 'every', 'f
 // A column that names the one person whose rows they are. What belongs to a
 // thing, such as the comments of a post, can still grow without end.
 const OWNER = /^(?:user|owner|author|creator|account|customer|member|profile|player|student|patient|employee|client|sender|recipient|receiver)_?(?:id|uid)$|^(?:uid|email)$|(?:created|owned)_?by(?:_?id)?$/i;
+const CLOCK = /\b(?:now\s*\(|current_(?:date|timestamp)\b)/i;
 const SINKS = new Set(['json', 'send', 'jsonp', 'end', 'write']);
 
 export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
@@ -70,9 +71,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
   const { dbCall, drizzle } = databases(cx, prisma.models);
   const reads = [];
+  // By declaration, as an import can give a table another name.
+  const added = new Set();
   const { callers } = indexCalls(cx, rels, gaps, (n) => {
     if (ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
       const d = dbCall(n);
+      if (d?.table && d.method === 'insert' && !onlyPrepares(relOf(n.getSourceFile().fileName))) added.add(d.table);
       if (d && (d.op === 'read' || isStream(n))) reads.push(d);
     }
   });
@@ -125,8 +129,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       : v.grouped ? 'it gives one row for each group, and the code does not show how many groups there get to be'
       : v.made ? 'its rows come from a function of the database, and what that reads is not in this code'
       : v.one ? `it reads the rows of one ${v.one}, and the code does not show that one of them gets many`
+      : v.since ? `it reads only the rows whose ${v.since} comes after a moment counted from the clock, and the code does not show how many of them there get to be`
       : v.fixed ? `it reads only the rows whose ${v.fixed} is one fixed value, and the code does not show how many of them there get to be`
-        : names.some(Boolean) && !addsTo(files, names) ? 'nothing in the app was seen to add rows to it, so whether it grows is unknown' : null;
+        : names.some(Boolean) && !added.has(d.table) && !addsTo(files, names) ? 'nothing in the app was seen to add rows to it, so whether it grows is unknown' : null;
     findings.push({
       doubt, severity, message, fix, locations, endpoints: eps,
       keyParts: [key(locations[0]), d.db, d.model ? `${d.model}.${d.method}` : d.method, v.client ? 'page-size' : 'no-limit'],
@@ -155,7 +160,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const eqs = after.filter((x) => x.name === 'eq' && x.args[0] && ts.isStringLiteralLike(unwrap(x.args[0]))).map((x) => [unwrap(x.args[0]).text, x.args[1]]);
     const t = tableNamed(schema, d.model?.toLowerCase());
     if (keyHeld(t, eqs.map(([c]) => c.toLowerCase()))) return { skip: 'boundedByKey' };
-    return { what: 'no limit, range or single after it and no unique key in its filters', ...narrowed(t, eqs) };
+    return { what: 'no limit, range or single after it and no unique key in its filters', ...narrowed(t, eqs), since: sinceClock(after.filter((x) => /^gte?$/.test(x.name) && x.args[0] && ts.isStringLiteralLike(unwrap(x.args[0]))).map((x) => [unwrap(x.args[0]).text, x.args[1]])) };
   }
 
   function judgePrisma(d) {
@@ -179,7 +184,11 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       return same ? [[en.key, same.value]] : evalObject(cx, val).entries.some((x) => x.key === 'in') ? [[en.key, null, true]] : [];
     });
     if (keyHeld(t, eqs.filter((x) => !x[2]).map(([c]) => c))) return { skip: 'boundedByKey' };
-    return { what: 'no take and no unique key in its where', ...narrowed(t, eqs) };
+    const from = where.absent || where.open ? [] : evalObject(cx, where.value).entries.filter((en) => !en.open).flatMap((en) => {
+      const val = unwrap(en.value);
+      return val && ts.isObjectLiteralExpression(val) ? evalObject(cx, val).entries.filter((x) => x.key === 'gt' || x.key === 'gte').map((x) => [en.key, x.value]) : [];
+    });
+    return { what: 'no take and no unique key in its where', ...narrowed(t, eqs), since: sinceClock(from) };
   }
   function judgeDrizzle(d) {
     const t = d.table;
@@ -206,7 +215,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (!joined && t.indexes.some((ix) => ix.unique && ix.cols.every((c) => cols.has(c)))) return { skip: 'boundedByKey' };
     if (joined && t.indexes.some((ix) => ix.unique && ix.cols.every((c) => cols.has(c))) && joinedByKey(d.steps, t)) return { skip: 'boundedByKey' };
     if (held.open) return { skip: 'unreadable' };
-    return { what: 'no limit and no unique key in its where', grouped: d.steps.some((s) => s.name === 'groupBy'), ...narrowed(t, exact.map((h) => [h.col, h.value])) };
+    return { what: 'no limit and no unique key in its where', grouped: d.steps.some((s) => s.name === 'groupBy'), ...narrowed(t, exact.map((h) => [h.col, h.value])), since: sinceClock(held.filter((h) => h.table === t && ['gt', 'gte', 'between'].includes(h.op)).map((h) => [h.col, h.value])) };
   }
   // Whether each joined table gives one row for a row of those before it.
   function joinedByKey(steps, t) {
@@ -238,6 +247,30 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const fixed = eqs.find(([c, v]) => v && isConstant(v) && ![ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(unwrap(v).kind) && !/^publi(?:c|shed)$|visible/i.test(c) && !/^['"`]publi(?:c|shed)/i.test(v.getText()))?.[0];
     return { one, fixed };
   }
+  // The column whose rows start at a moment counted from the clock. One the
+  // request has a part in can be any moment, and so is none.
+  function sinceClock(bounds) {
+    return bounds.find(([, v]) => v && byClock(v) && !byRequest(v))?.[0];
+  }
+  const holdsAny = (e, test, depth = 0) => {
+    let found = false;
+    const visit = (n) => {
+      if (found) return;
+      if (test(n)) { found = true; return; }
+      if (ts.isIdentifier(n) && depth < 4 && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+        const d = declOf(cx, n)?.decl;
+        if (d && ts.isVariableDeclaration(d) && d.initializer) found = holdsAny(d.initializer, test, depth + 1);
+      }
+      if (ts.isCallExpression(n) && depth < 4) { const fn = functionOf(cx, unwrap(n.expression)); if (fn?.body) found ||= holdsAny(fn.body, test, depth + 1); }
+      ts.forEachChild(n, visit);
+    };
+    visit(e);
+    return found;
+  };
+  const byClock = (e) => holdsAny(e, (n) => ts.isNewExpression(n) && n.expression.getText() === 'Date' && !n.arguments?.length
+    || ts.isCallExpression(n) && n.expression.getText() === 'Date.now'
+    || (ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n)) && CLOCK.test(n.text));
+  const byRequest = (e) => holdsAny(e, (n) => ts.isExpression(n) && sizeOf(n).kind === 'request');
   function takesFirst(node) {
     let n = node;
     while (n.parent && (ts.isAwaitExpression(n.parent) || ts.isParenthesizedExpression(n.parent))) n = n.parent;
@@ -292,6 +325,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (/\bfrom\s+(?:information_schema\.|"?pg_|generate_series\b)/.test(low)) return { skip: 'aggregate' };
     let one = null;
     let fixed = null;
+    let since = null;
     const held = new Map();
     const selectList = low.match(/^\(?\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/);
     if (selectList && !/\bgroup\s+by\b/.test(low) && splitTop(selectList[1]).some(sums)) return { skip: 'aggregate' };
@@ -309,10 +343,14 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         if ((given || list) && (OWNER.test(m[2]) || list || tableNamed(schema, table)?.fks.some((fk) => fk.cols.length === 1 && fk.cols[0] === m[2]))) one ??= m[2];
         if (!given && !list) fixed ??= m[2];
       }
+      for (const m of where[1].matchAll(/(?:"?\w+"?\.)?"?(\w+)"?\s*>=?\s*([^<>=]*?)(?=\band\b|\)\s*$|$)/g)) {
+        const holes = [...m[2].matchAll(/\$(\d+)|__hole(\d+)__/g)].map((h) => (h[1] ? paramValue(d, Number(h[1])) : parts.holes[Number(h[2])]));
+        if (holes.every((h) => h && !byRequest(h)) && (CLOCK.test(m[2]) || holes.some(byClock))) since ??= m[1];
+      }
     }
     if (pinned.size && oneRowEach(low, pinned, from[2] ?? from[1], tables, uniqueColumns)) return { skip: 'boundedByKey' };
     // json_agg and array_agg pack every row into one: its first row is all of them.
-    return { what: 'no LIMIT and no unique key in its WHERE', one, fixed, made: /\bfrom\s+[\w."]+\s*\(\s*(?:\$|__hole|'|\))/.test(low), table: from[1], grouped: /\bgroup\s+by\b/.test(low), packed: /\b(json|jsonb|array)_agg\s*\(/.test(whole.match(/^\(?\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/)?.[1] ?? '') };
+    return { what: 'no LIMIT and no unique key in its WHERE', one, fixed, since, made: /\bfrom\s+[\w."]+\s*\(\s*(?:\$|__hole|'|\))/.test(low), table: from[1], grouped: /\bgroup\s+by\b/.test(low), packed: /\b(json|jsonb|array)_agg\s*\(/.test(whole.match(/^\(?\s*(?:with\b[\s\S]*?\)\s*)?select\s+(?:distinct\s+)?([\s\S]*?)\s+from\b/)?.[1] ?? '') };
   }
   // A column that adds up the rows, with no window: the statement has one row.
   // json_agg gives one row too, with every row of the table in it.

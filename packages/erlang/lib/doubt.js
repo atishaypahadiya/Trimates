@@ -36,13 +36,15 @@ export function notServed(cx, rel, H) {
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PREPARES = /(?:^|\/)(?:scripts?|migrations?|seeds?|seeders?)\/|(?:^|[/.-])seed(?:er|s)?\.[cm]?[jt]s$/;
 
+export const onlyPrepares = (rel) => PREPARES.test(rel);
+
 // Whether the app itself adds rows to a table, by any of its names. What only
 // a seed or a migration fills does not grow with use.
 export function addsTo(files, names) {
   const any = [...new Set(names.filter(Boolean))].map(escape).join('|');
   if (!any) return true;
   const adds = new RegExp(`\\.(?:${any})\\s*\\.\\s*(?:create|createMany|createManyAndReturn|upsert)\\b|\\b(?:${any})\\s*:\\s*\\{\\s*(?:create|connectOrCreate|upsert)\\b|\\binto\\s+["\`]?(?:\\w+["\`]?\\.["\`]?)?(?:${any})\\b|\\bfrom\\(\\s*['"\`](?:${any})['"\`]\\s*\\)\\s*\\.\\s*(?:insert|upsert)\\b|\\binsert\\(\\s*(?:\\w+\\.)?(?:${any})\\s*\\)`, 'i');
-  for (const [rel, text] of files) if (!PREPARES.test(rel) && adds.test(text)) return true;
+  for (const [rel, text] of files) if (!onlyPrepares(rel) && adds.test(text)) return true;
   return false;
 }
 
