@@ -47,7 +47,7 @@ valid_recipe() {
     and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
-    and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")))))
+    and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|url|email|number(:[1-9][0-9]{0,8})?|(base64|hex):[1-9][0-9]{0,2}|text:[1-9][0-9]{0,2}(:[A-Za-z][A-Za-z0-9_.-]{0,11})?|(rsa|ec)-(private|public)(-base64)?)$")))))
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
     and (.beside == null or .beside == true)

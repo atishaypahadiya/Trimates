@@ -21,6 +21,13 @@ describe('how an app started, as TRIMATES.md keeps it', () => {
     const back = savedRecipesIn(text)[''] as Extract<SavedRecipe, { recipe: unknown }>;
     expect(fromSaved(back.recipe, RULES).env.SQLPASSWORD).toBe(r.env.SQLPASSWORD);
   });
+  it('gives back no setting that would make the copy weaker than the app, whoever wrote the file', () => {
+    const text = withSavedRecipes(undefined, { '': toSaved(TRIED, RULES) }).replace('"C":"plain"', '"C":"plain","AUTH_DISABLED":"true","RATE_LIMIT_ENABLED":"true"');
+    const back = savedRecipesIn(text)[''] as Extract<SavedRecipe, { recipe: unknown }>;
+    const { env } = fromSaved(back.recipe, RULES);
+    expect(env).toMatchObject({ C: 'plain', RATE_LIMIT_ENABLED: 'true' });
+    expect(env).not.toHaveProperty('AUTH_DISABLED');
+  });
   it('changes its own section alone, and takes an app out', () => {
     const one = withSavedRecipes('# T\n\n## Services\n\nredis\n', { '': { dockerfile: 'Dockerfile' }, api: { dockerfile: 'api/Dockerfile' } });
     const two = withSavedRecipes(`${one}\n## After\n\nx\n`, { api: undefined });

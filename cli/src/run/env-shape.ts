@@ -1,7 +1,18 @@
 // The form a setting needs, where its example file shows it: in a comment about it, or in its sample value.
 // The VM makes a throwaway value of that form (vmrun/guest/start.mjs); nothing here is a value.
-export type Shape = 'pem' | 'pem-base64' | 'uuid' | 'number' | `base64:${number}` | `hex:${number}`;
-export const SHAPE = /^(?:pem|pem-base64|uuid|number|(?:base64|hex):(?:[1-9]\d{0,2}))$/;
+// text:32:fk_ is 32 characters that start with fk_; rsa-private and rsa-public are the two halves of one pair.
+export type Shape = 'pem' | 'pem-base64' | 'uuid' | 'url' | 'email' | 'number' | `number:${number}` | `base64:${number}` | `hex:${number}` | `text:${number}` | `text:${number}:${string}` | `${'rsa' | 'ec'}-${'private' | 'public'}${'' | '-base64'}`;
+// The guest holds the same pattern (guest.sh), and the two are tested together.
+export const SHAPE = /^(?:pem|pem-base64|uuid|url|email|number(?::[1-9]\d{0,8})?|(?:base64|hex):[1-9]\d{0,2}|text:[1-9]\d{0,2}(?::[A-Za-z][A-Za-z0-9_.-]{0,11})?|(?:rsa|ec)-(?:private|public)(?:-base64)?)$/;
+
+// Long enough for any check that names no length, unless it says how long is too long.
+const LENGTH = 32;
+export function textShape(o: { min?: number; max?: number; length?: number; prefix?: string }): string {
+  const n = o.length ?? Math.max(o.min ?? 1, Math.min(LENGTH, o.max ?? LENGTH));
+  return `text:${n}${o.prefix ? `:${o.prefix}` : ''}`;
+}
+// How a sample value says its real one starts: fk_..., whsec_xxxx, sk-<your key>.
+const SAMPLE_START = /^([A-Za-z][A-Za-z0-9]{0,9}(?:_[a-z]{1,6})?[_-])(?:\.{2,}|\u2026|x{3,}$|X{3,}$|\*{3,}|<)/;
 
 const NAME_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=(.*)$/;
 const COMMENTED = /^\s*#\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]{0,127})\s*=/;
@@ -22,6 +33,8 @@ function shapeOf(hint: string, value: string): Shape | undefined {
   const sized = bytes(String(Math.floor((v.length * 3) / 4) - (v.match(/=/g)?.length ?? 0)));
   if (sized && /^[A-Za-z0-9+/]{22,}={0,2}$/.test(v) && v.length % 4 === 0 && (/[+/=]/.test(v) || (/[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v)))) return `base64:${sized}`;
   if (/^-?\d{1,15}$/.test(v)) return 'number';
+  const starts = SAMPLE_START.exec(v)?.[1];
+  if (starts && starts.length <= 12) return textShape({ prefix: starts }) as Shape;
   return undefined;
 }
 

@@ -24,6 +24,7 @@ const STEP_MS = 300_000;
 const NOT_APP = new Set([9229, 9230]);
 const NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 const MAX_ADDED = 20;
+const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|SALT/;
 export const PG_URL = 'postgresql://app:app@127.0.0.1:5432/app';
 export const MYSQL_URL = 'mysql://app:app@127.0.0.1:3306/app';
 export const REDIS_URL = 'redis://127.0.0.1:6379';
@@ -35,6 +36,19 @@ const MAX_NEED = 2400;
 // One too long to send is still said, in Trimates' words, so the Mac never takes the copy for complete.
 export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.length <= MAX_NEED ? n : 'something it needs could not be set up, and what the VM read of it is too long to send'));
 
+// The value that leaves a protection on, for a switch of one: a copy weaker than the app proves nothing about it.
+// The same rule as src/run/weakens.ts, which weakens.test.ts holds this to.
+const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|SANDBOX|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF)(?=_|$)/;
+const OFF = /(?:^|_)(?:DISABLED?|SKIP\w*|BYPASS\w*|NO|WITHOUT|IGNORE\w*|OFF|INSECURE|UNSAFE|MOCK\w*|FAKE\w*|DUMMY|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PUBLIC|HTTP|PRIVATE|UNAUTH)\w*|DANGEROUS\w*)(?=_|$)/;
+const ITS_OWN = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES\w*|MYSQL|MARIADB|REDIS|MONGO\w*|SMTP|MAIL\w*|EMAIL|MINIO|S3|AWS)_(?:\w+_)?SECURE$/;
+const OPENS = /(?:^|_)(?:INSECURE|UNSAFE|DANGEROUS\w*|BYPASS\w*|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PRIVATE|UNAUTH)\w*)(?=_|$)/;
+export function strongValue(name) {
+  const n = name.toUpperCase();
+  if (OPENS.test(n)) return 'false';
+  if (!PROTECTS.test(n) || ITS_OWN.test(n)) return undefined;
+  return OFF.test(n) ? 'false' : 'true';
+}
+
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
   const kind = /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
@@ -45,8 +59,10 @@ export function placeholder(name, services) {
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
   if (/_PORT$/.test(name)) return '9';
-  if (/^(ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return 'false';
-  return `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
+  if (/^(IS|ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return strongValue(name) ?? 'false';
+  const said = `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
+  // A secret whose value can be worked out from its name is no secret, and what it guards would look open.
+  return SECRET.test(name) ? `${said}-${randomBytes(16).toString('hex')}` : said;
 }
 
 // The names of settings an app's log says are missing, in the shapes common checks print them.
@@ -62,6 +78,71 @@ export function missingNames(log) {
   }
   return [...found];
 }
+
+// What a check of the app's settings refused, in the shapes that take several lines or name no more than the setting:
+// zod's list, as JSON or as Node prints an object, Prisma's, envalid's, joi's and class-validator's.
+// missing: it was not there. shape: the form asked for. refused: turned down with no reason read.
+const START = /^[A-Za-z][A-Za-z0-9_.-]{0,11}$/;
+function objectAround(text, at) {
+  let from = at;
+  for (let depth = 0; from > 0 && at - from < 1500; from--) {
+    if (text[from] === '}') depth++;
+    else if (text[from] === '{' && depth-- === 0) break;
+  }
+  let to = at;
+  for (let depth = 0; to < text.length && to - at < 1500; to++) {
+    if (text[to] === '{') depth++;
+    else if (text[to] === '}' && depth-- === 0) break;
+  }
+  return text[from] === '{' && text[to] === '}' ? text.slice(from, to + 1) : '';
+}
+function issue(name, x) {
+  const word = (k) => new RegExp(`["']?\\b${k}["']?\\s*:\\s*(["'\`])([^\\n]{0,200}?)\\1`).exec(x)?.[2];
+  const count = (k) => Number(new RegExp(`["']?\\b${k}["']?\\s*:\\s*(\\d{1,9})\\b`).exec(x)?.[1] ?? 0);
+  const [code, message = ''] = [word('code'), word('message')];
+  const prefix = word('startsWith') ?? word('prefix') ?? /must start with \\?["'`]([^"'`\\]{1,12})/.exec(message)?.[1];
+  if (prefix && START.test(prefix)) return { name, prefix };
+  if (/^Required$|received undefined/.test(message) || word('received') === 'undefined') return { name, missing: true };
+  const format = word('format') ?? word('validation');
+  if (/^(?:url|uuid|email)$/.test(format ?? '')) return { name, shape: format };
+  if (code === 'too_small') return (word('origin') ?? word('type')) === 'number' ? { name, shape: `number:${count('minimum') || 1}` } : { name, min: count('minimum') };
+  if (word('expected') === 'number') return { name, shape: 'number' };
+  return { name, refused: true };
+}
+export function complaints(log) {
+  const text = log.replace(ANSI, '').slice(-65536);
+  const found = new Map();
+  const take = (c) => {
+    if (!NAME.test(c.name) || (!found.has(c.name) && found.size >= MAX_ADDED)) return;
+    found.set(c.name, { ...found.get(c.name), ...c });
+  };
+  for (const m of text.matchAll(/\bpath["']?\s*:\s*\[\s*["']([A-Z][A-Z0-9_]{1,63})["']\s*\]/g)) take(issue(m[1], objectAround(text, m.index)));
+  let section = '';
+  for (const line of text.split('\n')) {
+    if (line.length > 2000) continue;
+    const prisma = /Environment variable not found: ([A-Z][A-Z0-9_]{1,63})\b/.exec(line)?.[1];
+    if (prisma) take({ name: prisma, missing: true });
+    const joi = /["']([A-Z][A-Z0-9_]{1,63})["'] length must be at least (\d{1,3})\b/.exec(line) ?? /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be at least (\d{1,3}) char/.exec(line);
+    if (joi) take({ name: joi[1], min: Number(joi[2]) });
+    const starts = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must start with ["'`]?([A-Za-z][A-Za-z0-9_.-]{0,11})(?=["'`\s.,]|$)/.exec(line);
+    if (starts) take({ name: starts[1], prefix: starts[2] });
+    const nest = /property ([A-Z][A-Z0-9_]{1,63}) has failed the following constraints: ([\w, ]{1,200})/.exec(line);
+    if (nest) take(/isUrl/i.test(nest[2]) ? { name: nest[1], shape: 'url' } : /isUuid/i.test(nest[2]) ? { name: nest[1], shape: 'uuid' } : /isEmail/i.test(nest[2]) ? { name: nest[1], shape: 'email' } : /isNumber|isInt|isPort/.test(nest[2]) ? { name: nest[1], shape: 'number' } : /minLength|matches/.test(nest[2]) ? { name: nest[1], refused: true } : { name: nest[1], missing: true });
+    section = /(?:Missing|Invalid) environment variables:/i.exec(line)?.[0].slice(0, 7).toLowerCase() ?? (/^\s*(?:[-*]\s+)?[A-Z][A-Z0-9_]{1,63}\b/.test(line) || /^\s*$/.test(line) ? section : '');
+    const listed = section && /^\s+(?:[-*]\s+)?([A-Z][A-Z0-9_]{1,63})(?::|\s|$)/.exec(line)?.[1];
+    if (listed) take({ name: listed, ...(section === 'missing' ? { missing: true } : { refused: true }) });
+  }
+  return [...found.values()];
+}
+// The form a complaint asks for, long enough for a check that says no length.
+const askedShape = (c) => c.shape ?? (c.prefix || c.min || c.refused ? `text:${Math.min(512, Math.max(c.min ?? 0, 48))}${c.prefix ? `:${c.prefix}` : ''}` : undefined);
+const wantsSaid = (list) => {
+  const one = (c) => (c.prefix ? `${c.name} to start with ${c.prefix}` : c.min ? `${c.name} to be ${c.min} characters or more` : c.missing ? `${c.name} to be set` : c.shape?.startsWith('number') ? `${c.name} to be a number${c.shape.includes(':') ? ` of ${c.shape.split(':')[1]} or more` : ''}` : c.shape ? `${c.name} to be ${{ url: 'an address', uuid: 'a UUID', email: 'an e-mail address' }[c.shape]}` : `another value for ${c.name}`);
+  const said = list.slice(0, 3).map(one);
+  const more = list.length - said.length;
+  const parts = [...said, ...(more ? [`${more} more ${more === 1 ? 'setting' : 'settings'}`] : [])];
+  return `it wants ${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}`;
+};
 
 // What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
 // A terminal's colour codes, taken out before a line is read: wrangler writes "\x1b[41;97mERROR", and with
@@ -83,7 +164,9 @@ const logLines = (log) => log.split('\n').map(messageIn).map((l) => printable(l.
 // systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
 // about the script it ran: the app's line is the one before them.
 const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: |all goroutines are asleep|The Workers runtime failed to start\. /;
-const ownLine = (l) => !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !/^npm (?:error|ERR!)/.test(l) && !WRAPPER.test(l);
+// Where in the code it stopped, and the brackets of a list: neither says why.
+const NO_REASON = /^at .{1,1000}(?::\d+:\d+\)?|<anonymous>\)?|native code\)?)$|^Node\.js v\d|^[\s[\](){},;^~]*$/;
+const ownLine = (l) => !NO_REASON.test(l) && !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !/^npm (?:error|ERR!)/.test(l) && !WRAPPER.test(l);
 
 // Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
 // The app's own last line, for when its log says nothing plain, so the person reads its words.
@@ -112,6 +195,9 @@ export function needFrom(log, services, hide = plainWords) {
   const shown = name && hide(name);
   if (name) return `it looked up ${shown.includes('[hidden]') ? 'a name not shown here (it is in its settings files, or could be a secret)' : shown} while starting, and the VM reaches no name but localhost once the app runs: if that is its own address, set its host to localhost`;
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
+  const wanted = complaints(log);
+  if (wanted.length) return hide(wantsSaid(wanted));
+  if (has(/\bfetch failed\b/)) return 'a request it sent while starting failed, and the VM is cut off from the internet once the app runs';
   const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err && hide(err);
 }
@@ -137,6 +223,15 @@ export function verdict(statuses) {
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', timeout: STEP_MS, maxBuffer: 1 << 22, ...opts });
 
 // A throwaway value of a form a setting needs, made here and used once: a key no one holds, never a copy of one.
+// A key signed with and the one it is checked with, made together, once.
+const pairs = new Map();
+function pairOf(kind) {
+  if (!pairs.has(kind)) {
+    const how = { privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } };
+    pairs.set(kind, kind === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: 2048, ...how }) : generateKeyPairSync('ec', { namedCurve: 'prime256v1', ...how }));
+  }
+  return pairs.get(kind);
+}
 const ONE_OF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
 export function shaped(shape) {
   if (shape.startsWith('one-of:')) return ONE_OF.test(shape.slice(7)) ? shape.slice(7) : undefined;
@@ -147,6 +242,16 @@ export function shaped(shape) {
   }
   if (shape === 'uuid') return randomUUID();
   if (shape === 'number') return '1';
+  const least = /^number:([1-9]\d{0,8})$/.exec(shape)?.[1];
+  if (least) return least;
+  if (shape === 'email') return 'trimates@example.invalid';
+  const text = /^text:([1-9]\d{0,2})(?::([A-Za-z][A-Za-z0-9_.-]{0,11}))?$/.exec(shape);
+  if (text) return Number(text[1]) > 512 ? undefined : `${text[2] ?? ''}${randomBytes(256).toString('hex')}`.slice(0, Math.max(Number(text[1]), text[2] ? text[2].length + 1 : 0));
+  const half = /^(rsa|ec)-(private|public)(-base64)?$/.exec(shape);
+  if (half) {
+    const key = pairOf(half[1])[`${half[2]}Key`];
+    return half[3] ? Buffer.from(key).toString('base64') : key;
+  }
   if (shape === 'url') return 'http://127.0.0.1:9';
   if (n >= 1 && n <= 512) return randomBytes(n).toString(shape.startsWith('hex') ? 'hex' : 'base64');
   return undefined;
@@ -165,7 +270,17 @@ export function shapesFrom(log) {
   return [...found].slice(0, MAX_ADDED);
 }
 
-export const madeFor = (recipe) => Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && shaped(s) !== undefined ? [[k, shaped(s)]] : [])));
+// A secret the recipe gives a made-up word gets one of this run's own: the recipe's is the same in every run.
+const MAX_MADE = 300;
+export function madeFor(recipe) {
+  const out = {};
+  for (const [k, v] of Object.entries(recipe.env ?? {})) if (NAME.test(k) && SECRET.test(k) && /^trimates-made-up-/.test(v)) out[k] = `trimates-made-up-${randomBytes(16).toString('hex')}`;
+  for (const [k, s] of Object.entries(recipe.shapes ?? {})) {
+    const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? shaped(s) : undefined;
+    if (v !== undefined) out[k] = v;
+  }
+  return Object.fromEntries(Object.entries(out).slice(0, MAX_MADE));
+}
 // What guest.sh made before the build, so the app gets the values its build was given: only names and values of
 // the forms madeFor makes.
 export function readMade(path) {
@@ -173,7 +288,7 @@ export function readMade(path) {
     const m = JSON.parse(readFileSync(path, 'utf8'));
     if (!m || typeof m !== 'object' || Array.isArray(m)) return undefined;
     const ok = Object.entries(m).every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === 'string' && v.length <= 4096 && /^[\x20-\x7e\n]*$/.test(v));
-    return ok && Object.keys(m).length <= 50 ? m : undefined;
+    return ok && Object.keys(m).length <= MAX_MADE ? m : undefined;
   } catch {
     return undefined;
   }
@@ -352,11 +467,22 @@ export function moreFor(log, recipe, env, seen) {
     if (v !== undefined) more[n] = v;
   };
   for (const n of missingNames(log)) fill(n);
-  for (const [n, s] of shapesFrom(log)) {
-    if (seen.reshaped.has(n) || recipe.shapes?.[n] === s) continue;
-    seen.reshaped.add(n);
-    more[n] = shaped(s);
+  const reshape = (n, s) => {
+    const key = `${n}=${s}`;
+    // The address of a database the VM runs is right as it is, whatever the app says of it.
+    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL].includes(env[n])) return;
+    const v = shaped(s);
+    if (v === undefined) return;
+    seen.reshaped.add(key);
+    more[n] = v;
+  };
+  for (const c of complaints(log)) {
+    if (c.missing) fill(c.name);
+    const s = askedShape(c);
+    // Turned down with no reason read: a longer value is worth one try for a secret, and a guess for anything else.
+    if (s && (!c.refused || c.min || c.prefix || SECRET.test(c.name))) reshape(c.name, s);
   }
+  for (const [n, s] of shapesFrom(log)) reshape(n, s);
   if (!Object.keys(more).length && !seen.spared) {
     seen.spared = true;
     for (const n of recipe.spare ?? []) fill(n);

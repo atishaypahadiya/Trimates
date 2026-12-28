@@ -575,6 +575,20 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(outcome.run!.parts[0]!.unproved).toBe("the app did not answer in the VM after npm start: it needs A. Trimates runs no apt-get install -y ffmpeg (line 4 of Dockerfile), which it may need. Following the project's Dockerfile (Dockerfile, line 7) did not start it either: it needs ffmpeg");
     });
 
+    it('keeps on this Mac what the app printed each time it did not start, its secrets hidden, with no model to read it', async () => {
+      const { p, seen } = inTurn(down('it needs A', 'first TOKEN=hunter2hunter2'), down('it needs B', 'second'));
+      const { ctx, home } = withProver({ files: FILES }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.every((s) => s.request.log === true)).toBe(true);
+      const dir = join(home, '.trimates', 'start-logs');
+      const [file, ...more] = readdirSync(dir);
+      expect(more).toEqual([]);
+      const text = readFileSync(join(dir, file!), 'utf8');
+      expect(text).toMatch(/^Try 1: npm start\nWhat stopped it: it needs A\n\nfirst [\s\S]*\nTry 2: node dist\/main\.js\nWhat stopped it: it needs B\n\nsecond\n$/);
+      expect(text).not.toContain('hunter2');
+      expect(JSON.stringify(outcome.run!.notes)).toContain(join(dir, file!));
+    });
+
     it('then runs a recipe the model works out from the project’s own lines, and keeps it whole', async () => {
       const { p, seen } = inTurn(down('no dist'), down('it needs ffmpeg', 'boom TOKEN=hunter2hunter2'), UP);
       const made = withProver({ files: FILES }, p);

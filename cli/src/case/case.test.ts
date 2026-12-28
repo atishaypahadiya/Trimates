@@ -279,6 +279,14 @@ describe('a case', () => {
   const OWNED = [{ tool: 'tell_stories', input: { stories: [story('Anyone reads any order', [1])] } }];
   const withCopy = (prove: CaseInput['prove'], stories: Part[] = OWNED, extra: Partial<CaseInput> = {}) => run((t) => (trade(t) === 'stories' ? stories : ['Done.']), { prove, ...extra });
 
+  it('says which settings of a copy were made up, and where what one printed that did not start is kept', async () => {
+    const up = seen();
+    const made = await withCopy(async () => ({ ...up, copies: [{ ...up.copies[0]!, invented: ['API_KEY', 'REGION'] }] }));
+    expect(reportText(made.r)).toContain('1.5 minutes. Trimates made up the value of 2 settings: API_KEY, REGION');
+    const down = await withCopy(async () => ({ ...up, tried: [], copies: [{ ...up.copies[0]!, started: false, log: '/home/x/start-logs/a.txt' }] }));
+    expect(reportText(down.r)).toContain('What it printed is in /home/x/start-logs/a.txt');
+  });
+
   it('calls a story proved when its report was seen on the running copy, and says where and at what cost', async () => {
     const file = join(realpathSync(mkdtempSync(join(tmpdir(), 'trimates-board-'))), 'board.jsonl');
     dirs.push(dirname(file));

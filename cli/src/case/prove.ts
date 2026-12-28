@@ -14,8 +14,10 @@ import { behindSignIn, type Counted, judgeCount, routesToAsk, waitsForQueries } 
 // something only the running copy showed. on: the routes it was seen on. copy: which copy it was tried on.
 export type Tried = { at?: number; copy?: number; finding: Finding; state: 'seen' | 'not-seen' | 'not-tried'; reason?: string; on: string[] };
 // One copy of the app: how it was started, whether it answered, and how long it took from first to last.
+// invented: the settings whose values Trimates made up. log: the file on this Mac that holds what it printed as it
+// failed to start.
 // signedIn: who could sign in to it, and what was tried as them; accounts: the same as numbers, for tried.json.
-export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[] };
+export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[]; invented?: string[]; log?: string };
 // What the probe did on one copy. gap, lacking: why its not seeing something there proves nothing. elsewhere: why a
 // file is not of the app that was started. copy: its place among the copies.
 export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; copy?: number };
@@ -64,7 +66,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
     const signedIn = proved.report ? accountsSaid(proved.accounts, proved.probe?.rows ?? []) : undefined;
     const where = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
     tell(proved.part.findings, (i) => where[i]?.where ?? [], out.copies.length);
-    out.copies.push({ ...(signedIn ? { signedIn } : {}), ...(proved.accounts ? { accounts: proved.accounts } : {}), ...app, start: p.start, started: proved.report !== undefined, ms: Date.now() - began, ...(proved.part.unproved ? { why: proved.part.unproved } : {}), reports: mine.map((f) => f.at!) });
+    out.copies.push({ ...(signedIn ? { signedIn } : {}), ...(proved.accounts ? { accounts: proved.accounts } : {}), ...app, start: p.start, started: proved.report !== undefined, ms: Date.now() - began, ...(proved.part.unproved ? { why: proved.part.unproved } : {}), reports: mine.map((f) => f.at!), ...(proved.report !== undefined && p.invented?.length ? { invented: p.invented } : {}), ...(proved.report === undefined && p.startLog ? { log: p.startLog } : {}) });
     if (proved.probe) {
       const { scope, ...probe } = proved.probe;
       out.probes.push({ dir: p.app?.dir ?? '', ...probe, ...(proved.lacking ? { lacking: proved.lacking } : {}), elsewhere: (file) => otherApp({ file }, scope), copy: out.copies.length - 1 });

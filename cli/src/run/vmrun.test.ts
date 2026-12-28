@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
+import { SHAPE } from './env-shape.js';
 import { BUN_PINNED, NODE_PINNED } from './node-major.js';
 
 const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
@@ -131,7 +132,7 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
-    expect(check).toContain('test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")');
+    expect(check).toContain(`test("${SHAPE.source.replaceAll('(?:', '(').replaceAll('\\d', '[0-9]')}")`);
   });
 
   it('copies a settings file from its example only where there is none, and builds the packages an app loads built', () => {

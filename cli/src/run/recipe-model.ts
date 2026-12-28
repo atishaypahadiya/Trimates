@@ -9,6 +9,7 @@ import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, serviceOf, VALUE_
 import type { CommitFiles } from './commit-files.js';
 import { exampleShapes } from './env-shape.js';
 import type { AppRecipe } from './recipe.js';
+import { weakens } from './weakens.js';
 import { commandsSaid, linesOf, type Said, type SaidKind, saidKind, scan, scriptSays, scriptsIn, settingSaid } from './recipe-said.js';
 
 // When the rules' recipe does not start an app, a model reads why and proposes the next one. It is given no tool: it
@@ -438,10 +439,13 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
       else if ('as' in s) {
         const service = serviceOf(s.as);
         if (service && !p.services.includes(service)) throw new Wrong(`${s.name} is given as ${s.as}, and the recipe does not list ${service} under services.`);
+        if (weakens(s.name, valueAs(s.as))) throw new Wrong(`${s.name} as ${s.as} would make the copy weaker than the app, so it is not given.`);
         env[s.name] = valueAs(s.as);
       }
       else if ('file' in s) {
-        env[s.name] = settingValue(project, s, p.services);
+        const value = settingValue(project, s, p.services);
+        if (weakens(s.name, value)) throw new Wrong(`The value of ${s.name} on that line would make the copy weaker than the app, so it is not given.`);
+        env[s.name] = value;
         cited.push({ what: 'setting', said: s.name, file: s.file, line: s.line });
       } else {
         env[s.name] = madeUpValue(s.name, p.services);
