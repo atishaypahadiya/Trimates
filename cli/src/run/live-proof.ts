@@ -10,7 +10,7 @@ import type { ProofState, ProvedFinding } from './types.js';
 // Checks whose live probe needs no route and no signed-in caller: response headers on the app's own
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
-const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
+export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
 // Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);

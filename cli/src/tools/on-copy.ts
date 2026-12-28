@@ -9,7 +9,7 @@ import type { Finding, Located } from '../inspectors/types.js';
 import type { PolicyBrief } from '../run/fix-loop.js';
 import { pagesOf } from '../run/page-loads.js';
 import { readShipped, shippedRequest } from '../run/shipped.js';
-import { productionOf } from '../run/production-headers.js';
+import { developed, productionOf } from '../run/production-headers.js';
 import type { ControlInput } from '../run/control.js';
 import { findApps, type FoundApp, madeUpValue, type Reach } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
@@ -434,7 +434,7 @@ function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: Ru
   // Another app of the repository answers nothing here, whatever its code reads.
   const others = (proving.app?.beside ?? []).filter((d) => d && d !== dir && !dir.startsWith(`${d}/`));
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
-  return heldBack(ours, doubtsOf(ours, dir, given), production);
+  return heldBack(ours, doubtsOf(ours, dir, given), production, developed(startOf(proving)));
 }
 function strengthOf(findings: ProvedFinding[], own: Finding[], report: string, held: Held, unset: boolean, text: (s: string) => string): ProvedFinding[] {
   const where = seenLive(report, findings, text);

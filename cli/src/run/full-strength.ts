@@ -3,6 +3,7 @@ import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { secretSetting } from './recipe-model.js';
 import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
 import { strongValue } from './weakens.js';
+import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
 
 // "Proved" says the app does it, and the running copy is the app only as far as its settings are the app's. A plain
@@ -135,15 +136,18 @@ export const runsInProduction = (start: string): boolean => /\bNODE_ENV=["']?pro
 // Answered by a package itself in another way when NODE_ENV is not production, whether or not the app names it.
 const BY_PACKAGE = new Set(['error-detail']);
 // Why what a copy showed of a rule on these routes, or did not, says nothing sure of the app; undefined when it does.
-export type Held = (rule: string, routes: string[]) => string | undefined;
-export function heldBack(files: Files, doubts: Doubt[], production: boolean): Held {
+export type Held = (rule: string, routes: string[], seen: boolean) => string | undefined;
+// What a developer's command often leaves out of its own accord.
+const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
+export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
   const known = new Map<string, string | undefined>();
   const ask = (name: string, routes: string[]) => {
     const key = `${name}\n${[...routes].sort().join('\n')}`;
     if (!known.has(key)) known.set(key, onTheWay(files, name, routes));
     return known.get(key);
   };
-  return (rule, routes) => {
+  return (rule, routes, seen) => {
+    if (dev && seen && BY_DEVELOPER.has(rule)) return 'it was started with a developer\'s command, which may leave that out where the live app has it';
     if (!production) {
       const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes);
       if (why) return `the copy ran without NODE_ENV=production, and ${why}`;
@@ -158,7 +162,7 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean): He
 export const byHand = (seen: boolean, why: string) => `${seen ? 'seen' : 'not seen'} on the copy, but ${why}; check it by hand`;
 export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], held: Held): ProvedFinding[] {
   return findings.map((f, i) => {
-    const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i));
+    const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i), f.proof.state === 'proved');
     return why ? { ...f, proof: { state: 'couldnt-test', reason: byHand(f.proof.state === 'proved', why) } } : f;
   });
 }

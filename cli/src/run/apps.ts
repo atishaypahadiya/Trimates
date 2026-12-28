@@ -6,6 +6,7 @@ import { type Checked, checksIn, keyPairsIn } from './env-check.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
+import { developed } from './production-headers.js';
 import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 import { strongValue, weakens } from './weakens.js';
@@ -660,13 +661,13 @@ function dockerStart(text: string): { line: string; which: string } | undefined 
 }
 
 // The project's own build scripts an image runs before its command, in order.
-function dockerBuilds(text: string, scripts: Record<string, string>): string[] {
+function dockerBuilds(text: string, scripts: Record<string, string>, which: RegExp): string[] {
   const out: string[] = [];
   for (const raw of shortLines(text.replace(/\\\r?\n/g, ' ')).slice(0, 2000)) {
     if (!/^\s*RUN\s/i.test(raw)) continue;
     for (const m of raw.matchAll(/\b(?:npm run|pnpm(?: run)?|yarn(?: run)?|bun run)\s+([\w:.-]{1,60})/g)) {
       const name = m[1]!;
-      if (/build|compile|generate/.test(name) && scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) && !out.includes(name) && out.length < 5) out.push(name);
+      if (which.test(name) && scripts[name] !== undefined && !UNSAFE.test(scripts[name]!) && !out.includes(name) && out.length < 5) out.push(name);
     }
   }
   return out;
@@ -705,6 +706,9 @@ const within = (dir: string, rel: string) => {
 // What wrangler is told to serve and the repository does not hold: its entry, or its folder of files.
 const notMade = (repo: Repo, dir: string, worker: Wrangler | undefined) => [worker?.main, worker?.assets].some((p) => p !== undefined && !p.startsWith('@') && absent(repo, within(dir, p) ?? p));
 
+const PRODUCTION = ['start:prod', 'start:production', 'prod', 'production', 'serve:prod'];
+// A process manager gives the shell back, so what it started is not what the VM waits for.
+const DETACHED = /\b(?:pm2|forever)\s+(?!-runtime)|\bpm2-(?!runtime)|\bdocker\b|\bdeploy\b/;
 const BUILT_OUTPUT = /(?:^|[\s'"=])(?:\.\/)?(?:dist|build|out|\.output|lib)\//;
 
 function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: Wrangler | undefined, hasWrangler: boolean, framework: string | undefined, saved: string | undefined, files: string[], nestCli: boolean): Start | { why: string } | undefined {
@@ -726,7 +730,9 @@ function findStart(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker
   const builtMain = Boolean(main && /\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && BUILT_OUTPUT.test(main) && !repo.tracked.has(at(dir, main)))
     || (/\bwrangler\s+dev\b/.test(found && !('why' in found) ? found.text : '') && pkg?.scripts.predev === undefined && notMade(repo, dir, worker));
   if (!found || 'why' in found || found.build !== undefined || found.confidence === 'saved' || build === undefined || UNSAFE.test(build) || !(BUILT_OUTPUT.test(found.text) || builtMain)) {
-    const builds = found && !('why' in found) && build === undefined && found.which && BUILT_OUTPUT.test(found.text) ? dockerBuilds(repo.read(at(dir, 'Dockerfile')) ?? '', pkg?.scripts ?? {}) : [];
+    // An app run from its source needs no build, and may still read files its image makes first.
+    const which = found && !('why' in found) && BUILT_OUTPUT.test(found.text) ? /build|compile|generate/ : /^(?:code)?gen(?:erate)?(?![a-z])/;
+    const builds = found && !('why' in found) && found.build === undefined && found.confidence !== 'saved' && build === undefined ? dockerBuilds(repo.read(at(dir, 'Dockerfile')) ?? '', pkg?.scripts ?? {}, which) : [];
     return found && !('why' in found) && builds.length ? { ...found, build: builds.map((b) => run(pm, b)).join(' && ') } : found;
   }
   return { ...found, build: run(pm, 'build') };
@@ -748,6 +754,11 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
     // make: the project's dev script is how it runs from source.
     if (notMade(repo, dir, worker) && [worker.main, worker.assets].some((p) => p !== undefined && /^(?:\.\/)?\.\w/.test(p)) && scripts.dev !== undefined && !WATCH_ONLY.test(scripts.dev)) return script('dev');
     if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
+  }
+  const daily = scripts.start ?? scripts.dev;
+  if (daily !== undefined && developed(daily)) {
+    const live = PRODUCTION.find((n) => scripts[n] !== undefined && !developed(scripts[n]) && !DETACHED.test(scripts[n]));
+    if (live) return script(live, true);
   }
   if (scripts.start !== undefined) return script('start', true);
   if (scripts.dev !== undefined && !(pkg && WATCH_ONLY.test(scripts.dev) && !/[&|;]/.test(scripts.dev))) return script('dev');
@@ -1354,7 +1365,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   const offers = found.apps.filter((a) => a.runtime !== 'worker').flatMap((app) =>
     dockerPlaces(repo, app.dir).flatMap((p, i) => {
       const f = follow(repo, p, repo.tracked);
-      const fit = 'why' in f ? 0 : fits(f, app.dir, app.name);
+      const fit = 'why' in f ? 0 : fits(f, app.dir, app.name, !repo.files.some((x) => x.startsWith(`${f.startDir}/`)));
       return 'why' in f || !fit ? [] : [{ app, f, fit, i }];
     }),
   );

@@ -50,6 +50,14 @@ describe('where a value came from', () => {
     expect(givenOf({ env, services: ['postgres'] }, { OPEN: '.env.example' }, ['LATE', 'LATE_SECRET'])).toEqual([{ name: 'OPEN', value: 'yes', from: 'from .env.example' }, { name: 'AUTH_MODE', value: 'none', from: 'chosen by a model' }, { name: 'MODE', value: 'x', from: 'chosen by a model' }, { name: 'LATE', from: 'made up by Trimates' }]);
   });
 
+  it('proves no missing protection on a developer’s server, which may leave it out itself', () => {
+    const held = heldBack({ files: [], read: () => undefined }, [], true, true);
+    for (const rule of ['error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'nosniff', 'csp-missing']) expect(held(rule, ['GET /a'], true)).toMatch(/developer/);
+    expect(held('ssrf', ['GET /a'], true)).toBeUndefined();
+    // It leaves protections out and puts none in, so one that was there is the app's.
+    expect(held('nosniff', ['GET /a'], false)).toBeUndefined();
+  });
+
   it('goes by what the VM gave it last, not by what the recipe held', () => {
     expect(givenOf({ env: { TIER: 'gold' } }, { TIER: 'Dockerfile' }, ['TIER'])).toEqual([{ name: 'TIER', from: 'made up by Trimates' }]);
   });

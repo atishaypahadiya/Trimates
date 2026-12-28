@@ -1,3 +1,5 @@
+import { recipeOf } from '../tools/on-copy.js';
+import { plansFor } from './start-plans.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -842,6 +844,38 @@ describe('files shaped to stall the reading', () => {
 
   it('reads code with many unclosed listen calls in time', () => {
     expect(quick({ 'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '1' } }), 'server.js': 'app.listen({ '.repeat(40_000) })).toBeLessThan(2000);
+  });
+});
+
+describe('a step only the project’s Dockerfile names', () => {
+  const app = (scripts: Record<string, string>, docker: string) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'src/a.js': 'app.listen(1);\n', Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\n${docker}` }), '', {}));
+
+  it('makes what the start script runs, where there is no build script', () => {
+    const made = app({ start: 'node dist/api/main', 'build:production': 'nx build', 'build:docs': 'x' }, 'RUN npm run build:production\nWORKDIR /app/dist/api\nCMD node main');
+    expect(made).toMatchObject({ start: 'npm start', build: 'npm run build:production', docker: { startDir: 'dist/api' } });
+  });
+
+  it('makes the files the source reads, and builds nothing else for it', () => {
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js', 'build:docs': 'x' }, 'RUN npm run gen:all && npm run build:docs\nCMD node src/a.js').build).toBe('npm run gen:all');
+    expect(app({ start: 'node src/a.js', 'gen:all': 'node gen.js' }, 'CMD node src/a.js').build).toBeUndefined();
+  });
+});
+
+describe('the project’s production command', () => {
+  const app = (scripts: Record<string, string>, more: Record<string, string> = {}) => only(findApps(repo({ 'package.json': pkg({ scripts, dependencies: { express: '1' } }), 'package-lock.json': '{"lockfileVersion":3}', 'a.js': 'app.listen(1);\n', ...more }), '', {}));
+  const ways = (a: FoundApp) => plansFor(a, recipeOf(a), undefined).map((p) => p.recipe.start);
+
+  it('comes before a developer’s, whichever script has it', () => {
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'node dist/a.js', build: 'tsc' })).toMatchObject({ start: 'npm run start:prod', build: 'npm run build' });
+    expect(app({ start: 'nodemon a.js', prod: 'node a.js' }).start).toBe('npm run prod');
+    expect(app({ start: 'node a.js', 'start:prod': 'pm2 start a.js' }).start).toBe('npm start');
+    expect(app({ dev: 'nodemon a.js', 'start:prod': 'nodemon --prod a.js' }).start).toBe('npm run dev');
+  });
+
+  it('is the Dockerfile’s where no script has one', () => {
+    const docker = (cmd: string) => ({ Dockerfile: `FROM node:22\nWORKDIR /app\nCOPY . .\nRUN npm ci\nCMD ${cmd}` });
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('node a.js')))).toEqual(['node a.js', 'npm run dev']);
+    expect(ways(app({ dev: 'nodemon a.js' }, docker('npx nodemon a.js')))).toEqual(['npm run dev', 'npx nodemon a.js']);
   });
 });
 

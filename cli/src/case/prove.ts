@@ -89,7 +89,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       if (!c) return { at, state: 'not-tried', reason: counts.length ? counts[0]!.elsewhere!(f.file)! : (out.copies.find((x) => x.why)?.why ?? 'no copy of the app answered'), on: [] };
       const mine = counting.findings.filter((o) => !c.elsewhere!(o.file));
       const said = c.counted ? judgeCount(f, mine, c.counted) : { state: 'not-tried' as const, reason: c.why!, on: [] };
-      const why = said.state === 'not-tried' ? undefined : c.held(f.rule, said.on);
+      const why = said.state === 'not-tried' ? undefined : c.held(f.rule, said.on, said.state === 'seen');
       return { at, copy: c.copy, ...(why ? { state: 'not-tried' as const, reason: byHand(said.state === 'seen', why), on: [] } : said) };
     });
   }
@@ -107,8 +107,8 @@ export function probeSaid(copy: CopyProof, rule: string, route: string, file: st
   const at = p.copy === undefined ? {} : { copy: p.copy };
   const rows = p.rows.filter((r) => r.rule === rule && r.route === route);
   // One route can be tried more than once: what any try saw comes first, then what could not be judged.
-  const why = p.held?.(rule, [route]);
   const row = rows.find((r) => r.outcome === 'seen') ?? rows.find((r) => r.outcome !== 'not-seen') ?? rows[0];
+  const why = p.held?.(rule, [route], row?.outcome === 'seen');
   if (row?.outcome === 'seen') {
     const is = copy.tried.find((t) => t.state === 'seen' && t.finding.rule === rule && (t.on.includes(route) || t.finding.routes?.includes(route) || t.finding.file === route) && t.copy === p.copy);
     if (!is) return no(why ? byHand(true, why) : 'the probe saw something there, and its report does not say what', p);
