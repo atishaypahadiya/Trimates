@@ -108,10 +108,12 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
     const can = whatYouCanDo(printable(f.proof.reason));
-    return `not tested: ${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
+    // One that was seen, or looked for, has been tested: only what that is worth is open.
+    return `${/^(?:not )?seen on the copy, but /.test(f.proof.reason) ? '' : 'not tested: '}${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
   }
   if (section === 'Ruled out' && f.proof.state === 'not-reproducible' && f.proof.reason) return printable(f.proof.reason);
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.dev) return 'seen only on the dev server, which your live site does not run';
+  if (section === 'Proved' && f.proof.state === 'proved' && f.proof.unset) return 'seen on a copy that ran without NODE_ENV=production, since the app did not start with it';
   return undefined;
 }
 

@@ -51,9 +51,9 @@ function read(x: unknown): SavedRecipe | undefined {
     if (!isName(name)) return undefined;
     if (v === null) settings[name] = null;
     else if (isObject(v) && typeof v.shape === 'string' && SHAPE.test(v.shape)) settings[name] = { shape: v.shape as Shape };
-    else if (isObject(v) && isValueKind(v.as)) settings[name] = { as: v.as };
     // TRIMATES.md is a file of the project's, so what it gives goes through the same rule as all else.
-    else if (typeof v === 'string' && weakens(name, v)) continue;
+    else if (weakens(name, typeof v === 'string' ? v : isObject(v) && isValueKind(v.as) ? valueAs(v.as) : '')) continue;
+    else if (isObject(v) && isValueKind(v.as)) settings[name] = { as: v.as };
     else if (typeof v === 'string' && COMMAND.test(v) && !secretSetting(name)) settings[name] = v;
     else return undefined;
   }

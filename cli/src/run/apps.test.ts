@@ -912,4 +912,12 @@ describe('the settings an app checks before it starts', () => {
     }), '', {}));
     expect(app.reaches).toEqual([{ host: 'files.shop-data.net', file: 'load.js', line: 1 }]);
   });
+
+  it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {
+    const files = { 'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }), 'a.js': 'app.listen(1);\n' };
+    const fly = { 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+    expect(only(findApps(repo({ ...files, ...fly }), '', {})).production).toBe(true);
+    expect(only(findApps(repo(files), '', {})).production).toBeUndefined();
+    expect(only(findApps(repo({ ...files, ...fly, 'package.json': pkg({ scripts: { dev: 'nodemon a.js' }, dependencies: { express: '1' } }) }), '', {})).production).toBeUndefined();
+  });
 });

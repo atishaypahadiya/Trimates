@@ -1,9 +1,5 @@
-import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { BUNDLED_INSPECTORS } from '../inspectors/locate.js';
 import { SHAPE, type Shape, textShape } from './env-shape.js';
+import { type Node, programOf, walk } from './js-tree.js';
 import { strongValue, weakens } from './weakens.js';
 
 // The settings an app checks before it starts, read from the check itself: zod, t3-env, envalid, joi, TypeBox and
@@ -18,49 +14,13 @@ export type Checked = {
   choice?: string;
 };
 
-type Node = { type: string; loc?: { start: { line: number } } } & Record<string, any>;
 type Call = { name: string; args: Node[] };
 type Read = { optional: boolean; required?: boolean; type?: string; min?: number; max?: number; length?: number; from?: number; prefix?: string; format?: string; hex?: number; choices?: string[] };
 
 const NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const LIBRARY = /['"](?:zod(?:\/[\w-]+)?|envalid|joi|@hapi\/joi|@sinclair\/typebox|typebox|@t3-oss\/env-[\w-]+|class-validator)['"]/;
 const MAX_CHARS = 512 * 1024;
-const MAX_NODES = 200_000;
 const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
-
-// Kerckhoffs' own parser: packed beside dist/ in the npm package, and beside cli/ in a source checkout.
-let parse: ((text: string, options: object) => { program: Node }) | null | undefined;
-function parser() {
-  if (parse === undefined) {
-    const path = [join(BUNDLED_INSPECTORS, 'kerckhoffs'), fileURLToPath(new URL('../../../packages/kerckhoffs/', import.meta.url))].map((d) => join(d, 'vendor/babel-parser/index.cjs')).find((p) => existsSync(p));
-    parse = path ? (createRequire(import.meta.url)(path) as { parse: NonNullable<typeof parse> }).parse : null;
-  }
-  return parse;
-}
-
-function programOf(file: string, text: string): Node | undefined {
-  const read = parser();
-  if (!read) return undefined;
-  const ts = /\.[cm]?tsx?$/i.test(file);
-  const plugins = ['decorators-legacy', ...(/\.(?:[jt]sx|m?js)$/i.test(file) ? ['jsx'] : []), ...(ts ? ['typescript'] : [])];
-  try {
-    return read(text, { sourceType: 'unambiguous', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, plugins }).program;
-  } catch {
-    return undefined;
-  }
-}
-
-function walk(root: Node, visit: (n: Node) => void): void {
-  const left: Node[] = [root];
-  for (let n = 0; left.length && n < MAX_NODES; n++) {
-    const node = left.pop()!;
-    visit(node);
-    for (const [k, v] of Object.entries(node)) {
-      if (k === 'loc' || !v || typeof v !== 'object') continue;
-      for (const x of Array.isArray(v) ? v : [v]) if (x && typeof x === 'object' && typeof x.type === 'string') left.push(x as Node);
-    }
-  }
-}
 
 const bare = (n: Node | undefined): Node | undefined => (n && /^(?:TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(n.type) ? bare(n.expression as Node) : n);
 const text = (n: Node | undefined) => (n?.type === 'StringLiteral' ? (n.value as string) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);

@@ -16,6 +16,8 @@ export type StartPlan = {
   sure?: boolean;
   docker?: NonNullable<FoundApp['docker']>;
   saved?: SavedRecipe;
+  // The way before it once more, without the mode the project says it runs in.
+  unset?: true;
 };
 
 // A command that is not the one Trimates read may open a page beside the server, or in its place.
@@ -35,9 +37,12 @@ export function plansFor(a: FoundApp, rules: AppRecipe, saved: SavedRecipe | und
   const docker = dockerPlan(a, rules);
   const first: StartPlan[] = !saved ? [] : 'recipe' in saved ? [{ how: 'saved', recipe: waitsForServer(a.ownServer, fromSaved(saved.recipe, rules)), from: 'TRIMATES.md', saved }] : docker?.docker?.file === saved.dockerfile ? [docker] : [];
   const seen = new Set<string>();
-  return [...first, own, ...(docker ? [docker] : [])].filter((p) => {
+  const ways = [...first, own, ...(docker ? [docker] : [])].filter((p) => {
     const { globals = [], folders = [] } = p.recipe;
     const key = JSON.stringify([recipeKey(p.recipe), globals, folders]);
     return !seen.has(key) && seen.add(key);
   });
+  // Production can ask for more than a sample file holds, so an app that stops there is started once more without it.
+  const { NODE_ENV: mode, ...env } = ways[0]!.recipe.env;
+  return mode === 'production' && a.production ? [ways[0]!, { ...ways[0]!, recipe: { ...ways[0]!.recipe, env }, unset: true }, ...ways.slice(1)] : ways;
 }

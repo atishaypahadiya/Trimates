@@ -8,6 +8,7 @@ import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-c
 import type { ToolContext } from '../tools/types.js';
 import { accountsFor, accountsSaid, betterAuthAt, type AccountsMade } from '../run/accounts.js';
 import { commitFiles } from '../run/commit-files.js';
+import { byHand, type Held } from '../run/full-strength.js';
 import { behindSignIn, type Counted, judgeCount, routesToAsk, waitsForQueries } from '../run/count.js';
 
 // What became of one report on the running copy. at: its place among the reports that were tried; without one, it is
@@ -19,8 +20,8 @@ export type Tried = { at?: number; copy?: number; finding: Finding; state: 'seen
 // signedIn: who could sign in to it, and what was tried as them; accounts: the same as numbers, for tried.json.
 export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[]; invented?: string[]; log?: string };
 // What the probe did on one copy. gap, lacking: why its not seeing something there proves nothing. elsewhere: why a
-// file is not of the app that was started. copy: its place among the copies.
-export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; copy?: number };
+// file is not of the app that was started. held: why what it saw, or did not, may be the copy's own doing. copy: its place among the copies.
+export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; held?: Held; elsewhere?: (file: string) => string | undefined; copy?: number };
 export type CopyProof = { tried: Tried[]; copies: CopyRun[]; ask: string[]; said: string[]; partial: string[]; probes: ProbeRun[]; counted?: CountedReport[] };
 // What the counting said of one of Erlang's reports, by its place among those that could be counted.
 export type CountedReport = { at: number; copy?: number; state: Tried['state']; reason: string; on: string[] };
@@ -48,7 +49,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
   const asked = { rule: '', severity: 'info' as const, message: '', inspector: 'kerckhoffs' as const, proof: { state: 'couldnt-test' as const, reason: '' }, file: about ?? '' };
   const { groups, nowhere, order } = !several ? { groups: undefined, nowhere: [], order: provings } : findings.length ? shareOut(findings, provings, rel) : { groups: new Map<string, Numbered[]>(), nowhere: [], order: shareOut([asked], provings, rel).order };
   tell(nowhere);
-  const counts: { counted?: Counted; copy: number; elsewhere?: ProbeRun['elsewhere']; why?: string }[] = [];
+  const counts: { counted?: Counted; held: Held; copy: number; elsewhere?: ProbeRun['elsewhere']; why?: string }[] = [];
   const committed = commitFiles(wt.path, wt.head);
   const files = committed?.files ?? [];
   const betterAuth = committed ? betterAuthAt(committed) : [];
@@ -69,9 +70,10 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
     out.copies.push({ ...(signedIn ? { signedIn } : {}), ...(proved.accounts ? { accounts: proved.accounts } : {}), ...app, start: p.start, started: proved.report !== undefined, ms: Date.now() - began, ...(proved.part.unproved ? { why: proved.part.unproved } : {}), reports: mine.map((f) => f.at!), ...(proved.report !== undefined && p.invented?.length ? { invented: p.invented } : {}), ...(proved.report === undefined && p.startLog ? { log: p.startLog } : {}) });
     if (proved.probe) {
       const { scope, ...probe } = proved.probe;
+      const { held } = probe;
       out.probes.push({ dir: p.app?.dir ?? '', ...probe, ...(proved.lacking ? { lacking: proved.lacking } : {}), elsewhere: (file) => otherApp({ file }, scope), copy: out.copies.length - 1 });
       if (counting?.findings.length) {
-        counts.push({ ...(proved.count ? { counted: proved.count } : { why: p.recipe?.services?.includes('postgres') ? 'the VM sent no counts back' : 'rows are counted only on a Postgres of its own, and the app was given none' }), copy: out.copies.length - 1, elsewhere: (file) => otherApp({ file }, scope) });
+        counts.push({ ...(proved.count ? { counted: proved.count } : { why: p.recipe?.services?.includes('postgres') ? 'the VM sent no counts back' : 'rows are counted only on a Postgres of its own, and the app was given none' }), held, copy: out.copies.length - 1, elsewhere: (file) => otherApp({ file }, scope) });
         const [shut, all] = proved.count ? [behindSignIn(proved.count), proved.count.routes.length] : [0, 0];
         if (shut) out.partial.push(`${app.app ? `${app.app}: ` : ''}${shut} of the ${all} routes asked with more rows turned Trimates away for want of a sign-in, so nothing was counted there`);
       }
@@ -86,7 +88,9 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       const c = counts.find((x) => !x.elsewhere!(f.file));
       if (!c) return { at, state: 'not-tried', reason: counts.length ? counts[0]!.elsewhere!(f.file)! : (out.copies.find((x) => x.why)?.why ?? 'no copy of the app answered'), on: [] };
       const mine = counting.findings.filter((o) => !c.elsewhere!(o.file));
-      return { at, copy: c.copy, ...(c.counted ? judgeCount(f, mine, c.counted) : { state: 'not-tried' as const, reason: c.why!, on: [] }) };
+      const said = c.counted ? judgeCount(f, mine, c.counted) : { state: 'not-tried' as const, reason: c.why!, on: [] };
+      const why = said.state === 'not-tried' ? undefined : c.held(f.rule, said.on);
+      return { at, copy: c.copy, ...(why ? { state: 'not-tried' as const, reason: byHand(said.state === 'seen', why), on: [] } : said) };
     });
   }
   return out;
@@ -103,16 +107,18 @@ export function probeSaid(copy: CopyProof, rule: string, route: string, file: st
   const at = p.copy === undefined ? {} : { copy: p.copy };
   const rows = p.rows.filter((r) => r.rule === rule && r.route === route);
   // One route can be tried more than once: what any try saw comes first, then what could not be judged.
+  const why = p.held?.(rule, [route]);
   const row = rows.find((r) => r.outcome === 'seen') ?? rows.find((r) => r.outcome !== 'not-seen') ?? rows[0];
   if (row?.outcome === 'seen') {
     const is = copy.tried.find((t) => t.state === 'seen' && t.finding.rule === rule && (t.on.includes(route) || t.finding.routes?.includes(route) || t.finding.file === route) && t.copy === p.copy);
-    if (!is) return no('the probe saw something there, and its report does not say what', p);
+    if (!is) return no(why ? byHand(true, why) : 'the probe saw something there, and its report does not say what', p);
     // Seen, and left to a person by the probe itself: no answer either way.
     return is.finding.severity === 'info' ? no(`the probe leaves it to a person: ${is.finding.message}`, p) : { state: 'seen', is, ...at };
   }
   if (p.gap) return no(p.gap, p);
   if (!row) return no(`the probe did not run ${rule} on ${route}`, p);
   if (row.outcome !== 'not-seen') return no(row.reason ?? 'the probe could not tell', p);
+  if (why) return no(byHand(false, why), p);
   return p.lacking ? no(`the app answered in the VM, but ${p.lacking}, so not seeing it there proves nothing`, p) : { state: 'not-seen', ...at };
 }
 

@@ -6,6 +6,7 @@ import { type Checked, checksIn, keyPairsIn } from './env-check.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
+import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 import { strongValue, weakens } from './weakens.js';
 
@@ -68,6 +69,8 @@ export type FoundApp = {
   mayBe?: 'a library' | 'a command-line tool';
   // Where the way it installs was taken from the project's own CI or Dockerfile: what, and the file that says so.
   installsAs?: string;
+  // Its own files say it runs in production mode, and nothing that starts it here is a developer's server.
+  production?: true;
   // The project's own Dockerfile that starts it, for when what Trimates found does not.
   // fit: how surely that Dockerfile starts this app and no other (dockerfile.ts).
   docker?: Followed & { fit: number };
@@ -493,6 +496,9 @@ function served(name: string, services: Service[]): string | undefined {
   if (url) return `${kind === 'mysql' ? 'mysql' : 'postgresql'}://app:app@127.0.0.1:${port}/app`;
   return part![2] ? '127.0.0.1' : part![3] ? port : 'app';
 }
+
+// A developer's server, which sets the mode it works in itself.
+const DEVELOPS = /\b(?:dev|develop|watch|nodemon|vite|start:dev)\b/;
 
 export function madeUpValue(name: string, services: Service[]): string {
   const n = name.toUpperCase();
@@ -1335,6 +1341,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       egress: [...egress],
       ...(chosen.size ? { chosen: [...chosen].sort() } : {}),
       ...(reaches.length ? { reaches } : {}),
+      ...(!worker && !env.has('NODE_ENV') && !DEVELOPS.test(`${started.start} ${started.text}`) && saysProduction({ files: [...repo.tracked], read: repo.read }, dir) ? { production: true as const } : {}),
       ...gitHubPart(inst.github),
       talksTo: [],
     });

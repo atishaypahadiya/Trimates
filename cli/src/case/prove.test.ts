@@ -29,6 +29,13 @@ describe('a try the model asked for', () => {
   const copy = (probes: CopyProof['probes'], tried: Tried[] = []): CopyProof => ({ tried, copies: [], ask: [], said: [], partial: [], probes });
   const rows = (...outcomes: ('seen' | 'not-seen' | 'unclear')[]) => outcomes.map((outcome) => ({ rule: 'ssrf', route: ROUTE, outcome }));
 
+  it('is left to a person, seen or not, where a setting of the copy may have decided it', () => {
+    const held = (rule: string, routes: string[]) => (rule === 'ssrf' && routes[0] === ROUTE ? 'its GATE is from .env.example' : undefined);
+    const ask = (outcome: 'seen' | 'not-seen') => probeSaid(copy([{ dir: '', rows: rows(outcome), held }], [{ finding: finding(), state: 'not-tried', on: [] }]), 'ssrf', ROUTE, 'a.js');
+    expect(ask('not-seen')).toEqual({ state: 'not-tried', reason: 'not seen on the copy, but its GATE is from .env.example; check it by hand' });
+    expect(ask('seen')).toEqual({ state: 'not-tried', reason: 'seen on the copy, but its GATE is from .env.example; check it by hand' });
+  });
+
   it('takes what any try saw first, then what could not be judged', () => {
     const tried: Tried[] = [{ finding: finding(), state: 'seen', on: [] }];
     expect(probeSaid(copy([{ dir: '', rows: rows('not-seen', 'unclear', 'seen') }], tried), 'ssrf', ROUTE, 'a.js')).toEqual({ state: 'seen', is: tried[0] });

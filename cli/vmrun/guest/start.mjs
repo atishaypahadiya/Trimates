@@ -49,6 +49,15 @@ export function strongValue(name) {
   return OFF.test(n) ? 'false' : 'true';
 }
 
+const YES = /^(?:true|1|yes|on|enabled?)$/i;
+const NO = /^(?:false|0|no|off|none|disabled?)$/i;
+export function weakens(name, value) {
+  if (name === 'NODE_ENV') return value !== 'production';
+  if (/^NODE_TLS_REJECT_UNAUTHORIZED$/i.test(name)) return value.trim() === '0';
+  const strong = strongValue(name);
+  return strong !== undefined && (strong === 'true' ? NO : YES).test(value.trim());
+}
+
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
   const kind = /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
@@ -277,7 +286,7 @@ export function madeFor(recipe) {
   for (const [k, v] of Object.entries(recipe.env ?? {})) if (NAME.test(k) && SECRET.test(k) && /^trimates-made-up-/.test(v)) out[k] = `trimates-made-up-${randomBytes(16).toString('hex')}`;
   for (const [k, s] of Object.entries(recipe.shapes ?? {})) {
     const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? shaped(s) : undefined;
-    if (v !== undefined) out[k] = v;
+    if (v !== undefined && !weakens(k, v)) out[k] = v;
   }
   return Object.fromEntries(Object.entries(out).slice(0, MAX_MADE));
 }
@@ -474,7 +483,8 @@ export function moreFor(log, recipe, env, seen) {
     const v = shaped(s);
     if (v === undefined) return;
     seen.reshaped.add(key);
-    more[n] = v;
+    // The first value a log lists can be the one that turns a protection off.
+    more[n] = weakens(n, v) ? (strongValue(n) ?? 'production') : v;
   };
   for (const c of complaints(log)) {
     if (c.missing) fill(c.name);

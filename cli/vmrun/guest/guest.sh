@@ -570,7 +570,8 @@ install_stage() {
   if [[ $(recipe '.build // ""') != "" ]]; then
     local -a envs=()
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
-    phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" bash -c "cd '$app' && $(recipe .build)"
+    # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
+    phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
@@ -591,7 +592,7 @@ shipped_addresses() {
       p=${o%%/*}; [[ -e $app/$p ]] && p=$o
       [[ -n $o && ! -e $app/$p ]] && made+=("$p")
     done < <(recipe '.addresses.out[]?')
-    as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+    as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
   fi
   if [[ -n $built ]]; then
     while IFS= read -r o; do
