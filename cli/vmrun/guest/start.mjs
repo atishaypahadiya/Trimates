@@ -35,6 +35,28 @@ const MAX_NEED = 2400;
 // One too long to send is still said, in Trimates' words, so the Mac never takes the copy for complete.
 export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.length <= MAX_NEED ? n : 'something it needs could not be set up, and what the VM read of it is too long to send'));
 
+// The value that leaves a protection on, for a switch of one: a copy weaker than the app proves nothing about it.
+// The same rule as src/run/weakens.ts, which weakens.test.ts holds this to.
+const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|SANDBOX|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF)(?=_|$)/;
+const OFF = /(?:^|_)(?:DISABLED?|SKIP\w*|BYPASS\w*|NO|WITHOUT|IGNORE\w*|OFF|INSECURE|UNSAFE|MOCK\w*|FAKE\w*|DUMMY|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PUBLIC|HTTP|PRIVATE|UNAUTH)\w*|DANGEROUS\w*)(?=_|$)/;
+const ITS_OWN = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES\w*|MYSQL|MARIADB|REDIS|MONGO\w*|SMTP|MAIL\w*|EMAIL|MINIO|S3|AWS)_(?:\w+_)?SECURE$/;
+const OPENS = /(?:^|_)(?:INSECURE|UNSAFE|DANGEROUS\w*|BYPASS\w*|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PRIVATE|UNAUTH)\w*)(?=_|$)/;
+export function strongValue(name) {
+  const n = name.toUpperCase();
+  if (OPENS.test(n)) return 'false';
+  if (!PROTECTS.test(n) || ITS_OWN.test(n)) return undefined;
+  return OFF.test(n) ? 'false' : 'true';
+}
+
+const YES = /^(?:true|1|yes|on|enabled?)$/i;
+const NO = /^(?:false|0|no|off|none|disabled?)$/i;
+export function weakens(name, value) {
+  if (name === 'NODE_ENV') return value !== 'production';
+  if (/^NODE_TLS_REJECT_UNAUTHORIZED$/i.test(name)) return value.trim() === '0';
+  const strong = strongValue(name);
+  return strong !== undefined && (strong === 'true' ? NO : YES).test(value.trim());
+}
+
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
   const kind = /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
@@ -45,7 +67,7 @@ export function placeholder(name, services) {
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
   if (/_PORT$/.test(name)) return '9';
-  if (/^(ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return 'false';
+  if (/^(IS|ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return strongValue(name) ?? 'false';
   return `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
 }
 
@@ -165,7 +187,10 @@ export function shapesFrom(log) {
   return [...found].slice(0, MAX_ADDED);
 }
 
-export const madeFor = (recipe) => Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && shaped(s) !== undefined ? [[k, shaped(s)]] : [])));
+export const madeFor = (recipe) => Object.fromEntries(Object.entries(recipe.shapes ?? {}).flatMap(([k, s]) => {
+  const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? shaped(s) : undefined;
+  return v === undefined || weakens(k, v) ? [] : [[k, v]];
+}));
 // What guest.sh made before the build, so the app gets the values its build was given: only names and values of
 // the forms madeFor makes.
 export function readMade(path) {
@@ -346,7 +371,9 @@ export function moreFor(log, recipe, env, seen) {
   for (const [n, s] of shapesFrom(log)) {
     if (seen.reshaped.has(n) || recipe.shapes?.[n] === s) continue;
     seen.reshaped.add(n);
-    more[n] = shaped(s);
+    const v = shaped(s);
+    // The first value a log lists can be the one that turns a protection off.
+    more[n] = v !== undefined && weakens(n, v) ? (strongValue(n) ?? 'production') : v;
   }
   if (!Object.keys(more).length && !seen.spared) {
     seen.spared = true;

@@ -162,6 +162,20 @@ describe("a run's report", () => {
     expect(shown.split('\n')[0]).toBe('● Kerckhoffs · 2 to review · 1 ruled out');
   });
 
+  it('says a finding was seen though it is left to the person, and that a proof is from a copy without production mode', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'nosniff', file: 'GET /', proof: { state: 'couldnt-test', reason: 'seen on the copy, but its GATEKEEPER is from .env.example; check it by hand' } }),
+        k({ rule: 'cors-origin', severity: 'high', file: 'GET /api', proof: { state: 'proved', unset: true } }),
+      ],
+    };
+    const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 200)).join('\n');
+    expect(shown).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
+    expect(shown).not.toContain('not tested: seen');
+    expect(shown).toContain('seen on a copy that ran without NODE_ENV=production');
+  });
+
   it('says why a finding was ruled out, and that one was seen only on the dev server', () => {
     const part: PartResult = {
       inspector: 'kerckhoffs',
