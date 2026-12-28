@@ -45,9 +45,9 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `STEPS` | `6000` |  |
-| `DEEP` | `60` |  |
-| `CALLERS` | `30` |  |
-| `LARGEST` | `1500000` (`1_500_000`) |  |
+| `DEEP` | `60` | They read what they are given, and keep nothing of it that code could change. |
+| `CALLERS` | `30` | They read what they are given, and keep nothing of it that code could change. |
+| `LARGEST` | `1500000` (`1_500_000`) | They read what they are given, and keep nothing of it that code could change. |
 
 ## lib/follow.js
 

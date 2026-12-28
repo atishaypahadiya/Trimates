@@ -260,6 +260,10 @@ for (const [where, write] of Object.entries(SOMEWHERE)) for (const [what, init, 
   const got = said({ 'src/a.js': `import express from 'express'; import pg from 'pg'; const db = new pg.Pool(); const app = express(); app.use(express.json());\n${one}`, ...(two ? { 'src/b.js': two } : {}) });
   say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: ${what} filled ${where}, ${want ? 'from the request' : 'with a word of the code'}`, got.join(', ') || 'nothing');
 }
+for (const code of ["this.state = { t: {}, n: 0 }; } go() { this.state.n = 1; ext(this.state.n); }", "this.state = { t: {}, n: [] }; } go() { ext(this.state.n); }"]) {
+  const got = quietOf(`class C { constructor() { ${code} async run() { await db.query(\`select * from \${this.state.t.v}\`); } }`);
+  say(got.some((x) => x.startsWith('sql-concat')), 'sql-concat: a field of the state that nothing is seen to fill, beside one that is', got.join(', ') || 'nothing');
+}
 for (const [where, write] of Object.entries({
   'set on the instance': (v) => [`class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }\nconst c = new C(); app.post('/a', async (req, res) => { c.t = ${v}; await c.run(); res.end(); });`],
   'given by Object.assign() to the instance': (v) => [`class C { t = 'users'; async run() { await db.query(\`select * from \${this.t}\`); } }\nconst c = new C(); app.post('/a', async (req, res) => { Object.assign(c, { t: ${v} }); await c.run(); res.end(); });`],
@@ -275,7 +279,20 @@ for (const [name, code, want] of [['a parameter that the address is asked to hav
   const got = quietOf(`db.query("SELECT * FROM t WHERE " + ${code});`);
   say(got.some((x) => x.startsWith('sql-concat')) === want, `sql-concat: ${name}`, got.join(', ') || 'nothing');
 }
-for (const [name, code] of [['a list that a package may fill', "const held = []; ext(held, req.body.x);"], ['a list that nothing is seen to fill', 'const held = [];']]) {
+// An object or a list of the code that is handed to what is not followed may be changed there; one that is only read may not.
+const HANDED = {
+  '[conf].map(({ s }) => { ext(s); return s; })[0]': { changed: ['ext(conf)'], read: ['for (const { s } of [conf]) ext(s)', 'const { s } = conf; ext(s)'] },
+  'conf.s': { changed: ["ext.set(conf, 's', req.body.v)", 'ext.merge(conf, req.body)', 'ext(conf)', '[conf].forEach((c) => { c.s = req.body.v; })', 'for (const c of [conf]) c.s = req.body.v', "Object.defineProperty(conf, 's', { value: req.body.v })", 'Object.defineProperties(conf, { s: { value: req.body.v } })', "Reflect.set(conf, 's', req.body.v)", "conf.__defineGetter__('s', () => req.body.v)", 'Object.setPrototypeOf(conf, req.body)', 'function fill() { this.s = req.body.v; } fill.call(conf)', 'const held = { conf }; held.conf.s = req.body.v', 'const held = { conf }; ext(held)', 'const all = []; all.push(conf); all[0].s = req.body.v', 'const other = ok ? conf : null; other.s = req.body.v', 'const frozen = ext.same(conf); frozen.s = req.body.v', 'const give = () => conf; give().s = req.body.v', 'req.app.conf = conf', 'const { ...rest } = { conf }; rest.conf.s = req.body.v'],
+    read: ['res.json(conf)', 'console.log(conf)', 'JSON.stringify(conf)', 'Object.keys(conf).length', 'const copy = { ...conf }; copy.s = req.body.v', 'Object.assign({}, conf, req.body)', 'ext(conf.s)', 'ext(`${conf.s}`)', 'const held = { conf }; res.json(held)', 'const show = (c) => c.s; show(conf)', 'if (conf) res.end()', "[conf].map((c) => c.s).join('')", 'structuredClone(conf).s = req.body.v', 'Object.prototype.hasOwnProperty.call(conf, req.body.v)', 'useEffect(() => { res.end(); }, [conf])', 'useMemo(() => 1, [conf, ok])'] },
+  'conf.a.s': { changed: ["ext.set(conf.a, 's', req.body.v)", 'const copy = { ...conf }; copy.a.s = req.body.v'], read: ['ext(conf.b)', 'ext(conf.a.s)'] },
+  'conf.join()': { changed: ['Array.prototype.push.call(conf, req.body.v)', 'Reflect.apply(conf.push, conf, [req.body.v])', 'ext(conf)'], read: ['conf.includes(req.body.v)', 'conf.map((x) => ext(x))', 'new Set(conf).add(req.body.v)', '[...conf].push(req.body.v)', 'conf.slice().push(req.body.v)'] },
+};
+const MADE = { '[conf].map(({ s }) => { ext(s); return s; })[0]': "{ s: 'id' }", 'conf.s': "{ s: 'id' }", 'conf.a.s': "{ a: { s: 'id' }, b: { s: 'x' } }", 'conf.join()': "['id']" };
+for (const [asked, sides] of Object.entries(HANDED)) for (const [side, list] of Object.entries(sides)) for (const code of list) {
+  const got = said({ 'src/a.js': `import express from 'express'; import pg from 'pg'; import { ext } from 'some-package'; const db = new pg.Pool(); const app = express(); app.use(express.json());\nconst conf = ${MADE[asked]};\napp.post('/c', (req, res) => { ${code}; res.end(); });\napp.get('/a', async (req, res) => { res.json(await db.query('select * from t order by ' + ${asked})); });` });
+  say(got.some((x) => x.startsWith('sql-concat')) === (side === 'changed'), `sql-concat: ${asked} after ${code}, which ${side === 'changed' ? 'may change it' : 'only reads it'}`, got.join(', ') || 'nothing');
+}
+for (const [name, code] of [['a list that a package may fill', "const held = []; ext(held, req.body.x);"], ['a list that nothing is seen to fill', 'const held = [];'], ['a list in an object that has another field filled', "const at = { held: [], n: 0 }; at.n = 1; const { held } = at;"]]) {
   const got = quietOf(`${code} ${RUN('for (const x of held)')}`);
   say(got.some((x) => x.startsWith('sql-concat')), `sql-concat: ${name}`, got.join(', ') || 'nothing');
 }
