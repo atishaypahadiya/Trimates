@@ -972,6 +972,17 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(ran2.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
   });
 
+  it('names MongoDB, its release and where it comes from, only for a project that uses it', async () => {
+    const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const uses = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }), 'server.js': 'process.env.MONGODB_URI' } }, seen.p);
+    await start(uses.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(uses.asked[0]!.facts!).Runs).toContain("; that VM also downloads MongoDB's server 8.0.40 from MongoDB's own package server, repo.mongodb.org, and checks it by its SHA-256, before any of the project's code runs");
+    expect(seen.seen[0]!.request.recipe).toMatchObject({ services: ['mongodb'], env: { MONGODB_URI: 'mongodb://127.0.0.1:27017/app' } });
+    const not = withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(not.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(not.asked[0]!.facts!).Runs).not.toContain('MongoDB');
+  });
+
   it('names Bun, its release and where it comes from, before a VM downloads it for an app that runs on it', async () => {
     const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const bun = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'bun src/server.ts' } }), 'bun.lock': '{}' } }, seen.p);

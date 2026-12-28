@@ -36,7 +36,7 @@ const isFolder = (x: unknown): x is string => typeof x === 'string' && (x === ''
 const isCommand = (x: unknown): x is string => typeof x === 'string' && COMMAND.test(x);
 const listOf = <T>(x: unknown, is: (v: unknown) => v is T, max = 20): x is T[] => Array.isArray(x) && x.length <= max && x.every(is);
 const isPlaced = (x: unknown): x is { folder: string; run: string } => isObject(x) && isFolder(x.folder) && isCommand(x.run);
-const isService = (x: unknown): x is Service => x === 'postgres' || x === 'redis' || x === 'mysql';
+const isService = (x: unknown): x is Service => x === 'postgres' || x === 'redis' || x === 'mysql' || x === 'mongodb';
 const isName = (x: unknown): x is string => typeof x === 'string' && NAME.test(x) && !GIVEN_BY_VM.test(x);
 
 function read(x: unknown): SavedRecipe | undefined {

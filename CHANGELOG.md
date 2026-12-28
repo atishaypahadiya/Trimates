@@ -10,6 +10,10 @@ Trimates now runs Kerckhoffs 0.9.0, which follows a value or a request through y
 
 The report has one note with every route whose code never asks who is calling, so you can say which are meant for everyone.
 
+### Starting an app
+
+An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.
+
 ## 0.5.0
 
 ### Whole repositories

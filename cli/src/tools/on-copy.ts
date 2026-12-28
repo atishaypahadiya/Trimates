@@ -30,7 +30,7 @@ import { bundleRunWorktree, headOfRunWorktree } from '../run/worktree.js';
 import { failed } from './fs.js';
 import { oneLine } from './paths.js';
 import type { Prover, ToolContext } from './types.js';
-import { BUN_PINNED } from '../run/node-major.js';
+import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
 import { type AccountsInput, type AccountsMade, readAccounts } from '../run/accounts.js';
 import { type Counted, type CountInput, readCount } from '../run/count.js';
 
@@ -630,6 +630,8 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   const browser = provings.some((p) => p.browser !== undefined) ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, and for recent versions from storage.googleapis.com, where Playwright's own site sends it, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks` : '';
   const onBun = provings.filter((p) => p.recipe?.bun || p.plans?.some((x) => x.recipe.bun));
   const databases = (['postgres', 'mysql', 'redis'] as const).filter((s) => provings.some((p) => p.model || p.recipe?.services?.includes(s) || p.plans?.some((x) => x.recipe.services?.includes(s)))).map((s) => ({ postgres: 'PostgreSQL', mysql: 'MySQL', redis: 'Redis' })[s]);
+  const onMongo = provings.filter((p) => p.recipe?.services?.includes('mongodb') || p.plans?.some((x) => x.recipe.services?.includes('mongodb')));
+  const mongo = onMongo.length ? `; ${!several ? 'that VM' : onMongo.length === provings.length ? 'each VM' : `the VM for ${names(onMongo.map((p) => appName(p.app!.dir)))}`} also downloads MongoDB's server ${MONGO_PINNED} from MongoDB's own package server, repo.mongodb.org, and checks it by its SHA-256, before any of the project's code runs` : '';
   const bun = onBun.length ? `; ${!several ? 'that VM' : onBun.length === provings.length ? 'each VM' : `the VM for ${names(onBun.map((p) => appName(p.app!.dir)))}`} also downloads Bun ${BUN_PINNED} from Bun's own releases on GitHub (github.com, which hands them on to release-assets.githubusercontent.com), before any of the project's code runs` : '';
   // One repository can stand in a lockfile in two spellings.
   const repos = [...new Map(provings.flatMap((p) => p.github ?? []).map((g) => [g.repo.toLowerCase(), g.repo])).values()];
@@ -651,7 +653,7 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   return {
     starts,
     runs: `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`,
-    besides: `${otherwise}${again}${installs}${mirrored}${bun}${browser}`,
+    besides: `${otherwise}${again}${installs}${mirrored}${mongo}${bun}${browser}`,
     otherWays: ways.length > 0,
     more,
     commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],

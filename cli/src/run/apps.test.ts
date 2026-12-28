@@ -270,7 +270,7 @@ describe('what Trimates will run', () => {
   it('runs the databases TRIMATES.md names under ## Services, as the VM tells a person to when it found none', () => {
     const app = { 'package.json': pkg({ name: 'one', scripts: { start: 'node server.js' }, dependencies: { express: '^5' } }), 'package-lock.json': '{}', 'server.js': '' };
     expect(only(findApps(repo(app), '', {})).services).toEqual([]);
-    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mysql\n- mongodb\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis', 'mysql']);
+    expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\n## Services\n\n- postgres\n- `redis`\n- mysql\n- mongodb\n- oracle\n\n## Start command\n' }), '', {})).services).toEqual(['postgres', 'redis', 'mysql', 'mongodb']);
     expect(only(findApps(repo({ ...app, 'TRIMATES.md': '# Trimates\n\nWe use postgres.\n' }), '', {})).services).toEqual([]);
     // Just written, not yet committed: it counts, as a start command there does.
     const fresh = repo(app);
@@ -616,7 +616,31 @@ describe('what an app needs', () => {
       'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', mysql2: '^3', knex: '^3' } }),
       'docker-compose.yml': 'services:\n  db:\n    image: mongo:7\n  cache:\n    image: "redis:7-alpine"\n',
     });
-    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis', 'mysql'], unsupported: ['MongoDB'] });
+    expect(only(findApps(project, '', {}))).toMatchObject({ services: ['redis', 'mysql', 'mongodb'], unsupported: [] });
+    const other = repo({ 'package.json': pkg({ scripts: { start: 'node .' }, dependencies: { express: '^4', '@prisma/client': '^6' } }), 'prisma/schema.prisma': 'datasource db {\n  provider = "cockroachdb"\n  url = env("DATABASE_URL")\n}\n' });
+    expect(only(findApps(other, '', {}))).toMatchObject({ services: [], unsupported: ['CockroachDB'] });
+  });
+
+  it('runs MongoDB where the app uses it, and points its address at the VM whatever it is called', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }),
+      '.env.example': 'MONGO=mongodb+srv://u:p@cluster0.example.mongodb.net/shop?retryWrites=true\nMONGO_HOST=db\nMONGO_PORT=27018\nMONGO_DB=shop\nMONGO_USER=root\nMONGO_PASSWORD=\n',
+      'server.js': 'mongoose.connect(process.env.MONGODB_URI); connect(process.env.DB_URI); connect(process.env.DATABASE_URL);\n',
+    });
+    const app = only(findApps(project, '', {}));
+    expect(app).toMatchObject({ services: ['mongodb'], unsupported: [] });
+    const at = 'mongodb://127.0.0.1:27017/app';
+    expect(Object.fromEntries(app.env.map((e) => [e.name, e.value]))).toEqual({ MONGO: at, MONGO_HOST: '127.0.0.1', MONGO_PORT: '27017', MONGO_DB: 'app', MONGO_USER: 'app', MONGO_PASSWORD: 'app', MONGODB_URI: at, DB_URI: at, DATABASE_URL: at });
+    expect(madeUpValue('MONGODB_URI', [])).toBe('http://127.0.0.1:9/');
+    expect(madeUpValue('DATABASE_URL', ['mysql', 'mongodb'])).toMatch(/^mysql:/);
+  });
+
+  it('leaves the database out of the address where the code writes one after it', () => {
+    const project = repo({
+      'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }),
+      'server.js': 'mongoose.connect(`${process.env.MONGODB_URI}/${DB_NAME}`); other(process.env.MONGO_URL + "/logs"); third(process.env.MONGO_URI);\n',
+    });
+    expect(Object.fromEntries(only(findApps(project, '', {})).env.map((e) => [e.name, e.value]))).toEqual({ MONGODB_URI: 'mongodb://127.0.0.1:27017', MONGO_URL: 'mongodb://127.0.0.1:27017', MONGO_URI: 'mongodb://127.0.0.1:27017/app' });
   });
 
   it('reads a Worker from wrangler.jsonc, keeping its bindings and vars out of what is made up', () => {

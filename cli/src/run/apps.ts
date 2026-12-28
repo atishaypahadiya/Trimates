@@ -14,7 +14,7 @@ import { strongValue, weakens } from './weakens.js';
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
 export type Confidence = 'saved' | 'read' | 'guess';
-export type Service = 'postgres' | 'redis' | 'mysql';
+export type Service = 'postgres' | 'redis' | 'mysql' | 'mongodb';
 // shape: the form its example file shows, for a value Trimates made up; the VM makes one of that form.
 export type EnvVar = { name: string; value: string; from: string; shape?: Shape };
 // A settings file the repository holds only as an example, given in the VM under the name it is looked for by.
@@ -487,15 +487,19 @@ function dotenv(text: string | undefined): [string, string][] {
 }
 
 // One of a database's settings given apart, for the database the VM runs: the same values its address holds.
-const DB_PART = /^(DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/;
+const DB_PART = /^(DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB|MONGO(?:DB)?)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/;
+const MONGO_AT = /^(?:MONGO(?:_?DB)?|DB|DATABASE)_?(?:UR[LI]|CONNECTION(?:_(?:STRING|UR[LI]))?|CONN(?:_STR(?:ING)?)?)$/;
+const MONGO_BARE = 'mongodb://127.0.0.1:27017';
 function served(name: string, services: Service[]): string | undefined {
+  const mongo = services.includes('mongodb') && (name.startsWith('MONGO') || !services.some((s) => s === 'postgres' || s === 'mysql'));
+  if (mongo && MONGO_AT.test(name)) return `${MONGO_BARE}/app`;
   const url = PG_URL.test(name) || /^(?:DB|MYSQL|MARIADB)_UR[LI]$/.test(name);
   const part = DB_PART.exec(name);
-  const kind = /^(?:MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(?:PG|POSTGRES)/.test(name) ? 'postgres' : (['postgres', 'mysql'] as const).find((s) => services.includes(s));
+  const kind = /^(?:MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(?:PG|POSTGRES)/.test(name) ? 'postgres' : mongo || name.startsWith('MONGO') ? 'mongodb' : (['postgres', 'mysql'] as const).find((s) => services.includes(s));
   if (name === 'REDIS_URL' && services.includes('redis')) return 'redis://127.0.0.1:6379';
   if ((!url && !part) || !kind || !services.includes(kind)) return undefined;
-  const port = kind === 'mysql' ? '3306' : '5432';
-  if (url) return `${kind === 'mysql' ? 'mysql' : 'postgresql'}://app:app@127.0.0.1:${port}/app`;
+  const port = kind === 'mongodb' ? '27017' : kind === 'mysql' ? '3306' : '5432';
+  if (url) return kind === 'mongodb' ? `${MONGO_BARE}/app` : `${kind === 'mysql' ? 'mysql' : 'postgresql'}://app:app@127.0.0.1:${port}/app`;
   return part![2] ? '127.0.0.1' : part![3] ? port : 'app';
 }
 
@@ -517,7 +521,7 @@ export function madeUpValue(name: string, services: Service[]): string {
 
 // What a setting is, for a name that does not say it: one of a database's own values, or a plain word. The value is
 // always Trimates' own.
-export const VALUE_KINDS = [...(['postgres', 'mysql'] as const).flatMap((s) => (['host', 'port', 'user', 'password', 'database', 'url'] as const).map((p) => `${s}.${p}` as const)), 'redis.host', 'redis.port', 'redis.url', 'true', 'false'] as const;
+export const VALUE_KINDS = [...(['postgres', 'mysql', 'mongodb'] as const).flatMap((s) => (['host', 'port', 'user', 'password', 'database', 'url'] as const).map((p) => `${s}.${p}` as const)), 'redis.host', 'redis.port', 'redis.url', 'true', 'false'] as const;
 export type ValueKind = (typeof VALUE_KINDS)[number];
 export const isValueKind = (x: unknown): x is ValueKind => (VALUE_KINDS as readonly unknown[]).includes(x);
 export const serviceOf = (kind: ValueKind): Service | undefined => (kind.includes('.') ? (kind.split('.')[0] as Service) : undefined);
@@ -533,8 +537,8 @@ const servedBy = (name: string, services: Service[]) => served(name.toUpperCase(
 
 // The VM's own address for a database another address names.
 function databaseAt(url: string, services: Service[]): string | undefined {
-  const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb):\/\//i.exec(url)?.[1]!.toLowerCase();
-  return !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : served('MYSQL_URL', services);
+  const kind = /^(postgres(?:ql)?|rediss?|mysql|mariadb|mongodb(?:\+srv)?):\/\//i.exec(url)?.[1]!.toLowerCase();
+  return !kind ? undefined : kind.startsWith('postgres') ? served('POSTGRES_URL', services) : kind.startsWith('redis') ? served('REDIS_URL', services) : kind.startsWith('mongodb') ? served('MONGODB_URL', services) : served('MYSQL_URL', services);
 }
 
 function envVar(name: string, example: string | undefined, from: string, services: Service[]): EnvVar {
@@ -808,14 +812,14 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
     const provider = /datasource\s+\w+\s*\{[^}]*?\bprovider\s*=\s*"(\w+)"/.exec(repo.read(f) ?? '')?.[1];
     if (provider === 'postgresql' || provider === 'postgres') services.add('postgres');
     else if (provider === 'mysql') services.add('mysql');
-    else if (provider === 'mongodb') unsupported.add('MongoDB');
+    else if (provider === 'mongodb') services.add('mongodb');
     else if (provider === 'sqlserver') unsupported.add('SQL Server');
     else if (provider === 'cockroachdb') unsupported.add('CockroachDB');
   }
   if (has('pg', 'postgres', 'pg-promise') || (has('drizzle-orm', 'knex', 'typeorm', 'sequelize') && has('pg', 'postgres'))) services.add('postgres');
   if (has('ioredis', 'redis', 'bullmq')) services.add('redis');
   if (has('mysql2', 'mysql', 'mariadb')) services.add('mysql');
-  if (has('mongodb', 'mongoose')) unsupported.add('MongoDB');
+  if (has('mongodb', 'mongoose')) services.add('mongodb');
   if (exampleDb && /^postgres(?:ql)?:/i.test(exampleDb)) services.add('postgres');
   // A compose file in a folder above names the databases of every app below it, so it counts only for an app
   // that talks to some database.
@@ -830,11 +834,11 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
         if (image.startsWith('postgres')) services.add('postgres');
         else if (image.startsWith('redis')) services.add('redis');
         else if (image.startsWith('mysql') || image.startsWith('mariadb')) services.add('mysql');
-        else if (image.startsWith('mongo')) unsupported.add('MongoDB');
+        else if (/^mongo(?:db.*)?$/.test(image)) services.add('mongodb');
       }
     }
   }
-  return { services: (['postgres', 'redis', 'mysql'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
+  return { services: (['postgres', 'redis', 'mysql', 'mongodb'] as Service[]).filter((s) => services.has(s)), unsupported: [...unsupported].sort(), prisma: schemas.length > 0 };
 }
 
 // commit: the one the run checks out and the VM is given. Only TRIMATES.md, the person's own word, is read from the
@@ -1197,10 +1201,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const env = new Map<string, EnvVar>();
     const devVars = new Map<string, EnvVar>();
     const chosen = new Set<string>();
+    // An address the code writes a database's name after itself: with one in it already, the driver refuses the two.
+    const bare = (name: string) => sources.some((f) => new RegExp(`process\\.env\\.${name}!?(?:\\}/|\\s*\\+\\s*['"\`]/)[^/]`).test(repo.read(f) ?? ''));
     const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
       if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES) return;
       const said = example || above.find((x) => x.values.get(name))?.values.get(name);
       const v = envVar(name, said, from, services);
+      if (v.value === `${MONGO_BARE}/app` && bare(name)) v.value = MONGO_BARE;
       const own = v.value === said || servedBy(name, services) || databaseAt(said ?? '', services) !== undefined;
       if (own) return void into.set(name, v);
       // The check's word before the example's: it is what the app refuses by.
@@ -1219,7 +1226,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     repo.load(schemas);
     for (const f of schemas)
       for (const m of (repo.read(f) ?? '').matchAll(/\b(?:url|directUrl)\s*=\s*env\(\s*"([A-Z_][A-Z0-9_]*)"\s*\)/g)) {
-        const provider = /\bprovider\s*=\s*"(postgres|mysql)/.exec(/datasource\s+\w+\s*\{[^}]*\}/.exec(repo.read(f) ?? '')?.[0] ?? '')?.[1];
+        const provider = /\bprovider\s*=\s*"(postgres|mysql|mongodb)/.exec(/datasource\s+\w+\s*\{[^}]*\}/.exec(repo.read(f) ?? '')?.[0] ?? '')?.[1];
         if (provider && services.includes(provider as Service)) put(env, m[1]!, `${provider}://its-own`, f);
       }
     // Asked for by a check, so the app stops without it, whatever else reads it.

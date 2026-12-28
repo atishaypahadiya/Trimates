@@ -38,7 +38,7 @@ valid_recipe() {
     def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
     and (.mayFail == null or .mayFail == true) and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
-    and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql"))
+    and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql" or . == "mongodb"))
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
@@ -160,6 +160,21 @@ provision() {
   if (( ${#pkgs[@]} )); then
     apt-get install -y -q --no-install-recommends "${pkgs[@]}" >/dev/null
     for svc in postgresql redis-server mysql; do systemctl disable --now "$svc" 2>/dev/null || true; done
+  fi
+
+  # Ubuntu carries no MongoDB: its own server package, by its digest, with what it needs from Ubuntu's packages.
+  if jq -e '(.services // []) | index("mongodb") != null' "$R" >/dev/null; then
+    local mongo_arch MONGO_SHA
+    case $(uname -m) in
+      aarch64) mongo_arch=arm64; MONGO_SHA=a57d5c4a07aae2a19c7ac5b1dcae106b1d17c2150b322f05fd565e26b10e9cd8 ;;
+      x86_64) mongo_arch=amd64; MONGO_SHA=8a4520b77d85150f7cd9ef6142ff953a33720300c6104735760994813a16a057 ;;
+      *) echo "guest: no pinned MongoDB for $(uname -m)" >&2; exit 2 ;;
+    esac
+    fetch "https://repo.mongodb.org/apt/ubuntu/dists/noble/mongodb-org/8.0/multiverse/binary-$mongo_arch/mongodb-org-server_8.0.40_$mongo_arch.deb" "$MONGO_SHA" /opt/vmrun/tools/mongodb.deb
+    apt-get install -y -q --no-install-recommends /opt/vmrun/tools/mongodb.deb >/dev/null
+    systemctl disable --now mongod 2>/dev/null || true
+    # Its cache would take half of the VM's memory, which the app's build needs.
+    printf 'storage:\n  dbPath: /var/lib/mongodb\n  wiredTiger:\n    engineConfig:\n      cacheSizeGB: 0.25\nnet:\n  port: 27017\n  bindIp: 127.0.0.1\nreplication:\n  replSetName: rs0\nsystemLog:\n  destination: file\n  path: /var/log/mongodb/mongod.log\n' > /etc/mongod.conf
   fi
 
   # What Chromium loads on this image, as Playwright lists it, when the project's checks open one: from Ubuntu's own

@@ -28,6 +28,7 @@ const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|SALT/;
 export const PG_URL = 'postgresql://app:app@127.0.0.1:5432/app';
 export const MYSQL_URL = 'mysql://app:app@127.0.0.1:3306/app';
 export const REDIS_URL = 'redis://127.0.0.1:6379';
+export const MONGO_URL = 'mongodb://127.0.0.1:27017/app';
 
 const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -60,10 +61,15 @@ export function weakens(name, value) {
 
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
-  const kind = /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
-  if (/^(DATABASE|POSTGRES|PG|DB|MYSQL|MARIADB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return !services.includes(kind) ? undefined : kind === 'mysql' ? MYSQL_URL : PG_URL;
-  const part = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/.exec(name);
-  if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? (kind === 'mysql' ? '3306' : '5432') : 'app';
+  const mongo = services.includes('mongodb') && (name.startsWith('MONGO') || !services.some((s) => s === 'postgres' || s === 'mysql'));
+  if (/^(?:MONGO(?:_?DB)?|DB|DATABASE)_?(?:UR[LI]|CONNECTION(?:_(?:STRING|UR[LI]))?|CONN(?:_STR(?:ING)?)?)$/.test(name)) {
+    if (mongo) return MONGO_URL;
+    if (name.startsWith('MONGO')) return undefined;
+  }
+  const kind = mongo ? 'mongodb' : /^(MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(PG|POSTGRES)/.test(name) ? 'postgres' : ['postgres', 'mysql'].find((s) => services.includes(s));
+  if (/^(DATABASE|POSTGRES|PG|DB|MYSQL|MARIADB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return !services.includes(kind) ? undefined : { mysql: MYSQL_URL, mongodb: MONGO_URL }[kind] ?? PG_URL;
+  const part = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB|MONGO(?:DB)?)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/.exec(name);
+  if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? { mysql: '3306', mongodb: '27017' }[kind] ?? '5432' : 'app';
   if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
@@ -189,7 +195,7 @@ export function needFrom(log, services, hide = plainWords) {
   const has = (re) => lines.find((l) => re.test(l));
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5432|connect to (?:server|database).{0,40}5432/i)) return services.includes('postgres') ? 'Postgres refused the connection in the VM: its migrations or setup may have failed' : 'it needs Postgres, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):6379/i)) return services.includes('redis') ? 'Redis refused the connection in the VM' : 'it needs Redis, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
-  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError|mongodb:\/\//i)) return 'it needs MongoDB, which Trimates does not run in the VM yet, so it cannot prove this app';
+  if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):27017|MongoServerSelectionError/i) || (!services.includes('mongodb') && has(/mongodb:\/\//i))) return services.includes('mongodb') ? 'MongoDB refused the connection in the VM' : 'it needs MongoDB, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):5672\b|failed to connect to a RabbitMQ broker/i)) return 'it needs RabbitMQ, which Trimates does not run in the VM yet, so it cannot prove this app';
   if (has(/Unable to detect a Project Id in the current environment/)) return 'it needs a Google Cloud project, which the VM has none of';
   if (has(/ECONNREFUSED[^ ]* (?:127\.0\.0\.1|::1|localhost):3306\b/i)) return services.includes('mysql') ? 'MySQL refused the connection in the VM: its migrations or setup may have failed' : 'it needs MySQL, and nothing in the repository said so: name it in TRIMATES.md under ## Services';
@@ -340,6 +346,7 @@ function services(recipe, needs) {
     const sql = "CREATE DATABASE app; CREATE USER 'app'@'%' IDENTIFIED WITH mysql_native_password BY 'app'; GRANT ALL ON *.* TO 'app'@'%'";
     if (up.status !== 0 || sh('mysql', ['-e', sql]).status !== 0) needs.push('MySQL could not be set up in the VM');
   }
+  if (want.includes('mongodb') && (sh('systemctl', ['start', 'mongod']).status !== 0 || sh('/usr/local/bin/node', ['/opt/vmrun/mongo.mjs']).status !== 0)) needs.push('MongoDB could not be set up in the VM');
   if (want.includes('redis') && sh('systemctl', ['start', 'redis-server']).status !== 0) needs.push('Redis could not be started in the VM');
 }
 
@@ -482,7 +489,7 @@ export function moreFor(log, recipe, env, seen) {
   const reshape = (n, s) => {
     const key = `${n}=${s}`;
     // The address of a database the VM runs is right as it is, whatever the app says of it.
-    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL].includes(env[n])) return;
+    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
     const v = shaped(s);
     if (v === undefined) return;
     seen.reshaped.add(key);

@@ -108,6 +108,7 @@ limactl copy "$here/../guest/start.mjs" "$name:/opt/vmrun/in/start.mjs" >>"$log"
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/accounts.mjs" "$name:/opt/vmrun/in/accounts.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/count.mjs" "$name:/opt/vmrun/in/count.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/mongo.mjs" "$name:/opt/vmrun/in/mongo.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/hide.mjs" "$name:/opt/vmrun/in/hide.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/github.mjs" "$name:/opt/vmrun/in/github.mjs" >>"$log" 2>&1
 limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
@@ -117,6 +118,7 @@ guest install -m 0644 /opt/vmrun/in/start.mjs /opt/vmrun/start.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
 guest install -m 0644 /opt/vmrun/in/accounts.mjs /opt/vmrun/accounts.mjs
 guest install -m 0644 /opt/vmrun/in/count.mjs /opt/vmrun/count.mjs
+guest install -m 0644 /opt/vmrun/in/mongo.mjs /opt/vmrun/mongo.mjs
 guest install -m 0644 /opt/vmrun/in/hide.mjs /opt/vmrun/hide.mjs
 guest install -m 0644 /opt/vmrun/in/github.mjs /opt/vmrun/github.mjs
 guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json

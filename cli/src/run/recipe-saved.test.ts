@@ -41,7 +41,7 @@ describe('how an app started, as TRIMATES.md keeps it', () => {
     const good = (toSaved(TRIED, RULES) as { recipe: Record<string, unknown> }).recipe;
     const reads = (x: unknown, dir = 'api') => Object.keys(savedRecipesIn(`## Start recipes\n\n\`\`\`json\n${JSON.stringify({ [dir]: x })}\n\`\`\`\n`)).length;
     expect(reads(good)).toBe(1);
-    for (const bad of [{ folder: '../x' }, { folder: '/etc' }, { start: 'a\nb' }, { start: 'x'.repeat(301) }, { start: 'a\u202e' }, { steps: [{ folder: '..', run: 'a' }] }, { steps: Array(21).fill({ folder: '', run: 'a' }) }, { services: ['mongodb'] }, { port: 70000 }, { settings: { PATH: '/x' } }, { settings: { API_KEY: 'real-value' } }, { settings: { 'A B': null } }, { settings: { K: { shape: 'evil' } } }, { migrate: 'x' }]) expect([bad, reads({ ...good, ...bad })]).toEqual([bad, 0]);
+    for (const bad of [{ folder: '../x' }, { folder: '/etc' }, { start: 'a\nb' }, { start: 'x'.repeat(301) }, { start: 'a\u202e' }, { steps: [{ folder: '..', run: 'a' }] }, { steps: Array(21).fill({ folder: '', run: 'a' }) }, { services: ['oracle'] }, { port: 70000 }, { settings: { PATH: '/x' } }, { settings: { API_KEY: 'real-value' } }, { settings: { 'A B': null } }, { settings: { K: { shape: 'evil' } } }, { migrate: 'x' }]) expect([bad, reads({ ...good, ...bad })]).toEqual([bad, 0]);
     expect(reads(good, '../up')).toBe(0);
     for (const dockerfile of ['../Dockerfile', '/etc/passwd', '.env', 'a b', '']) expect([dockerfile, reads({ dockerfile })]).toEqual([dockerfile, 0]);
     expect(savedRecipesIn('## Start recipes\n\n```json\n{oops\n```\n')).toEqual({});

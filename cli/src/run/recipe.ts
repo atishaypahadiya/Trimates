@@ -27,7 +27,7 @@ export type AppRecipe = {
   env: Record<string, string>;
   appDir?: string;
   installDir?: string;
-  services?: ('postgres' | 'redis' | 'mysql')[];
+  services?: ('postgres' | 'redis' | 'mysql' | 'mongodb')[];
   migrate?: string[];
   seed?: string[];
   devVars?: boolean;
@@ -177,15 +177,15 @@ export function guessRecipe(dir: string, start: string, read = inFolder(dir)): A
 const HEADING = '## Start command';
 
 // The databases a person names under "## Services", one a line, as the VM's own advice tells them to: postgres,
-// redis or mysql, the ones Trimates runs there. Anything else in the section is not read.
-export function servicesIn(text: string | undefined): ('postgres' | 'redis' | 'mysql')[] {
+// redis, mysql or mongodb, the ones Trimates runs there. Anything else in the section is not read.
+export function servicesIn(text: string | undefined): NonNullable<AppRecipe['services']> {
   const lines = (text ?? '').split('\n');
   const at = lines.findIndex((l) => l.trim() === '## Services');
   if (at < 0) return [];
-  const out = new Set<'postgres' | 'redis' | 'mysql'>();
+  const out = new Set<'postgres' | 'redis' | 'mysql' | 'mongodb'>();
   for (let i = at + 1; i < lines.length && !/^#{1,2} /.test(lines[i]!); i++) {
-    const word = /^\s*(?:[-*]\s+)?`?(postgres(?:ql)?|redis|mysql)`?\s*$/i.exec(lines[i]!)?.[1]?.toLowerCase();
-    if (word) out.add(word === 'redis' || word === 'mysql' ? word : 'postgres');
+    const word = /^\s*(?:[-*]\s+)?`?(postgres(?:ql)?|redis|mysql|mongodb)`?\s*$/i.exec(lines[i]!)?.[1]?.toLowerCase();
+    if (word) out.add(word === 'redis' || word === 'mysql' || word === 'mongodb' ? word : 'postgres');
   }
   return [...out];
 }

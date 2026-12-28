@@ -257,7 +257,7 @@ export function mongoApp(): Corpus {
       'server.js': lines("const express = require('express');", "const mongoose = require('mongoose');", '', 'const app = express();', ...health, 'mongoose.connect(process.env.MONGODB_URI).then(() => {', `  ${listen}`, '});'),
     }),
     expect: {
-      apps: [{ ...base, dir: '', name: 'mongo-app', runtime: 'node', framework: 'express', installDir: '', start: 'npm start', confidence: 'read', from: "package.json's start script", env: [{ name: 'MONGODB_URI', value: 'mongodb://localhost:27017/app', from: '.env.example' }], unsupported: ['MongoDB'], starts: false }],
+      apps: [{ ...base, dir: '', name: 'mongo-app', runtime: 'node', framework: 'express', installDir: '', start: 'npm start', confidence: 'read', from: "package.json's start script", env: [{ name: 'MONGODB_URI', value: 'mongodb://127.0.0.1:27017/app', from: '.env.example' }], services: ['mongodb'], starts: true }],
       skipped: [],
     },
   };

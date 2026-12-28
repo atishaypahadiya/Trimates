@@ -165,6 +165,9 @@ describe('what the app needed, from its log', () => {
     expect(placeholder('DATABASE_URL', ['postgres'])).toBe('postgresql://app:app@127.0.0.1:5432/app');
     expect(placeholder('DATABASE_URL', [])).toBeUndefined();
     expect(placeholder('DATABASE_URL', ['mysql'])).toBe('mysql://app:app@127.0.0.1:3306/app');
+    expect(['DATABASE_URL', 'MONGODB_URI', 'MONGO_URL', 'DB_URI', 'MONGO_CONNECTION_STRING'].map((n) => placeholder(n, ['mongodb']))).toEqual(Array(5).fill('mongodb://127.0.0.1:27017/app'));
+    expect(['MONGO_HOST', 'MONGO_PORT', 'MONGO_PASSWORD'].map((n) => placeholder(n, ['mongodb']))).toEqual(['127.0.0.1', '27017', 'app']);
+    expect(placeholder('MONGODB_URI', [])).toBeUndefined();
     expect(['DB_HOST', 'DB_PORT', 'DB_PASSWORD'].map((n) => placeholder(n, ['mysql']))).toEqual(['127.0.0.1', '3306', 'app']);
     expect(placeholder('PORT', [])).toBeUndefined();
     expect(placeholder('API_BASE_URL', [])).toBe('http://127.0.0.1:9');
@@ -176,7 +179,10 @@ describe('what the app needed, from its log', () => {
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', [])).toMatch(/^it needs Postgres, and nothing in the repository said so/);
     expect(needFrom('Error: connect ECONNREFUSED 127.0.0.1:5432', ['postgres'])).toMatch(/^Postgres refused the connection/);
     expect(needFrom('SyntaxError: Unexpected token here\n    at JSON.parse (<anonymous>)\nwatching for changes', [])).toMatch(/^SyntaxError: Unexpected token/);
-    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, which Trimates does not run in the VM yet, so it cannot prove this app');
+    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', [])).toBe('it needs MongoDB, and nothing in the repository said so: name it in TRIMATES.md under ## Services');
+    expect(needFrom('MongoServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017', ['mongodb'])).toBe('MongoDB refused the connection in the VM');
+    // An app that says where it connects has not said it cannot.
+    expect(needFrom('connecting to mongodb://127.0.0.1:27017/app\nError: PAYMENTS is off', ['mongodb'])).toBe('Error: PAYMENTS is off');
     for (const l of ['Error: connect ECONNREFUSED 127.0.0.1:5672', 'Error: Failed to connect to a RabbitMQ broker within a timeout of 3000ms']) expect(needFrom(l, [])).toBe('it needs RabbitMQ, which Trimates does not run in the VM yet, so it cannot prove this app');
     expect(needFrom('Error: Unable to detect a Project Id in the current environment.', [])).toBe('it needs a Google Cloud project, which the VM has none of');
     expect(needFrom("Error: Cannot find module 'dist/server.js'", [])).toBe('a module could not be found (dist/server.js): the install or build may not have made it');
