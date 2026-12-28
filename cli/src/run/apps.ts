@@ -513,6 +513,8 @@ export function madeUpValue(name: string, services: Service[]): string {
   if (own !== undefined) return own;
   // Port 9 is discard: nothing listens there in the VM, so a call fails at once instead of waiting.
   if (/_(?:URL|URI|ENDPOINT)$/.test(n)) return 'http://127.0.0.1:9/';
+  // An origin has no path, not even a slash: a strict check of a list of them refuses one.
+  if (/_ORIGINS?$/.test(n)) return 'http://127.0.0.1:9';
   if (n.endsWith('_HOST')) return '127.0.0.1';
   if (n.endsWith('_PORT')) return '9';
   if (/^(?:IS|ENABLE|DISABLE)_|_(?:ENABLED|DISABLED)$/.test(n)) return strongValue(n) ?? 'false';

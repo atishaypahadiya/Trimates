@@ -545,6 +545,7 @@ describe('what an app needs', () => {
 
   it('makes up values that are never real and always the same', () => {
     expect(madeUpValue('DATABASE_URL', ['postgres'])).toBe('postgresql://app:app@127.0.0.1:5432/app');
+    for (const name of ['CORS_ORIGIN', 'CORS_ORIGINS', 'ALLOWED_ORIGINS']) expect(madeUpValue(name, [])).toBe('http://127.0.0.1:9');
     expect(madeUpValue('DATABASE_URL', [])).toBe('http://127.0.0.1:9/');
     expect(madeUpValue('REDIS_URL', ['redis'])).toBe('redis://127.0.0.1:6379');
     expect(madeUpValue('STRIPE_WEBHOOK_ENDPOINT', [])).toBe('http://127.0.0.1:9/');

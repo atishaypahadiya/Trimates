@@ -72,7 +72,7 @@ export function placeholder(name, services) {
   if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? { mysql: '3306', mongodb: '27017' }[kind] ?? '5432' : 'app';
   if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
-  if (/(_URL|_URI|_ENDPOINT|_ORIGIN)$/.test(name)) return 'http://127.0.0.1:9';
+  if (/(_URL|_URI|_ENDPOINT|_ORIGINS?)$/.test(name)) return 'http://127.0.0.1:9';
   if (/_PORT$/.test(name)) return '9';
   if (/^(IS|ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return strongValue(name) ?? 'false';
   const said = `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;

@@ -173,6 +173,7 @@ describe('what the app needed, from its log', () => {
     expect(['DB_HOST', 'DB_PORT', 'DB_PASSWORD'].map((n) => placeholder(n, ['mysql']))).toEqual(['127.0.0.1', '3306', 'app']);
     expect(placeholder('PORT', [])).toBeUndefined();
     expect(placeholder('API_BASE_URL', [])).toBe('http://127.0.0.1:9');
+    expect(placeholder('ALLOWED_ORIGINS', [])).toBe('http://127.0.0.1:9');
     expect(placeholder('STRIPE_SECRET_KEY', [])).toMatch(/^trimates-made-up-stripe-secret-key-[0-9a-f]{32}$/);
     expect(placeholder('APP_NAME', [])).toBe('trimates-made-up-app-name');
   });
