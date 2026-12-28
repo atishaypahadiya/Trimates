@@ -212,7 +212,11 @@ export function needFrom(log, services, hide = plainWords) {
   if (network) return 'it reached for the internet while starting, and the VM is cut off from it once the app runs';
   const wanted = complaints(log);
   if (wanted.length) return hide(wantsSaid(wanted));
-  if (has(/\bfetch failed\b/)) return 'a request it sent while starting failed, and the VM is cut off from the internet once the app runs';
+  const failed = has(/\bfetch failed\b/);
+  if (failed) {
+    const before = lines.slice(0, lines.indexOf(failed)).filter(ownLine).at(-1);
+    return `a request it sent while starting failed, and the VM is cut off from the internet once the app runs${before ? `; the line before says "${hide(before)}"` : ''}`;
+  }
   const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err && hide(err);
 }

@@ -115,6 +115,8 @@ Node.js v24.1.0`;
     expect(needFrom(INSPECTED, [])).toBe('it wants WORKERS to be a number of 5 or more, REGION to be set, HOOK_SECRET to start with hook_ and 2 more settings');
     expect(needFrom("[server] TypeError: fetch failed\n    at node:internal/deps/undici/undici:13510:13", [])).toMatch(/^a request it sent while starting failed, and the VM is cut off from the internet/);
     // The address, where the log has it.
+    // What it was doing is the line before.
+    expect(needFrom("[boot] Migrations verified.\n[boot] Downloading official dataset archive...\n[boot] Attempt 1/5 failed: TypeError: fetch failed", [])).toMatch(/runs; the line before says "\[boot\] Downloading official dataset archive\.\.\."$/);
     expect(needFrom("TypeError: fetch failed\n  [cause]: Error: getaddrinfo ENOTFOUND files.example.com", [])).toMatch(/looked up files\.example\.com/);
   });
 
