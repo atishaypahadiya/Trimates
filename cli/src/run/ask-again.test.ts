@@ -26,11 +26,38 @@ describe('the other way of a setting', () => {
     expect(way('true', 'if (process.env.BETA')).toBeUndefined();
   });
 
-  it('is not guessed for a word, and never turns a protection off', () => {
-    expect(way('gold')).toBeUndefined();
-    expect(way('https://a.example')).toBeUndefined();
+  it('never turns a protection off', () => {
     expect(way('true', undefined, 'RATE_LIMIT_ENABLED')).toBeUndefined();
     expect(way('false', undefined, 'DISABLE_CSRF')).toBeUndefined();
+  });
+
+  it('is, for a word, what the code compares it with, another of its form, and none at all', () => {
+    expect(way('gold')).toEqual(['trimates-other', null]);
+    expect(way('gold', "if (process.env.BETA === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('a@b.example')).toEqual(['other@example.test', null]);
+    expect(way('http://localhost:3000')).toEqual(['https://other.example.test', 'http://other.example.test', null]);
+    expect(way('https://a.example', "if (process.env.BETA.startsWith('https://')) on();")).toEqual(['https://other.example.test', 'http://other.example.test', null]);
+    // Its own check wants it there, so the live app has it.
+    expect(way('gold', 'const env = z.object({ BETA: z.string().min(1) });')).toEqual(['trimates-other']);
+  });
+
+  it('follows a setting under the names it is kept under', () => {
+    expect(way('gold', "const tier = process.env.BETA;\nif (tier === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', "const config = { tier: process.env.BETA };\nif (config.tier === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', "const { BETA: tier } = process.env;\nswitch (tier) { case 'silver': on(); }")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('true', "const mode = process.env.BETA;\nif (mode === 'strict') on();")).toBeUndefined();
+  });
+
+  it('is not known for a word the code asks too much of, or something that was not followed', () => {
+    expect(way('gold', "if (['a', 'b', 'c'].includes(process.env.BETA)) on();")).toBeUndefined();
+    expect(way('gold', 'if (/^g/.test(process.env.BETA)) on();')).toBeUndefined();
+    expect(way('gold', "app.set('trust proxy', process.env.BETA);")).toBeUndefined();
+    expect(way('gold', "function pick(x) { return x === 'silver'; }\npick(process.env.BETA);")).toBeUndefined();
+    expect(way('gold', 'const p = table[process.env.BETA];')).toBeUndefined();
+    expect(way('./data')).toBeUndefined();
+    expect(way('gold', "const tier = () => process.env.BETA ?? '';\nif (tier() === 'silver') on();")).toBeUndefined();
+    expect(way('true', 'function mode() { return process.env.BETA; }')).toBeUndefined();
+    expect(way('true', "const on = () => process.env.BETA === 'true';")).toEqual(['false']);
   });
 });
 
@@ -44,7 +71,7 @@ describe('a copy asked again', () => {
   });
 
   // Seen for as long as sees says so of the settings a copy ran with.
-  const ask = async (ways: Record<string, string[]>, was: Turn, sees: (t: Turn) => boolean | undefined) => {
+  const ask = async (ways: Record<string, (string | null)[]>, was: Turn, sees: (t: Turn) => boolean | undefined) => {
     const turns: Turn[] = [];
     const [out] = await askAgain([{ rule: 'ssrf', where: [ON], names: Object.keys(ways) }], new Map(Object.entries(ways)), was, async (t) => {
       turns.push(t);
@@ -64,6 +91,10 @@ describe('a copy asked again', () => {
     const { out, turns } = await ask({ A: ['false'], B: ['true'] }, { A: 'true', B: 'false' }, (t) => t.B === 'false');
     expect(turns).toEqual([{ A: 'false', B: 'true' }, { A: 'false' }, { B: 'true' }]);
     expect(out).toMatchObject({ held: false, said: expect.stringContaining('with B=false, but not with B=true') });
+  });
+
+  it('says of a setting left out that it was not set', async () => {
+    expect((await ask({ A: ['x', null] }, { A: 'gold' }, () => true)).out).toMatchObject({ said: 'seen on 3 copies, with A=gold; with A=x; with A not set' });
   });
 
   it('finds a limit that lies above the number it had', async () => {
