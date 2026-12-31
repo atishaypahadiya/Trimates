@@ -16,7 +16,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECKS = ['contrast', 'overlap', 'spacing-unit', 'typefaces', 'font-fallback', 'focus-visible', 'near-miss-edge', 'overflow'];
 const PLANTED = {
   unseen: [['contrast', '#faint'], ['spacing-unit', '#grows'], ['font-fallback', '#plain'], ['overlap', '#two'], ['focus-visible', '#lost']],
-  'unseen-wide': [['overflow', '#long']],
+  'unseen-wide': [['overflow', '#long'], ['focus-visible', '#no-ring']],
 };
 
 export async function run({ quiet = true } = {}) {
