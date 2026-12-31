@@ -103,7 +103,8 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `DEEP` | `8` |  |
-| `MOST` | `12` |  |
+| `MOST` | `60` |  |
+| `WORK` | `2000` |  |
 
 ## lib/nest.js
 

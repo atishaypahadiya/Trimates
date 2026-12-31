@@ -407,7 +407,9 @@ class Nest {
           if (list && isPunct(tokens[list[0]], '[')) for (const p of parts(tokens, list[0], closing(tokens, list[0]))) {
             const own = this.part(ctx, p, 'path');
             const method = this.part(ctx, p, 'method');
-            for (const t of this.texts(ctx, own ?? p) ?? []) out.exclude.push({ path: t, method: method ? tokens[method[1]].value : null });
+            const said = this.texts(ctx, own ?? p);
+            if (!said) this.gaps.push({ file: ctx.file, line: tokens[p[0]].line, why: 'a path that the prefix is left off was not read, so one route may be listed with a prefix it does not have' });
+            for (const t of said ?? []) out.exclude.push({ path: t, method: method ? tokens[method[1]].value : null });
           }
         } else {
           const type = args[0] ? this.part(ctx, args[0], 'type') : null;
@@ -447,7 +449,7 @@ class Nest {
           return bodies.some((t) => isName(t, 'throw') || t.type === 'num' && ['401', '403'].includes(String(t.value))) && bodies.some((t) => ['name', 'str'].includes(t.type) && /^(?:authorization|cookies?|session|getSession|verifyAsync)$|jwt/i.test(t.value));
         });
         if (!asks) continue;
-        const rule = { not: [], on: [], classes: [] };
+        const rule = { not: [], on: [], classes: [], unread: null };
         for (let end = c.args[1]; dot(tokens[end + 1]) && isPunct(tokens[end + 3], '(');) {
           const verb = tokens[end + 2].value;
           const open = end + 3;
@@ -458,7 +460,10 @@ class Nest {
             const method = this.part(ctx, p, 'method');
             const cls = own ? null : this.classAt(this.follow.target(ctx, { chain: this.nameAt(ctx, p[0]) }));
             if (cls && verb === 'forRoutes') { rule.classes.push(`${cls.ctx.file}:${cls.range[0]}`); continue; }
-            for (const t of this.texts(ctx, own ?? p) ?? []) (verb === 'exclude' ? rule.not : rule.on).push({ path: t, method: method ? tokens[method[1]].value : null });
+            const said = this.texts(ctx, own ?? p);
+            // What it leaves out was not read, so no route is said to be behind it.
+            if (!said && verb === 'exclude') rule.unread = `the middleware at ${whereOf(ctx, c.at)}`;
+            for (const t of said ?? []) (verb === 'exclude' ? rule.not : rule.on).push({ path: t, method: method ? tokens[method[1]].value : null });
           }
         }
         out.push(rule);
@@ -507,9 +512,9 @@ class Nest {
               const out = set.exclude.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && matches(x.path, plain));
               for (const lead of set.prefix) {
                 const path = joined('', joined(out ? '' : lead, joined(v, plain)));
-                const covered = before.some((r) => !r.not.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q))) && (r.classes.includes(id) || r.on.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q)))));
-                const signedIn = covered || stands.some((g) => g.is === 'caller');
-                const unsure = signedIn ? [] : stands.filter((g) => g.is === 'unknown').map((g) => g.name);
+                const behind = before.filter((r) => !r.not.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q))) && (r.classes.includes(id) || r.on.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q)))));
+                const signedIn = behind.some((r) => !r.unread) || stands.some((g) => g.is === 'caller');
+                const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
                 routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}) });
               }
             }
@@ -523,10 +528,20 @@ class Nest {
 
 // Whether a path as Nest writes one in a rule ('health', '/a/(.*)', '*',
 // '{*any}', 'users/:id') takes in an address.
-function matches(rule, path) {
-  const said = joined('', rule);
-  const source = said.split(/(\{?\/?\*\w*\}?|\(\.\*\)|:\w+)/).map((p, i) => (i % 2 ? (p.startsWith(':') ? '[^/]+' : '.*') : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
-  return new RegExp(`^${source}$`).test(path);
+// Position by position and not as a regular expression: the rule is whatever
+// the scanned project wrote, and many wildcards in one would never end.
+export function matches(rule, path) {
+  const steps = joined('', rule).split(/(\{?\/?\*\w*\}?|\(\.\*\)|:\w+)/).flatMap((p, i) => (i % 2 ? [p.startsWith(':') ? 'part' : 'rest'] : [...p].map((c) => ({ c }))));
+  let at = new Set([0]);
+  for (const step of steps) {
+    const next = new Set();
+    if (step === 'rest') { for (let k = Math.min(...at); k <= path.length; k++) next.add(k); } else if (step === 'part') {
+      for (const a of at) for (let k = a; k < path.length && path[k] !== '/' && !next.has(k + 1); k++) next.add(k + 1);
+    } else for (const a of at) if (path[a] === step.c) next.add(a + 1);
+    if (!next.size) return false;
+    at = next;
+  }
+  return at.has(path.length);
 }
 
 const kept = new WeakMap();

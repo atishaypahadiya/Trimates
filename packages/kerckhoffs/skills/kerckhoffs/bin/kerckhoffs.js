@@ -33,7 +33,7 @@ import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
-import { heed } from '../lib/word.js';
+import { atEach, heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
@@ -151,6 +151,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const lost = [];
     const apart = [];
     const table = routeTable(root, [], known, lost, apart);
+    atEach(findings, known);
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;

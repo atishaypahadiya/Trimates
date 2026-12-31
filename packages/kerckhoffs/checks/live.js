@@ -142,7 +142,7 @@ export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
       const row = { method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' };
       if (r.unplaced) lost.push({ ...row, why: r.unplaced });
-      else for (const p of r.places ?? [r]) out.push({ ...row, path: p.path, signedIn: signedIn || !!p.asks });
+      else for (const p of r.places ?? [r]) out.push({ ...row, path: p.path, signedIn: signedIn || !!p.asks, ...(r.places?.length > 1 && p === r.places[0] ? { also: [...new Set(r.places.map((q) => q.path))] } : {}) });
     }
   });
   const nest = perFile(gaps, '.', () => nestOf(root)) ?? { routes: [], lost: [], gaps: [] };

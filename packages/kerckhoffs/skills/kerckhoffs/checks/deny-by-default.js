@@ -212,7 +212,7 @@ export function run(root) {
     const left = outside.filter((r) => !shut.get(r)?.proof);
     if (!left.length && outside.length) proved(about, 'every route outside the guarded paths refuses a stranger by itself', shut.get(outside[0]).at);
     // Left open on purpose, by the project's own brief.
-    const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK));
+    const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK, r.places));
     const open = asks.filter((r) => !middlewareOf(r, uses).some((m) => authMiddleware(m.name)) && guardAt(tokens, r.handler.from, r.handler.to) < 0);
     if (!asks.length) return;
     const doubt = open.length ? null : 'something named like a check of who is calling stands before each, and that it refuses a stranger was not followed';

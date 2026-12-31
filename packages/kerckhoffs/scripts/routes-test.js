@@ -5,7 +5,9 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { scan } from '../bin/kerckhoffs.js';
 import { routeTable } from '../checks/live.js';
+import { matches } from '../lib/nest.js';
 import { enter, leave } from '../lib/scope.js';
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'kerckhoffs-routes-')));
@@ -20,6 +22,12 @@ function table(files) {
   }
   enter(dir, [], null, new Map());
   try { return routeTable(dir); } finally { leave(); }
+}
+
+function say(label, ok, got) {
+  n++;
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${ok ? '' : `\n     got  ${got}`}`);
 }
 
 // want: 'GET /a', or 'GET /a!' where a stranger is turned away.
@@ -233,6 +241,44 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   'src/main.ts': "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nasync function bootstrap() { const app = await NestFactory.create(AppModule); app.setGlobalPrefix(app.get(Config).get('prefix')); }\nbootstrap();\n",
   'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('one')\nexport class One { @Get() x() {} }\n",
 }, []);
+
+reads('nest: middleware whose exceptions were not read says nothing of who is signed in', {
+  ...NEST,
+  'src/app.module.ts': `import { Module, UnauthorizedException } from '@nestjs/common';
+import { One } from './c';
+class SessionMiddleware { use(req, res, next) { if (!req.session?.user) throw new UnauthorizedException(); next(); } }
+@Module({ controllers: [One] })
+export class AppModule { configure(consumer) { consumer.apply(SessionMiddleware).exclude(config.get('open')).forRoutes('*'); } }
+`,
+  'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('one')\nexport class One { @Get() x() {} }\n",
+}, ['GET /one']);
+{
+  const began = Date.now();
+  say('a rule with very many wildcards is answered at once', !matches('(.*)a'.repeat(400), `/${'a'.repeat(4000)}b`) && matches('/a/*rest', '/a/b/c') && matches('users/:id', '/users/7') && !matches('users/:id', '/users/7/x') && matches('/v1/(.*)', '/v1/x') && Date.now() - began < 5000, `${Date.now() - began} ms`);
+  const list = (n) => (n ? `[${Array(9).fill(list(n - 1)).join(', ')}]` : "'/a'");
+  const start = Date.now();
+  reads('a list of lists that grows without end is not read, and ends', {
+    'index.js': `${EXPRESS}import r from './r.js';\nconst A = ${list(2)};\nconst B = [A, A, A, A, A, A, A, A, A];\nconst C = [B, B, B, B, B, B, B, B, B];\nconst D = [C, C, C, C, C, C, C, C, C];\nconst E = [D, D, D, D, D, D, D, D, D];\napp.use([E, E, E, E, E, E, E, E, E], r);\napp.get('/b', ${END});\n`,
+    'r.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`,
+  }, ['GET /b']);
+  say('and soon', Date.now() - start < 5000, `${Date.now() - start} ms`);
+}
+{
+  const open = "import express from 'express';\nconst app = express();\nimport r from './r.js';\napp.use('/v1', r);\napp.use('/v2', r);\n";
+  const dir = join(ROOT, 'twice');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { express: '5.0.0' } }));
+  writeFileSync(join(dir, 'index.js'), open);
+  writeFileSync(join(dir, 'r.js'), "import { Router } from 'express';\nimport db from './db.js';\nconst r = Router();\nr.delete('/orders/:id', async (req, res) => { await db.query('delete from orders where id = $1', [req.params.id]); res.end(); });\nr.post('/login', (req, res) => { req.session.user = 1; res.end(); });\nexport default r;\n");
+  const found = (publicRoutes) => {
+    writeFileSync(join(dir, 'kerckhoffs.config.json'), JSON.stringify({ publicRoutes }));
+    return scan(dir, { only: ['unauthenticated-write'] }).findings.filter((f) => f.check === 'unauthenticated-write').flatMap((f) => f.where.endpoints.map((e) => `${e.method} ${e.route}`)).filter((e) => e.startsWith('DELETE')).sort().join();
+  };
+  const both = 'DELETE /v1/orders/:id,DELETE /v2/orders/:id';
+  say('a finding names each address its route answers at', found([]) === both, found([]));
+  say('one address said to be public does not silence the other', found([{ route: 'DELETE /v1/orders/:id' }]) === both, found([{ route: 'DELETE /v1/orders/:id' }]));
+  say('all of them said to be public does', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]) === '', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]));
+}
 
 rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `routes-test: ${failed} failed` : `routes-test: ${n} passed`);

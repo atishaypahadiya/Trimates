@@ -15,13 +15,23 @@ import { authMiddleware, jsFiles } from './routes.js';
 import { currentScan } from './scope.js';
 
 const DEEP = 8;
-const MOST = 12;
+const MOST = 60;
+const WORK = 2000;
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 export const joined = (a, b) => (`${a}/${b}`.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/');
 
-// The texts a value can be, or null where that was not read.
+// The texts a value can be, or null where that was not read, which it is not
+// either where they are more than MOST or take more than WORK steps to find:
+// the project that is read writes them, and lists of lists grow without end.
+let work = 0;
 export function texts(follow, ctx, [a, b], depth = 0) {
-  if (depth > DEEP) return null;
+  if (depth === 0) work = 0;
+  if (depth > DEEP || ++work > WORK) return null;
+  const out = textsAt(follow, ctx, [a, b], depth);
+  return out && out.length <= MOST ? out : null;
+}
+
+function textsAt(follow, ctx, [a, b], depth) {
   const { tokens } = ctx;
   let plus = -1;
   let or = -1;
@@ -30,7 +40,7 @@ export function texts(follow, ctx, [a, b], depth = 0) {
     if (t.type === 'punct' && ['(', '[', '{'].includes(t.value)) d++; else if (t.type === 'punct' && [')', ']', '}'].includes(t.value)) d--;
     else if (!d && (isPunct(t, '||') || isPunct(t, '??'))) or = k; else if (!d && isPunct(t, '+')) plus = k; else if (!d && isName(t, 'as') && k > a) return texts(follow, ctx, [a, k - 1], depth);
   }
-  const both = (x, y) => (x && y ? x.flatMap((p) => y.map((q) => p + q)).slice(0, MOST) : null);
+  const both = (x, y) => (x && y && x.length * y.length <= MOST ? x.flatMap((p) => y.map((q) => p + q)) : null);
   // process.env.BASE || '/api': what it is where nobody set it.
   if (or > a) return texts(follow, ctx, [a, or - 1], depth + 1) ?? texts(follow, ctx, [or + 1, b], depth + 1);
   if (plus > a) return both(texts(follow, ctx, [a, plus - 1], depth + 1), texts(follow, ctx, [plus + 1, b], depth + 1));
@@ -207,7 +217,8 @@ class Mounts {
         if (up.why) { why = up.why; continue; }
         for (const u of up) for (const p of m.paths) out.push({ path: joined(u.path, p), asks: u.asks || m.asks });
       }
-      const each = [...new Map(out.map((o) => [`${o.path} ${o.asks}`, o])).values()].slice(0, MOST);
+      const each = [...new Map(out.map((o) => [`${o.path} ${o.asks}`, o])).values()];
+      if (each.length > MOST) return { why: `it is mounted at more than ${MOST} addresses` };
       return each.length ? each : { why };
     }
     const made = own ? madeBy(own) : null;
@@ -216,7 +227,9 @@ class Mounts {
     if (param) {
       const from = this.callers(ctx, param);
       const all = from.map((c) => this.of(c.file, c.on, c.at, depth + 1, way)).filter((x) => !x.why).flat();
-      if (all.length) return [...new Map(all.map((o) => [`${o.path} ${o.asks}`, o])).values()].slice(0, MOST);
+      const each = [...new Map(all.map((o) => [`${o.path} ${o.asks}`, o])).values()];
+      if (each.length > MOST) return { why: `it is mounted at more than ${MOST} addresses` };
+      if (each.length) return each;
     }
     return [{ path: '', asks: false }];
   }
