@@ -203,6 +203,8 @@ export function routesIn(file, text, tokens) {
     const method = METHODS[verb];
     const path = under ?? (args.length < 2 ? null : pathOf(tokens, args[0]));
     if (!method || !args.length || path === null || !path.startsWith('/') && path !== '*') return false;
+    // One of an app that is followed is left out in the end. Asking what it is made by would read the file once more, and keep it.
+    if (TAKEN.get(tokens)?.has(tokens[at].line)) return true;
     const [ha, hb] = args[args.length - 1];
     let handler = null;
     const inline = functionAt(tokens, ha);
