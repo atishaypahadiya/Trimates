@@ -40,7 +40,7 @@ function leftOf(session, now) {
   return ends.length ? Math.max(0, Math.round(Math.max(...ends))) : undefined;
 }
 
-export async function lasts({ part, ask, step, go, has, need, none, prepare, words, copy, people: p, turnedAway, newMark, ok, renewals }) {
+export async function lasts({ part, ask, step, go, has, need, none, prepare, words, copy, people: p, turnedAway, newMark, ok, renewals, patient }) {
   const [door, ends] = [step('door'), step('ends')];
   const w = door.by;
   const change = JSON.stringify([ends.json, ends.form]).includes(`{${NEW}}`);
@@ -115,7 +115,7 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
       const left = leftOf(second, copy.now());
       if (!left) return { state: 'refuted', facts };
       // A list of ended tokens may forget one long before it runs out.
-      await sleep(copy.laterMs);
+      await sleep(patient(copy.laterMs));
       if (!(await tryAll(all.map((x) => x.s))).some((x) => x.opens)) return { state: 'refuted', facts: { ...facts, ms: copy.now() - began, left } };
       facts.waited = copy.now() - began;
     }
