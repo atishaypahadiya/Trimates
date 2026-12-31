@@ -14,7 +14,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -586,7 +586,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
   if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
-  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
   const all = [...tried, ...read];
   return [
     [

@@ -55,6 +55,8 @@ export function answerOther(f: Finding, changes: Changes | undefined, carried: C
   return undefined;
 }
 
+export const seenOnOne = (f: Finding, carried: Carried | undefined): boolean => SAME_ANSWER.has(f.rule) && carried?.ready === true;
+
 // The edits that change what somebody gets back, and what. Each is the owner's to decide, so a run offers it with these words.
 export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {
   erlang: {

@@ -2291,7 +2291,7 @@ describe('start_run fixing what it proves', () => {
     };
     const same = await at('n-plus-one', { ready: true, code: ['old', 'new'], answers: { 'GET /': { status: [200, 200], changed: [], values: 'same', rows: 2 } } });
     // What two copies made up apart is no fault of the fix.
-    expect(same.fix?.state).toBe('fixed');
+    expect(same.fix).toMatchObject({ state: 'fixed', checked: { onOne: true } });
     expect([same.first, same.sent]).toEqual([undefined, [{ sha: same.head, routes: ['GET /'] }]]);
     expect(same.costs).toContain('a few minutes more in a VM where a fix must not change an answer, since the app is started there as it was before, too');
     const not = await at('n-plus-one', { ready: false, needs: 'schema' });

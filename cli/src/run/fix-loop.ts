@@ -2,7 +2,7 @@ import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
 import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } from './change.js';
 import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readCarried, readChanges, readFileCounts, routeChanges } from './control.js';
-import { answerOther, askedOnOne } from './unasked.js';
+import { answerOther, askedOnOne, seenOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
@@ -400,7 +400,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const own = again.own;
     const answered = (p: Reproof, i: number): Reproof => {
       const other = p.state === 'fixed' ? answerOther(reading[i]!, changes, carried) : undefined;
-      return other ?? p;
+      return other ?? (p.state === 'fixed' && seenOnOne(reading[i]!, carried) ? { ...p, checked: { ...p.checked, onOne: true } } : p);
     };
     const altered = offer ? besidesOf(offer, changes) : [];
     const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];

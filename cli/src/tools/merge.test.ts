@@ -302,6 +302,7 @@ describe('merge_run', () => {
     expect(said.slice(2, 4)).toEqual(['Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:', "- no-timeout at api/pay.js:1: Trimates, reading the code again, no longer finds it and finds nothing new. The project's own check passes after it."]);
     expect(said).toContain('The fixes for what was found by reading are not proved.');
     expect(checkedText({ proof: 'part-read', checked: [read], compared: COMPARED })).not.toMatch(/Kerckhoffs|ran the same check|Each fix was checked/);
+    expect(checkedText({ proof: 'part-read', checked: [{ ...read, checked: { ...read.checked, onOne: true } }], compared: COMPARED })).toContain('Its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference.');
     const s = setup({ record: false });
     const stateOf = async (made: object) => {
       const dir = join(s.ctx.agents!.trimatesHome, 'runs', 'abc123');
