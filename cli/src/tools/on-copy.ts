@@ -271,6 +271,8 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
     };
   }
   proving.invented = inventedIn(proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
+  // Node gave up for want of memory.
+  if (!r.report && r.probeExit === 134) return { error: `the app started, but Kerckhoffs ran out of memory reading the project in the VM` };
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
   // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
   // the values the live report holds too, and quoted as data wherever it is said.

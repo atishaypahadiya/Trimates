@@ -582,6 +582,13 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       for (const f of proved) expect(f.proof).toMatchObject({ unset: true });
     });
 
+    it('says that the project was too large for the VM when the probe ran out of memory', async () => {
+      const { p } = inTurn({ appStarted: true, probeExit: 134 });
+      const { ctx } = withProver({ files: FILES }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(JSON.stringify(outcome.run!.parts[0]!.findings)).toContain('the app started, but Kerckhoffs ran out of memory reading the project in the VM');
+    });
+
     it('does not try again without production an app whose own entry file is not there', async () => {
       const files = { ...FILES, 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
       const gone = { ...down('a module could not be found (dist/main.js): the install or build may not have made it'), log: "Error: Cannot find module '/srv/app/dist/main.js'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}" };

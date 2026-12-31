@@ -751,7 +751,7 @@ run_stage() {
     fi
     local from; from=$(now_ms)
     probe_exit=0
-    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
+    runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
     jq -n --arg name probe --argjson ms "$(( $(now_ms) - from ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     if [[ -s /srv/probe/report.json ]]; then hidden_json /srv/probe/report.json "$OUT/probe.json"; fi
     # The pages the probe's findings name, which only its report can say, are plain GETs: read after it.

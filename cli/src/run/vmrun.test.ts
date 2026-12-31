@@ -124,6 +124,12 @@ describe("the proving VM's settings", () => {
     rmSync(out, { recursive: true });
   });
 
+  it('gives the probe the memory a build gets, which a large project needs too', () => {
+    const probe = read('guest/guest.sh').split('\n').filter((l) => l.includes('/opt/vmrun/tool/"${args[@]}"'));
+    expect(probe).toHaveLength(1);
+    expect(probe[0]).toContain('PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node');
+  });
+
   it('builds without the mode the app is started in', () => {
     const builds = read('guest/guest.sh').split('\n').filter((l) => /\$\(recipe \.(?:addresses\.)?build\)/.test(l));
     expect(builds).toHaveLength(3);
