@@ -9,6 +9,9 @@ Itten says less that nobody can see. On the pages of 58 public projects, most of
 Changed:
 
 - With no design system declared, eleven checks that only compare numbers are info, and each message says how often its check was wrong ([which](protocol/04-inspect.md)). Declare your system and they judge your own rules, as strongly as before.
+- `near-miss-edge` compares only edges that each begin their own block, one under or beside the other. A cell in its frame, an icon in its button and a row set to its centre are no longer reported.
+- Text that ends in an ellipsis no longer spills, and text in a box that scrolls is not cut off.
+- `measure` counts a Chinese or Japanese character as two letters, and leaves alone a column the screen is too narrow for.
 - Text a box cuts off, a sheet parked beyond the edge of the screen and a motion that is over in 0.01 ms are no longer reported.
 
 Added:

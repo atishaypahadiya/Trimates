@@ -82,6 +82,8 @@
 // - a check on the page's text, images or focus misses its planted defect or
 //   reports on the clean twin, or a writing pattern misses its examples,
 //   matches a near miss or cites no listed source (scripts/content-test.js);
+// - a stray edge, a spill, a cut or a thin column is not told from what only
+//   looks like one (scripts/neighbours-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -501,6 +503,14 @@ try {
   for (const f of await contentTest()) fail('Content', f);
 } catch (e) {
   fail('Content', `the content test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// Faults, and what readers found mistaken for them (fixtures/neighbours.html and its twin).
+try {
+  const { run: neighboursTest } = await import('./neighbours-test.js');
+  for (const f of await neighboursTest()) fail('Neighbours', f);
+} catch (e) {
+  fail('Neighbours', `the neighbours test could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------- Moving background
