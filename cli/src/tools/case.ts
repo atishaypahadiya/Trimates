@@ -56,7 +56,7 @@ export const checkApp: Tool = {
   spec: {
     name: 'check_app',
     description:
-      "Check the user's whole app and report what is wrong, in stories: Kerckhoffs (security), Erlang (load) and Itten (design) run all their checks on a copy of the folder as it stands, uncommitted work included, and then the user's model looks through the code with them. Use it when the user wants their app or project checked. Works with or without git. Kerckhoffs' reports are then tried on a copy of the app, started in a fresh VM on this Mac when it can run one, so what is seen there is proved. Nothing in the folder changes. The user is asked once, every time.",
+      "Check the user's whole app and report what is wrong, the worst first: Kerckhoffs (security), Erlang (load) and Itten (design) run all their checks on a copy of the folder as it stands, uncommitted work included, and the user's model reads the code three times beside them. Use it when the user wants their app or project checked. Works with or without git. Kerckhoffs' reports are then tried on a copy of the app, started in a fresh VM on this Mac when it can run one, and so is what the model noted, so what is seen there is proved. Nothing in the folder changes. The user is asked once, every time.",
     parameters: {
       type: 'object',
       properties: {
