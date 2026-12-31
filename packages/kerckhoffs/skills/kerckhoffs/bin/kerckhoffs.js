@@ -31,6 +31,8 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
+import { CHECKING, NoRoom, noRoom } from '../lib/room.js';
+import { letGo } from '../lib/app/values.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
 import { heed } from '../lib/word.js';
@@ -364,7 +366,11 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 function runChecks(root, { only, modules, findings, incomplete, run, started }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
-    try { r = c.run(root, { started, only }); } catch (e) {
+    try {
+      if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
+      r = c.run(root, { started, only });
+    } catch (e) {
+      if (e instanceof NoRoom) letGo();
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
