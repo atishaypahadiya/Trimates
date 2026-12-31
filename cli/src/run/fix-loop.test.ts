@@ -683,3 +683,65 @@ describe('what a change may alter besides', () => {
     expect(r.outcomes.map((o) => o.state)).toEqual(['open', 'open']);
   });
 });
+
+describe('an offer the person took', () => {
+  const csp = own()[1]!;
+  const cspPlan = plansFor(BEFORE)[1]!;
+  const OFFER = { may: [], also: [], standing: [] };
+  const LIST: ReadFinding = { inspector: 'erlang', rule: 'unbounded-query', severity: 'medium', file: 'api/list.js', line: 1, message: 'The client chooses how many rows.', ready: edits('unbounded-query', 'fix') };
+  const reads = (chain: { rule: string }[]) => (chain.some((c) => c.rule === 'unbounded-query') ? [] : [LIST]);
+  const take = (w: ReturnType<typeof world>, offer: object = {}, signal?: AbortSignal) => fixLoop([], BEFORE, TEXT, w.steps, signal, [], COMPARED, undefined, { reading: [LIST], offer: { ...OFFER, ...offer } });
+
+  it('is tried once, in one VM, in a commit that says it is an offer', async () => {
+    const w = world({}, { reads });
+    const r = await take(w);
+    expect(r).toMatchObject({ outcomes: [{ state: 'fixed', checked: { read: 'erlang' } }], head: 'c1', vms: 1 });
+    expect(w.log).toEqual(['ready unbounded-query fix', 'commit Take the offer for unbounded-query in api/list.js:1', 'vm unbounded-query:fix:1']);
+  });
+
+  it('is given to no model, whatever becomes of it', async () => {
+    for (const w of [world({}, { reads: () => [LIST] }), world({}, { reads, refuses: 'it has changed' }), world({}, { reads, breaks: () => 'GET /orders' })]) {
+      const r = await take(w);
+      expect(r.outcomes[0]).toMatchObject({ state: 'open', attempts: 1 });
+      expect(r.head).toBeUndefined();
+      expect(r.vms).toBeLessThanOrEqual(1);
+      expect(w.prompts).toEqual([]);
+    }
+  });
+
+  it('may alter what it said it would, which is named, and nothing else', async () => {
+    const w = world({}, { reads, altered: ['body'] });
+    expect((await take(w)).outcomes[0]).toMatchObject({ state: 'open', reason: expect.stringContaining('GET /orders') });
+    const may = [{ route: 'GET /orders', part: 'body' as const }];
+    expect((await take(world({}, { reads, altered: ['body'] }), { may })).outcomes[0]).toMatchObject({ state: 'fixed', checked: { besides: may } });
+    // What an offer taken before it was meant to alter is no fault of this one, and not its doing.
+    const later = await take(world({}, { reads, altered: ['body'] }), { also: may });
+    expect(later.outcomes[0]!.state === 'fixed' && later.outcomes[0]!.checked.besides).toBeFalsy();
+    expect(later.outcomes[0]!.state).toBe('fixed');
+  });
+
+  it('is taken back when a fix that stood no longer holds with it, or nothing can tell', async () => {
+    const standing = [{ finding: csp, plan: cspPlan }];
+    const holds = { reads, seen: (_: number, rule: string) => (rule === 'csp-missing' ? false : undefined) };
+    expect((await take(world({}, holds), { standing })).outcomes[0]!.state).toBe('fixed');
+    const undone = await take(world({}, { reads, seen: () => true }), { standing });
+    expect(undone.outcomes[0]).toMatchObject({ state: 'open', reason: 'with it, the fix for csp-missing no longer held: the live probe still sees it on GET /' });
+    expect(undone.head).toBeUndefined();
+    const unsure = await take(world({}, { ...holds, unsureRule: () => 'csp-missing' }), { standing });
+    expect(unsure.outcomes[0]!.state).toBe('open');
+  });
+
+  it('says apart that it could not be tried, when its VM did not come up', async () => {
+    const w = world({}, { reads, reprove: () => 'no room for a VM' });
+    const r = await take(w);
+    expect(r).toMatchObject({ outcomes: [{ state: 'open' }], untried: 'no room for a VM', vms: 1 });
+    expect(r.head).toBeUndefined();
+    expect((await take(world({}, { reads }))).untried).toBeUndefined();
+  });
+
+  it('can mend what was proved, too', async () => {
+    const w = world({});
+    const r = await fixLoop([readyFor(undefined, 'fix')[1]!], BEFORE, TEXT, w.steps, undefined, [cspPlan], COMPARED, undefined, { offer: OFFER });
+    expect(r).toMatchObject({ outcomes: [FIXED], vms: 1, head: 'c1' });
+  });
+});

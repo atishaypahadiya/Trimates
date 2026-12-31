@@ -41,6 +41,10 @@ export function commitMessage(...findings: Finding[]): string {
   return `Fix ${named} ${placeOf(findings[0]!)}${more > 0 ? ` and ${more} more ${more === 1 ? 'place' : 'places'}` : ''}`;
 }
 
+// Said by its subject too, so that the branch and the pull request tell an offer from a fix.
+export const OFFER_SUBJECT = 'Take the offer for ';
+export const offerMessage = (...findings: Finding[]): string => commitMessage(...findings).replace(/^Fix /, OFFER_SUBJECT);
+
 const ASKED = { nobody: 'someone who is not signed in', A: 'a signed-in person', B: 'another signed-in person', owner: 'the signed-in owner' } as const;
 const COUNT_SAID = { statements: 'database statement', writes: 'database write', calls: 'call' } as const;
 const counted = (of: keyof typeof COUNT_SAID, n: number) => `${n} ${COUNT_SAID[of]}${n === 1 ? '' : 's'}`;
