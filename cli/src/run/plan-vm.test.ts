@@ -186,7 +186,9 @@ describe('a claim tried on the copy', () => {
   });
   it('that sign-in tells who has an account', async () => {
     expect(await tried(TELLS, { tells: true })).toMatchObject({ state: 'held', facts: { words: true } });
-    expect(await tried(TELLS)).toMatchObject({ state: 'refuted' });
+    expect(await tried(TELLS, { noLimit: true })).toMatchObject({ state: 'refuted' });
+    // Only an account there is can be locked.
+    expect(await tried(TELLS)).toMatchObject({ state: 'seen', facts: { after: expect.any(Number) } });
   });
   it('that nothing stopped forty wrong passwords: never a proof, since the next might be', async () => {
     expect(await tried(LIMIT, { noLimit: true })).toMatchObject({ state: 'seen', facts: { times: 40 } });
@@ -247,8 +249,11 @@ describe('a claim tried on the copy', () => {
     expect(socketOf('http://127.0.0.1:3000', () => table)).toBe('4242,4242');
   });
   it('signs up two people an app holds to a rule of its own', async () => {
+    const here = new Set<string>();
     const app = await listen((q, s, b) => {
-      if (q.url === '/register') return s.writeHead(['1234', '5678'].includes(String(b.ine)) && /^\d{10}$/.test(String(b.phone)) ? 201 : 400).end();
+      const fits = ['1234', '5678'].includes(String(b.ine)) && /^\d{10}$/.test(String(b.phone));
+      if (q.url === '/register') return fits && here.add(String(b.phone)), s.writeHead(fits ? 201 : 400).end();
+      if (!here.has(String(b.phone))) return s.writeHead(401).end();
       return s.writeHead(200, { 'set-cookie': `sid=${String(b.phone)}` }).end();
     });
     const how = { signUp: { send: 'POST /register', json: { ine: '{two:1234|5678}', phone: '{me.digits}' } }, signIn: { send: 'POST /login', json: { phone: '{me.digits}' } } };
