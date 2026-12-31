@@ -7,8 +7,9 @@
 // included: an API with no route at / is still up.
 import { spawnSync } from 'node:child_process';
 import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hider, plainWords, valuesIn } from './hide.mjs';
@@ -42,28 +43,45 @@ export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.
 
 // The value that leaves a protection on, for a switch of one: a copy weaker than the app proves nothing about it.
 // The same rule as src/run/weakens.ts, which weakens.test.ts holds this to.
-const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|SANDBOX|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF)(?=_|$)/;
+const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF)(?=_|$)/;
 const OFF = /(?:^|_)(?:DISABLED?|SKIP\w*|BYPASS\w*|NO|WITHOUT|IGNORE\w*|OFF|INSECURE|UNSAFE|MOCK\w*|FAKE\w*|DUMMY|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PUBLIC|HTTP|PRIVATE|UNAUTH)\w*|DANGEROUS\w*)(?=_|$)/;
 const ITS_OWN = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES\w*|MYSQL|MARIADB|REDIS|MONGO\w*|SMTP|MAIL\w*|EMAIL|MINIO|S3|AWS)_(?:\w+_)?SECURE$/;
 const OPENS = /(?:^|_)(?:INSECURE|UNSAFE|DANGEROUS\w*|BYPASS\w*|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PRIVATE|UNAUTH)\w*)(?=_|$)/;
+const SHOWS = /(?:^|_)(?:INTROSPECTION|PLAYGROUND|GRAPHIQL|(?:APOLLO|GRAPHQL|GQL)_SANDBOX|DEBUG|DEMO|DEV|DEVELOPMENT)(?:_(?:MODE|ENABLED?|DISABLED?|ALLOWED|LOGIN|UI|PAGE))*$/;
+const SANDBOX = /(?:^|_)SANDBOX(?=_|$)/;
+const TURNS = /(?:^|_)(?:SANDBOX|DISABLED?|SKIP\w*|BYPASS\w*|ALLOW(?:ED)?|NO|WITHOUT|IGNORE\w*|MOCK\w*|FAKE\w*)(?=_|$)/;
+const SWITCH = /^(?:IS|ENABLE|DISABLE)_|_(?:ENABLED|DISABLED)$/;
+const SWITCHED = /^(?:USE|ALLOW|SKIP|BYPASS|MOCK)_/;
+const HOLDS = /_(?:KEY|SECRET|TOKEN|PASSWORD|PASS|URL|URI|ID|EMAIL|USER|USERNAME|NAME|HOST|PORT|PATH|FILE|DIR|LIST|ORIGIN)S?$/;
 export function strongValue(name) {
   const n = name.toUpperCase();
   if (OPENS.test(n)) return 'false';
+  if (SHOWS.test(n)) return OFF.test(n) ? 'true' : 'false';
+  if (SANDBOX.test(n) && OFF.test(n)) return 'false';
   if (!PROTECTS.test(n) || ITS_OWN.test(n)) return undefined;
   return OFF.test(n) ? 'false' : 'true';
 }
 
 const YES = /^(?:true|1|yes|on|enabled?)$/i;
 const NO = /^(?:false|0|no|off|none|disabled?)$/i;
+const trustsAnyone = (name) => /(?:^|_)AUTH_EMULATOR(?=_|$)/i.test(name);
 export function weakens(name, value) {
   if (name === 'NODE_ENV') return value !== 'production';
   if (/^NODE_TLS_REJECT_UNAUTHORIZED$/i.test(name)) return value.trim() === '0';
+  if (trustsAnyone(name)) return value.trim() !== '';
   const strong = strongValue(name);
   return strong !== undefined && (strong === 'true' ? NO : YES).test(value.trim());
 }
 
+export function switchValue(name) {
+  const n = name.toUpperCase();
+  return SWITCH.test(n) || SHOWS.test(n) || (SWITCHED.test(n) && !HOLDS.test(n)) ? (strongValue(n) ?? 'false') : undefined;
+}
+export const mayChoose = (name, value) => !weakens(name, value) && !(TURNS.test(name.toUpperCase()) && strongValue(name) !== 'true' && YES.test(value.trim()));
+
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
+  if (trustsAnyone(name)) return undefined;
   const mongo = services.includes('mongodb') && (name.startsWith('MONGO') || !services.some((s) => s === 'postgres' || s === 'mysql'));
   if (/^(?:MONGO(?:_?DB)?|DB|DATABASE)_?(?:UR[LI]|CONNECTION(?:_(?:STRING|UR[LI]))?|CONN(?:_STR(?:ING)?)?)$/.test(name)) {
     if (mongo) return MONGO_URL;
@@ -73,11 +91,13 @@ export function placeholder(name, services) {
   if (/^(DATABASE|POSTGRES|PG|DB|MYSQL|MARIADB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return !services.includes(kind) ? undefined : { mysql: MYSQL_URL, mongodb: MONGO_URL }[kind] ?? PG_URL;
   const part = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB|MONGO(?:DB)?)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/.exec(name);
   if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? { mysql: '3306', mongodb: '27017' }[kind] ?? '5432' : 'app';
+  if (/^REDIS_(HOST|PORT)$/.test(name) && services.includes('redis')) return name === 'REDIS_PORT' ? '6379' : '127.0.0.1';
   if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGINS?)$/.test(name)) return 'http://127.0.0.1:9';
   if (/_PORT$/.test(name)) return '9';
-  if (/^(IS|ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return strongValue(name) ?? 'false';
+  const off = switchValue(name);
+  if (off !== undefined) return off;
   const said = `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
   // A secret whose value can be worked out from its name is no secret, and what it guards would look open.
   return SECRET.test(name) ? `${said}-${randomBytes(16).toString('hex')}` : said;
@@ -287,6 +307,48 @@ export function shaped(shape) {
   return undefined;
 }
 
+// A key for a server's own certificate and the certificate, which are read together.
+function certified() {
+  if (!pairs.has('cert')) {
+    const at = mkdtempSync(join(tmpdir(), 'trimates-cert-'));
+    try {
+      writeFileSync(join(at, 'key.pem'), pairOf('ec').privateKey, { mode: 0o600 });
+      const r = sh('openssl', ['req', '-x509', '-new', '-key', join(at, 'key.pem'), '-days', '2', '-subj', '/CN=localhost', '-out', join(at, 'cert.pem')]);
+      pairs.set('cert', r.status === 0 ? readFileSync(join(at, 'cert.pem'), 'utf8') : undefined);
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }
+  return pairs.get('cert');
+}
+function fileText(kind) {
+  if (kind === 'empty') return '';
+  if (kind === 'key') return pairOf('ec').privateKey;
+  if (kind === 'cert') return certified();
+  // What Google's libraries read of a service account's file. Its addresses lead nowhere.
+  return JSON.stringify({ type: 'service_account', project_id: 'trimates-made-up', private_key_id: randomBytes(20).toString('hex'), private_key: pairOf('rsa').privateKey, client_email: 'trimates@example.invalid', client_id: '1', auth_uri: 'http://127.0.0.1:9/', token_uri: 'http://127.0.0.1:9/' }, null, 2);
+}
+// The place of a file or an empty folder a setting names, made here. Each has a folder of its own, which is the app's
+// once it is made: root writes nothing there a second time, as the app may have put a link in it.
+const GIVEN = '/srv/given';
+export function placed(name, shape, root = GIVEN, owner = APP_USER) {
+  const dir = join(root, name.toLowerCase());
+  const kind = shape === 'folder' ? undefined : shape.slice('file:'.length);
+  const text = kind && fileText(kind);
+  if (kind && text === undefined) return undefined;
+  const at = kind ? join(dir, { google: 'account.json', key: 'key.pem', cert: 'cert.pem', empty: 'file' }[kind]) : dir;
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o755 });
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    return e?.code === 'EEXIST' ? at : undefined;
+  }
+  if (kind) writeFileSync(at, text, { mode: 0o600, flag: 'wx' });
+  return sh('chown', ['-R', '-h', `${owner}:`, dir]).status === 0 ? at : undefined;
+}
+const PLACE = /^(?:file:(?:google|key|cert|empty)|folder)$/;
+const valueOf = (name, shape) => (PLACE.test(shape) ? placed(name, shape) : shaped(shape));
+
 // The form an app's log says a setting must have, as common checks print it.
 export function shapesFrom(log) {
   const found = new Map();
@@ -308,12 +370,12 @@ export function shapesFrom(log) {
 
 // A secret the recipe gives a made-up word gets one of this run's own: the recipe's is the same in every run.
 const MAX_MADE = 300;
-export function madeFor(recipe) {
+export function madeFor(recipe, make = valueOf) {
   const out = {};
   for (const [k, v] of Object.entries(recipe.env ?? {})) if (NAME.test(k) && SECRET.test(k) && /^trimates-made-up-/.test(v)) out[k] = `trimates-made-up-${randomBytes(16).toString('hex')}`;
   for (const [k, s] of Object.entries(recipe.shapes ?? {})) {
-    const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? shaped(s) : undefined;
-    if (v !== undefined && !weakens(k, v)) out[k] = v;
+    const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? make(k, s) : undefined;
+    if (v !== undefined && mayChoose(k, v)) out[k] = v;
   }
   return Object.fromEntries(Object.entries(out).slice(0, MAX_MADE));
 }
@@ -499,11 +561,12 @@ async function answer(recipe) {
 export function moreFor(log, recipe, env, seen) {
   const more = {};
   const fill = (n) => {
-    const v = n in env ? undefined : shaped(recipe.spareShapes?.[n] ?? '') ?? placeholder(n, recipe.services ?? []);
+    const v = n in env ? undefined : valueOf(n, recipe.spareShapes?.[n] ?? '') ?? placeholder(n, recipe.services ?? []);
     if (v !== undefined) more[n] = v;
   };
   for (const n of missingNames(log)) fill(n);
   const reshape = (n, s) => {
+    if (trustsAnyone(n)) return;
     const key = `${n}=${s}`;
     // The address of a database the VM runs is right as it is, whatever the app says of it.
     if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || recipe.spareShapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
@@ -511,7 +574,7 @@ export function moreFor(log, recipe, env, seen) {
     if (v === undefined) return;
     seen.reshaped.add(key);
     // The first value a log lists can be the one that turns a protection off.
-    more[n] = weakens(n, v) ? (strongValue(n) ?? 'production') : v;
+    more[n] = mayChoose(n, v) ? v : (strongValue(n) ?? switchValue(n) ?? (n === 'NODE_ENV' ? 'production' : 'false'));
   };
   for (const c of complaints(log)) {
     if (c.missing) fill(c.name);

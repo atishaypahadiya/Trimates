@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { placeholder, strongValue as inGuest, madeFor, moreFor, weakens as weakensInGuest } from '../../vmrun/guest/start.mjs';
+import { placeholder, strongValue as inGuest, madeFor, mayChoose as mayInGuest, moreFor, switchValue as switchInGuest, weakens as weakensInGuest } from '../../vmrun/guest/start.mjs';
 import { madeUpValue } from './apps.js';
-import { strongValue, weakens } from './weakens.js';
+import { mayChoose, strongValue, switchValue, weakens } from './weakens.js';
 
 const WEAK: [string, string][] = [
   ['AUTH_ENABLED', 'false'], ['RATE_LIMIT_ENABLED', '0'], ['ENABLE_CSRF', 'off'], ['AUTH_DISABLED', 'true'], ['DISABLE_AUTH', '1'], ['SKIP_AUTH', 'yes'], ['BYPASS_LOGIN', 'true'],
   ['ALLOW_DEV_DEFAULTS', 'true'], ['ALLOW_INSECURE', 'true'], ['COOKIE_SECURE', 'false'], ['EMAIL_VERIFICATION', 'false'], ['NODE_ENV', 'development'], ['NODE_TLS_REJECT_UNAUTHORIZED', '0'], ['MOCK_AUTH', 'true'], ['CAPTCHA_ENABLED', 'False'], ['ENABLE_SSRF_GUARD', 'false'],
+  ['ENABLE_APOLLO_SANDBOX', 'true'], ['GRAPHQL_INTROSPECTION', 'true'], ['ENABLE_PLAYGROUND', '1'], ['DISABLE_INTROSPECTION', 'false'], ['DEV_MODE', 'true'], ['DEBUG', '1'], ['DEMO_LOGIN', 'true'], ['NO_SANDBOX', 'true'],
 ];
 const FINE: [string, string][] = [
   ['AUTH_ENABLED', 'true'], ['AUTH_DISABLED', 'false'], ['RATE_LIMIT_MAX', '100'], ['AUTH_SECRET', 'trimates-made-up-0123456789abcdef'], ['SALES_ENABLED', 'false'], ['DB_SSL', 'false'], ['SMTP_SECURE', 'false'], ['MINIO_USE_SSL', 'false'],
   ['NODE_ENV', 'production'], ['LOG_LEVEL', 'info'], ['AUTHOR', 'off'], ['CORS_ORIGIN', 'http://localhost:3000'],
+  ['ENABLE_APOLLO_SANDBOX', 'false'], ['DISABLE_PLAYGROUND', 'true'], ['PAY_SANDBOX', 'true'], ['CODE_SANDBOX_ENABLED', 'true'], ['CODE_SANDBOX_ENABLED', 'false'], ['DEBUG', 'app:*'], ['DEMO_PASSWORD', 'x'], ['DISABLE_BACKGROUND', '1'],
 ];
 
 describe('a setting that would make the copy weaker than the app', () => {
@@ -25,7 +27,19 @@ describe('a setting that would make the copy weaker than the app', () => {
     expect([madeUpValue('AUTH_ENABLED', []), madeUpValue('DISABLE_AUTH', []), madeUpValue('SALES_ENABLED', [])]).toEqual(['true', 'false', 'false']);
   });
 
+  it('is never turned on where only its name says it opens something, though the project may', () => {
+    for (const n of ['PAY_SANDBOX', 'SKIP_MIGRATIONS', 'ALLOW_SIGNUP', 'MOCK_PAYMENTS', 'DISABLE_BACKGROUND']) expect([n, weakens(n, 'true'), mayChoose(n, 'true'), mayChoose(n, 'false'), switchValue(n) ?? 'false']).toEqual([n, false, false, true, 'false']);
+    expect([mayChoose('DISABLE_INTROSPECTION', 'true'), mayChoose('SALES_ENABLED', 'true')]).toEqual([true, true]);
+    expect(['BYPASS_TOKEN', 'MOCK_API_URL', 'DEMO_PASSWORD', 'USE_FILE'].map(switchValue)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('is no address of a stand-in that takes anyone’s word for who they are', () => {
+    expect([weakens('FIREBASE_AUTH_EMULATOR_HOST', '127.0.0.1:9099'), weakensInGuest('FIREBASE_AUTH_EMULATOR_HOST', '127.0.0.1:9099'), placeholder('FIREBASE_AUTH_EMULATOR_HOST', [])]).toEqual([true, true, undefined]);
+    expect(moreFor('FIREBASE_AUTH_EMULATOR_HOST must be a valid URL', {}, {}, { reshaped: new Set(), spared: true })).toEqual({});
+  });
+
   it('is told by one rule in both places', () => {
+    for (const n of ['PAY_SANDBOX', 'SKIP_MIGRATIONS', 'DEV_MODE', 'BYPASS_TOKEN', 'USE_CACHE', 'AUTH_ENABLED', 'PLAIN']) expect([n, switchInGuest(n), mayInGuest(n, 'true')]).toEqual([n, switchValue(n), mayChoose(n, 'true')]);
     for (const [n, v] of [...WEAK, ...FINE]) expect([n, inGuest(n), weakensInGuest(n, v)]).toEqual([n, strongValue(n), weakens(n, v)]);
   });
 

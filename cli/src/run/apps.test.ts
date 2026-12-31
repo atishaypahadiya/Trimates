@@ -1043,6 +1043,43 @@ describe('the settings an app checks before it starts', () => {
     expect(app.reaches).toEqual([{ host: 'files.shop-data.net', file: 'load.js', line: 1 }]);
   });
 
+  it('gives the app its own address in the VM where its files leave the address to whoever runs it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'a.js': "new URL(process.env.SHOP_URL ?? 'http://localhost:4000');\napp.listen(4000);\n",
+      Dockerfile: 'FROM node:22\nWORKDIR /app\nCOPY . .\nEXPOSE 4000\nCMD ["node", "a.js"]\n',
+      'compose.yaml': 'services:\n  shop:\n    build: .\n    environment:\n      SHOP_URL: https://${SHOP_DOMAIN}\n      PEER_URL: https://${PEER_DOMAIN}\n',
+    }), '', {}));
+    expect([app.docker!.env, app.chosen]).toEqual([{ SHOP_URL: 'http://127.0.0.1:4000' }, ['SHOP_URL']]);
+  });
+
+  it('fills a setting put together from others once they have a value, and never with a secret', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'FILES_URL=https://${REGION}.files.example\nREGION=eu\nHOOK_URL=https://a.example/${HOOK_SECRET}\nHOOK_SECRET=x\n',
+      'a.js': 'app.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toMatchObject({ FILES_URL: 'https://eu.files.example', HOOK_URL: 'http://127.0.0.1:9/' });
+  });
+
+  it('leaves unset a switch any text turns on, a number, and what an example only describes', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'DISABLE_AUTH=true\nSKIP_LOGIN=false\nFIREBASE_AUTH_EMULATOR_HOST=localhost:9099\nENABLE_APOLLO_SANDBOX=false\nLEVEL=<error|warn>\nNOTICE_NO_OPEN=\n',
+      'a.js': 'if (!process.env.DISABLE_AUTH) guard();\nif (!process.env.SKIP_LOGIN) guard();\nif (!process.env.NOTICE_NO_OPEN) open();\nconst on = process.env.ENABLE_APOLLO_SANDBOX === "true";\nconst ms = Number(process.env.EXIT_AFTER_MS);\nprocess.env.PGSSLMODE = "no-verify";\n// process.env.IN_A_COMMENT\nuse(process.env.NEEDED);\napp.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toEqual({ ENABLE_APOLLO_SANDBOX: 'false', NEEDED: madeUpValue('NEEDED', []) });
+  });
+
+  it('gives a file where the code opens one, in place of a sample’s word for it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'FIREBASE_ACCOUNT_KEY=/path/to/key.json\nDATA_DIR=./data\n',
+      'a.js': 'admin.credential.cert(JSON.parse(fs.readFileSync(process.env.FIREBASE_ACCOUNT_KEY)));\nfs.mkdirSync(process.env.DATA_DIR);\napp.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toEqual({ DATA_DIR: './data', FIREBASE_ACCOUNT_KEY: 'file:google' });
+  });
+
   it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {
     const files = { 'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }), 'a.js': 'app.listen(1);\n' };
     const fly = { 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
