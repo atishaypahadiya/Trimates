@@ -36,6 +36,8 @@ import type { Prover, ToolContext } from './types.js';
 import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
 import { type AccountsInput, type AccountsMade, readAccounts } from '../run/accounts.js';
 import { type Counted, type CountInput, readCount } from '../run/count.js';
+import { needsMail, recipeForPlans } from '../run/mail.js';
+import { type Plan, type PlanResult, type PlansInput, readPlans } from '../run/plan.js';
 
 export const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
@@ -203,14 +205,14 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; count?: string; accounts?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; count?: string; accounts?: string; plans?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // What a VM where no fix is judged also does with its own database and its own accounts.
 function inCopy(recipe: AppRecipe, counting: CountInput | undefined, people: AccountsInput | undefined) {
   const own = recipe.services?.includes('postgres') && (counting?.routes.length || people);
   return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && counting?.routes.length ? { count: counting } : {}), ...(people ? { accounts: people } : {}) };
 }
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, counting?: CountInput, people?: AccountsInput): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, counting?: CountInput, people?: AccountsInput, plans?: PlansInput): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -234,7 +236,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   let checksBegan: number | undefined;
   const onStage = (s: VmStage) => {
     if (s === 'checks' || s === 'count') checksBegan ??= Date.now();
-    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : 'checking the fix') : STEP_SAID[s]}`);
+    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : name.startsWith('plans-') ? 'trying the problems' : 'checking the fix') : STEP_SAID[s]}`);
   };
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
@@ -248,7 +250,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : inCopy(recipe, counting, people)), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : plans ? { plans } : inCopy(recipe, counting, people)), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
@@ -297,7 +299,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
   const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.
@@ -568,6 +570,33 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
   const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
   return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(count ? { count } : {}), ...(accounts ? { accounts } : {}), probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+}
+
+// Plans tried on a copy of their own, once a first copy has shown that and how the app starts: only that one looks for
+// other ways to start it.
+export async function tryPlans(plans: Plan[], routes: string[], located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext): Promise<PlanResult[]> {
+  const dir = proving.app?.dir ?? rel;
+  const committed = commitFiles(wt.path, wt.head);
+  const none = (why: string) => readPlans(undefined, { plans, routes, held: () => undefined, files: committed ?? { files: [], read: () => undefined }, say: (s) => s, notStarted: why });
+  if (proving.notUp) return none(proving.notUp);
+  if (!committed) return none('git could not give the files of the app');
+  const { ours } = doubtsAbout(proving, committed, dir);
+  const { recipe, why: noMail } = recipeForPlans(proving.recipe ?? guessRecipe(folder, proving.start), ours, plans);
+  proving.made ??= [];
+  const on = { ...proving, recipe };
+  const copy = await tryCopy(on, wt, folder, rel, name, ctx, located, undefined, undefined, undefined, undefined, { plans, routes });
+  if ('error' in copy) return none(copy.error);
+  const other = startedApp(on, folder, rel, copy.seen);
+  if (other) return none(other);
+  const got = await readPlans(copy.plans, { plans, routes, held: heldOf(copy, on, wt, dir), files: ours, say: shownAsOnMac(folder, located, copy.report, ctx.env) });
+  return got.map((r, i): PlanResult => {
+    const parts = r.parts.map((p) => {
+      if (copy.lacking && p.state === 'refuted') return { ...p, state: 'none' as const, kind: 'not-started' as const, said: `${p.said}; but the app answered in the VM ${copy.lacking}, so that proves nothing` };
+      return noMail && p.state === 'none' && needsMail([plans[i]!]) ? { ...p, said: noMail } : p;
+    });
+    const refuted = r.state === 'refuted' && parts.some((p) => p.state !== 'refuted');
+    return { ...r, parts, ...(refuted ? { state: 'none' as const } : {}) };
+  });
 }
 
 // Where to look for how the apps start: the commit head of the repository at root, or files that stand in for it, the
