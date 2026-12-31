@@ -244,10 +244,43 @@ class Follow {
     return null;
   }
 
+  // What a class is handed and keeps: constructor(private readonly users:
+  // UsersService), or a field written with its class.
+  held(within, name) {
+    const { ctx, range: [a, b] } = within;
+    const { tokens } = ctx;
+    for (let i = a + 1; i < b; i++) {
+      const inside = isName(tokens[i], 'constructor') && isPunct(tokens[i + 1], '(') ? closing(tokens, i + 1) : 0;
+      for (let k = inside ? i + 2 : i; k < (inside || i + 1); k++) {
+        if (!isName(tokens[k], name) || dot(tokens[k - 1]) || !isPunct(tokens[k + 1], ':') || tokens[k + 2]?.type !== 'name') continue;
+        if (inside && !isName(tokens[k - 1], ['private', 'public', 'protected', 'readonly'])) continue;
+        const def = this.define(ctx, tokens[k + 2].value);
+        return def?.cls || def?.ext ? def : null;
+      }
+      if (inside) { i = inside; continue; }
+      if (opens(tokens[i])) { const c = closing(tokens, i); if (c < 0) return null; i = c; }
+    }
+    return null;
+  }
+
+  // The class around token i of a file.
+  classAround(ctx, i) {
+    ctx.names ??= readNames(ctx);
+    let best = null;
+    for (const d of ctx.names.values()) if (d.cls && d.range[0] < i && i < d.range[1] && (!best || d.range[0] > best.range[0])) best = d;
+    return best && { ctx, ...best };
+  }
+
   // What a call runs, as define() says it.
   target(ctx, { chain }, within = null) {
     if (chain[0] === null) return null;
-    if (chain[0] === 'this') return within && chain.length === 2 ? this.member(within, chain[1]) : null;
+    if (chain[0] === 'this') {
+      if (!within || chain.length < 2) return null;
+      if (chain.length === 2) return this.member(within, chain[1]);
+      let on = this.held(within, chain[1]);
+      for (const key of chain.slice(2)) on = this.member(on, key);
+      return on;
+    }
     let def = this.define(ctx, chain[0]);
     for (const key of chain.slice(1)) def = this.member(def, key);
     // const guard = require('./guard'), where that file is module.exports = fn.
@@ -262,7 +295,7 @@ class Follow {
     if (ctx.had.has(key)) return ctx.had.get(key);
     const out = { bodies: [{ ctx, range: [a, b] }], packages: [], lost: [], cut: false };
     const seen = new Set([`${ctx.file}:${a}`]);
-    const queue = [{ ctx, range: [a, b], within, depth: 0 }];
+    const queue = [{ ctx, range: [a, b], within: within ?? this.classAround(ctx, a), depth: 0 }];
     while (queue.length) {
       const at = queue.shift();
       for (const c of callsIn(at.ctx.tokens, at.range[0], at.range[1])) {

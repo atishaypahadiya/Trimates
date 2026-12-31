@@ -106,6 +106,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `MOST` | `60` |  |
 | `WORK` | `2000` |  |
 
+## lib/nest-handlers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `FAR` | `5` | The handler of a route and the methods of the project it hands something of the request to, each written as if that were read there: [{ r, ctx }]. notes.drop(req.params.id) with drop(id) { ... delete({ where: { id } }) } is judged as ... delete({ where: { id: req.params.id } }). |
+
 ## lib/nest.js
 
 | Constant | Value | Comment in the source |

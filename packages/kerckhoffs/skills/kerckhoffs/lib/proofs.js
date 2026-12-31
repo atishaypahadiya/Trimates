@@ -58,9 +58,9 @@ export function eachFrom(a, b, find) {
 }
 
 const SESSIONS = /^(?:next-auth|@auth\/|@clerk\/|@supabase\/|better-auth|iron-session|lucia|@workos-inc\/authkit|@kinde-oss\/|@auth0\/|@stackframe\/|supertokens)/;
-const TOKENS = /^(?:jsonwebtoken|jose|@tsndr\/cloudflare-worker-jwt|firebase-admin|google-auth-library|paseto)/;
+const TOKENS = /^(?:@nestjs\/jwt|jsonwebtoken|jose|@tsndr\/cloudflare-worker-jwt|firebase-admin|google-auth-library|paseto)/;
 const GIVES = /^(?:auth|getToken|getServerSession|getSession|currentUser|getUser|getAuth|validateRequest|validateSession|withAuth|getIronSession|verifySession|unstable_getServerSession|getClaims)$/;
-const CHECKS = /^(?:verify|jwtVerify|verifyIdToken|verifySessionCookie|decrypt|jwtDecrypt|unsealData)$/;
+const CHECKS = /^(?:verify|verifyAsync|jwtVerify|verifyIdToken|verifySessionCookie|decrypt|jwtDecrypt|unsealData)$/;
 const STORES = /^(?:findUnique|findFirst|findOne|findById|findByPk|get|query|execute|first|one|oneOrNone|single|maybeSingle|hget|select|from|getSession|validateSession)$/;
 
 // The parts of a condition that each, by itself, make the refusal happen: null
@@ -117,7 +117,7 @@ function namesCaller(follow, ctx, [a, b], depth = 0) {
   const { tokens } = ctx;
   for (let k = a; k <= b; k++) if (SET_HERE(tokens, k) && !dot(tokens[k - 1]) && !pickedByCaller(follow, ctx)) return true;
   return callsIn(tokens, a, b).some((c) => {
-    const def = follow.target(ctx, c);
+    const def = follow.target(ctx, c, follow.classAround(ctx, a));
     if (!settles(follow, ctx, c, def)) return false;
     if (def?.ext) return givesSession(def.ext, c.name) || TOKENS.test(def.ext) && CHECKS.test(c.name);
     if (!def && madeByLibrary(follow, ctx, c)) return true;
@@ -185,7 +185,7 @@ function pickedByCaller(follow, ctx) {
   kept.set(project, got);
   return got;
 }
-const verifies = (follow, ctx, [a, b]) => callsIn(ctx.tokens, a, b).some((c) => { const def = follow.target(ctx, c); return def?.ext ? givesSession(def.ext, c.name) || TOKENS.test(def.ext) && CHECKS.test(c.name) : def?.range ? once(follow, 'names', def.ctx, def.range, () => givesOne(follow, def)) : CHECKS.test(c.name) && c.chain.length > 1 || c.name === 'getUser' && c.chain.at(-2) === 'auth'; });
+const verifies = (follow, ctx, [a, b]) => callsIn(ctx.tokens, a, b).some((c) => { const def = follow.target(ctx, c, follow.classAround(ctx, a)); return def?.ext ? givesSession(def.ext, c.name) || TOKENS.test(def.ext) && CHECKS.test(c.name) : def?.range ? once(follow, 'names', def.ctx, def.range, () => givesOne(follow, def)) : CHECKS.test(c.name) && c.chain.length > 1 || c.name === 'getUser' && c.chain.at(-2) === 'auth'; });
 // const SESSIONS = { ... }, written at the top of its file and looked up by what was sent.
 function isTable(tokens, name) {
   const k = tokens.findIndex((t, i) => isName(t, name) && isName(tokens[i - 1], ['const', 'let', 'var']));
@@ -349,6 +349,7 @@ function byLayers(follow, { r, home, uses, layer = null }, prove) {
 }
 // The middleware.ts whose matcher covers a route: each way out of it that lets a request on.
 function byNext(follow, r, kind, test) {
+  if (r.guard?.signedIn && kind === 'strangers') return { proof: true, at: { file: r.file, line: r.line }, says: 'a guard in front of it refuses a caller nobody knows' };
   const file = r.kind === 'route' && r.middleware?.find((m) => m.file)?.file;
   const ctx = file ? follow.at(file) : null;
   const def = ctx && (follow.exported(ctx, 'middleware') ?? follow.exported(ctx, 'proxy') ?? follow.exported(ctx, 'default'));
@@ -391,6 +392,7 @@ export function callerFor(follow, { r, ctx, home, uses, layer = null }, w) {
   if (own) return own;
   const here = { file: home.file, line: r.line };
   if (layers.some(asksWho)) return seems(here, 'a layer in front of it looks like a check of who is calling, and that it refuses a stranger was not followed');
+  if (r.guard?.behind) return seems(here, r.guard.behind === 'key' ? 'a guard in front of it asks for a key, and who has that key could not be told' : `${r.guard.names[0] ?? 'a guard'} stands in front of it, and whom it turns away was not read`);
   const named = middlewareOf(r, uses).find((m) => authMiddleware(m.name));
   if (named) return seems({ file: home.file, line: named.line ?? r.line }, `${named.name} runs before it and sounds like a check of who is calling, and what it does was not followed`);
   if (authenticatedAt(r, uses, ctx.tokens, w) || callerKnown(follow, ctx, from, w)) return seems(here, 'it looks as if it asks who is calling first, and that a stranger is refused was not followed to the end');
@@ -559,6 +561,7 @@ function holdsBack(c) {
 }
 // Whether tries are counted and turned away in front of a route.
 export function limitFor(follow, { r, home, uses }) {
+  if (r.guard?.limit) { const at = { file: home.file, line: r.line }; return r.guard.limit === 'sure' ? { proof: true, at, says: '@nestjs/throttler counts the requests in front of it and refuses more' } : seems(at, 'a guard in front of it looks like a limit, and that it counts and refuses was not followed'); }
   const layers = layersOf(follow, home, r, uses);
   const front = byLayers(follow, { r, home, uses }, (l) => { const p = alone(l) && l.packages.find((c) => COUNTER.test(c.spec ?? '') && holdsBack(c)); return p ? { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} counts the requests in front of it` } : null; });
   if (front) return front;
@@ -629,6 +632,7 @@ export function adminFor(follow, { r, ctx, home, uses }, w, named, anyRole = fal
     return got && !got.roles && on ? { ...got, roles: words(on.ctx.tokens, ...on.range) } : got;
   });
   const got = front ?? refusesOthersBut(follow, ctx, r.handler.from, w);
+  if (!got && r.guard?.admin) return seems({ file: home.file, line: r.line }, 'a mark on it asks for an administrator, and that its guard refuses the others was not followed');
   if (got) return anyRole || !got.group && got.roles?.length && got.roles.every((x) => RUNS_IT.test(x)) ? got
     : seems(got.at, `it asks for a role${got.roles?.length ? ` (${got.roles.slice(0, 3).join(', ')})` : ''}${got.group ? ' in a team or an organisation' : ''}, and whether only those who run the place have it was not seen`);
   return null

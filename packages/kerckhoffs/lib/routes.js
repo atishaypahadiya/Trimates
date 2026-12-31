@@ -32,6 +32,8 @@ import { decode, Plain } from './isolate.js';
 import { tokenize, closing, parts, isName, isPunct, source } from './js.js';
 import { readNext, middlewareFor, covers } from './next.js';
 import { apps } from './app/index.js';
+import { isAside } from './aside.js';
+import { readNest } from './nest-handlers.js';
 import { registers } from './registers.js';
 import { joined, mountsOf } from './mounts.js';
 
@@ -87,7 +89,12 @@ export function readJs(root, file, notes = null) {
   if (taken) TAKEN.set(tokens, taken);
   HOME.set(tokens, { root, file });
   const next = readNext(file, tokens);
-  if (!next) return { text, tokens };
+  if (!next) {
+    const nest = /@nestjs\//.test(text) && !isAside(file) ? readNest(root, file, tokens, () => jsFiles(root)) : null;
+    if (!nest) return { text, tokens };
+    NEXT.set(nest.tokens, nest.routes);
+    return { text, tokens: nest.tokens };
+  }
   const mw = next.project === null ? null : middlewareFor(root, next.project);
   if (mw?.note && notes && !notes.includes(mw.note)) notes.push(mw.note);
   const routes = next.routes.map((r) => ({
@@ -425,7 +432,7 @@ export function insideCallerIf(tokens, from, w) {
 // Whether a route is authenticated before body index w: by middleware, by a
 // guard at the handler's top level before w, or inside an if (caller) block.
 export function authenticatedAt(r, uses, tokens, w) {
-  if (middlewareOf(r, uses).some((m) => authMiddleware(m.name))) return true;
+  if (r.guard?.signedIn || middlewareOf(r, uses).some((m) => authMiddleware(m.name))) return true;
   if (!r.handler) return true; // not read: never judged
   const g = guardAt(tokens, r.handler.from, r.handler.to);
   if (g >= 0 && g < w) return true;

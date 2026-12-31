@@ -140,6 +140,7 @@ export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
     if (!read) return;
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     for (const r of routes) {
+      if (r.kind === 'nest') continue;
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
       const row = { method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' };
       if (r.unplaced) lost.push({ ...row, why: r.unplaced });

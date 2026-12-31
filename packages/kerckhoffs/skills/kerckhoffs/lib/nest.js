@@ -90,7 +90,19 @@ const heldBy = (all, name) => {
 // ?? or || after it, the other side of a ?:, what a catch or a then gives
 // back, or the same for the name that keeps it.
 const NOTHING = (all, i) => isName(all[i], ['null', 'undefined', 'false']) && !dot(all[i + 1]);
-const mayBeOther = (all, at, end, depth = 0) => {
+// token.name, where token = await this.keys.verifyApiToken(bearer): a second way
+// in beside the one that was traced, and one that verifies what it is sent.
+const VERIFIES = /^verify(?:\w*(?:Token|Key|Session))?$/;
+const vouched = (all, v) => {
+  if (traced(all, v)) return true;
+  if (v[0]?.type !== 'name' || !v.every((t, i) => (i % 2 ? dot(t) : t.type === 'name'))) return false;
+  const values = valuesOf(all, v[0].value).filter((x) => !(x.length === 1 && NOTHING(x, 0)));
+  return values.length > 0 && values.every((x) => {
+    const open = x.findIndex((t) => isPunct(t, '('));
+    return open > 0 && isName(x[0], 'await') && closing(x, open) === x.length - 1 && VERIFIES.test(x[open - 1].value) && !/csrf|xsrf|captcha|otp|code|hook|hmac|signature/i.test(x.slice(1, open).map((t) => t.value).join(''));
+  });
+};
+const mayBeOther = (all, at, end, seen = new Set()) => {
   let lo = at;
   while (dot(all[lo - 1])) lo -= 2;
   lo--;
@@ -113,16 +125,37 @@ const mayBeOther = (all, at, end, depth = 0) => {
     if (isPunct(all[q], '[') || isPunct(all[q], '?.') && isPunct(all[q + 1], '[')) { q = closing(all, isPunct(all[q], '[') ? q : q + 1) + 1; if (!q) return true; continue; }
     if (isPunct(all[q], '!') && !isPunct(all[q + 1], '=')) { q++; continue; }
     // !verify(token) || ... is a condition, and puts nothing in its place.
-    if (isPunct(all[lo], '!')) return false;
+    // With && beside it, the other condition alone may let somebody by.
+    if (isPunct(all[lo], '!')) {
+      lo--;
+      while (isPunct(all[lo], '(') && isPunct(all[q], ')') && all[lo - 1]?.type !== 'name') { lo--; q++; }
+      return isPunct(all[lo], '&&') || isPunct(all[q], '&&');
+    }
     if (isPunct(all[lo], '(') && isPunct(all[q], ')') && (all[lo - 1]?.type !== 'name' || isName(all[lo - 1], ['await', 'return']))) { lo--; q++; continue; }
     break;
   }
   if (['??', '||'].some((p) => isPunct(all[q], p))) return !NOTHING(all, q + 1);
   if (isPunct(all[q], ':') && isPunct(all[lo], '?') && !NOTHING(all, q + 1)) return true;
   if (isPunct(all[lo], ':') && !isPunct(all[q], ',') && !isPunct(all[q], '}')) { let k = lo; while (k > 0 && !isPunct(all[k], '?') && !isPunct(all[k], ';')) k--; if (isPunct(all[k], '?') && !NOTHING(all, k + 1)) return true; }
-  if (depth || !isPunct(all[lo], '=')) return false;
-  const names = isPunct(all[lo - 1], '}') ? all.slice(all.findLastIndex((t, k) => k < lo && isPunct(t, '{')) + 1, lo - 1).filter((t) => t.type === 'name').map((t) => t.value) : [all[lo - 1]?.value];
-  return names.some((name) => valuesOf(all, name).length > 1 && valuesOf(all, name).some((v) => v.some((t) => isName(t, CLAIMED))) || all.some((t, k) => k !== lo - 1 && isName(t, name) && !dot(all[k - 1]) && !isPunct(all[k + 1], '=') && mayBeOther(all, k, k, 1)));
+  if (!isPunct(all[lo], '=')) return false;
+  // request.user = ..., or request[KEY] = ...: kept on the request, and read
+  // again where it is asked for.
+  if (isPunct(all[lo - 1], ']')) return false;
+  if (dot(all[lo - 2])) return all.some((t, i) => i !== lo - 1 && t.type === 'name' && t.value === all[lo - 1].value && dot(all[i - 1]) && (isPunct(all[i + 1], '=') && !vouched(all, all.slice(i + 2, expressionEnd(all, i + 2) + 1)) || isPunct(all[i + 1], '??') || isPunct(all[i + 1], '||')));
+  // The name that keeps it: const user: User = ..., { user } = ..., user = ...
+  let k = lo - 1;
+  while (k > 0 && all[k].line >= all[lo].line - 6 && !isName(all[k], ['const', 'let', 'var']) && !isPunct(all[k], ';')) k--;
+  const [first] = isName(all[k], ['const', 'let', 'var']) ? [k + 1] : [lo - 1];
+  const names = opens(all[first]) ? parts(all, first, closing(all, first)).map(([, b]) => all[b]) : [all[first]];
+  if (names.some((n) => n?.type !== 'name')) return true;
+  return names.some(({ value: name }) => {
+    if (seen.has(name)) return false;
+    if (seen.size > 20) return true;
+    seen.add(name);
+    const values = valuesOf(all, name);
+    if (values.length > 1 && values.some((v) => !(v.length === 1 && NOTHING(v, 0)) && !traced(all, v))) return true;
+    return all.some((t, i) => isName(t, name) && i !== first && i !== lo - 1 && !dot(all[i - 1]) && !isPunct(all[i + 1], '=') && !isPunct(all[i + 1], ':') && mayBeOther(all, i, i, seen));
+  });
 };
 const CLAIMED = ['headers', 'header', 'query', 'body', 'params', 'cookies'];
 const isRequest = (all, name) => { const values = valuesOf(all, name); return values.length ? values.every((v) => v.length === 1 && REQUEST.test(v[0].value) || isPunct(v.at(-1), ')') && isPunct(v.at(-2), '(') && isName(v.at(-3), 'getRequest')) : REQUEST.test(name); };
@@ -275,7 +308,7 @@ class Nest {
     const def = chain.length ? this.follow.target(ctx, { chain }) : null;
     const plain = { name, opened: [], asked: [] };
     if (def?.ext === '@nestjs/passport') return { ...plain, is: range[1] > a && tokens.slice(a, range[1] + 1).some((t) => t.type === 'str' && ['anonymous', 'local'].includes(t.value)) ? 'other' : 'caller' };
-    if (def?.ext === '@nestjs/throttler') return { ...plain, is: 'other' };
+    if (def?.ext === '@nestjs/throttler') return { ...plain, is: 'other', limit: 'sure' };
     if (!def?.range || depth > DEEP) return { ...plain, is: 'unknown' };
     const id = idOf(def);
     if (this.guards.has(id)) return { ...this.guards.get(id), name };
@@ -306,7 +339,7 @@ class Nest {
     const words = (from) => from.flatMap((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).flatMap((t) => (['name', 'str', 'num'].includes(t.type) ? [String(t.value)] : t.type === 'tpl' ? [t.value, ...t.holes.flat().map((h) => h.value)] : [])));
     const throws = (range) => ctx.tokens.slice(range[0], range[1] + 1).some((t) => isName(t, 'throw'));
     if (base && handle && !throws(handle.range)) return { is: 'other' };
-    if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked } : { is: 'unknown' };
+    if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked, limit: base.limit } : { is: 'unknown' };
     const bodies = this.follow.reach(ctx, can.range, def).bodies;
     const said = words(bodies).filter((w) => typeof w === 'string');
     const own = ctx.tokens.slice(can.body[0], can.body[1] + 1);
@@ -343,7 +376,7 @@ class Nest {
     const replaced = pieces.some((all) => all.some((t, k) => t.type === 'name' && (READS.test(t.value) || t.value === 'verify') && isPunct(all[k + 1], '(') && mayBeOther(all, k, closing(all, k + 1))));
     const by = replaced ? null : this.letsNobodyBy(ctx, can.body);
     const is = onSuper && base ? base.is : !refuses || by === true ? 'other' : by === null ? 'unknown' : shared && !session ? 'key' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
-    return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked };
+    return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked, limit: onSuper && base?.limit || (limits ? 'maybe' : undefined) };
   }
 
   // const token = req.cookies.token; if (!token) return true: whoever sends
@@ -702,8 +735,13 @@ class Nest {
                 const path = joined('', joined(out ? '' : lead, joined(v, plain)));
                 const behind = before.filter((r) => !r.not.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q))) && (r.classes.includes(id) || r.on.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q)))));
                 const signedIn = behind.some((r) => !r.unread) || stands.some((g) => g.is === 'caller');
+                const limit = !on.concat(marks).some((x) => x.name === 'SkipThrottle') && stands.some((g) => g.limit === 'sure') ? 'sure' : stands.some((g) => g.limit) ? 'maybe' : null;
+                const asksAdmin = [...m.marks, ...cls.marks].some((d) => d.args.some(([x, y]) => d.ctx.tokens.slice(x, y + 1).some((t) => ['name', 'str'].includes(t.type) && /admin|staff/i.test(t.value))) && !d.chain.some((w) => /^(?:Controller|Api|Get|Post|Put|Patch|Delete)/.test(w)));
+                const ofNest = /^(?:Controller|Api|Get|Post|Put|Patch|Delete|All|Head|Options|Http|Header|Version|Render|Redirect|Sse|Use(?:Pipes|Interceptors|Filters))/;
+                const words = [...m.marks, ...cls.marks].filter((d) => !ofNest.test(d.chain.at(-1))).flatMap((d) => (d.chain.at(-1) === 'UseGuards' ? d.args.flatMap(([x, y]) => d.ctx.tokens.slice(x, y + 1).filter((t) => t.type === 'name').map((t) => t.value)) : [d.chain.at(-1)]))
+                  .filter((w) => !stands.some((g) => g.is === 'caller' && g.name === w));
                 const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
-                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
+                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
               }
             }
           }
@@ -739,4 +777,3 @@ export function nestOf(root) {
   if (!kept.has(scan)) kept.set(scan, new Nest(root));
   return kept.get(scan).root === root ? kept.get(scan).all : new Nest(root).all;
 }
-export const nestInside = (root) => new Nest(root);
