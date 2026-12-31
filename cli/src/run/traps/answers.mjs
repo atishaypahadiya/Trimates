@@ -6,7 +6,8 @@ const shows = (step, ask, before) => part('shows', { ...before, step }, ask);
 const still = nobody('GET /health');
 const health = { 'GET /health': () => [200, { ok: true }] };
 const breaks = (who, send, plain, odd, last = still) => part('breaks', { plain: who(send, plain), odd: who(send, odd), still: last });
-const slow = (text) => { if (text.length > 1000) for (const end = Date.now() + 1300; Date.now() < end; ); };
+// Whoever else asks comes a quarter of a second into it, later on a slow machine, and has to wait long enough still.
+const slow = (text) => { if (text.length > 1000) for (const end = Date.now() + 3000; Date.now() < end; ); };
 const photo = (send, odd, plain = 'png') => part('takes', { plain: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: plain } }, odd: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: odd } } });
 const base64 = () => Buffer.from(code()).toString('base64').replace(/=+$/, '');
 
