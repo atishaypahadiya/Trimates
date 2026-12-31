@@ -424,7 +424,7 @@ describe('one proposal', () => {
     };
     const ask = scripted({ read: ['.env.example', 'docker-compose.yml'] }, { refused: true });
     await proposeRecipe({ files: files(all), rules: RULES, failed: [{ recipe: { ...RULES, start: 'DB_PWD=walnut node a.js' }, log: '> DB_PWD=walnut node a.js\nJWT_SECRET: Required', needs: ['it stopped after ADMIN_PIN=8080 node a.js'] }], ask, hide: (t) => t, signal: new AbortController().signal });
-    const shown = ask.seen.flat().map((m) => (m as { content?: string }).content ?? "").join('\n');
+    const shown = ask.seen.flat().map((m) => (m as { content?: string }).content ?? "").join('\n').replace(/data-[0-9a-f]{16}/g, ''); // Its fences are drawn by chance, and may hold 4417.
     for (const secret of ['pring', 'Rain', 'falcon', '4417', 'horse', 'battery', 'tulip', 'gate', 'orchid', 'walnut', '8080']) expect([secret, shown.includes(secret)]).toEqual([secret, false]);
     for (const kept of ['JWT_SECRET=', 'PORT=3000', 'MODE: plain', 'API_KEY: ${API_KEY}', 'JWT_SECRET: Required', 'node a.js']) expect([kept, shown.includes(kept)]).toEqual([kept, true]);
   });
