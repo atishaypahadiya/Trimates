@@ -1,9 +1,11 @@
 // The form a setting needs, where its example file shows it: in a comment about it, or in its sample value.
 // The VM makes a throwaway value of that form (vmrun/guest/start.mjs); nothing here is a value.
-// text:32:fk_ is 32 characters that start with fk_; rsa-private and rsa-public are the two halves of one pair.
-export type Shape = 'pem' | 'pem-base64' | 'uuid' | 'url' | 'email' | 'number' | `number:${number}` | `base64:${number}` | `hex:${number}` | `text:${number}` | `text:${number}:${string}` | `${'rsa' | 'ec'}-${'private' | 'public'}${'' | '-base64'}`;
+// text:32:fk_ is 32 characters that start with fk_; rsa-private and rsa-public are the two halves of one pair, and
+// so are vapid-private and vapid-public, in the raw form web push takes. file: and folder are places in the VM: a file
+// it makes there of the kind the code reads, and an empty folder.
+export type Shape = 'pem' | 'pem-base64' | 'uuid' | 'url' | 'email' | 'number' | `number:${number}` | `base64:${number}` | `hex:${number}` | `text:${number}` | `text:${number}:${string}` | `${'rsa' | 'ec'}-${'private' | 'public'}${'' | '-base64'}` | `vapid-${'private' | 'public'}` | `file:${'google' | 'key' | 'cert' | 'empty'}` | 'folder';
 // The guest holds the same pattern (guest.sh), and the two are tested together.
-export const SHAPE = /^(?:pem|pem-base64|uuid|url|email|number(?::[1-9]\d{0,8})?|(?:base64|hex):[1-9]\d{0,2}|text:[1-9]\d{0,2}(?::[A-Za-z][A-Za-z0-9_.-]{0,11})?|(?:rsa|ec)-(?:private|public)(?:-base64)?)$/;
+export const SHAPE = /^(?:pem|pem-base64|uuid|url|email|number(?::[1-9]\d{0,8})?|(?:base64|hex):[1-9]\d{0,2}|text:[1-9]\d{0,2}(?::[A-Za-z][A-Za-z0-9_.-]{0,11})?|(?:rsa|ec)-(?:private|public)(?:-base64)?|vapid-(?:private|public)|file:(?:google|key|cert|empty)|folder)$/;
 
 // Long enough for any check that names no length, unless it says how long is too long.
 const LENGTH = 32;
@@ -129,3 +131,6 @@ export function choiceIn(name: string, text: string): string | undefined {
   const value = (member && valueOf(member)) ?? first(new RegExp(`[:=]\\s{0,20}${QUOTED}`), body);
   return value && PLAIN_VALUE.test(value) ? value : undefined;
 }
+
+// A setting that may hold a secret, by its name.
+export const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|AUTH|SESSION|SALT|DSN/i;

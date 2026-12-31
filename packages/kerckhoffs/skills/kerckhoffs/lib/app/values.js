@@ -27,8 +27,22 @@ export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= ne
 // What was found out of a value or a fact, kept on it: in weak maps, one for
 // each question, millions of values were mostly work for the collector. A copy
 // ({ ...v }) brings this along from what it was made of, and of tells.
-class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.held = null; this.near = null; this.clean = 0; this.hot = 0; this.hot2 = 0; this.proof = undefined; this.barren = false; } }
+class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.near = null; this.clean = 0; this.hot = 0; this.hot2 = 0; this.proof = undefined; this.barren = false; } }
 export const about = (v) => (v.about?.of === v ? v.about : (v.about = new About(v)));
+
+// Kept on a value by the number of the question that asked, one after another in
+// a short list: most values are asked a few of the hundreds there are, and an
+// array by those numbers is mostly holes, which a large project has no room for.
+const placeOf = (list, n, wide) => {
+  if (list) for (let i = 0; i < list.length; i += wide) if (list[i] === n) return i;
+  return -1;
+};
+const kept = (list, n) => { const i = placeOf(list, n, 2); return i < 0 ? undefined : list[i + 1]; };
+const keep = (list, n, v) => { const i = placeOf(list, n, 2); if (i < 0) list.push(n, v); else list[i + 1] = v; };
+// What was found stands until something is written, so what it held goes when it
+// is found again.
+const foundIn = (a, n) => { const i = placeOf(a.found, n, 3); return i >= 0 && a.found[i + 1] === moves ? i : -1; };
+const find = (a, n, held) => { const list = a.found ??= []; const i = placeOf(list, n, 3); if (i < 0) list.push(n, moves, held); else { list[i + 1] = moves; list[i + 2] = held; } };
 
 // A question of a value or a fact, answered once: the same facts stand at every
 // event of a trace, and a large project asks each of them millions of times.
@@ -37,7 +51,12 @@ export function once(ask) {
   const n = answers++;
   return (v) => {
     const known = about(v).known ??= [];
-    return n in known ? known[n] : (known[n] = ask(v));
+    const i = placeOf(known, n, 2);
+    if (i >= 0) return known[i + 1];
+    const said = ask(v);
+    // Asking may have asked this of the same value, and more besides.
+    keep(known, n, said);
+    return said;
   };
 }
 
@@ -408,7 +427,7 @@ export const touched = (at) => {
   if (at.stood) moves++;
   if (at.looked === era && (edits.at(-1) !== at || heeded === edits.length)) { edits.push(at); if (edits.length > 5000) afresh(); }
 };
-const stands = (at, n) => { (about(at).found ??= [])[n] = moves; at.stood = true; if (at.props) at.props.stood = true; };
+const stands = (at, n, held) => { find(about(at), n, held); at.stood = true; if (at.props) at.props.stood = true; };
 const OFTEN = 8;
 export function reaches(f, stop = null) {
   // about() has room for so many; one made for a single record, past them,
@@ -424,14 +443,14 @@ export function reaches(f, stop = null) {
   // values. One that does so often keeps its own under a number, as seeks() does.
   let again = 0;
   let mine = 0;
-  const none = (v) => (mine ? about(v).sought?.[n] === mine : !!(answersOf(v, since)[no] & bit));
-  const setNone = (v) => { if (mine) (about(v).sought ??= [])[n] = mine; else answersOf(v, since)[no] |= bit; };
-  const unset = (v) => { if (mine) (about(v).sought ??= [])[n] = 0; else answersOf(v, since)[no] &= ~bit; };
+  const none = (v) => (mine ? kept(about(v).sought, n) === mine : !!(answersOf(v, since)[no] & bit));
+  const setNone = (v) => { if (mine) keep(about(v).sought ??= [], n, mine); else answersOf(v, since)[no] |= bit; };
+  const unset = (v) => { if (mine) keep(about(v).sought ??= [], n, 0); else answersOf(v, since)[no] &= ~bit; };
   const renew = () => { if (mine || ++again > OFTEN) mine++; else since = ++clean; };
   const look = (v) => {
     if (none(v)) return false;
     const a = about(v);
-    if (a[yes] & bit || a.found?.[n] === moves) return true;
+    if (a[yes] & bit || foundIn(a, n) >= 0) return true;
     const asked = mine || since;
     let warm = null;
     const seen = new Set();
@@ -443,9 +462,9 @@ export function reaches(f, stop = null) {
       if (!at || typeof at !== 'object' || seen.has(at)) continue;
       const b = about(at);
       if (none(at)) { if (up) at.part = true; continue; }
-      const own = !!(b[yes] & bit) || b.found?.[n] !== moves && !!f(at);
+      const own = !!(b[yes] & bit) || foundIn(b, n) < 0 && !!f(at);
       if (own) b[yes] |= bit;
-      if (own || b.found?.[n] === moves) { for (let way = up; way; way = way.up) stands(way.at, n); return true; }
+      if (own || foundIn(b, n) >= 0) { for (let way = up; way; way = way.up) stands(way.at, n); return true; }
       seen.add(at);
       if (b[hot] & bit) (warm ??= []).push(at);
       if (stop?.(at)) continue;
@@ -570,7 +589,7 @@ export function first(v, f, stop = null) {
 const ROOM = 2e6;
 export function walked(stop) {
   const n = questions++;
-  let kept = [];
+  let walks = [];
   let held = 0;
   const walk = (v) => {
     const all = [];
@@ -578,17 +597,19 @@ export function walked(stop) {
     first(v, (w) => { all.push(w); w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
     const over = cut.times > before;
     cut.times = before;
-    if (held > ROOM) { for (const a of kept) a.near[n] = undefined; kept = []; held = 0; }
+    if (held > ROOM) { for (const a of walks) keep(a.near, n, undefined); walks = []; held = 0; }
     held += all.length;
     const a = about(v);
-    kept.push(a);
-    return ((a.near ??= [])[n] = { at: moves, n: 3, all, over });
+    walks.push(a);
+    const had = { at: moves, n: 3, all, over };
+    keep(a.near ??= [], n, had);
+    return had;
   };
   return (v, f) => {
     if (!v) return null;
     const a = about(v);
-    let had = a.near?.[n];
-    if (!had || had.at !== moves) { had = (a.near ??= [])[n] = { at: moves, n: 0, all: null, over: false }; }
+    let had = kept(a.near, n);
+    if (!had || had.at !== moves) { had = { at: moves, n: 0, all: null, over: false }; keep(a.near ??= [], n, had); }
     if (!had.all) { if (++had.n < 3) return first(v, f, stop); had = walk(v); }
     for (const w of had.all) if (f(w)) return w;
     if (had.over) cut.times++;
@@ -606,8 +627,8 @@ export function seeks(f, stop = () => false, whether = false) {
   let of = era;
   let done = 0;
   const renew = () => { of = era; done = edits.length; mine++; };
-  const none = (v) => about(v).sought?.[n] === mine;
-  const held = (v) => { const a = about(v); return a.found?.[n] === moves ? a.held[n] : null; };
+  const none = (v) => kept(about(v).sought, n) === mine;
+  const held = (v) => { const a = about(v); const i = foundIn(a, n); return i < 0 ? null : a.found[i + 2]; };
   const look = (v) => {
     if (!v || none(v)) return null;
     const had = whether && held(v);
@@ -634,24 +655,22 @@ export function seeks(f, stop = () => false, whether = false) {
       while (from.length < open.length) from.push(way);
     }
     if (hit) {
-      for (; whether && way; way = way.up) {
-        stands(way.at, n);
-        (way.at.about.held ??= [])[n] = hit;
-      }
-    } else if (asked === mine) for (const w of seen) { (w.about.sought ??= [])[n] = mine; w.looked = era; if (w.props) w.props.looked = era; }
+      for (; whether && way; way = way.up) stands(way.at, n, hit);
+    } else if (asked === mine) for (const w of seen) { keep(w.about.sought ??= [], n, mine); w.looked = era; if (w.props) w.props.looked = era; }
     return hit;
   };
   // first() gives up in a value too large, and so does this: a hit is only that
   // of v once first() comes to it too.
   const near = (v) => {
     const a = about(v);
-    if (a.near?.[n]?.at === moves) { if (a.near[n].over) cut.times++; return a.near[n].hit; }
+    const had = kept(a.near, n);
+    if (had?.at === moves) { if (had.over) cut.times++; return had.hit; }
     const before = cut.times;
     const hit = first(v, f, stop);
     const over = cut.times > before;
     // Given up on, it may be come to once what stands before it is less.
     if (whether && !hit) first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
-    if (whether) (a.near ??= [])[n] = { at: moves, hit, over };
+    if (whether) keep(a.near ??= [], n, { at: moves, hit, over });
     return hit;
   };
   return (v) => {
@@ -674,11 +693,11 @@ export function gathered(f, stop = null) {
   const n = questions++;
   return (v) => {
     const a = about(v);
-    if (a.found?.[n] === moves) return a.held[n];
+    const at = foundIn(a, n);
+    if (at >= 0) return a.found[at + 2];
     const out = [];
     first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; f(w, out); return false; }, stop);
-    (a.found ??= [])[n] = moves;
-    (a.held ??= [])[n] = out;
+    find(a, n, out);
     return out;
   };
 }

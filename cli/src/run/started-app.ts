@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { readGit } from '../tools/shell.js';
+import type { Answered } from './answered.js';
 
 // Which app a run started, and which app each finding is in. A finding may be proved or ruled out only when it is
 // in the app that was started: another app's headers say nothing of it. Folders are relative to the run's folder,
 // '' being the folder itself; started is why not when Trimates cannot tell.
-export type AppScope = { started: string | { why: string }; ownerOf: (file: string) => string };
+// answered: what it was that answered, which is not always a server.
+export type AppScope = { answered?: Answered; started: string | { why: string }; ownerOf: (file: string) => string };
 
 // What the VM saw answering on the app's port (vmrun/guest/guest.sh, listeners()), checked: every socket the
 // app's processes listen on, and those processes with their parents, each folder and argument as the guest read
@@ -337,6 +339,11 @@ function stepApp({ words, cwd }: Step, ctx: Ctx, depth: number): Opinion {
     return [...pkgs].find(([, p]) => p.name === x)?.[0];
   };
   const [program, ...args] = words;
+  // The form a Dockerfile gives a command of several steps.
+  if (/^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|ash)$/.test(program ?? '') && /^-[a-z]*c$/.test(args[0] ?? '')) {
+    if (args[1] === undefined || args[1].includes('$')) return { why: 'uses shell syntax Trimates does not follow' };
+    return depth >= 3 ? { why: TOO_MUCH } : startedBy(args[1], cwd, ctx, depth + 1);
+  }
   if (words.some((w) => SEVERAL.test(w))) return { why: 'starts more than one app' };
   if (program === 'yarn' && args[0] === 'workspace') {
     const app = args[1] === undefined ? undefined : byName(args[1]);

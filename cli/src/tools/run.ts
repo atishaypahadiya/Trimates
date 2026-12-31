@@ -19,6 +19,7 @@ import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
 import { routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
 import { appName } from '../run/started-app.js';
+import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { findingKey, type FindingTrail, recordedFindings, reuseProof, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
@@ -34,7 +35,7 @@ import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
-import { checksOf, COMMAND, findStarts, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -582,6 +583,7 @@ export const startRun: Tool = {
     let noProof: string | undefined;
     let appQuestion: string | undefined;
     let beside: string[] = [];
+    let skipped: { dir: string; why: string }[] = [];
     let savedRecipes: Record<string, SavedRecipe> = {};
     const kerckhoffs = runnable.find((p) => p.inspector === 'kerckhoffs');
     if (kerckhoffs && repo) {
@@ -589,7 +591,7 @@ export const startRun: Tool = {
       if (unread) plan.unread = unread;
       const starts = findStarts({ root: repo.root, head: repo.head, rel: repo.rel, target, project, scope, binary: kerckhoffs.path!, ...(given !== undefined ? { given } : {}), givenStarts, mostlyUnread: plan.unread?.mostly === true }, ctx);
       if ('error' in starts) return fail(starts.error);
-      ({ provings, noProof, appQuestion, beside, savedRecipes } = starts);
+      ({ provings, noProof, appQuestion, beside, skipped, savedRecipes } = starts);
     }
     const proving = provings[0];
     let fixing: Fixing | undefined;
@@ -660,7 +662,7 @@ export const startRun: Tool = {
     const remember = (p: Proving) => {
       const dir = p.app?.dir ?? repo!.rel;
       if (p.said) shown.push(p.said);
-      shown.push(...standInSaid(p));
+      shown.push(...standInSaid(p), ...fontsSaid(p));
       if (p.invented?.length) shown.push(`${p.app?.label ? `${p.app.label}: ` : ''}${inventedSaid(p.invented)}.`);
       if (p.save) worked[dir] = p.start;
       if (p.kept !== undefined) kept[dir] = p.kept ?? undefined;
@@ -728,7 +730,7 @@ export const startRun: Tool = {
       const salt = newSalt();
       const examples = examplesFor(folder, routes);
       const dirs = provings.map((p) => p.app!.dir);
-      const { groups, nowhere, order } = shareOut(read.findings, provings, rel);
+      const { groups, nowhere, order } = shareOut(read.findings, provings, rel, skipped);
       const idle = provings.filter((p) => !groups.has(p.app!.dir));
       if (idle.length) shown.push(`${names(idle.map((p) => appName(p.app!.dir)))} had no findings to prove, so ${idle.length === 1 ? 'it was' : 'they were'} not started.`);
       type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; lacking?: string; left: Left[]; brief?: PolicyBrief };
@@ -973,6 +975,19 @@ export const startRun: Tool = {
       }
     }
 
+    const tried = provings.filter((p) => p.answered || p.notUp);
+    const answered = tried.flatMap((p) => (p.answered ? [p.answered] : []));
+    const serverUp = answered.some(isServer);
+    if (answered.some((a) => !isServer(a))) {
+      const real = (dir: string) => !standsIn(dir, repo!.rel);
+      const down = [
+        ...provings.filter((p) => !p.answered && !p.app?.page && !p.app?.mayBe && real(p.app?.dir ?? '')).map((p) => ({ dir: p.app?.dir ?? repo!.rel, ...(p.notUp ? { why: p.notUp } : { idle: true as const }) })),
+        ...skipped.filter((s) => blockers([s]).length && real(s.dir)).map((s) => ({ dir: s.dir, why: s.why, idle: true as const })),
+      ];
+      const files = commitFiles(repo!.root, repo!.head);
+      shown.push(...answersSaid(answered, down, files && !serverUp ? spokenOf(files, repo!.rel) : []));
+    }
+
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? { inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.` });
     const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
@@ -989,7 +1004,7 @@ export const startRun: Tool = {
       target: what,
       summary: stopped ? 'stopped' : countsText(countOf(found)),
       detail: shown,
-      run: { plan, parts: done, ...(shown.length || fixNotes.length || continued.length ? { notes: [...continued, ...fixNotes, ...shown] } : {}), ...(compared ? { compared } : {}), ...(savedStart ? { savedStart } : {}), ...(stopped ? { stopped: { phase: stoppedIn, vms: proving?.made ?? [] } } : {}) },
+      run: { plan, parts: done, ...(shown.length || fixNotes.length || continued.length ? { notes: [...continued, ...fixNotes, ...shown] } : {}), ...(compared ? { compared } : {}), ...(savedStart ? { savedStart } : {}), ...(tried.length ? { started: serverUp, ...(answered.length ? { answered } : {}) } : {}), ...(stopped ? { stopped: { phase: stoppedIn, vms: proving?.made ?? [] } } : {}) },
     };
   },
 };

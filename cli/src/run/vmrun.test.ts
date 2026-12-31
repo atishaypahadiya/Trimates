@@ -77,7 +77,29 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json count\.json accounts\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json; do$/m);
+  });
+
+  it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toMatch(/as_probe 540 \/opt\/vmrun\/plan\.mjs "\$live\.own" \/srv\/probe\/plans\.json/);
+    expect(guest.match(/plan\.mjs/g)).toHaveLength(1);
+    expect(guest.indexOf('/opt/vmrun/plan.mjs')).toBeGreaterThan(guest.indexOf('/opt/vmrun/control.mjs more'));
+    // What the app was given is the probe's alone to read, and gone after.
+    expect(guest).toContain('chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"');
+    expect(guest).toMatch(/^ +rm -f "\$live\.own"$/m);
+    expect(guest).toMatch(/hidden_json \/srv\/probe\/plans\.json "\$OUT\/plans\.json"/);
+    const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(check).toContain('.plans == null or (.control == null and ((.checks // []) | length) == 0');
+    // Counting fills the tables, and a plan may end the app: neither says anything in the copy of the other.
+    expect(check).toMatch(/\.plans == null or \([^\n]* and \.count == null and \.accounts == null and /);
+    // The catcher of the app's mail runs as a user of its own, and only in a copy whose recipe asks for it.
+    expect(guest).toContain(`if [[ $(jq -r '.mail == true' "$R") == true ]]; then useradd --system --no-create-home --shell /usr/sbin/nologin postbox; fi`);
+    expect(check).toContain('(.mail == null or .mail == true)');
+    // Who reaches that socket can stop and start the app: the program that sends the plans, and never the app.
+    expect(guest).toContain('install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates');
+    expect(guest).toMatch(/restart\.mjs "\$live" "\$OUT\/\.env-used" \/run\/trimates\/again <\/dev\/null >\/dev\/null 2>&1 &/);
+    for (const f of ['accounts', 'count', 'plan', 'restart', 'files', 'socket', 'mail']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
@@ -90,6 +112,28 @@ describe("the proving VM's settings", () => {
     // node-gyp builds a native module against Node's own headers, which the pinned tarball brings, instead of
     // fetching them from nodejs.org, which the wall refuses (rackpad, sonicjs, lurker).
     expect(asApp).toContain('npm_config_nodedir=/usr/local');
+  });
+
+  it('makes its swap as root before anything else, closed to others from the start, and goes on without it when it cannot', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain('phase swap add_swap; phase provision provision ;;');
+    const fn = guest.match(/^add_swap\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const dir = mkdtempSync(join(tmpdir(), 'trimates-swap-'));
+    const swap = join(dir, 'swap');
+    const add = (fails = '') => {
+      const tools = ['fallocate', 'mkswap', 'swapon'].map((t) => `${t}() { echo "${t} $* $(ls -l "$SWAP" | cut -c1-10)" >&2; ${t === fails ? 'return 1' : 'true'}; }`).join('\n');
+      return spawnSync('bash', ['-c', `set -euo pipefail\nSWAP=${swap}\n${tools}\n${fn}\nadd_swap\n[[ -e $SWAP ]] && echo made || echo none`], { encoding: 'utf8' });
+    };
+    expect(add()).toMatchObject({ status: 0, stdout: 'made\n', stderr: `fallocate -l 4G ${swap} -rw-------\nmkswap ${swap} -rw-------\nswapon ${swap} -rw-------\n` });
+    for (const tool of ['fallocate', 'mkswap', 'swapon']) {
+      const r = add(tool);
+      expect(r).toMatchObject({ status: 0, stdout: 'none\n' });
+      expect(r.stderr).toContain('no swap could be made');
+    }
+    rmSync(dir, { recursive: true });
+    // The disk the VM is given, and what must be free on the Mac, are as they were.
+    expect(read('host/lima.yaml')).toMatch(/^disk: "20GiB"$/m);
+    expect(read('host/shared-machine.sh')).toContain('VMRUN_MIN_FREE_GIB:-15');
   });
 
   it("puts pnpm and yarn on every script's path at provision, before any project code and as root's", () => {
@@ -134,13 +178,14 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
+    expect(check).toContain('and (.shapes | forms) and (.spareShapes | forms)');
     expect(check).toContain(`test("${SHAPE.source.replaceAll('(?:', '(').replaceAll('\\d', '[0-9]')}")`);
   });
 
   it('starts the app though a step it may do without fails, and says so', () => {
     const fn = /^build_or_go_on\(\) \{\n[\s\S]*?^\}/m.exec(read('guest/guest.sh'))![0];
     const out = mkdtempSync(join(tmpdir(), 'unmade-'));
-    const go = (build: string) => spawnSync('bash', ['-c', `set -euo pipefail\nOUT=${out}; HEAP=A=1\nas_app() { shift 3; "$@"; }\nrecipe() { echo '${build}'; }\n${fn}\nbuild_or_go_on ${out} B=2\n[[ -e $OUT/.unmade ]] && echo unmade || echo made`], { encoding: 'utf8' });
+    const go = (build: string) => spawnSync('bash', ['-c', `set -euo pipefail\nOUT=${out}; HEAP=A=1\nbuilding() { shift 3; "$@"; }\nrecipe() { echo '${build}'; }\n${fn}\nbuild_or_go_on ${out} B=2\n[[ -e $OUT/.unmade ]] && echo unmade || echo made`], { encoding: 'utf8' });
     expect(go('true').stdout).toBe('made\n');
     const failed = go('false');
     expect(failed).toMatchObject({ status: 0, stdout: 'unmade\n' });
@@ -148,6 +193,14 @@ describe("the proving VM's settings", () => {
     expect(unmadeSaid({ build: 'npm run gen' }, '1')).toBe('npm run gen failed in the VM, so what it makes is missing');
     expect(unmadeSaid({ build: 'npm run gen' }, '')).toBeUndefined();
     rmSync(out, { recursive: true });
+  });
+
+  it('gives the probe the memory a build gets, which a large project needs too', () => {
+    const probe = read('guest/guest.sh').split('\n').filter((l) => l.includes('/opt/vmrun/tool/"${args[@]}"'));
+    expect(probe).toHaveLength(1);
+    expect(probe[0]).toContain('PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node');
+    // How the two people sign in, before the path: none of it may stand in for the path.
+    expect(probe[0]).toContain('env -i HOME=/srv/probe ${people[@]+"${people[@]}"} PATH=');
   });
 
   it('builds without the mode the app is started in', () => {
@@ -178,7 +231,7 @@ describe("the proving VM's settings", () => {
         { dir: '', makes: 'gen/client', run: 'mkdir -p gen/client && echo root > gen/client/a.js' },
       ],
     }));
-    const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${guest.match(/^HEAP=.*$/m)![0]}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
+    const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\nbuilding() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${guest.match(/^HEAP=.*$/m)![0]}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
     const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
     expect([done.status, done.stderr]).toEqual([0, 'guest: packages/c did not build\n']);
     expect([readFileSync(join(work, '.env'), 'utf8'), readFileSync(join(work, 'have.json'), 'utf8')]).toEqual(['', 'its own']);
@@ -209,7 +262,7 @@ describe("the proving VM's settings", () => {
       // Root's parts stand in: the app's user is this one, and its folder for the scripts a temporary one.
       // The VM's Ubuntu has timeout; not every macOS does, GitHub's among them.
       const body = fn.replaceAll('/opt/vmrun/checks', scripts).replace(/^\s*install -d .*$/m, '');
-      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
+      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\nbuilding() { "$@"; }\ntimeout() { shift 2; "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
       const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
       return done.stdout.trim().split('\n').map((l) => { const { s: _s, ...x } = JSON.parse(l) as Record<string, unknown>; return x; });
     };

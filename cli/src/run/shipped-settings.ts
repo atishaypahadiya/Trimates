@@ -4,7 +4,7 @@ import { saidKind, settingSaid } from './recipe-said.js';
 
 export type Files = Pick<CommitFiles, 'files' | 'read'> & Partial<Pick<CommitFiles, 'load'>>;
 
-const NOT_SHIPPED = /(?:^|[./_-])(?:dev(?:elopment)?|local|override|test(?:ing)?|ci|example|sample)(?=[./_-]|$)/i;
+export const NOT_SHIPPED = /(?:^|[./_-])(?:dev(?:elopment)?|local|override|test(?:ing)?|ci|example|sample)(?=[./_-]|$)/i;
 const PLATFORM = /(?:^|\/)(?:fly(?:\.prod(?:uction)?)?\.toml|render\.ya?ml|railway\.(?:json|toml)|app\.ya?ml)$/;
 export const MAX_CHARS = 512 * 1024;
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

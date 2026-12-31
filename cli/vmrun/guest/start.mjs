@@ -2,24 +2,32 @@
 //   node start.mjs <recipe> <result>
 // The databases the recipe names, then its migrations and seeds as the app's user, then the app itself, up to
 // three times: each time it does not answer, the names of settings its log says are missing get made-up values.
+// A try that got further than all before it does not count against the three (tries).
 // An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
 // included: an API with no route at / is still up.
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hider, plainWords, valuesIn } from './hide.mjs';
+import { MAIL_ENV, startMail } from './mail.mjs';
+import { ANSI, errorLine, lastLines, logLines, ownLine, printable } from './reasons.mjs';
 
 const APP_USER = 'app';
 const UNIT = 'trimates-app';
 const ATTEMPTS = 3;
 const WAIT_MS = 120_000;
+// However much further each gets. The Mac reads no count above this (readStart in src/run/vm.ts).
+const MOST_TRIES = 10;
 // How long the server beside a page is waited for once the page answers.
 const BESIDE_MS = 60_000;
 const REQUEST_MS = 30_000;
 const STEP_MS = 300_000;
+// What of the steps before the app is sent: the Mac reads five in all (readStart in src/run/vm.ts).
+const MOST_BEFORE = 4;
 // Node's inspector, which a dev server can open beside the app: never the app.
 const NOT_APP = new Set([9229, 9230]);
 const NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -30,7 +38,6 @@ export const MYSQL_URL = 'mysql://app:app@127.0.0.1:3306/app';
 export const REDIS_URL = 'redis://127.0.0.1:6379';
 export const MONGO_URL = 'mongodb://127.0.0.1:27017/app';
 
-const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_NEED = 2400;
 // What the VM sends of each need. Never cut: a value cut in two is no longer one the Mac would know, were one left.
@@ -39,28 +46,51 @@ export const sendable = (needs) => needs.map((n) => printable(n)).map((n) => (n.
 
 // The value that leaves a protection on, for a switch of one: a copy weaker than the app proves nothing about it.
 // The same rule as src/run/weakens.ts, which weakens.test.ts holds this to.
-const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|SANDBOX|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF)(?=_|$)/;
+const PROTECTS = /(?:^|_)(?:AUTH(?!ORS?(?:_|$))\w*|LOGIN|SIGN_?IN|SESSIONS?|JWT|OAUTH|SSO|2FA|MFA|OTP|CAPTCHA|RECAPTCHA|TURNSTILE|CSRF|XSRF|CORS|CSP|HSTS|HELMET|SECUR\w*|RATE_?LIMIT\w*|LIMITER|THROTTL\w*|VERIF\w*|VALIDAT\w*|SIGNATURES?|PERMISSIONS?|RBAC|ACL|RLS|GUARDS?|FIREWALL|PROTECT\w*|ENCRYPT\w*|SANITI[SZ]\w*|PAYWALL|SSRF|WAF|(?:CODE|SCRIPT|EVAL|EXEC\w*|PLUGINS?|WORKER|PROCESS|VM|RUNNER)_SANDBOX)(?=_|$)/;
 const OFF = /(?:^|_)(?:DISABLED?|SKIP\w*|BYPASS\w*|NO|WITHOUT|IGNORE\w*|OFF|INSECURE|UNSAFE|MOCK\w*|FAKE\w*|DUMMY|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PUBLIC|HTTP|PRIVATE|UNAUTH)\w*|DANGEROUS\w*)(?=_|$)/;
 const ITS_OWN = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES\w*|MYSQL|MARIADB|REDIS|MONGO\w*|SMTP|MAIL\w*|EMAIL|MINIO|S3|AWS)_(?:\w+_)?SECURE$/;
 const OPENS = /(?:^|_)(?:INSECURE|UNSAFE|DANGEROUS\w*|BYPASS\w*|ALLOW_(?:DEV|INSECURE|UNSAFE|ANY|ALL|ANONYMOUS|PRIVATE|UNAUTH)\w*)(?=_|$)/;
+const SHOWS = /(?:^|_)(?:INTROSPECTION|PLAYGROUND|GRAPHIQL|(?:APOLLO|GRAPHQL|GQL)_SANDBOX|DEBUG|DEMO|DEV|DEVELOPMENT)(?:_(?:MODE|ENABLED?|DISABLED?|ALLOWED|LOGIN|UI|PAGE))*$/;
+const SANDBOX = /(?:^|_)SANDBOX(?=_|$)/;
+const TILL = /(?:^|_)(?:PAY\w*|STRIPE|BRAINTREE|ADYEN|KLARNA|RAZORPAY|PLAID|APPLE|APP_?STORE)_(?:\w+_)?SANDBOX(?=_|$)/;
+const WHERE = /_(?:IN|FOR|ON|DURING)_(?:DEBUG|DEMO|DEV|DEVELOPMENT)$/;
+const TURNS = /(?:^|_)(?:SANDBOX|DISABLED?|SKIP\w*|BYPASS\w*|ALLOW(?:ED)?|NO|WITHOUT|IGNORE\w*|MOCK\w*|FAKE\w*)(?=_|$)/;
+const SWITCH = /^(?:IS|ENABLE|DISABLE)_|_(?:ENABLED|DISABLED)$/;
+const SWITCHED = /^(?:USE|ALLOW|SKIP|BYPASS|MOCK)_/;
+const HOLDS = /_(?:KEY|SECRET|TOKEN|PASSWORD|PASS|URL|URI|ID|EMAIL|USER|USERNAME|NAME|HOST|PORT|PATH|FILE|DIR|LIST|ORIGIN)S?$/;
 export function strongValue(name) {
-  const n = name.toUpperCase();
+  const n = name.toUpperCase().replace(WHERE, '');
   if (OPENS.test(n)) return 'false';
+  if (SHOWS.test(n)) {
+    const rest = n.replace(SHOWS, '');
+    return OFF.test(n) && !(PROTECTS.test(rest) && OFF.test(rest)) ? 'true' : 'false';
+  }
+  if (SANDBOX.test(n) && OFF.test(n)) return 'false';
   if (!PROTECTS.test(n) || ITS_OWN.test(n)) return undefined;
   return OFF.test(n) ? 'false' : 'true';
 }
 
 const YES = /^(?:true|1|yes|on|enabled?)$/i;
 const NO = /^(?:false|0|no|off|none|disabled?)$/i;
+const trustsAnyone = (name) => /(?:^|_)AUTH_EMULATOR(?=_|$)/i.test(name);
+export const undecided = (name) => SANDBOX.test(name.toUpperCase()) && !TILL.test(name.toUpperCase()) && strongValue(name) === undefined;
 export function weakens(name, value) {
   if (name === 'NODE_ENV') return value !== 'production';
   if (/^NODE_TLS_REJECT_UNAUTHORIZED$/i.test(name)) return value.trim() === '0';
+  if (trustsAnyone(name)) return value.trim() !== '';
   const strong = strongValue(name);
   return strong !== undefined && (strong === 'true' ? NO : YES).test(value.trim());
 }
 
+export function switchValue(name) {
+  const n = name.toUpperCase();
+  return SWITCH.test(n) || SHOWS.test(n) || (SWITCHED.test(n) && !HOLDS.test(n)) ? (strongValue(n) ?? 'false') : undefined;
+}
+export const mayChoose = (name, value) => !weakens(name, value) && !undecided(name) && !(TURNS.test(name.toUpperCase()) && strongValue(name) !== 'true' && YES.test(value.trim()));
+
 // A made-up value for a setting the app's log says it lacks, from its name alone.
 export function placeholder(name, services) {
+  if (trustsAnyone(name) || undecided(name)) return undefined;
   const mongo = services.includes('mongodb') && (name.startsWith('MONGO') || !services.some((s) => s === 'postgres' || s === 'mysql'));
   if (/^(?:MONGO(?:_?DB)?|DB|DATABASE)_?(?:UR[LI]|CONNECTION(?:_(?:STRING|UR[LI]))?|CONN(?:_STR(?:ING)?)?)$/.test(name)) {
     if (mongo) return MONGO_URL;
@@ -70,11 +100,13 @@ export function placeholder(name, services) {
   if (/^(DATABASE|POSTGRES|PG|DB|MYSQL|MARIADB)_?(URL|URI)$|_DATABASE_URL$|^DIRECT_URL$/.test(name)) return !services.includes(kind) ? undefined : { mysql: MYSQL_URL, mongodb: MONGO_URL }[kind] ?? PG_URL;
   const part = /^(?:DB|DATABASE|TYPEORM|PG|POSTGRES(?:QL)?|MYSQL|MARIADB|MONGO(?:DB)?)_?(?:(HOST(?:NAME)?|SERVER)|(PORT)|USER(?:NAME)?|PASS(?:WORD)?|PWD|NAME|DB|DBNAME|DATABASE)$/.exec(name);
   if (part && services.includes(kind)) return part[1] ? '127.0.0.1' : part[2] ? { mysql: '3306', mongodb: '27017' }[kind] ?? '5432' : 'app';
+  if (/^REDIS_(HOST|PORT)$/.test(name) && services.includes('redis')) return name === 'REDIS_PORT' ? '6379' : '127.0.0.1';
   if (/^REDIS_(URL|URI)$|^KV_URL$/.test(name)) return services.includes('redis') ? REDIS_URL : undefined;
   if (name === 'PORT' || name === 'HOST' || name === 'HOSTNAME' || name === 'NODE_ENV') return undefined;
   if (/(_URL|_URI|_ENDPOINT|_ORIGINS?)$/.test(name)) return 'http://127.0.0.1:9';
   if (/_PORT$/.test(name)) return '9';
-  if (/^(IS|ENABLE|DISABLE|USE)_|_(ENABLED|DISABLED)$/.test(name)) return strongValue(name) ?? 'false';
+  const off = switchValue(name);
+  if (off !== undefined) return off;
   const said = `trimates-made-up-${name.toLowerCase().replace(/_/g, '-')}`;
   // A secret whose value can be worked out from its name is no secret, and what it guards would look open.
   return SECRET.test(name) ? `${said}-${randomBytes(16).toString('hex')}` : said;
@@ -90,6 +122,9 @@ export function missingNames(log) {
     for (const m of line.matchAll(/["'`]?\b([A-Z][A-Z0-9_]{1,63})\b["'`]? (?:env(?:ironment)? var(?:iable)? )?(?:is|must be) (?:not set|required|missing|undefined|not defined|empty)/g)) take(m[1]);
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63}):\s*\[\s*['"](?:Required|Invalid)/g)) take(m[1]);
     for (const m of line.matchAll(/(?:env(?:ironment)? variable|process\.env\.)\s*["'`]?([A-Z][A-Z0-9_]{1,63})["'`]?\s*(?:is )?(?:not set|missing|undefined|required)/gi)) take(m[1]);
+    // Only an id or a secret: a switch a message says to set may be the one that turns a check off, and a file is not there.
+    const told = /\b(?:required|missing|not set)\b.{0,120}?\b[Ss]et ((?:["'`]?[A-Z][A-Z0-9_]{1,63}["'`]?(?:, or |, and |, | or | and )?){1,8})/.exec(line)?.[1];
+    for (const n of told?.match(/[A-Z][A-Z0-9_]{1,63}/g) ?? []) if (/(?:_ID|KEY|SECRET|TOKEN|PASSWORD)$/.test(n) && !OFF.test(n)) take(n);
   }
   return [...found];
 }
@@ -159,37 +194,9 @@ const wantsSaid = (list) => {
   return `it wants ${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}`;
 };
 
-// What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
-// A terminal's colour codes, taken out before a line is read: wrangler writes "\x1b[41;97mERROR", and with
-// only the escape made a space, ERROR has no word boundary to be found at.
-const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
-// A logger's JSON line is read for its message alone, an error's first.
-const messageIn = (l) => {
-  if (!/^\s*\{.*\}\s*$/.test(l)) return l;
-  try {
-    const x = JSON.parse(l);
-    const m = x.err?.message ?? x.error?.message ?? x.msg ?? x.message;
-    if (typeof m !== 'string' || !m) return l;
-    return (x.level >= 50 || /^(?:error|fatal)$/i.test(x.level)) && !/\berror\b/i.test(m) ? `Error: ${m}` : m;
-  } catch {
-    return l;
-  }
-};
-const logLines = (log) => log.split('\n').map(messageIn).map((l) => printable(l.replace(ANSI, ''))).filter((l) => l && l.length <= 2000);
-// systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
-// about the script it ran: the app's line is the one before them.
-const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: |all goroutines are asleep|The Workers runtime failed to start\. /;
-// Where in the code it stopped, and the brackets of a list: neither says why.
-const NO_REASON = /^at .{1,1000}(?::\d+:\d+\)?|<anonymous>\)?|native code\)?)$|^Node\.js v\d|^[\s[\](){},;^~]*$/;
-const ownLine = (l) => !NO_REASON.test(l) && !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !/^npm (?:error|ERR!)/.test(l) && !WRAPPER.test(l);
-
 // Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
-// The app's own last line, for when its log says nothing plain, so the person reads its words.
-export function lastFrom(log, hide = plainWords) {
-  const last = logLines(log).filter(ownLine).at(-1);
-  return last && hide(last);
-}
-
+// What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
+// Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
 export function needFrom(log, services, hide = plainWords) {
   const lines = logLines(log);
   const has = (re) => lines.find((l) => re.test(l));
@@ -217,8 +224,24 @@ export function needFrom(log, services, hide = plainWords) {
     const before = lines.slice(0, lines.indexOf(failed)).filter(ownLine).at(-1);
     return `a request it sent while starting failed, and the VM is cut off from the internet once the app runs${before ? `; the line before says "${hide(before)}"` : ''}`;
   }
-  const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
+  const err = errorLine(lines);
   return err && hide(err);
+}
+
+// next start finds no server in what output: 'export' builds. When the export has a folder of its own name, Next says
+// only that no build is there, though one ran: its own record of the export names that folder.
+const EXPORTED = "the project's build writes a static export (output: 'export' in its Next config), which has no server, so next start has nothing to serve; if another of its commands builds and starts a server, give that one as the start command";
+export function staticExport(log, dir, recordOf) {
+  const text = logLines(log).join('\n');
+  if (/"next start" does not work with "output: export" configuration/.test(text)) return EXPORTED;
+  const at = /Could not find a production build in the '([^'\n]{1,200})' directory/.exec(text)?.[1];
+  if (!at) return undefined;
+  try {
+    const record = JSON.parse(recordOf());
+    return record.success === true && record.outDirectory === resolve(dir, at) ? EXPORTED : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // The address a listening socket can be asked at, from ss's local address column.
@@ -271,17 +294,70 @@ export function shaped(shape) {
     const key = pairOf(half[1])[`${half[2]}Key`];
     return half[3] ? Buffer.from(key).toString('base64') : key;
   }
+  // Raw, as web push takes them: the point of the public key, and the number of the private one.
+  if (shape === 'vapid-public' || shape === 'vapid-private') {
+    const { x, y, d } = createPrivateKey(pairOf('vapid').privateKey).export({ format: 'jwk' });
+    return shape === 'vapid-private' ? d : Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]).toString('base64url');
+  }
   if (shape === 'url') return 'http://127.0.0.1:9';
   if (n >= 1 && n <= 512) return randomBytes(n).toString(shape.startsWith('hex') ? 'hex' : 'base64');
   return undefined;
 }
+
+// A key for a server's own certificate and the certificate, which are read together.
+function certified() {
+  if (!pairs.has('cert')) {
+    const at = mkdtempSync(join(tmpdir(), 'trimates-cert-'));
+    try {
+      writeFileSync(join(at, 'key.pem'), pairOf('ec').privateKey, { mode: 0o600 });
+      const r = sh('openssl', ['req', '-x509', '-new', '-key', join(at, 'key.pem'), '-days', '2', '-subj', '/CN=localhost', '-out', join(at, 'cert.pem')]);
+      pairs.set('cert', r.status === 0 ? readFileSync(join(at, 'cert.pem'), 'utf8') : undefined);
+    } finally {
+      rmSync(at, { recursive: true, force: true });
+    }
+  }
+  return pairs.get('cert');
+}
+function fileText(kind) {
+  if (kind === 'empty') return '';
+  if (kind === 'key') return pairOf('ec').privateKey;
+  if (kind === 'cert') return certified();
+  // What Google's libraries read of a service account's file. Its addresses lead nowhere.
+  return JSON.stringify({ type: 'service_account', project_id: 'trimates-made-up', private_key_id: randomBytes(20).toString('hex'), private_key: pairOf('rsa').privateKey, client_email: 'trimates@example.invalid', client_id: '1', auth_uri: 'http://127.0.0.1:9/', token_uri: 'http://127.0.0.1:9/' }, null, 2);
+}
+// The place of a file or an empty folder a setting names, made here. Each has a folder of its own, which is the app's
+// once it is made: root writes nothing there a second time, as the app may have put a link in it.
+const GIVEN = '/srv/given';
+export function placed(name, shape, root = GIVEN, owner = APP_USER) {
+  const dir = join(root, name.toLowerCase());
+  const kind = shape === 'folder' ? undefined : shape.slice('file:'.length);
+  const text = kind && fileText(kind);
+  if (kind && text === undefined) return undefined;
+  const at = kind ? join(dir, { google: 'account.json', key: 'key.pem', cert: 'cert.pem', empty: 'file' }[kind]) : dir;
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o755 });
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    return e?.code === 'EEXIST' ? at : undefined;
+  }
+  if (kind) writeFileSync(at, text, { mode: 0o600, flag: 'wx' });
+  return sh('chown', ['-R', '-h', `${owner}:`, dir]).status === 0 ? at : undefined;
+}
+const PLACE = /^(?:file:(?:google|key|cert|empty)|folder)$/;
+const valueOf = (name, shape) => (PLACE.test(shape) ? placed(name, shape) : shaped(shape));
 
 // The form an app's log says a setting must have, as common checks print it.
 export function shapesFrom(log) {
   const found = new Map();
   for (const line of log.replace(ANSI, '').split('\n').filter((l) => l.length <= 2000)) {
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (?:be|start with)[^.\n]{0,80}?-----BEGIN/g)) found.set(m[1], 'pem');
-    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:valid )?(UUID|URL|uuid|url|[Nn]umber)\b/g)) found.set(m[1], m[2].toLowerCase());
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:valid )?(UUID|URL|uuid|url|[Nn]umber|email)\b/g)) found.set(m[1], m[2].toLowerCase());
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? [Ii]nvalid (email|url|URL|uuid|UUID)\b/g)) found.set(m[1], m[2].toLowerCase());
+    // How a key is written is said with its length, or not at all, and then the text itself is that long.
+    const bytes = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (be|decode to) (?:an? )?(?:exactly )?(\d{1,3})[- ]bytes?\b(.{0,60})/.exec(line);
+    if (bytes) found.set(bytes[1], `${/\bhex/i.test(bytes[4]) ? 'hex' : bytes[2] !== 'be' || /base64/i.test(bytes[4]) ? 'base64' : 'text'}:${bytes[3]}`);
+    const hex = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:exactly )?(\d{2,3})[- ]hex(?:adecimal)? (?:char|digit)/.exec(line);
+    if (hex && Number(hex[2]) % 2 === 0) found.set(hex[1], `hex:${Number(hex[2]) / 2}`);
     // One of a fixed list, where the message names the list: the first value in it. zod, joi and envalid say so.
     const listed = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? .{0,80}?Expected ['"]([^'"]{1,64})['"] \|/.exec(line) ?? /["'`]([A-Z][A-Z0-9_]{1,63})["'`] must be one of \[\s*["']?([^,\]"'\s]{1,64})/.exec(line) ?? /env var ([A-Z][A-Z0-9_]{1,63})\b.{0,160}?not in choices \[\s*["']?([^,\]"'\s]{1,64})/.exec(line);
     if (listed && ONE_OF.test(listed[2])) found.set(listed[1], `one-of:${listed[2]}`);
@@ -291,12 +367,12 @@ export function shapesFrom(log) {
 
 // A secret the recipe gives a made-up word gets one of this run's own: the recipe's is the same in every run.
 const MAX_MADE = 300;
-export function madeFor(recipe) {
+export function madeFor(recipe, make = valueOf) {
   const out = {};
   for (const [k, v] of Object.entries(recipe.env ?? {})) if (NAME.test(k) && SECRET.test(k) && /^trimates-made-up-/.test(v)) out[k] = `trimates-made-up-${randomBytes(16).toString('hex')}`;
   for (const [k, s] of Object.entries(recipe.shapes ?? {})) {
-    const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? shaped(s) : undefined;
-    if (v !== undefined && !weakens(k, v)) out[k] = v;
+    const v = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) ? make(k, s) : undefined;
+    if (v !== undefined && mayChoose(k, v)) out[k] = v;
   }
   return Object.fromEntries(Object.entries(out).slice(0, MAX_MADE));
 }
@@ -315,7 +391,7 @@ export function readMade(path) {
 let made;
 function appEnv(recipe, added) {
   made ??= madeFor(recipe);
-  return { ...(recipe.env ?? {}), ...made, ...added };
+  return { ...(recipe.mail ? MAIL_ENV : {}), ...(recipe.env ?? {}), ...made, ...added };
 }
 
 // Last, so nothing the project installed by name stands in for a program of the VM's.
@@ -357,6 +433,8 @@ function services(recipe, needs) {
     sh('systemd-run', ['--quiet', '--unit', 'trimates-store', '-p', 'User=nobody', '-p', 'MemoryMax=512M', '/usr/local/bin/node', '/opt/vmrun/store.mjs', port]);
     if (sh('curl', ['-s', '-o', '/dev/null', '--retry', '20', '--retry-delay', '1', '--retry-connrefused', `http://127.0.0.1:${port}/`]).status !== 0) needs.push("the stand-in for its file store could not be started in the VM");
   }
+  const mail = recipe.mail ? startMail(sh) : undefined;
+  if (mail) needs.push(mail);
 }
 
 // Written by the app's user, never by root: the folder is the repository's, and a .dev.vars or a folder on the
@@ -368,18 +446,37 @@ export function devVars(dir, env, run = runAs) {
   return run('runuser', ['-u', APP_USER, '--', 'sh', '-c', 'umask 077 && cd -- "$1" && rm -f .dev.vars && cat > .dev.vars', 'sh', dir], text).status === 0;
 }
 
+const NOTHING_MORE = 'and Trimates does not know more';
+const shownLast = (last) => `the last it printed was "${last}"`;
+// Why a try ended without the app up, in one line a person can act on.
+export function stoppedSaid(result, log, services, hide = plainWords, known = undefined) {
+  const said = known ?? needFrom(log, services, hide);
+  const last = lastLines(logLines(log), hide);
+  const with_ = (s) => (said ? `${s}: ${said}` : last ? `${s}; ${shownLast(last)}` : s);
+  if (result.state === 'failing') return with_(`it started on port ${result.at.port} but answered every request with ${result.status}`);
+  if (result.state === 'silent') return with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`);
+  if (result.state === 'not-listening') return with_(`it ran for ${WAIT_MS / 1000} s without listening on any port${/\b[Ww]atching for (?:file )?changes\b/.test(log) ? ', and only waits for files to change' : ''}`);
+  return said ?? (last ? `it stopped before it listened on any port; ${shownLast(last)}, ${NOTHING_MORE}` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why');
+}
+
+// A value Trimates made up is no secret, and a reason that turns on one is Trimates' doing, so it is named for what it is.
+export const namingMadeUp = (env, hide) => {
+  const made = Object.entries(env).filter(([, v]) => /^trimates-made-up-.{4,}/.test(v)).sort(([, a], [, b]) => b.length - a.length);
+  return (line) => hide(made.reduce((l, [n, v]) => l.split(v).join(`the value Trimates made up for ${n}`), line));
+};
+
 function steps(recipe, dir, env, needs, kind, hide) {
   for (const command of recipe[kind] ?? []) {
     const r = asApp(dir, env, command);
     if (r.status !== 0) {
-      const out = r.stderr || r.stdout || '';
-      const said = needFrom(out, recipe.services ?? [], hide) ?? lastFrom(out, hide) ?? `exit ${r.status}`;
+      const outs = [r.stderr, r.stdout].filter(Boolean);
+      const said = outs.map((o) => needFrom(o, recipe.services ?? [], hide)).find(Boolean) ?? outs.map((o) => lastLines(logLines(o), hide)).find(Boolean) ?? `exit ${r.status}`;
       needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${said}`);
     }
   }
 }
 
-function start(recipe, dir, env) {
+export function start(recipe, dir, env) {
   sh('systemctl', ['stop', UNIT]);
   sh('systemctl', ['reset-failed', UNIT]);
   const e = Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]);
@@ -448,9 +545,9 @@ const DEBUGGERS = [9229, 9239];
 export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || ![DEBUGGERS, PICKED].some(([from, to]) => a.port >= from && a.port <= to)).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
-async function answer(recipe) {
+export async function answer(recipe, wait = WAIT_MS) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
-  const deadline = Date.now() + WAIT_MS;
+  const deadline = Date.now() + wait;
   let last = { state: 'silent' };
   let page;
   let pageAt = 0;
@@ -491,19 +588,20 @@ async function answer(recipe) {
 export function moreFor(log, recipe, env, seen) {
   const more = {};
   const fill = (n) => {
-    const v = n in env ? undefined : placeholder(n, recipe.services ?? []);
+    const v = n in env ? undefined : valueOf(n, recipe.spareShapes?.[n] ?? '') ?? placeholder(n, recipe.services ?? []);
     if (v !== undefined) more[n] = v;
   };
   for (const n of missingNames(log)) fill(n);
   const reshape = (n, s) => {
+    if (trustsAnyone(n) || undecided(n)) return;
     const key = `${n}=${s}`;
     // The address of a database the VM runs is right as it is, whatever the app says of it.
-    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
+    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || recipe.spareShapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
     const v = shaped(s);
     if (v === undefined) return;
     seen.reshaped.add(key);
     // The first value a log lists can be the one that turns a protection off.
-    more[n] = weakens(n, v) ? (strongValue(n) ?? 'production') : v;
+    more[n] = mayChoose(n, v) ? v : (strongValue(n) ?? switchValue(n) ?? (n === 'NODE_ENV' ? 'production' : 'false'));
   };
   for (const c of complaints(log)) {
     if (c.missing) fill(c.name);
@@ -517,6 +615,43 @@ export function moreFor(log, recipe, env, seen) {
     for (const n of recipe.spare ?? []) fill(n);
   }
   return more;
+}
+
+// Whether a try got further than all before it: every setting its log asks for that the next is given is one no log
+// asked for in that way, there at all or of another form, and none given before is asked for again. The app writes
+// the log, so this only lets a try go uncounted: MOST_TRIES and the time of three still end them.
+function gotFurther(log, more, env, added, seen) {
+  const asked = [...new Set([...missingNames(log), ...complaints(log).map((c) => c.name), ...shapesFrom(log).map(([n]) => n)])];
+  const ways = asked.filter((n) => n in more).map((n) => (n in env ? `${n}=` : n));
+  const further = ways.length > 0 && ways.every((w) => !seen.ways.has(w)) && !asked.some((n) => n in added && !(n in more));
+  for (const w of ways) seen.ways.add(w);
+  return further;
+}
+
+// The unit's journal holds every start. An error of an earlier one, since repaired, is not why the last one stopped.
+const lastStart = (log) => log.slice([...log.matchAll(/^Started trimates-app\.service\b/gm)].at(-1)?.index ?? 0);
+
+// Starts the app until it is up, nothing more can be given to it, or its tries are used up.
+export async function tries(recipe, added, once, journalOf, now = Date.now) {
+  const from = now();
+  const seen = { reshaped: new Set(), spared: false, ways: new Set() };
+  let counted = 0;
+  let log = '';
+  for (let attempts = 1; ; attempts++) {
+    const env = appEnv(recipe, added);
+    const result = await once(env, attempts);
+    if (result.state === 'up' && !result.alone) return { result, attempts, log };
+    log = lastStart(journalOf());
+    const more = moreFor(log, recipe, env, seen);
+    // The first has none before it to be further than.
+    if (!gotFurther(log, more, env, added, seen) || attempts === 1) counted++;
+    const extra = attempts >= ATTEMPTS;
+    // One past the three ends within the time three may take, and leaves the list of what was made up short enough
+    // for the Mac to read whole.
+    const fits = now() - from + WAIT_MS <= ATTEMPTS * WAIT_MS && Object.keys({ ...added, ...more }).length <= MAX_ADDED;
+    if (!Object.keys(more).length || counted >= ATTEMPTS || attempts >= MOST_TRIES || (extra && !fits)) return { result, attempts, log };
+    Object.assign(added, more);
+  }
 }
 
 // With none to read, every name with capitals inside is hidden.
@@ -544,51 +679,34 @@ export async function main(recipePath, resultPath, secretsPath) {
   const needs = [];
   services(recipe, needs);
   const added = {};
-  let env = appEnv(recipe, added);
+  const env = appEnv(recipe, added);
   const unmade = unmadeSaid(recipe, process.env.TRIMATES_UNMADE);
   if (unmade) needs.push(unmade);
   if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
   steps(recipe, dir, env, needs, 'migrate', hide);
   steps(recipe, dir, env, needs, 'seed', hide);
   const startedAt = Date.now();
-  let attempt = 0;
-  let result;
-  let log = '';
-  const seen = { reshaped: new Set(), spared: false };
-  for (; attempt < ATTEMPTS; attempt++) {
-    start(recipe, dir, env);
-    result = await answer(recipe);
-    if (result.state === 'up' && !result.alone) break;
-    log = journal();
-    const more = moreFor(log, recipe, env, seen);
-    if (!Object.keys(more).length) break;
-    Object.assign(added, more);
-    env = appEnv(recipe, added);
-    if (recipe.devVars) devVars(dir, env);
-  }
-  if (recipe.count || recipe.accounts) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(env), { mode: 0o600 });
+  const { result, attempts, log } = await tries(recipe, added, (given, n) => {
+    if (n > 1 && recipe.devVars) devVars(dir, given);
+    start(recipe, dir, given);
+    return answer(recipe);
+  }, journal);
+  if (recipe.plans || recipe.count || recipe.accounts) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(appEnv(recipe, added)), { mode: 0o600 });
   if (result.state !== 'up') {
-    log ||= journal();
-    const said = needFrom(log, recipe.services ?? [], hide);
-    const with_ = (s) => (said ? `${s}: ${said}` : s);
-    const need =
-      result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)
-      : result.state === 'silent' ? with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`)
-      : result.state === 'not-listening' ? with_(`it ran for ${WAIT_MS / 1000} s without listening on any port`)
-      : (said ?? (lastFrom(log, hide) ? `it stopped before it listened on any port; its last line was "${lastFrom(log, hide)}", and Trimates does not know more` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why'));
-    needs.unshift(need);
+    const unserved = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout);
+    // Last, after what failed before the app was started: the first thing that failed is said first, on the Mac too.
+    needs.splice(MOST_BEFORE, Infinity, stoppedSaid(result, log, recipe.services ?? [], namingMadeUp(appEnv(recipe, added), hide), unserved));
   }
   const up = result.state === 'up';
   if (result.alone) {
-    log ||= journal();
     const said = needFrom(log, recipe.services ?? [], hide);
-    needs.unshift(`only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
+    needs.splice(MOST_BEFORE, Infinity, `only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
   }
   writeFileSync(resultPath, JSON.stringify({
     ready: up,
     ...(result.alone ? { alone: true } : {}),
     ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),
-    attempts: Math.min(attempt + 1, ATTEMPTS),
+    attempts,
     added: Object.keys(added),
     needs: sendable(needs),
     ms: Date.now() - startedAt,

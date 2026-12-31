@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { Evaluator } from '../lib/app/evaluate.js';
@@ -17,12 +19,53 @@ import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { weigh } from '../lib/app/weigh.js';
-import { con, could, fact, quick, text, x } from '../lib/app/values.js';
+import { con, could, fact, gathered, once, quick, seeks, text, touched, walked, x } from '../lib/app/values.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${pass || !detail ? '' : `  (${detail})`}`); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+{
+  // A large project makes millions of values and asks each a few of some
+  // hundreds of questions. What is kept must grow with what was asked, or the
+  // scan has no room: it once took 2.7 GB of 120,000 lines.
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc');
+  const MANY = 20_000;
+  const LATE = 150;
+  const ASKED = [
+    ['walked', () => { const w = walked(); return (v) => w(v, () => false); }],
+    ['once', () => once((v) => v.name)],
+    ['seeks', () => seeks((v) => v.name === 'none')],
+    ['seeks, whether', () => seeks((v) => v.name === 'v', undefined, true)],
+    ['gathered', () => gathered(() => {})],
+  ];
+  for (const [name, make] of ASKED) {
+    for (let i = 0; i < LATE; i++) make();
+    const ask = make();
+    const values = Array.from({ length: MANY }, () => x({ name: 'v' }));
+    collect();
+    const before = process.memoryUsage().heapUsed;
+    for (const v of values) ask(v);
+    collect();
+    const each = Math.round((process.memoryUsage().heapUsed - before) / values.length);
+    ok(`values: one answer of a late question (${name}) takes no room for all those before it`, each < 700, `${each} bytes a value`);
+  }
+
+  let times = 0;
+  const nothing = once(() => { times++; });
+  const v = x({ name: 'v' });
+  nothing(v); nothing(v);
+  ok('values: a question whose answer is undefined is asked once too', times === 1, `${times} times`);
+  const list = { k: 'arr', items: [x({ name: 'a' })], open: false };
+  const names = gathered((w, out) => { if (w.k === 'x') out.push(w.name); });
+  const first = names(list);
+  const again = names(list) === first;
+  touched(list);
+  list.items.push(x({ name: 'b' }));
+  ok('values: what was gathered is kept until it is written to, and gathered anew then', again && same([...first].sort(), ['a']) && same([...names(list)].sort(), ['a', 'b']), JSON.stringify(names(list)));
+}
 
 {
   const file = readFileSync(join(ROOT, 'vendor/babel-parser/index.cjs'));

@@ -108,10 +108,20 @@ limactl copy "$here/../guest/start.mjs" "$name:/opt/vmrun/in/start.mjs" >>"$log"
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/accounts.mjs" "$name:/opt/vmrun/in/accounts.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/count.mjs" "$name:/opt/vmrun/in/count.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/plan.mjs" "$name:/opt/vmrun/in/plan.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/restart.mjs" "$name:/opt/vmrun/in/restart.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/files.mjs" "$name:/opt/vmrun/in/files.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/forms.mjs" "$name:/opt/vmrun/in/forms.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/lasts.mjs" "$name:/opt/vmrun/in/lasts.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/hashes.mjs" "$name:/opt/vmrun/in/hashes.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/socket.mjs" "$name:/opt/vmrun/in/socket.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/mongo.mjs" "$name:/opt/vmrun/in/mongo.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/store.mjs" "$name:/opt/vmrun/in/store.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/mail.mjs" "$name:/opt/vmrun/in/mail.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/hide.mjs" "$name:/opt/vmrun/in/hide.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/reasons.mjs" "$name:/opt/vmrun/in/reasons.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/github.mjs" "$name:/opt/vmrun/in/github.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/fonts.mjs" "$name:/opt/vmrun/in/fonts.mjs" >>"$log" 2>&1
 limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
 guest install -m 0644 /opt/vmrun/in/control.mjs /opt/vmrun/control.mjs
@@ -119,10 +129,20 @@ guest install -m 0644 /opt/vmrun/in/start.mjs /opt/vmrun/start.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
 guest install -m 0644 /opt/vmrun/in/accounts.mjs /opt/vmrun/accounts.mjs
 guest install -m 0644 /opt/vmrun/in/count.mjs /opt/vmrun/count.mjs
+guest install -m 0644 /opt/vmrun/in/plan.mjs /opt/vmrun/plan.mjs
+guest install -m 0644 /opt/vmrun/in/restart.mjs /opt/vmrun/restart.mjs
+guest install -m 0644 /opt/vmrun/in/files.mjs /opt/vmrun/files.mjs
+guest install -m 0644 /opt/vmrun/in/forms.mjs /opt/vmrun/forms.mjs
+guest install -m 0644 /opt/vmrun/in/lasts.mjs /opt/vmrun/lasts.mjs
+guest install -m 0644 /opt/vmrun/in/hashes.mjs /opt/vmrun/hashes.mjs
+guest install -m 0644 /opt/vmrun/in/socket.mjs /opt/vmrun/socket.mjs
 guest install -m 0644 /opt/vmrun/in/mongo.mjs /opt/vmrun/mongo.mjs
 guest install -m 0644 /opt/vmrun/in/store.mjs /opt/vmrun/store.mjs
+guest install -m 0644 /opt/vmrun/in/mail.mjs /opt/vmrun/mail.mjs
 guest install -m 0644 /opt/vmrun/in/hide.mjs /opt/vmrun/hide.mjs
+guest install -m 0644 /opt/vmrun/in/reasons.mjs /opt/vmrun/reasons.mjs
 guest install -m 0644 /opt/vmrun/in/github.mjs /opt/vmrun/github.mjs
+guest install -m 0644 /opt/vmrun/in/fonts.mjs /opt/vmrun/fonts.mjs
 guest install -m 0644 /opt/vmrun/in/recipe.json /opt/vmrun/recipe.json
 
 say "provision"
@@ -152,7 +172,7 @@ said run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
-for f in run.json probe.json egress.json control.json addresses.json count.json accounts.json; do
+for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json; do
   size=$(guest stat -c %s "/out/$f" 2>/dev/null || echo missing)
   [[ $size =~ ^[0-9]+$ ]] || { say "the guest wrote no $f"; exit 5; }
   (( size <= MAX_JSON_BYTES )) || { say "$f is $size bytes, over the cap"; exit 5; }

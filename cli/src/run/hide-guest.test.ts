@@ -9,7 +9,9 @@ import { makeRepo } from '../test/corpus.js';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { codeNames, hideIn, hider, plainWords, secretValues } from '../../vmrun/guest/hide.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { lastFrom, needFrom } from '../../vmrun/guest/start.mjs';
+import { needFrom } from '../../vmrun/guest/start.mjs';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { lastLines, logLines } from '../../vmrun/guest/reasons.mjs';
 
 const HIDE = new URL('../../vmrun/guest/hide.mjs', import.meta.url).pathname;
 const made: string[] = [];
@@ -136,7 +138,7 @@ describe("what the VM hides before anything leaves it", () => {
       expect(plainWords(l)).not.toMatch(new RegExp(`${never}|abc12|x9y8|${stripe}|ab12|hunter22`));
     }
     expect(needFrom(`Error: could not log in as ${never}`, [])).toBe('Error: could not log in as [hidden]');
-    expect(lastFrom(`stopping, key ${never}`)).toBe('stopping, key [hidden]');
+    expect(lastLines(logLines(`stopping, key ${never}`), plainWords)).toBe('stopping, key [hidden]');
   });
 
   it('lets no random value out: 2,000 of them, the same ones each time', () => {

@@ -19,6 +19,8 @@ export type AppRecipe = {
   siblings?: { dir: string; makes: string; run: string }[];
   envFiles?: string[];
   spare?: string[];
+  // The form each of those needs, for when it is given.
+  spareShapes?: Record<string, Shape>;
   start: string;
   egress: string[];
   // Fetched by a user of the VM's own before the install, and those the VM does without.
@@ -29,6 +31,8 @@ export type AppRecipe = {
   installDir?: string;
   // The file store Trimates runs itself in place of the project's MinIO or S3: its port, and the setting that names it.
   store?: Store;
+  // Trimates' own catcher stands in for its mail server: the settings that say so, or were given for it.
+  mail?: { names: string[] };
   services?: ('postgres' | 'redis' | 'mysql' | 'mongodb')[];
   migrate?: string[];
   seed?: string[];

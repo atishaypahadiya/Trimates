@@ -1,3 +1,4 @@
+import { PLAIN_VALUE } from './env-check.js';
 import type { ProbeRow } from './live-proof.js';
 import { wordsAsked } from './setting-reads.js';
 import type { Files } from './shipped-settings.js';
@@ -55,7 +56,9 @@ export function mostAgain(ways: Map<string, (string | null)[]>): number {
 }
 
 export type Settled = { held: true; said: string } | { held: false; said: string } | undefined;
-const shown = (t: Turn, names: string[]) => names.map((n) => (t[n] === null || t[n] === undefined ? `${n} not set` : `${n}=${t[n]}`)).join(', ');
+// The value may be a word of the project's code, and what is said here reaches a model: shown only when it is plain.
+const valued = (n: string, v: string | null | undefined) => (v === null || v === undefined ? `${n} not set` : v === '' ? `${n} empty` : PLAIN_VALUE.test(v) ? `${n}=${v}` : `${n} set to another value its code names`);
+const shown = (t: Turn, names: string[]) => names.map((n) => valued(n, t[n])).join(', ');
 
 // Each finding asked again, and what came of it: undefined where the copies gave no answer or it takes too many. run
 // starts one copy with these settings and gives the probe's rows, or undefined when it did not start as the first did.

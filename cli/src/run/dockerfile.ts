@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { SECRET } from './env-shape.js';
 import { NODE_PINNED, type NodeMajor } from './node-major.js';
 
 // A project's own Dockerfile read as a list of steps, for the VM to take in its one copy of the repository. No image is
@@ -19,6 +20,9 @@ export type Followed = {
   globals: string[];
   steps: DockerStep[];
   env: Record<string, string>;
+  // Settings its files put together from others, which only a sample gives a value or nothing does. Not whole, what is
+  // left of one is no value to give.
+  together?: Record<string, Together>;
   start: string;
   startDir: string;
   port?: number;
@@ -33,13 +37,14 @@ export type Followed = {
   migrates: boolean;
 };
 export type DockerRepo = { files: string[]; read: (rel: string) => string | undefined };
-export type DockerPlace = { file: string; context: string; target?: string; namedBy?: string; env?: Record<string, string>; command?: string; port?: number };
+export type Together = { text: string; whole: boolean };
+export type DockerPlace = { file: string; context: string; target?: string; namedBy?: string; env?: Record<string, string>; together?: Record<string, Together>; command?: string; port?: number };
 
 type Instruction = { op: string; args: string; line: number };
 type Stage = { name?: string; from: string; base?: number; at: number; list: Instruction[] };
 type Mapping = { at: string; to: string };
 // copies: files the steps copy to a place of their own, by that place, with where the repository has them.
-type Place = { dirs: Mapping[]; files: Map<string, string>; copies: Map<string, string>; cwd: string; vars: Record<string, string>; env: Record<string, string> };
+type Place = { dirs: Mapping[]; files: Map<string, string>; copies: Map<string, string>; cwd: string; vars: Record<string, string>; env: Record<string, string>; unfilled: Set<string> };
 
 const MAX_LINES = 2000;
 const MAX_TEXT = 256 * 1024;
@@ -50,7 +55,7 @@ const PACKAGE = /^(?:@[\w.-]{1,60}\/)?[\w.-]{1,100}(?:@[\w.^~-]{1,40})?$/;
 const SETTING = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 // Where an image may keep an app; anywhere else in the VM is the system's own.
 const PLACE = /^\/(?:app|apps|code|data|config|keys|media|project|repo|server|service|src|web|workspace|work|build|dockerbuild|srv\/[\w.-]+|opt\/[\w.-]+|home\/[\w.-]+|usr\/(?:src|app)|var\/(?:www|app|lib\/app)|[A-Za-z][\w-]*)(?:\/[\w.@-]+)*$/;
-const SYSTEM = /^\/(?:bin|boot|dev|etc|lib|lib64|lost\+found|media\/|mnt|proc|root|run|sbin|snap|sys|tmp|usr(?!\/(?:src|app)(?:\/|$))|var(?!\/(?:www|app|lib\/app)(?:\/|$))|home\/app(?:\/|$)|opt\/vmrun|srv\/(?:app|browser|probe|mirror|github)(?:\/|$))/;
+const SYSTEM = /^\/(?:bin|boot|dev|etc|lib|lib64|lost\+found|media\/|mnt|proc|root|run|sbin|snap|sys|tmp|usr(?!\/(?:src|app)(?:\/|$))|var(?!\/(?:www|app|lib\/app)(?:\/|$))|home\/app(?:\/|$)|opt\/vmrun|srv\/(?:app|browser|probe|mirror|github|given)(?:\/|$))/;
 // No name in it starts with a dot, as the VM's own check has it: those hold a user's settings.
 export const mayPlace = (path: string) => PLACE.test(path) && /^(?:\/[A-Za-z0-9_@][^/]*){1,8}$/.test(path) && !SYSTEM.test(`${path}/`) && !path.split('/').some((p) => p === '..' || p === '.') && path.length <= 120;
 
@@ -98,6 +103,12 @@ function expand(text: string, vars: Record<string, string>): string | undefined 
   });
   return bad ? undefined : said;
 }
+
+// Whether a text put together from settings lacks one of them: "https://" from https://$DOMAIN is no address.
+const lacks = (text: string, vars: Record<string, string>) => {
+  const refs = [...text.matchAll(/\$(?:\{[A-Za-z_]\w*(?::[-+?][^{}]*)?\}|[A-Za-z_]\w*)/g)].map((m) => m[0]);
+  return refs.some((r) => r !== text.trim() && !r.includes(':+') && !expand(r, vars));
+};
 
 export function words(text: string): string[] | undefined {
   const out: string[] = [];
@@ -303,7 +314,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
     if (!COMMAND.test(run) || !FOLDER.test(dir) || steps.length >= MAX_STEPS) return skip(line, run);
     if ([...steps, ...(install ? [install] : [])].some((s) => s.dir === dir && s.run === run)) return;
     // An install for production alone leaves out what its build needs.
-    const env = Object.fromEntries(Object.entries({ ...p.vars, ...p.env }).filter(([n, v]) => SETTING.test(n) && v !== '' && v.length <= 500 && !(isInstall && n === 'NODE_ENV') && !/^(?:PATH|HOME|PORT|HOST|HOSTNAME|NODE_OPTIONS|LD_\w+)$/.test(n)));
+    const env = Object.fromEntries(Object.entries({ ...p.vars, ...p.env }).filter(([n, v]) => SETTING.test(n) && v !== '' && !p.unfilled.has(n) && v.length <= 500 && !(isInstall && n === 'NODE_ENV') && !/^(?:PATH|HOME|PORT|HOST|HOSTNAME|NODE_OPTIONS|LD_\w+)$/.test(n)));
     const made = { dir, run, line, ...(Object.keys(env).length ? { env } : {}) };
     if (isInstall && !install && !steps.length) install = made;
     else steps.push(made);
@@ -394,12 +405,16 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
   for (const i of [...used].sort((a, b) => a - b)) {
     const s = stages[i]!;
     const base = s.base !== undefined ? places.get(s.base) : undefined;
-    const p: Place = { dirs: [...(base?.dirs ?? [])], files: new Map(base?.files), copies: new Map(base?.copies), cwd: base?.cwd ?? '/', vars: {}, env: { ...(base?.env ?? {}) } };
+    const p: Place = { dirs: [...(base?.dirs ?? [])], files: new Map(base?.files), copies: new Map(base?.copies), cwd: base?.cwd ?? '/', vars: {}, env: { ...(base?.env ?? {}) }, unfilled: new Set(base?.unfilled) };
     places.set(i, p);
     for (const x of s.list) {
       const vars = { ...args, ...p.vars, ...p.env };
       if (x.op === 'WORKDIR') p.cwd = posix.resolve('/', p.cwd, expand(words(x.args)?.join(' ') ?? '.', vars) ?? '.');
-      else if (x.op === 'ENV') for (const [n, v] of pairs(x.args)) p.env[n] = expand(v, vars) ?? '';
+      else if (x.op === 'ENV') for (const [n, v] of pairs(x.args)) {
+        p.env[n] = expand(v, vars) ?? '';
+        if (lacks(v, vars)) p.unfilled.add(n);
+        else p.unfilled.delete(n);
+      }
       else if (x.op === 'ARG') for (const [n, v] of pairs(x.args)) p.vars[n] = (x.args.includes('=') ? expand(v, vars) : undefined) || (args[n] ?? '');
       else if (x.op === 'COPY' || x.op === 'ADD') copy(p, x);
       else if (x.op === 'RUN') run(p, x);
@@ -417,6 +432,10 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
   const started = startOf(entry, cmd, place.command, p, repo, tracked, /distroless\/nodejs|chainguard\/node|cgr\.dev\/[\w-]+\/node/.test(finalImage));
   if ('why' in started) return started;
   const env = { ...p.env, ...place.env };
+  const plain = (n: string, v: string) => SETTING.test(n) && v.length <= 500 && !/^(?:PATH|HOME|NODE_OPTIONS|LD_\w+|YARN_VERSION|NODE_VERSION)$/.test(n);
+  const lacking = [...p.unfilled].filter((n) => !Object.hasOwn(place.env ?? {}, n)).map((n): [string, Together] => [n, { text: p.env[n]!, whole: false }]);
+  const together = Object.entries({ ...Object.fromEntries(lacking), ...place.together }).filter(([n, v]) => plain(n, v.text));
+  const without = new Set(together.map(([n]) => n));
   const port = [place.port, Number(env.PORT), exposed].find((n): n is number => n !== undefined && Number.isInteger(n) && n > 0 && n < 65536);
   const links = p.dirs.filter((d) => mayPlace(d.at) && !p.dirs.some((o) => o !== d && inside(d.at, o.at))).map((d) => ({ at: d.at, to: d.to }));
   return {
@@ -428,7 +447,8 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
     ...(install ? { install } : {}),
     globals: globals.slice(0, 10),
     steps,
-    env: Object.fromEntries(Object.entries(env).filter(([n, v]) => SETTING.test(n) && v.length <= 500 && !/^(?:PATH|HOME|NODE_OPTIONS|LD_\w+|YARN_VERSION|NODE_VERSION)$/.test(n))),
+    env: Object.fromEntries(Object.entries(env).filter(([n, v]) => plain(n, v) && !without.has(n))),
+    ...(together.length ? { together: Object.fromEntries(together) } : {}),
     start: started.start,
     startDir: started.dir,
     ...(port !== undefined ? { port } : {}),
@@ -518,8 +538,9 @@ function startOf(entry: Instruction | undefined, cmd: Instruction | undefined, c
 }
 
 // One service of a compose file, as far as starting it needs: read by its indentation, never as YAML in full.
-export type ComposeService = { name: string; build?: { context: string; dockerfile?: string; target?: string }; image?: string; env: Record<string, string>; command?: string; ports: number[] };
-export function composeServices(text: string | undefined): ComposeService[] {
+export type ComposeService = { name: string; build?: { context: string; dockerfile?: string; target?: string }; image?: string; env: Record<string, string>; together?: Record<string, Together>; command?: string; ports: number[] };
+// said: what the project's sample of the .env beside the file gives the settings its values are put together from.
+export function composeServices(text: string | undefined, said: Record<string, string> = {}): ComposeService[] {
   const out: ComposeService[] = [];
   if (text === undefined || text.length > MAX_TEXT) return out;
   const bare = (v: string) => {
@@ -561,8 +582,12 @@ export function composeServices(text: string | undefined): ComposeService[] {
       else if (m[1] === 'target') service.build.target = bare(m[2]!);
     } else if (key === 'environment') {
       const pair = t.startsWith('- ') ? /^([A-Za-z_]\w*)=(.*)$/.exec(item)?.slice(1, 3) : m ? [m[1]!, bare(m[2]!)] : undefined;
-      const value = pair && expand(pair[1]!, {});
-      if (pair && SETTING.test(pair[0]!) && value) service.env[pair[0]!] = value;
+      if (!pair || !SETTING.test(pair[0]!)) continue;
+      const [name, given] = pair as [string, string];
+      // One that is another setting alone stays without a value: what a sample gives a secret, or a mode, is for the app's own rules.
+      const value = expand(given, /^\$(?:\w+|\{[^{}]*\})$/.test(given) ? {} : said);
+      if (value !== undefined && (lacks(given, said) || value !== expand(given, {}))) (service.together ??= {})[name] = { text: value, whole: !lacks(given, said) };
+      else if (value) service.env[name] = value;
     } else if (key === 'ports' && t.startsWith('- ')) {
       const port = Number(/(\d{2,5})(?:\/tcp)?$/.exec(expand(item, {}) ?? '')?.[1]);
       if (port) service.ports.push(port);
@@ -576,6 +601,15 @@ const COMPOSE = /(?:^|\/)(?:docker-)?compose(?:[._-][\w.-]+)?\.ya?ml$/;
 const NOT_THE_APP = /(?:^|\/)(?:\.devcontainer|node_modules|examples?|fixtures|templates?|tests?|e2e|docs|vendor)\/|\.(?:vim|md|dockerignore)$/i;
 const FOR_WORK = /(?:^|[/._-])(?:dev|development|test|tests|e2e|ci|debug|local)(?=[/._-]|$)/i;
 
+const ENV_SAMPLES = ['.env.example', '.env.sample', '.env.template', '.env.dist'];
+const sampleSays = (text: string | undefined): Record<string, string> =>
+  Object.fromEntries((text ?? '').split(/\r?\n/).slice(0, 1000).flatMap((l) => {
+    const m = /^\s*(?:export\s+)?([A-Za-z_]\w{0,127})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]*))/.exec(l);
+    const v = m?.[2] ?? m?.[3] ?? m?.[4];
+    // A secret's sample stays out, so that no value is put together with one.
+    return v && !/[<>$]/.test(v) && !SECRET.test(m![1]!) ? [[m![1]!, v]] : [];
+  }));
+
 // The Dockerfiles of a repository, the likeliest for its server first: one its compose file, CI or README builds, then
 // one beside the app, then the rest. One for development or tests comes last.
 export function dockerPlaces(repo: DockerRepo, appDir: string): DockerPlace[] {
@@ -588,7 +622,8 @@ export function dockerPlaces(repo: DockerRepo, appDir: string): DockerPlace[] {
   };
   const composes = repo.files.filter((f) => COMPOSE.test(f) && !NOT_THE_APP.test(f)).sort((a, b) => Number(FOR_WORK.test(a)) - Number(FOR_WORK.test(b)) || a.split('/').length - b.split('/').length).slice(0, 10);
   for (const f of composes) {
-    const services = composeServices(repo.read(f));
+    const sample = ENV_SAMPLES.map((e) => posix.join(posix.dirname(f), e)).find((e) => tracked.has(e));
+    const services = composeServices(repo.read(f), sample ? sampleSays(repo.read(sample)) : {});
     // One for development mounts the source over the image and starts it another way.
     const work = FOR_WORK.test(posix.basename(f));
     const names = new Set(services.map((s) => s.name));
@@ -597,7 +632,7 @@ export function dockerPlaces(repo: DockerRepo, appDir: string): DockerPlace[] {
       const env = Object.fromEntries(Object.entries(s.env).map(([n, v]) => [n, names.has(v) ? '127.0.0.1' : v]));
       const context = clean(posix.join(posix.dirname(f), expand(s.build.context, {}) ?? '.'));
       if (context.startsWith('..')) continue;
-      add({ file: clean(posix.join(context, s.build.dockerfile ?? 'Dockerfile')), context, namedBy: f, ...(work ? {} : { env }), ...(s.build.target && !work ? { target: s.build.target } : {}), ...(s.command && !work ? { command: s.command } : {}), ...(s.ports[0] ? { port: s.ports[0] } : {}) });
+      add({ file: clean(posix.join(context, s.build.dockerfile ?? 'Dockerfile')), context, namedBy: f, ...(work ? {} : { env, ...(s.together ? { together: s.together } : {}) }), ...(s.build.target && !work ? { target: s.build.target } : {}), ...(s.command && !work ? { command: s.command } : {}), ...(s.ports[0] ? { port: s.ports[0] } : {}) });
     }
   }
   // Without a compose file that says, the folder it is built from is the one that holds what it copies.

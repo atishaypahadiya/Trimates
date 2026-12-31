@@ -176,6 +176,8 @@ function folded(rows: Row[], expanded: boolean): Row[] {
 // The one thing a person can do about why the app did not start, where Trimates knows it; otherwise nothing is said.
 export function whatYouCanDo(why: string): string | undefined {
   if (/could not tell how to start the app/.test(why)) return 'Add the command that starts it to TRIMATES.md, under ## Start command';
+  // Before all else: what fails later is often for want of what the submodule holds.
+  if (/\bgit submodules? .{1,400} empty in the copy/.test(why)) return 'Commit the files of the submodule in its place, since a copy of a commit never holds them';
   const service = /it needs (Postgres|Redis|MySQL|MongoDB), and nothing in the repository said so/.exec(why)?.[1];
   if (service) return `Add ${service.toLowerCase()} to TRIMATES.md, under ## Services`;
   if (/its start command runs [\w.-]+, which is not installed in the VM/.test(why)) return 'Put a start command that runs on Node in TRIMATES.md, under ## Start command';

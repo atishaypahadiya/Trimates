@@ -1,6 +1,6 @@
 import { SHAPE, type Shape, textShape } from './env-shape.js';
-import { type Node, programOf, walk } from './js-tree.js';
-import { strongValue, weakens } from './weakens.js';
+import { type Node, type Place, programOf, walk } from './js-tree.js';
+import { mayChoose, strongValue } from './weakens.js';
 
 // The settings an app checks before it starts, read from the check itself: zod, t3-env, envalid, joi, TypeBox and
 // class-validator. The code is parsed and never run. A default is never taken as a value: one for a secret is the
@@ -20,7 +20,7 @@ type Read = { optional: boolean; required?: boolean; type?: string; min?: number
 const NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const LIBRARY = /['"](?:zod(?:\/[\w-]+)?|envalid|joi|@hapi\/joi|@sinclair\/typebox|typebox|@t3-oss\/env-[\w-]+|class-validator)['"]/;
 const MAX_CHARS = 512 * 1024;
-const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
+export const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
 
 const bare = (n: Node | undefined): Node | undefined => (n && /^(?:TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(n.type) ? bare(n.expression as Node) : n);
 const text = (n: Node | undefined) => (n?.type === 'StringLiteral' ? (n.value as string) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);
@@ -59,7 +59,8 @@ function field(given: Node | undefined, consts: Map<string, Node>, depth = 0): R
   // envalid: str({ default: '…', choices: […] }), and joi's and zod's own when they are imported by name.
   if (node.callee.type === 'Identifier') {
     const kind = node.callee.name as string;
-    if (!/^(?:str|bool|num|port|url|host|email|json)$/.test(kind)) return undefined;
+    // The project's own helper around a check: blankAsUndefined(z.string().default('a')).
+    if (!/^(?:str|bool|num|port|url|host|email|json)$/.test(kind)) return node.arguments.length === 1 && bare(node.arguments[0])?.type === 'CallExpression' ? field(node.arguments[0], consts, depth + 1) : undefined;
     const how = bare(node.arguments[0]);
     const choices = texts(property(how, 'choices'));
     return { optional: Boolean(property(how, 'default') ?? property(how, 'devDefault')), type: kind === 'num' || kind === 'port' ? 'number' : kind === 'bool' ? 'boolean' : 'string', ...(FORMATS[kind] ? { format: FORMATS[kind]! } : {}), ...(choices.length ? { choices } : {}) };
@@ -133,7 +134,7 @@ const DECORATED: Record<string, (r: Read, args: Node[]) => void> = {
 
 // Off where the list has it, as nothing says the app needs it on; never one that makes the copy weaker than the app.
 const choiceOf = (name: string, all: string[]): string | undefined => {
-  const may = all.filter((c) => PLAIN_VALUE.test(c) && !weakens(name, c));
+  const may = all.filter((c) => PLAIN_VALUE.test(c) && mayChoose(name, c));
   return may.find((c) => c === 'false') ?? may[0];
 };
 
@@ -197,4 +198,105 @@ export function keyPairsIn(source: string): Map<string, Shape> {
   for (const m of source.matchAll(/\b(public|private)(?:Key)?\s{0,8}:\s{0,8}([^,;\n]{0,120}?)\benv\.([A-Z_][A-Z0-9_]{0,127})\b([^\n]{0,40})/g))
     out.set(m[3]!, `${kind}-${m[1] as 'public' | 'private'}${/['"]base64['"]/.test(m[4]!) ? '-base64' : ''}` as Shape);
   return new Set([...out.values()].map((s) => s.split('-')[1])).size === 2 ? out : new Map();
+}
+
+const FUNCTION = /Function|^(?:Object|Class|ClassPrivate)Method$/;
+// The functions a place is in, nearest first, and the file itself last.
+const within = (at: Place | undefined): (Node | undefined)[] => {
+  const out: (Node | undefined)[] = [];
+  for (let p = at; p; p = p.in) if (FUNCTION.test(p.node.type)) out.push(p.node);
+  return [...out, undefined];
+};
+
+// The form of a key the code decodes, from where it does: Buffer.from(raw, 'base64') whose length must be 32, there or
+// in a function the setting is handed to. An app that checks so may stop without naming the setting, or without a word
+// of its form. With them the pair web push takes, which has a form of its own. A setting read two ways has none.
+export function decodedIn(file: string, source: string): Map<string, Shape> {
+  const out = new Map<string, Shape>();
+  const decodes = /\bBuffer\.from\(/.test(source) && /\.(?:length|byteLength)\s*[!=]==?/.test(source);
+  if (source.length > MAX_CHARS || !(decodes || /\bsetVapidDetails\(/.test(source))) return out;
+  const program = programOf(file, source);
+  if (!program) return out;
+  type Held = { init?: Node; env?: string; at: Place; of: Node | undefined };
+  const held = new Map<string, Held[]>();
+  const hold = (name: string, x: Omit<Held, 'of'>) => {
+    const own = { ...x, of: within(x.at.in)[0] };
+    if (!held.get(name)?.push(own)) held.set(name, [own]);
+  };
+  const calls = new Map<string, { node: Node; at: Place }[]>();
+  const sizes: { node: Node; at: Place }[] = [];
+  const isEnv = (n: Node | undefined) => /MemberExpression$/.test(n?.type ?? '') && n!.object.type === 'Identifier' && n!.object.name === 'process' && nameOf(n!.property) === 'env';
+  walk(program, (n, at) => {
+    if (n.type === 'VariableDeclarator' && n.init) {
+      if (n.id.type === 'Identifier') hold(n.id.name as string, { init: bare(n.init)!, at });
+      else if (n.id.type === 'ObjectPattern' && isEnv(bare(n.init)))
+        for (const p of n.id.properties as Node[]) {
+          const local = p.value?.type === 'AssignmentPattern' ? p.value.left : p.value;
+          if (p.type === 'ObjectProperty' && local?.type === 'Identifier') hold(local.name as string, { env: nameOf(p.key) ?? '', at });
+        }
+    } else if (n.type === 'CallExpression') {
+      const name = nameOf(/MemberExpression$/.test(n.callee.type) ? n.callee.property : n.callee);
+      if (name && !calls.get(name)?.push({ node: n, at })) calls.set(name, [{ node: n, at }]);
+    } else if (n.type === 'BinaryExpression' && /^[!=]==?$/.test(n.operator as string)) sizes.push({ node: n, at });
+  });
+  // What a name stands for where it is read: a function's own name, or one of its parameters, hides one further out.
+  const find = (name: string, at: Place): Held | { fn: Node; index: number } | undefined => {
+    for (const f of within(at)) {
+      const own = (held.get(name) ?? []).filter((h) => h.of === f);
+      if (own.length) return own.length === 1 ? own[0] : undefined;
+      const index = ((f?.params ?? []) as Node[]).findIndex((p) => p.type === 'Identifier' && p.name === name);
+      if (f && index >= 0) return { fn: f, index };
+    }
+    return undefined;
+  };
+  const calledAs = (f: Node): string | undefined => nameOf(f.id ?? f.key) ?? [...held].find(([, all]) => all.some((h) => h.init === f))?.[0];
+  // The repository writes the file, and functions that call each other would be followed without end.
+  let left = 5000;
+  const settings = (given: Node | undefined, at: Place, depth = 0): string[] => {
+    const n = bare(given);
+    if (!n || depth > 6 || left-- <= 0) return [];
+    if (n.type === 'LogicalExpression') return settings(n.left as Node, at, depth + 1);
+    if (/CallExpression$/.test(n.type) && /MemberExpression$/.test(n.callee.type) && nameOf(n.callee.property) === 'trim') return settings(n.callee.object as Node, at, depth + 1);
+    if (/MemberExpression$/.test(n.type)) {
+      const name = nameOf(n.property);
+      return name && NAME.test(name) && (isEnv(n.object) || (n.object.type === 'Identifier' && n.object.name === 'env')) ? [name] : [];
+    }
+    if (n.type !== 'Identifier') return [];
+    const x = find(n.name as string, at);
+    if (!x) return [];
+    if ('fn' in x) {
+      const name = calledAs(x.fn);
+      return (name ? (calls.get(name) ?? []) : []).flatMap((c) => settings(c.node.arguments[x.index], c.at, depth + 1));
+    }
+    return x.env !== undefined ? (NAME.test(x.env) ? [x.env] : []) : settings(x.init, x.at, depth + 1);
+  };
+  const plain = (given: Node | undefined, at: Place): { node: Node; at: Place } | undefined => {
+    const n = bare(given);
+    const x = n?.type === 'Identifier' ? find(n.name as string, at) : undefined;
+    return x && 'init' in x && x.init ? { node: x.init, at: x.at } : n && { node: n, at };
+  };
+  const twoWays = new Set<string>();
+  const take = (name: string, shape: string) => {
+    if (!SHAPE.test(shape) || (out.has(name) && out.get(name) !== shape)) twoWays.add(name);
+    else out.set(name, shape as Shape);
+  };
+  for (const { node, at } of sizes.slice(0, 500)) {
+    const side = bare(node.left);
+    const size = number(plain(node.right, at)?.node);
+    if (!size || size > 512 || !/MemberExpression$/.test(side?.type ?? '') || !/^(?:length|byteLength)$/.test(nameOf(side!.property) ?? '')) continue;
+    const from = plain(side!.object, at);
+    const callee = from?.node.type === 'CallExpression' ? (from.node.callee as Node) : undefined;
+    if (!from || callee?.type !== 'MemberExpression' || nameOf(callee.object) !== 'Buffer' || nameOf(callee.property) !== 'from') continue;
+    const written = /^(hex|base64)(?:url)?$/.exec(text(bare(from.node.arguments[1])) ?? '')?.[1];
+    if (written) for (const n of settings(from.node.arguments[0], from.at)) take(n, `${written}:${size}`);
+  }
+  for (const { node, at } of calls.get('setVapidDetails') ?? []) {
+    const [pub, priv] = [1, 2].map((i) => settings(node.arguments[i], at)[0]);
+    if (pub && priv && pub !== priv) {
+      take(pub, 'vapid-public');
+      take(priv, 'vapid-private');
+    }
+  }
+  for (const n of twoWays) out.delete(n);
+  return out;
 }

@@ -458,6 +458,19 @@ describe('what Trimates will run', () => {
     expect(only(findApps(repo({ ...files, 'package.json': pkg({ scripts: { build: 'tsc', start: 'tsx src/main.ts && node dist/a.js' } }) }), '', {})).build).toBe('npm run build');
   });
 
+  it('takes a root whose start only runs a workspace for that workspace, whatever its dev does', () => {
+    const files = (start: string) => repo({
+      'package.json': pkg({ workspaces: ['apps/*'], scripts: { start, dev: 'npm run a & npm run b', a: 'x', b: 'y' } }),
+      'apps/api/package.json': pkg({ name: '@x/api', scripts: { build: 'tsc', 'start:prod': 'node dist/main.js' }, dependencies: { express: '1' } }),
+      'apps/api/src/main.ts': 'app.listen(3000);\n',
+      'server.js': 'app.listen(3000);\n',
+    });
+    const found = findApps(files('npm run start:prod -w @x/api'), '', {});
+    expect(found.apps.map((a) => [a.dir, a.start])).toEqual([['apps/api', 'npm run start:prod']]);
+    expect(found.skipped).toEqual([{ dir: '', why: 'its start script hands off to @x/api' }]);
+    expect(findApps(files('node server.js'), '', {}).apps.map((a) => a.dir)).toEqual(['', 'apps/api']);
+  });
+
   it('takes a root that hands off to turbo, or that only lists workspaces, for no app', () => {
     const turbo = repo({ 'package.json': pkg({ workspaces: ['apps/*'], scripts: { dev: 'turbo run dev', start: 'turbo run start' } }), 'apps/a/package.json': pkg({ name: 'a', scripts: { start: 'node a.js' } }) });
     expect(findApps(turbo, '', {}).skipped).toEqual([{ dir: '', why: 'its start script hands off to turbo' }]);
@@ -941,6 +954,8 @@ describe('the project’s production command', () => {
     expect(app({ start: 'nodemon a.js', prod: 'node a.js' }).start).toBe('npm run prod');
     expect(app({ start: 'node a.js', 'start:prod': 'pm2 start a.js' }).start).toBe('npm start');
     expect(app({ dev: 'nodemon a.js', 'start:prod': 'nodemon --prod a.js' }).start).toBe('npm run dev');
+    // Where it is the only one: no guess comes before it.
+    expect(app({ 'start:dev': 'nodemon a.js', 'start:prod': 'node dist/a.js', build: 'tsc' })).toMatchObject({ start: 'npm run start:prod', build: 'npm run build' });
   });
 
   it('is the Dockerfile’s where no script has one', () => {
@@ -975,6 +990,16 @@ describe('the settings an app checks before it starts', () => {
       'packages/env/index.ts': "import { z } from 'zod';\nexport const env = z.object({ PUB: z.string(), SIGN: z.string(), STORE_KEY: z.string(), LEVEL: z.string().optional() }).parse(process.env);\nif (process.env.OPEN_DOOR) open();\n",
     }), '', {});
     expect(byName(found.apps.find((a) => a.dir === 'apps/api')!)).toEqual({ PUB: 'rsa-public-base64', SIGN: 'rsa-private-base64', STORE_KEY: 'text:32:store_' });
+  });
+
+  it('gives a key the form the code decodes, one it can go without only by the way, and never half of a pair', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'APP_KEY=\nPUSH_PRIVATE_KEY=\n',
+      'a.js': "const key = Buffer.from(process.env.APP_KEY, 'hex');\nif (key.length !== 32) throw new Error('bad');\nif (process.env.MAIL_KEY) {\n  const mail = Buffer.from(process.env.MAIL_KEY, 'base64');\n  if (mail.length !== 32) throw new Error('bad');\n}\nconst pub = process.env.PUSH_PUBLIC_KEY ?? null;\nwebpush.setVapidDetails('mailto:a@b.c', pub, process.env.PUSH_PRIVATE_KEY);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app)).toEqual({ APP_KEY: 'hex:32', PUSH_PRIVATE_KEY: 'vapid-private', PUSH_PUBLIC_KEY: 'vapid-public' });
+    expect(recipeOf(app)).toMatchObject({ spare: ['MAIL_KEY'], spareShapes: { MAIL_KEY: 'base64:32' } });
   });
 
   it('gives Prisma the address of the VM’s own database, though the code has a default for it', () => {
@@ -1016,6 +1041,43 @@ describe('the settings an app checks before it starts', () => {
       'text.js': "export const licence = 'https://licences.shop-data.org/mit';\n",
     }), '', {}));
     expect(app.reaches).toEqual([{ host: 'files.shop-data.net', file: 'load.js', line: 1 }]);
+  });
+
+  it('gives the app its own address in the VM where its files leave the address to whoever runs it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      'a.js': "new URL(process.env.SHOP_URL ?? 'http://localhost:4000');\napp.listen(4000);\n",
+      Dockerfile: 'FROM node:22\nWORKDIR /app\nCOPY . .\nEXPOSE 4000\nCMD ["node", "a.js"]\n',
+      'compose.yaml': 'services:\n  shop:\n    build: .\n    environment:\n      SHOP_URL: https://${SHOP_DOMAIN}\n      PEER_URL: https://${PEER_DOMAIN}\n',
+    }), '', {}));
+    expect([app.docker!.env, app.chosen]).toEqual([{ SHOP_URL: 'http://127.0.0.1:4000' }, ['SHOP_URL']]);
+  });
+
+  it('fills a setting put together from others once they have a value, and never with a secret', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'FILES_URL=https://${REGION}.files.example\nREGION=eu\nHOOK_URL=https://a.example/${HOOK_SECRET}\nHOOK_SECRET=x\n',
+      'a.js': 'app.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toMatchObject({ FILES_URL: 'https://eu.files.example', HOOK_URL: 'http://127.0.0.1:9/' });
+  });
+
+  it('leaves unset a switch any text turns on, a number, and what an example only describes', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'DISABLE_AUTH=true\nSKIP_LOGIN=false\nFIREBASE_AUTH_EMULATOR_HOST=localhost:9099\nENABLE_APOLLO_SANDBOX=false\nLEVEL=<error|warn>\nNOTICE_NO_OPEN=\n',
+      'a.js': 'if (!process.env.DISABLE_AUTH) guard();\nif (!process.env.SKIP_LOGIN) guard();\nif (!process.env.NOTICE_NO_OPEN) open();\nconst on = process.env.ENABLE_APOLLO_SANDBOX === "true";\nconst ms = Number(process.env.EXIT_AFTER_MS);\nprocess.env.PGSSLMODE = "no-verify";\n// process.env.IN_A_COMMENT\nuse(process.env.NEEDED);\napp.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toEqual({ ENABLE_APOLLO_SANDBOX: 'false', NEEDED: madeUpValue('NEEDED', []) });
+  });
+
+  it('gives a file where the code opens one, in place of a sample’s word for it', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'FIREBASE_ACCOUNT_KEY=/path/to/key.json\nDATA_DIR=./data\n',
+      'a.js': 'admin.credential.cert(JSON.parse(fs.readFileSync(process.env.FIREBASE_ACCOUNT_KEY)));\nfs.mkdirSync(process.env.DATA_DIR);\napp.listen(1);\n',
+    }), '', {}));
+    expect(byName(app)).toEqual({ DATA_DIR: './data', FIREBASE_ACCOUNT_KEY: 'file:google' });
   });
 
   it('runs in production mode when the project’s own files say so, and never behind a developer’s server', () => {

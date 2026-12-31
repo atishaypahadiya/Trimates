@@ -149,6 +149,13 @@ describe('which Dockerfile, and what the compose file says of it', () => {
     expect(composeServices(compose)[1]).toEqual({ name: 'api', build: { context: '.', dockerfile: 'docker/Dockerfile', target: 'prod' }, env: { PORT: '3000', REDIS_HOST: 'db' }, ports: [3000] });
     expect(composeServices('services:\n  a:\n    build: ./x\n    command: ["node", "a.js"]\n')[0]).toMatchObject({ build: { context: './x' }, command: '["node", "a.js"]' });
   });
+  it('gives no setting that is put together from one without a value, and says which', () => {
+    const file = 'services:\n  a:\n    build: .\n    environment:\n      SITE: https://${DOMAIN:?set it}\n      HOOK: "${BASE:-http://a}/hook"\n      ALONE: ${ALONE}\n';
+    expect(composeServices(file)[0]).toMatchObject({ env: { HOOK: 'http://a/hook' }, together: { SITE: { text: 'https://', whole: false } } });
+    expect(composeServices(file, { DOMAIN: 'shop.example', ALONE: 'x' })[0]).toMatchObject({ env: { HOOK: 'http://a/hook' }, together: { SITE: { text: 'https://shop.example', whole: true } } });
+    const f = ok(read('FROM node:22\nARG HOST_NAME\nENV SITE=https://$HOST_NAME PLAIN=1\nWORKDIR /app\nCOPY . .\nRUN npm run build\nCMD ["node", "src/index.ts"]'));
+    expect([f.env, f.together, f.steps[0]!.env]).toEqual([{ PLAIN: '1' }, { SITE: { text: 'https://', whole: false } }, { PLAIN: '1' }]);
+  });
   it('puts the one the compose file builds first, and one for development last', () => {
     const files = { 'docker-compose.yml': compose, Dockerfile: 'FROM node:22', 'docker/Dockerfile': 'FROM node:22 AS prod', 'Dockerfile.dev': 'FROM node:22', 'examples/Dockerfile': 'FROM node:22' };
     const places = dockerPlaces(repo(files), '');
