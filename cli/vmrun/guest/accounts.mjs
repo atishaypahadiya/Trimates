@@ -305,6 +305,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   return {
     said: { ...out, way, people: found.length, probe: Boolean(live) },
     session: last.session,
+    two: found.map(({ p, session }) => ({ p, session })),
     ...(live ? {
       live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },
       env: Object.fromEntries(found.flatMap((f, i) => [[`KERCKHOFFS_LIVE_${'AB'[i]}_NAME`, f.username], [`KERCKHOFFS_LIVE_${'AB'[i]}_PASSWORD`, f.p.password]])),

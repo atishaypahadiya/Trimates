@@ -1,0 +1,231 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { afterAll, describe, expect, it } from 'vitest';
+// @ts-expect-error the VM's own program, plain JavaScript
+import { build, checkPlan, copyOf, peopleOf, runPlans, send, socketOf } from '../../vmrun/guest/plan.mjs';
+
+type Step = Record<string, unknown>;
+type Part = { kind: string; steps: Step[]; ask: Record<string, unknown> };
+type Seen = { state: string; kind?: string; why?: string; facts?: Record<string, unknown>; sent: { send: string; status: number }[] };
+
+const open: Server[] = [];
+afterAll(() => open.forEach((s) => s.close()));
+async function listen(answer: (q: IncomingMessage, s: ServerResponse, body: Record<string, unknown>) => void) {
+  const got: { method: string; url: string; headers: IncomingMessage['headers']; body: string }[] = [];
+  const server = createServer((q, s) => {
+    let text = '';
+    q.on('data', (d) => (text += d));
+    q.on('end', () => {
+      got.push({ method: q.method!, url: q.url!, headers: q.headers, body: text });
+      let body = {};
+      try {
+        body = JSON.parse(text);
+      } catch {}
+      answer(q, s, body);
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  open.push(server);
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, got, server };
+}
+
+const ROUTES = ['POST /login', 'POST /register', 'POST /notes', 'GET /notes', 'GET /notes/:id', 'PATCH /notes/:id', 'DELETE /notes/:id', 'GET /me', 'PATCH /me', 'GET /admin', 'GET /seller'];
+const PEOPLE = { signUp: { send: 'POST /register', json: { email: '{me.email}', password: '{me.password}' } }, signIn: { send: 'POST /login', json: { email: '{me.email}', password: '{me.password}' } } };
+
+// Notes with accounts. Each switch turns off one thing a safe app does.
+type Holes = { read?: boolean; change?: boolean; shared?: boolean; tells?: boolean; noLimit?: boolean; crash?: boolean; hash?: boolean; field?: boolean; address?: boolean; broken?: boolean; open?: boolean; again?: boolean; stack?: boolean; roles?: boolean };
+async function notes(holes: Holes = {}) {
+  const users = new Map<string, string>();
+  const rows: { id: number; by: string; text: string }[] = [];
+  const wrong = new Map<string, number>();
+  const roles = new Map<string, string>();
+  const app = await listen((q, s, b) => {
+    const say = (status: number, json: unknown = {}, more = {}) => s.writeHead(status, { 'content-type': 'application/json', ...more }).end(JSON.stringify(json));
+    const [path] = q.url!.split('?');
+    const me = /sid=(\S+)/.exec(q.headers.cookie ?? '')?.[1];
+    if (path === '/register') return users.set(String(b.email), String(b.password)), say(201);
+    if (path === '/login') {
+      const who = String(b.email);
+      const key = holes.address ? 'all' : who;
+      if (!holes.noLimit && (wrong.get(key) ?? 0) >= 10) return say(429);
+      if (users.get(who) === b.password) return say(200, {}, { 'set-cookie': `sid=${who}; Path=/` });
+      wrong.set(key, (wrong.get(key) ?? 0) + 1);
+      return holes.tells && !users.has(who) ? say(401, { error: 'no such account' }) : say(401, { error: 'wrong mail or password' });
+    }
+    if (path === '/') return say(200);
+    if (holes.open && q.method === 'GET' && path!.startsWith('/notes/')) return say(200, rows.find((r) => String(r.id) === path!.split('/')[2]));
+    if (!me) return say(401);
+    if (path === '/me' && q.method === 'PATCH') return roles.set(me, String(b.role)), say(200);
+    if (path === '/seller' || path === '/admin') return say(roles.get(me) === path.slice(1) ? 200 : 403);
+    if (path === '/me' && holes.roles) return say(200, { role: roles.get(me) });
+    if (path === '/me' && holes.stack) return say(500, { error: 'Error: x\n    at run (/srv/app/server.js:3:9)' });
+    if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: `$2b$10$${'a'.repeat(53)}` } : {}) });
+    if (path === '/notes' && q.method === 'POST') {
+      if (typeof b.text !== 'string') return holes.crash ? void app.server.close(() => {}) ?? app.server.closeAllConnections() : say(400);
+      rows.push({ id: rows.length + 1, by: me, text: holes.field ? '' : b.text });
+      return say(201, { id: rows.length });
+    }
+    if (path === '/notes') return say(200, rows.filter((r) => holes.shared || r.by === me));
+    const row = rows.find((r) => String(r.id) === path!.split('/')[2]);
+    if (!row || holes.broken) return say(holes.broken && row?.by !== me ? 500 : row ? 200 : 404, row);
+    const reads = q.method === 'GET';
+    if (row.by !== me && !holes.shared && !(reads ? holes.read : holes.change)) return say(404);
+    if (q.method === 'PATCH') row.text = String(b.text);
+    if (q.method === 'DELETE') rows.splice(rows.indexOf(row), 1);
+    return say(200, row);
+  });
+  return app;
+}
+
+const plan = (...parts: Part[]) => ({ id: 'c1', claim: 'a claim', people: PEOPLE, parts });
+const made = { id: 'made', by: 'A', send: 'POST /notes', json: { text: '{mark}' }, keep: { note: '/id' } };
+const own = { id: 'own', by: 'A', send: 'GET /notes/{note}' };
+const list = { id: 'list', by: 'B', send: 'GET /notes' };
+const READS: Part = { kind: 'reaches', steps: [made, own, { id: 'other', by: 'B', send: 'GET /notes/{note}' }, list], ask: { own: 'own', other: 'other', line: 'list' } };
+const CHANGES: Part = { kind: 'reaches', steps: [made, own, { id: 'other', by: 'B', send: 'PATCH /notes/{note}', json: { text: '{mark2}' } }, list], ask: { own: 'own', other: 'other', line: 'list' } };
+const signIn = (id: string, email: string, password: string) => ({ id, by: 'nobody', send: 'POST /login', json: { email, password } });
+const TELLS: Part = { kind: 'tells', steps: [signIn('known', '{A.email}', '{wrong}'), signIn('unknown', '{none.email}', '{wrong}'), signIn('right', '{A.email}', '{A.password}')], ask: { known: 'known', unknown: 'unknown', right: 'right' } };
+const LIMIT: Part = { kind: 'limit', steps: [signIn('wrong', '{A.email}', '{wrong}'), signIn('right', '{A.email}', '{A.password}')], ask: { wrong: 'wrong', right: 'right', times: 30, want: 'none' } };
+const LOCKS: Part = { kind: 'limit', steps: [...LIMIT.steps, signIn('second', '{B.email}', '{B.password}')], ask: { ...LIMIT.ask, want: 'locks', other: 'second' } };
+const BREAKS: Part = { kind: 'breaks', steps: [{ ...made, id: 'plain' }, { id: 'odd', by: 'A', send: 'POST /notes', json: { text: { a: 1 } } }, { id: 'still', by: 'nobody', send: 'GET /' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };
+const SHOWS: Part = { kind: 'shows', steps: [{ id: 'me', by: 'A', send: 'GET /me' }], ask: { step: 'me', field: '/password' } };
+const KEEPS: Part = { kind: 'keeps', steps: [made, own], ask: { read: 'own', at: '/text', want: '' } };
+
+async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Seen> {
+  const app = await notes(holes);
+  const p = plan(part);
+  expect(checkPlan(p, ROUTES)).toBeUndefined();
+  const people = await peopleOf(app.url, PEOPLE);
+  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 600, ...copy })))[0].parts[0];
+}
+
+describe('a plan a model wrote', () => {
+  const bad = (step: Step, part: Part = SHOWS) => checkPlan(plan({ ...part, steps: [{ ...part.steps[0], ...step }, ...part.steps.slice(1)] }), ROUTES);
+  it.each([
+    ['another host', { send: 'GET http://example.com/me' }],
+    ['a host after two slashes', { send: 'GET //example.com/me' }],
+    ['a file address', { send: 'GET file:///etc/passwd' }],
+    ['a backslash', { send: 'GET /\\example.com' }],
+    ['an address in the path', { send: 'GET /me?next=http://evil.com' }],
+    ['a way up', { send: 'GET /a/../../me' }],
+    ['a way up, encoded', { send: 'GET /a/%2e%2e/me' }],
+    ['a line break', { send: 'GET /me\r\nHost: evil.com' }],
+    ['a line break, encoded', { send: 'GET /me%0d%0aHost:evil.com' }],
+    ['a header', { headers: { host: 'evil.com' } }],
+    ['a cookie', { cookie: 'sid=1' }],
+    ['another method', { send: 'CONNECT /me' }],
+    ['a sender of its own', { by: 'admin' }],
+    ['a word nobody gave', { send: 'GET /me/{secret}' }],
+    ['a body on a GET', { json: {} }],
+  ])('is refused with %s', (_, step) => expect(bad(step)).toEqual(expect.any(String)));
+
+  it.each([
+    ['another host in a value', { json: { text: '{mark}', url: 'http://169.254.169.254/latest' } }],
+    ['a file address in a value', { json: { text: '{mark}', url: 'file:///etc/passwd' } }],
+    ['a mark of its own', { json: { text: 'tmk123{mark}' } }],
+    ['no route of the app', { send: 'POST /admin/reset' }],
+    ['a hash of its own', { json: { text: '{mark}', more: `$2b$10$${'a'.repeat(53)}` } }],
+    ['a hash of its own, encoded', { send: `POST /notes?q=%242b%2410%24${'a'.repeat(53)}` }],
+    ['a value over the limit', { json: { text: '{mark}', more: '{big:9999999}' } }],
+  ])('is refused with %s', (_, step) => expect(bad(step, READS)).toEqual(expect.any(String)));
+
+  it('is refused with a list that is not the one the thing comes from', () => {
+    expect(checkPlan(plan({ ...READS, steps: [...READS.steps.slice(0, 3), { id: 'list', by: 'B', send: 'GET /me' }] }), ROUTES)).toMatch(/\/notes/);
+    expect(checkPlan(plan({ ...READS, steps: READS.steps.map((s) => ({ ...s, by: s.by === 'A' ? 'B' : 'A' })) }), ROUTES)).toMatch(/B or nobody/);
+  });
+
+  it('is refused when it asks nothing that could be answered', () => {
+    const without = (steps: Step[], ask = READS.ask) => checkPlan(plan({ ...READS, steps, ask }), ROUTES);
+    expect(without([own, READS.steps[2]!, list])).toEqual(expect.any(String));
+    expect(without([{ ...made, json: { text: 'hello' } }, ...READS.steps.slice(1)])).toMatch(/\{mark\}/);
+    expect(without([...READS.steps.slice(0, 2), { id: 'other', by: 'A', send: 'GET /notes/{note}' }, list])).toMatch(/somebody else/);
+  });
+
+  it('goes to this machine alone, with no header of its own, after its words are filled too', () => {
+    const step = { id: 'x', by: 'A', send: 'GET /notes/{note}' };
+    expect(build(step, new Map([['note', 'a/../b?c']])).path).toBe('/notes/a%2F..%2Fb%3Fc');
+    expect(() => build(step, new Map([['note', 'x\r\nHost: evil']]))).toThrow('line break');
+    expect(() => build(step, new Map([['note', '..']]))).toThrow('up a folder');
+  });
+
+  it('is not sent to an address off this machine', () => {
+    expect(() => send('http://example.com:80', { method: 'GET', path: '/' })).toThrow('not on this machine');
+    expect(() => send('http://10.0.0.1:80', { method: 'GET', path: '/' })).toThrow('not on this machine');
+  });
+
+  it('follows no redirect', async () => {
+    const away = await listen((_, s) => s.end('there'));
+    const app = await listen((_, s) => s.writeHead(302, { location: `${away.url}/x` }).end());
+    expect(await send(app.url, { method: 'GET', path: '/' })).toMatchObject({ status: 302 });
+    expect(away.got).toEqual([]);
+  });
+});
+
+describe('a claim tried on the copy', () => {
+  it('that another reads it: held on the hole, refuted where it is closed', async () => {
+    expect(await tried(READS, { read: true })).toMatchObject({ state: 'held', facts: { how: 'read', line: true } });
+    expect(await tried(READS)).toMatchObject({ state: 'refuted' });
+  });
+  it('is no proof where everyone may read it', async () => {
+    expect(await tried(READS, { shared: true })).toMatchObject({ state: 'seen' });
+  });
+  it('is no answer where the other gets an error of the app’s', async () => {
+    expect(await tried(READS, { broken: true })).toMatchObject({ state: 'none', kind: 'control-failed' });
+  });
+  it('that another changes it', async () => {
+    expect(await tried(CHANGES, { change: true })).toMatchObject({ state: 'held', facts: { how: 'change' } });
+    expect(await tried(CHANGES)).toMatchObject({ state: 'refuted' });
+  });
+  it('that sign-in tells who has an account', async () => {
+    expect(await tried(TELLS, { tells: true })).toMatchObject({ state: 'held', facts: { words: true } });
+    expect(await tried(TELLS)).toMatchObject({ state: 'refuted' });
+  });
+  it('that nothing stops thirty wrong passwords', async () => {
+    expect(await tried(LIMIT, { noLimit: true })).toMatchObject({ state: 'held', facts: { times: 30 } });
+    expect(await tried(LIMIT)).toMatchObject({ state: 'refuted', facts: { at: 11 } });
+  });
+  it('that anyone can lock an account, and not that the address was stopped', async () => {
+    expect(await tried(LOCKS)).toMatchObject({ state: 'held' });
+    expect(await tried(LOCKS, { address: true })).toMatchObject({ state: 'none', kind: 'control-failed' });
+  });
+  it('that one request ends the app', async () => {
+    expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
+    expect(await tried(BREAKS)).toMatchObject({ state: 'refuted' });
+  });
+  it('that an answer holds the password', async () => {
+    expect(await tried(SHOWS, { hash: true })).toMatchObject({ state: 'held' });
+    expect(await tried(SHOWS)).toMatchObject({ state: 'refuted' });
+  });
+  it('that a field is thrown away: seen, for a person', async () => {
+    expect(await tried(KEEPS, { field: true })).toMatchObject({ state: 'seen' });
+    expect(await tried(KEEPS)).toMatchObject({ state: 'refuted' });
+  });
+  it('is no proof where people without an account may read it', async () => {
+    expect(await tried(READS, { open: true })).toMatchObject({ state: 'seen', facts: { open: true, line: true } });
+  });
+  it('is no proof by an account of a seed’s, which may be the administrator', async () => {
+    expect(await tried(READS, { read: true }, {}, { way: 'seed' })).toMatchObject({ state: 'seen' });
+  });
+  it('that an error says where it came from: a proof only where the copy runs as production does', async () => {
+    const part: Part = { ...SHOWS, ask: { step: 'me', pattern: 'stack' } };
+    expect(await tried(part, { stack: true })).toMatchObject({ state: 'seen' });
+    expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'held' });
+  });
+  it('that anyone can make themselves administrator, and not that they may be a seller', async () => {
+    const role = (to: string): Part => ({ kind: 'keeps', steps: [{ id: 'set', by: 'A', send: 'PATCH /me', json: { role: to } }, { id: 'me', by: 'A', send: 'GET /me' }, { id: 'door', by: 'A', send: `GET /${to}` }], ask: { read: 'me', at: '/role', want: to, opens: 'door' } });
+    expect(await tried(role('admin'), { roles: true })).toMatchObject({ state: 'held', facts: { opened: true } });
+    expect(await tried(role('seller'), { roles: true })).toMatchObject({ state: 'seen', facts: { opened: true } });
+  });
+  it('that one request ends an app something starts again', async () => {
+    let n = 1;
+    const fast = { socket: () => String(n++ >> 1) };
+    expect(await tried(BREAKS, {}, fast)).toMatchObject({ state: 'seen', facts: { status: 400, down: true, up: true } });
+    const table = '  sl  local_address rem_address st tx rx tr tm->when retrnsmt uid timeout inode\n 0: 0100007F:0BB8 00000000:0000 0A 0:0 0:0 0 1000 0 4242 1\n 1: 0100007F:0BB8 0100007F:9999 01 0:0 0:0 0 1000 0 77 1\n';
+    expect(socketOf('http://127.0.0.1:3000', () => table)).toBe('4242,4242');
+  });
+  it('is no answer with nobody signed in', async () => {
+    const app = await notes();
+    const got = await runPlans([plan(READS)], copyOf({ url: app.url }));
+    expect(got[0].parts[0]).toMatchObject({ state: 'none', kind: 'no-sign-in' });
+    expect(app.got).toEqual([]);
+  });
+});
