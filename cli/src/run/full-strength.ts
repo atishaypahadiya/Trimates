@@ -3,6 +3,7 @@ import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { secretSetting } from './recipe-model.js';
 import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
 import { strongValue } from './weakens.js';
+import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
 
 // "Proved" says the app does it, and the running copy is the app only as far as its settings are the app's. A plain
@@ -48,7 +49,7 @@ function defaultAt(node: Node, above: Node[]): string | undefined {
 
 type Mention = { file: string; line: number; node: Node; above: Node[] };
 // Every place the code names a setting; unread: a file that does and could not be read.
-function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: string } {
+export function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: string } {
   const all: Mention[] = [];
   const sources = sourcesOf(files);
   if (sources.length > MAX_FILES) return { all, unread: `${sources.length} files of code` };
@@ -138,38 +139,51 @@ export const runsInProduction = (start: string): boolean => /\bNODE_ENV=["']?pro
 
 // Answered by a package itself in another way when NODE_ENV is not production, whether or not the app names it.
 const BY_PACKAGE = new Set(['error-detail']);
-export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], files: Files, doubts: Doubt[], production: boolean): ProvedFinding[] {
+// Why what a copy showed of a rule on these routes, or did not, says nothing sure of the app; undefined when it does.
+// names: the settings that say it, NODE_ENV among them; none when it is not for a setting.
+export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[] };
+// What a developer's command often leaves out of its own accord.
+const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
+export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
   const known = new Map<string, string | undefined>();
   const ask = (name: string, routes: string[]) => {
     const key = `${name}\n${[...routes].sort().join('\n')}`;
     if (!known.has(key)) known.set(key, onTheWay(files, name, routes));
     return known.get(key);
   };
-  return findings.map((f, i) => {
-    if (f.proof.state === 'couldnt-test') return f;
-    const was = f.proof.state === 'proved' ? 'seen on the copy' : 'not seen on the copy';
-    const by = (why: string): ProvedFinding => ({ ...f, proof: { state: 'couldnt-test', reason: `${was}, but ${why}; check it by hand` } });
-    const routes = routesOf(i);
+  const names = (rule: string, routes: string[], seen: boolean) =>
+    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes)).map((d) => d.name)];
+  const why = (rule: string, routes: string[], seen: boolean) => {
+    if (dev && seen && BY_DEVELOPER.has(rule)) return 'it was started with a developer\'s command, which may leave that out where the live app has it';
     if (!production) {
-      const why = BY_PACKAGE.has(f.rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes);
-      if (why) return by(`the copy ran without NODE_ENV=production, and ${why}`);
+      const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes);
+      if (why) return `the copy ran without NODE_ENV=production, and ${why}`;
     }
     for (const d of doubts) {
       const why = ask(d.name, routes);
-      if (why) return by(`its ${d.name} is ${d.from}, not from the project's production files or its code, and ${why}`);
+      if (why) return `its ${d.name} is ${d.from}, not from the project's production files or its code, and ${why}`;
     }
-    return f;
+    return undefined;
+  };
+  return Object.assign(why, { names });
+}
+export const byHand = (seen: boolean, why: string) => `${seen ? 'seen' : 'not seen'} on the copy, but ${why}; check it by hand`;
+export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], held: Held): ProvedFinding[] {
+  return findings.map((f, i) => {
+    const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i), f.proof.state === 'proved');
+    return why ? { ...f, proof: { state: 'couldnt-test', reason: byHand(f.proof.state === 'proved', why) } } : f;
   });
 }
 
 // The settings of a copy whose values are plain and not the VM's own services: a secret made up for the copy is as good
 // as the app's, and its databases are where they must be.
-export function givenOf(recipe: { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown> }, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
+export function givenOf(recipe: { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string } }, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
   const services = recipe.services ?? [];
   const its = (n: string, v: string) => madeUpValue(n, services) !== madeUpValue(n, []) || services.some((s) => VALUE_KINDS.some((k) => k.startsWith(`${s}.`) && valueAs(k) === v));
   // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
   const plain = (n: string, v = strongValue(n) ?? MADE_UP) => !/^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n) && !(secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined));
-  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
+  const store = recipe.store?.name;
+  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
   // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
   return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
 }

@@ -7,6 +7,7 @@ export const NODE_PINNED = [
 export type NodeMajor = (typeof NODE_PINNED)[number][0];
 // The Bun an app that runs on it gets, pinned there by its digest too, whatever version the project names.
 export const BUN_PINNED = '1.5.0';
+export const MONGO_PINNED = '8.0.40';
 type V = readonly [number, number, number];
 
 const cmp = (a: V, b: V) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atFullStrength, doubtsOf, givenOf, onTheWay, runsInProduction } from './full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, heldBack, onTheWay, runsInProduction } from './full-strength.js';
 import { saysProduction, valuesShipped } from './shipped-settings.js';
 import type { ProvedFinding } from './types.js';
 
@@ -53,6 +53,14 @@ describe('where a value came from', () => {
     expect(givenOf({ env, services: ['postgres'] }, { OPEN: '.env.example' }, ['LATE', 'LATE_SECRET'])).toEqual([{ name: 'OPEN', value: 'yes', from: 'from .env.example' }, { name: 'AUTH_MODE', value: 'none', from: 'chosen by a model' }, { name: 'MODE', value: 'x', from: 'chosen by a model' }, { name: 'LATE', from: 'made up by Trimates' }]);
   });
 
+  it('proves no missing protection on a developer’s server, which may leave it out itself', () => {
+    const held = heldBack({ files: [], read: () => undefined }, [], true, true);
+    for (const rule of ['error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'nosniff', 'csp-missing']) expect(held(rule, ['GET /a'], true)).toMatch(/developer/);
+    expect(held('ssrf', ['GET /a'], true)).toBeUndefined();
+    // It leaves protections out and puts none in, so one that was there is the app's.
+    expect(held('nosniff', ['GET /a'], false)).toBeUndefined();
+  });
+
   it('goes by what the VM gave it last, not by what the recipe held', () => {
     expect(givenOf({ env: { TIER: 'gold' } }, { TIER: 'Dockerfile' }, ['TIER'])).toEqual([{ name: 'TIER', from: 'made up by Trimates' }]);
   });
@@ -75,7 +83,7 @@ describe('where a value came from', () => {
 describe('what was seen on a copy that may not be at full strength', () => {
   const GUARDED = at("if (process.env.GATEKEEPER === 'on') app.use(guard);\napp.get('/a', h);");
   const doubt = [{ name: 'GATEKEEPER', from: 'from .env.example' }];
-  const judge = (f: ProvedFinding, o: { files?: typeof GUARDED; doubts?: typeof doubt; production?: boolean } = {}) => atFullStrength([f], () => ['GET /a'], o.files ?? GUARDED, o.doubts ?? [], o.production ?? true)[0]!.proof;
+  const judge = (f: ProvedFinding, o: { files?: typeof GUARDED; doubts?: typeof doubt; production?: boolean } = {}) => atFullStrength([f], () => ['GET /a'], heldBack(o.files ?? GUARDED, o.doubts ?? [], o.production ?? true))[0]!.proof;
 
   it('is for the person when a setting in doubt may have had a part, seen or not seen', () => {
     expect(judge(finding('object-ownership'), { doubts: doubt })).toEqual({ state: 'couldnt-test', reason: "seen on the copy, but its GATEKEEPER is from .env.example, not from the project's production files or its code, and src/app.js:1 reads it, which may be on the way of that request; check it by hand" });

@@ -72,6 +72,12 @@ export function mayShow(file: string): boolean {
   return ENV_EXAMPLES.has(name) || !(secretName(name) || ENV_FILE.test(name) || KEY_FILE.test(name));
 }
 
+// Whether a file's name alone says it holds a credential, for a reader that may meet any path of a project.
+export const withholds = (file: string) => {
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  return !ENV_EXAMPLES.has(name) && (secretName(name) || ENV_FILE.test(name) || KEY_FILE.test(name));
+};
+
 const HIDDEN = '[hidden]';
 const MAX_READ_CHARS = 200_000;
 // A long run of letters and digits together is what a key looks like, whatever its name says.
@@ -312,8 +318,8 @@ function readProposal(x: unknown, folders: ReadonlySet<string>): Proposal {
     return { folder: folder(c.folder, what), command: cite(c, what) };
   };
   const command = (v: unknown, what: string): Command => (isKeep(v) ? 'keep' : cite(fields(v, what, ['run', 'file', 'line']), what));
-  const services = listOf(o.services, 'The list of services', 3, (s) => {
-    if (s !== 'postgres' && s !== 'redis' && s !== 'mysql') throw new Wrong('The recipe asks for a service other than postgres, redis or mysql.');
+  const services = listOf(o.services, 'The list of services', 4, (s) => {
+    if (s !== 'postgres' && s !== 'redis' && s !== 'mysql' && s !== 'mongodb') throw new Wrong('The recipe asks for a service other than postgres, redis, mysql or mongodb.');
     return s;
   });
   const settings = listOf(o.settings, 'The list of settings', MAX_SETTINGS, (s): Setting => {
@@ -368,7 +374,7 @@ function settingValue(project: Project, s: { name: string; file: string; line: n
   if (!kind || text === undefined) throw new Wrong(`The value of ${s.name} is not from a file it can be read in.`);
   const value = settingSaid(kind, text, s.line, s.name);
   if (value === undefined || value === '') throw new Wrong(`Line ${s.line} of ${s.file} gives ${s.name} no value.`);
-  const database = /^(postgres|redis|mysql|mariadb)\w*:\/\//i.exec(value)?.[1]!.toLowerCase();
+  const database = /^(postgres|redis|mysql|mariadb|mongodb)\w*(?:\+srv)?:\/\//i.exec(value)?.[1]!.toLowerCase();
   const service = database === 'mariadb' ? 'mysql' : (database as Service | undefined);
   if (service && services.includes(service)) return madeUpValue(service === 'redis' ? 'REDIS_URL' : `${service.toUpperCase()}_URL`, services);
   if (!ONE_LINE.test(value) || /[$`]|^<.*>$/.test(value)) throw new Wrong(`The value of ${s.name} on that line is not plain text.`);
@@ -388,6 +394,7 @@ export function checkProposal(o: { files: ModelFiles; rules: TryRecipe; last?: T
 function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: readonly TryRecipe[], proposal: unknown): Checked {
   try {
     const p = readProposal(proposal, project.folders);
+    if (p.services.includes('mongodb') && !rules.services?.includes('mongodb')) throw new Wrong('The recipe needs MongoDB, which this run does not download.');
     const lastDir = last.appDir ?? '';
     const cited: Cited[] = [];
     const said = (c: Cite, dir: string, what: Cited['what'], label: string) => {
@@ -449,7 +456,7 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
     }
     if (Object.keys(env).length > MAX_ENV) throw new Wrong('The recipe has too many settings.');
 
-    const { install: _i, installDir: _d, build: _b, steps: _s, port: _p, shapes: _h, ...carried } = rules;
+    const { install: _i, installDir: _d, build: _b, mayFail: _m, steps: _s, port: _p, shapes: _h, ...carried } = rules;
     const port = p.port ?? (p.folder === lastDir ? last.port : undefined);
     const recipe: TryRecipe = {
       ...carried,
@@ -483,7 +490,7 @@ const SYSTEM = [
   'folder is where the app starts, and where its migrations and seeds run. steps run in order after the install and before the start: what builds or generates.',
   'Every command must be written in the project, on the line of the file you name: a script of a package.json (run it as npm run NAME, pnpm NAME, yarn NAME or bun run NAME), a Dockerfile, a compose file, a CI file, a Procfile or a README. Copy it exactly, or one part of it between two &&. Add nothing to it. Trimates checks the line and refuses anything else. The plain install command of the package manager the project uses (npm ci, npm install, pnpm install, yarn install, bun install) may name the package.json or lockfile of its folder.',
   'In place of any command, {"keep":true} keeps what the last recipe had there. In steps, migrate and seed it stands for all of them.',
-  'services is the whole list the app needs, from postgres, redis and mysql.',
+  'services is the whole list the app needs, from postgres, redis, mysql and mongodb.',
   'settings are changes to the last recipe\'s settings: {"name":"X"} has Trimates make up a value, {"name":"X","file":"...","line":3} takes the plain value that line gives it, {"name":"X","as":"mysql.host"} gives it that value of a database the VM runs, or a plain true or false, and {"name":"X","leaveOut":true} leaves it unset. Never write a value yourself. A name must be one the project uses. A name that may be a secret takes no value from a file.',
   `What "as" may be: ${VALUE_KINDS.join(', ')}.`,
   'If you will not give a recipe, or the project says none that could work: {"none":true}.',

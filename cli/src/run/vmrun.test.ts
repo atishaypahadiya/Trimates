@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { unmadeSaid } from '../../vmrun/guest/start.mjs';
+import { SHAPE } from './env-shape.js';
 import { BUN_PINNED, NODE_PINNED } from './node-major.js';
 
 const VMRUN = join(import.meta.dirname, '..', '..', 'vmrun');
@@ -105,13 +108,26 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
-    expect(check).toContain('test("^(pem|pem-base64|uuid|number|(base64|hex):[1-9][0-9]{0,2})$")');
+    expect(check).toContain(`test("${SHAPE.source.replaceAll('(?:', '(').replaceAll('\\d', '[0-9]')}")`);
+  });
+
+  it('starts the app though a step it may do without fails, and says so', () => {
+    const fn = /^build_or_go_on\(\) \{\n[\s\S]*?^\}/m.exec(read('guest/guest.sh'))![0];
+    const out = mkdtempSync(join(tmpdir(), 'unmade-'));
+    const go = (build: string) => spawnSync('bash', ['-c', `set -euo pipefail\nOUT=${out}; HEAP=A=1\nas_app() { shift 3; "$@"; }\nrecipe() { echo '${build}'; }\n${fn}\nbuild_or_go_on ${out} B=2\n[[ -e $OUT/.unmade ]] && echo unmade || echo made`], { encoding: 'utf8' });
+    expect(go('true').stdout).toBe('made\n');
+    const failed = go('false');
+    expect(failed).toMatchObject({ status: 0, stdout: 'unmade\n' });
+    expect(failed.stderr).toContain('started without it');
+    expect(unmadeSaid({ build: 'npm run gen' }, '1')).toBe('npm run gen failed in the VM, so what it makes is missing');
+    expect(unmadeSaid({ build: 'npm run gen' }, '')).toBeUndefined();
+    rmSync(out, { recursive: true });
   });
 
   it('builds without the mode the app is started in', () => {
     const builds = read('guest/guest.sh').split('\n').filter((l) => /\$\(recipe \.(?:addresses\.)?build\)/.test(l));
-    expect(builds).toHaveLength(2);
-    for (const l of builds) expect(l).toContain('"${envs[@]}" env -u NODE_ENV bash -c');
+    expect(builds).toHaveLength(3);
+    for (const l of builds) expect(l).toMatch(/"\$(?:\{envs\[@\]\}|@)" env -u NODE_ENV bash -c/);
   });
 
   it('copies a settings file from its example only where there is none, and builds the packages an app loads built', () => {

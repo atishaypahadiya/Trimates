@@ -1,4 +1,5 @@
 import { type FoundApp, followingDocker } from './apps.js';
+import { developed } from './production-headers.js';
 import type { AppRecipe } from './recipe.js';
 import { recipeKey, type TryRecipe } from './recipe-model.js';
 import { fromSaved, type SavedRecipe } from './recipe-saved.js';
@@ -37,7 +38,9 @@ export function plansFor(a: FoundApp, rules: AppRecipe, saved: SavedRecipe | und
   const docker = dockerPlan(a, rules);
   const first: StartPlan[] = !saved ? [] : 'recipe' in saved ? [{ how: 'saved', recipe: waitsForServer(a.ownServer, fromSaved(saved.recipe, rules)), from: 'TRIMATES.md', saved }] : docker?.docker?.file === saved.dockerfile ? [docker] : [];
   const seen = new Set<string>();
-  const ways = [...first, own, ...(docker ? [docker] : [])].filter((p) => {
+  // A developer's command can leave out what the live app has, so the project's production command goes first.
+  const late = docker && developed(`${own.recipe.start} ${own.runs ?? ''}`) && !developed(`${docker.recipe.start} ${docker.runs ?? ''}`);
+  const ways = [...first, ...(late ? [docker, own] : [own, ...(docker ? [docker] : [])])].filter((p) => {
     const { globals = [], folders = [] } = p.recipe;
     const key = JSON.stringify([recipeKey(p.recipe), globals, folders]);
     return !seen.has(key) && seen.add(key);

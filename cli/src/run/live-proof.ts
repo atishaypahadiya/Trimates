@@ -10,7 +10,7 @@ import type { ProofState, ProvedFinding } from './types.js';
 // Checks whose live probe needs no route and no signed-in caller: response headers on the app's own
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
-const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
+export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
 // Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
@@ -98,25 +98,46 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
 }
 
 // Why the probe cannot vouch that it would have seen rule, or undefined when it can.
-function gapFor(rule: string, live: Live): string | undefined {
+function gapOf(live: Live): string | undefined {
   if (live.partial) return `the live probe was partial: ${live.partial}`;
   if (live.unread) return `${live.unread} finding${live.unread === 1 ? '' : 's'} in the live report could not be read`;
   // Which check a lost line was of is not known, so none can be told to have seen nothing.
   if (live.lost) return `${live.lost} ${live.lost === 1 ? 'line' : 'lines'} of what the live probe ran could not be read`;
-  if (!live.requests) return 'the live probe sent no request';
+  return live.requests ? undefined : 'the live probe sent no request';
+}
+
+function gapFor(rule: string, live: Live): string | undefined {
+  const gap = gapOf(live);
+  if (gap) return gap;
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
 }
 
 // Files a host applies to what it serves, which the app's own server in the VM never reads.
 const HOST_FILE = /(?:^|\/)(?:_headers|vercel\.json|netlify\.toml|firebase\.json)$/;
+// A header report that any one answer can refute: the header is sent nowhere, or this one is on every response.
+const ON_EVERY_ANSWER = /\b(?:sets|send) no [\w-]+|\bon every response\b/;
 const NO_POLICY = /\b(?:sets|send) no Content-Security-Policy\b/;
 // Why the probe seeing nothing says nothing of this header report: it asked something else.
 function unasked(h: Finding): string | undefined {
   const at = `${h.file}${h.line ? `:${h.line}` : ''}`;
   if (HOST_FILE.test(h.file)) return `${at} is read by the host, and the VM starts the app without it`;
   if (h.rule === 'csp-missing' && !NO_POLICY.test(h.message)) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
+  if (ROUTE_FREE.has(h.rule) && !ON_EVERY_ANSWER.test(h.message)) return `the live probe saw only the answers it asked for, and this report is of what ${at} sends, which may be on others`;
   return undefined;
+}
+
+// What the probe did for each check on each route. gap: why its not seeing something proves nothing anywhere.
+export type ProbeRow = { rule: string; route: string; outcome: Probed['outcome']; reason?: string };
+export function probeRows(reportJson: string, text: (s: string) => string, probeExit: number | null): { rows: ProbeRow[]; gap?: string } {
+  const live = readLive(reportJson, probeExit, text);
+  if ('error' in live) return { rows: [], gap: live.error };
+  const gap = gapOf(live) ?? (live.probed ? undefined : 'the Kerckhoffs in the VM does not say which checks it ran');
+  const rows = (live.probed ?? []).map(({ check, ...p }): ProbeRow => {
+    const missed = p.outcome === 'not-seen' && !gap ? gapFor(check, live) : undefined;
+    return { ...p, rule: check, ...(missed ? { outcome: 'skipped' as const, reason: missed } : {}) };
+  });
+  return { rows, ...(gap ? { gap } : {}) };
 }
 
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it

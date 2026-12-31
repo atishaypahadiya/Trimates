@@ -61,7 +61,12 @@ describe('a header report the live probe has no answer to', () => {
 
   it('is not ruled out when its line is in a file only the host reads', () => {
     for (const file of ['public/_headers', 'apps/web/vercel.json', 'netlify.toml', 'firebase.json']) expect(said('csp-unsafe', `${file}:2 allows 'unsafe-inline' for scripts.`, file)).toMatch(new RegExp(`couldnt-test: ${file.replaceAll('.', '\\.')}:2 is read by the host`));
-    expect(said('csp-unsafe', "next.config.js:2 allows 'unsafe-inline' for scripts.", 'next.config.js')).toBe('csp-unsafe not-reproducible');
+    // What one line sets may be for paths the probe never asked for.
+    const line = 'the live probe saw only the answers it asked for, and this report is of what next.config.js:2 sends, which may be on others';
+    expect(said('csp-unsafe', "next.config.js:2 allows 'unsafe-inline' for scripts.", 'next.config.js')).toBe(`csp-unsafe couldnt-test: ${line}`);
+    expect(said('nosniff', 'next.config.js:2 sets X-Content-Type-Options for /docs/:path*, and nothing that was read sets it for all.', 'next.config.js')).toBe(`nosniff couldnt-test: ${line}`);
+    expect(said('nosniff', 'The project sets no X-Content-Type-Options (looked in next.config.js:2).', 'next.config.js')).toBe('nosniff not-reproducible');
+    expect(said('stack-headers', 'next.config.js:2 creates an Express app that sends X-Powered-By: Express on every response, since nothing turns it off.', 'next.config.js')).toBe('stack-headers not-reproducible');
   });
 });
 
@@ -140,7 +145,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   // GPT review of 097691c6, finding 13: a check the probe skipped was shown as ruled out.
   it('rules nothing out by a check the probe did not run and judge, or by a partial report that gives no reason', () => {
-    const of = (probed: unknown, over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['config'] }], { live: { target: 'x', requests: 1, notes: [], ...(probed === undefined ? {} : { probed }) }, ...over }), 0));
+    const of = (probed: unknown, over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['config'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).' }], { live: { target: 'x', requests: 1, notes: [], ...(probed === undefined ? {} : { probed }) }, ...over }), 0));
     const row = (outcome: string, check = 'nosniff') => ({ check, method: 'GET', route: '/', outcome });
     expect(of([row('not-seen')])).toEqual(['nosniff not-reproducible']);
     expect(of([{ ...row('skipped'), reason: 'no page answered' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /: no page answered']);
@@ -261,7 +266,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('never calls a finding not reproducible when part of the report could not be read', () => {
-    const whole = report([{ check: 'nosniff', detection: ['static'] }], { live: RAN('nosniff') });
+    const whole = report([{ check: 'nosniff', detection: ['static'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).' }], { live: RAN('nosniff') });
     expect(states(proveLive(whole, 0))).toEqual(['nosniff not-reproducible']);
     const torn = JSON.stringify({ ...JSON.parse(whole), findings: [...JSON.parse(whole).findings, { check: 'nosniff' }] });
     expect(states(proveLive(torn, 0, hostOf(whole)))).toEqual(['nosniff couldnt-test: 1 finding in the live report could not be read']);
