@@ -271,3 +271,25 @@ describe('the changes of a run', () => {
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(read);
   });
 });
+
+describe('an offer in the record of a run', () => {
+  const back = (change: unknown) => {
+    const home = temp();
+    writeRecord(home, base({ changes: [change] as RunRecord['changes'] }), {});
+    return (readRecord(home, 'abcdefgh') as RunRecord).changes;
+  };
+  const offer = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', answer: 'left' as const };
+  const change = { kind: 'offer' as const, held: false, mends: [{ inspector: 'erlang' as const, rule: 'unbounded-query', file: 'a.js' }], before: { how: 'reading' as const, found: true }, offer };
+
+  it('keeps what it said, what the person answered, why it was not kept and which check it came from', () => {
+    expect(back(change)).toEqual([change]);
+    const taken = { ...change, offer: { ...offer, answer: 'taken' as const, reason: 'it could not be tried: no room for a VM', check: 'bcdefgh2' } };
+    expect(back(taken)).toEqual([taken]);
+  });
+
+  it('is not read back where its answer does not read, or where it stands in the code and nobody took it', () => {
+    expect(back({ ...change, offer: { ...offer, answer: 'yes' } })).toBeUndefined();
+    expect(back({ ...change, held: true })).toBeUndefined();
+  });
+});
+

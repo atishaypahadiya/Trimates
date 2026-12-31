@@ -1,5 +1,6 @@
 import { LOCK_FILE, SAYS_SUBJECT } from '../run/lock.js';
 import { statSync } from 'node:fs';
+import { OFFER_SUBJECT } from '../run/change.js';
 import { branchState, checkedText, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
 import { gitIdentity, probeRepo } from '../run/repo.js';
 import { findProgram } from '../run/vm.js';
@@ -90,7 +91,9 @@ export const mergeRun: Tool = {
     const remote = { ...state.remote, repo: state.remote.repo };
     const mends = subjects.filter((s) => s !== SAYS_SUBJECT);
     const fixes = state.fixes.count - (subjects.length - mends.length);
-    const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : `Fix ${fixes} ${state.checked?.some((f) => f.checked.read) ? 'findings' : 'security findings'}`;
+    const offers = mends.filter((s) => s.startsWith(OFFER_SUBJECT)).length;
+    const [mended, taken] = [fixes - offers, `${offers} offer${offers === 1 ? '' : 's'}`];
+    const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : !mended ? `Take ${taken}` : `Fix ${mended} ${state.checked?.some((f) => f.checked.read) ? '' : 'security '}finding${mended === 1 ? '' : 's'}${offers ? ` and take ${taken}` : ''}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,

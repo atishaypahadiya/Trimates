@@ -37,6 +37,7 @@ import { type HeaderInfo, headerLines } from './header-lines.js';
 import { type AgentChoice, AgentPicker } from './agent-picker.js';
 import { ModelPicker } from './model-picker.js';
 import { lingers } from './jobs.js';
+import { OfferPermission } from './offer.js';
 import { CommandPermission } from './permission.js';
 import type { PromptHandle } from './prompt.js';
 import { Screen, TerminalContext } from './screen.js';
@@ -339,7 +340,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
   useInput((input, key) => {
     if (key.ctrl && input === 'o') {
       // A question with details takes Ctrl+O for them.
-      if (convo.asking?.request.facts && convo.asking.request.reason) return;
+      if (convo.asking && (convo.asking.offer || (convo.asking.request.facts && convo.asking.request.reason))) return;
       const group = ctrlOGroup(convo.entries, !!convo.live?.tools.length);
       if (!group.length) return;
       return setExpanded((now) => {
@@ -817,7 +818,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         />
       )}
       {stage.name === 'chat' &&
-        (convo.asking ? (
+        (convo.asking?.offer ? (
+          <OfferPermission key={convo.asking.id} request={convo.asking.offer} onAnswer={convo.asking.answer} />
+        ) : convo.asking ? (
           <CommandPermission key={convo.asking.id} request={convo.asking.request} onAnswer={convo.asking.answer} />
         ) : pickingAgent ? (
           <AgentPicker detect={detectShown} current={agentChoice} onPick={pickAgent} onCancel={() => setPickingAgent(false)} />

@@ -29,7 +29,7 @@ git(repo, 'commit', '-q', '-m', 'x');
 const commit = git(repo, 'rev-parse', 'HEAD');
 
 const shown: Shown = { kind: 'answer', who: 'B', route: 'GET /api/orders/:id', came: 200, must: { is: 'turned-away' } };
-const full: HandedFinding = { inspector: 'erlang', rule: 'no-timeout', severity: 'high', file: 'a.js', line: 2, message: 'It waits for ever.', routes: ['GET /slow'], sort: 'slow', shown, cause: { file: 'a.js', line: 1 }, ready: [{ file: 'a.js', line: 2, column: 8, length: 0, replace: ', { signal }' }] };
+const full: HandedFinding = { inspector: 'erlang', rule: 'pool-exhaustion', severity: 'high', file: 'a.js', line: 2, message: 'It waits for ever.', routes: ['GET /slow'], sort: 'slow', shown, cause: { file: 'a.js', line: 1 }, ready: [{ file: 'a.js', line: 2, column: 8, length: 0, replace: ', { signal }' }] };
 const plain: HandedFinding = { inspector: 'kerckhoffs', rule: 'nosniff', severity: 'low', file: 'GET /', message: 'x' };
 const write = (home: string, findings: HandedFinding[], hide = (s: string) => s, e: NodeJS.ProcessEnv = {}) => writeHanded(home, ID, { commit, repo, rel: '', findings }, hide, e);
 const readBack = async (findings: unknown[], more: Record<string, unknown> = {}) => {
@@ -181,5 +181,79 @@ describe('the findings a check hands to a run', () => {
     const real = [{ ...parts[0], steps: [{ ...steps[0], json: { note: '{mark}', to: 'mara@made-up-shop.dev' } }, ...steps.slice(1)] }];
     for (const plan of [{ parts: real }, { parts, note: 'x' }, { parts: [] }, 'x', { parts, people: { owner: { send: 'POST /in', json: { p: 'x' } } } }])
       expect(await readBack([{ ...plain, plan }]), JSON.stringify(plan)).toEqual({ findings: [plain], dropped: 0, plansRefused: [{ rule: 'nosniff', file: 'GET /', why: expect.any(String) }] });
+  });
+});
+
+describe('an offer a check hands over', () => {
+  const OFFER = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', may: [{ route: 'GET /list', part: 'body' as const }], edits: full.ready! };
+  const { ready: _, ...asked } = full;
+
+  it('comes back with its finding, its edits apart from those of a fix', async () => {
+    const home = temp();
+    expect(write(home, [{ ...asked, offer: OFFER }])).toEqual({ written: 1, dropped: 0 });
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(back.findings[0]).toMatchObject({ ...asked, offer: OFFER });
+    expect(back.findings[0]!.offer!.edits[0]).toHaveProperty('was');
+    expect(back.findings[0]).not.toHaveProperty('ready');
+    expect(back.offersRefused).toBeUndefined();
+  });
+
+  it('is refused with its edits, those of a fix beside it too, and says why, and its finding is kept', async () => {
+    const home = temp();
+    write(home, [{ ...asked, offer: OFFER }]);
+    const [good] = (JSON.parse(readFileSync(handedFile(home, ID), 'utf8')) as { findings: Record<string, unknown>[] }).findings;
+    const offer = good!.offer as { edits: unknown[] };
+    const back = await readBack([{ ...good, offer: { ...offer, why: '' } }, { ...good, ready: offer.edits }, { ...good, offer: { ...offer, edits: [{ file: 'a.js', line: 2, column: 1, length: 0, replace: 'x' }] } }]);
+    if ('error' in back) throw new Error(back.error);
+    expect(back.dropped).toBe(0);
+    expect(back.findings.map((f) => [f.rule, 'offer' in f, 'ready' in f])).toEqual([0, 1, 2].map(() => ['pool-exhaustion', false, false]));
+    expect(back.offersRefused!.map((r) => r.why)).toEqual([expect.stringContaining('it does not say why'), 'it brings edits of a fix too, so which are offered cannot be told', 'what stood where its edits go is not known']);
+  });
+
+  it('is made of edits handed over as a fix, for a check of Erlang whose edits change what users get', async () => {
+    const home = temp();
+    write(home, [{ ...full, rule: 'unbounded-query' }]);
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(['ready' in back.findings[0]!, back.findings[0]!.offer?.edits.length]).toEqual([false, full.ready!.length]);
+  });
+
+  it('is not written, nor its edits, when hiding changes a word of it', async () => {
+    const hide = (s: string) => s.replaceAll('hunter2hunter2', '[hidden]');
+    const secret = 'hunter2hunter2';
+    for (const offer of [{ ...OFFER, why: `the key is ${secret}` }, { ...OFFER, changes: secret }, { ...OFFER, may: [{ route: `GET /${secret}`, part: 'body' as const }] }, { ...OFFER, edits: [{ ...full.ready![0]!, replace: secret } as (typeof OFFER.edits)[0]] }]) {
+      const home = temp();
+      expect(write(home, [{ ...asked, offer }], hide)).toEqual({ written: 1, dropped: 0 });
+      const [f] = (JSON.parse(readFileSync(handedFile(home, ID), 'utf8')) as { findings: object[] }).findings;
+      expect(f).toMatchObject({ rule: 'pool-exhaustion' });
+      expect(f).not.toHaveProperty('offer');
+      expect(f).not.toHaveProperty('ready');
+    }
+  });
+
+  it('is written with the message of its finding where it brings no reason, hidden before it is cut', async () => {
+    const home = temp();
+    const secret = 'hunter2hunter2hunter2';
+    const { why: _why, ...own } = OFFER;
+    write(home, [{ ...asked, message: `${'x'.repeat(150)} ${secret} on`, offer: own }], (s) => s.replaceAll(secret, '[hidden]'));
+    const file = readFileSync(handedFile(home, ID), 'utf8');
+    expect(file).not.toContain('hunter2');
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(back.findings[0]!.offer!.why).toMatch(/^x{150} /);
+  });
+
+  it('is written without edits given as those of a fix beside it', () => {
+    const home = temp();
+    write(home, [{ ...full, offer: OFFER }, { ...full, offer: { ...OFFER, edits: [{ remove: 'gone.js' }] } }]);
+    const { findings } = JSON.parse(readFileSync(handedFile(home, ID), 'utf8')) as { findings: object[] };
+    expect(findings.map((f) => ['offer' in f, 'ready' in f])).toEqual([[true, false], [false, false]]);
+  });
+
+  it('is written from the fields it is known by, and never with another', () => {
+    const home = temp();
+    write(home, [{ ...asked, offer: { ...OFFER, note: 'said by a model' } as typeof OFFER }]);
+    expect(readFileSync(handedFile(home, ID), 'utf8')).not.toContain('said by a model');
   });
 });

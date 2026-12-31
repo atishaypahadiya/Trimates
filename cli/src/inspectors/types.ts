@@ -1,6 +1,8 @@
 // The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
 // tool and the screen know only this.
 
+import type { Beside } from '../run/control.js';
+
 export type InspectorKind = 'security' | 'design' | 'reliability';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
@@ -36,7 +38,14 @@ export type Finding = {
   cause?: { file: string; line: number };
   // The inspector's own edits that mend it: all of them go in, or none.
   ready?: ReadyEdit[];
+  // Edits that change what the app's users see or can do, which go in only when the person takes them. They are never in
+  // ready, so that nothing which puts those in can reach them.
+  offer?: Offer;
 };
+
+// changes: what is different for a user. may: the parts of the answers it is declared to alter.
+// why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.
+export type Offer = { changes: string; why?: string; may: Beside[]; edits: ReadyEdit[] };
 
 // What works but is done in a riskier way, or is not there at all, is never called a hole.
 export const SORTS = ['hole', 'crash', 'slow', 'riskier', 'missing', 'stray'] as const;

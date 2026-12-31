@@ -18,7 +18,7 @@ import { runCommand } from '../agent/run-command.js';
 import { runTool } from './index.js';
 import { branchProofOf } from './run.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
-import type { Prover, ToolContext } from './types.js';
+import type { OfferAnswer, OfferRequest, Prover, ToolContext } from './types.js';
 import { lingers } from '../ui/jobs.js';
 
 const dirs: string[] = [];
@@ -1193,6 +1193,19 @@ describe('start_run on a repository with two apps', () => {
     expect(steps).toEqual(['apps/api: starting the app', 'apps/web: starting the app']);
   });
 
+  it("tries an offer for one app in that app's own VM, on top of the fixes of both", async () => {
+    const { ctx, vms, project, home, head } = twoApps({ fixes: { 'error-detail': [{ file: 'apps/api/server.js', text: `${SERVER}// catch\n` }], nosniff: [{ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` }] } });
+    const offer = { changes: 'Scripts of other sites no longer load.', why: 'They can read the page.', may: [], edits: [{ file: 'apps/api/server.js', line: 1, column: 1, length: 0, replace: '// Content-Security-Policy\n' }] };
+    writeHanded(join(home, '.trimates'), 'abcdefgh', { commit: head, repo: project, rel: '', findings: [{ inspector: 'kerckhoffs', ...API.map(({ check, ...f }) => ({ rule: check, ...f })).find((f) => f.rule === 'csp-missing')!, severity: 'medium', offer }] as never }, (x) => x, {});
+    const offered: OfferRequest[] = [];
+    ctx.permit = { ...ctx.permit!, offer: async (r) => (offered.push(r), 'take') };
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'abcdefgh' });
+    expect(offered).toHaveLength(1);
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.app, f.rule, f.fix?.state])).toEqual([['apps/api', 'csp-missing', 'fixed'], ['apps/api', 'error-detail', 'fixed'], ['apps/web', 'nosniff', 'fixed']]);
+    expect(vms.at(-1)).toMatchObject({ app: 'apps/api', mode: 'compare', web: expect.stringContaining('X-Content-Type-Options') });
+    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${outcome.run!.plan.parts[0]!.branch!}`).split('\n')[2]).toMatch(/^Take the offer for csp-missing/);
+  });
+
   it('judges no finding by a VM that started another app', async () => {
     const { ctx } = twoApps({});
     const run = ctx.inspectors!.prover!.run;
@@ -1613,7 +1626,7 @@ describe('start_run fixing what it proves', () => {
   const HEADER_SET = "res.setHeader('Content-Security-Policy', \"default-src 'self'\")\n";
 
   // What the control in the VM records of the home page, and how a fix changes it: one that blanks it breaks it.
-  const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [] });
+  const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [], values: 'cccccccccccccccc', rows: 2 });
   // ownTest: the project has a test script, and whether it passes before the fix and after it in the VM.
   function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string; path: string[] }[]; ownTest?: { before: boolean; after: boolean } } = {}) {
     const pkg = s.ownTest ? JSON.stringify({ ...(JSON.parse(PKG) as object), scripts: { ...((JSON.parse(PKG) as { scripts?: object }).scripts ?? {}), test: 'node test.js' } }) : PKG;
@@ -1638,7 +1651,7 @@ describe('start_run fixing what it proves', () => {
         const now = shapeOf(server);
         // A policy the fix adds blocks every address the app ships, as the control in the VM would see it.
         const blocks = server.includes('Content-Security-Policy') && s.shipped?.length ? { loads: s.shipped.map((_, index) => ({ index, directive: 'script-src' })) } : {};
-        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], ...blocks } } : undefined;
+        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], values: 'same', ...blocks } } : undefined;
         const addresses = request.addresses ? { addresses: JSON.stringify({ format: 'trimates-addresses/1', from: 'source', files: 1, addresses: s.shipped ?? [], unchecked: [] }) } : {};
         const fixed = server.includes('Content-Security-Policy');
         const checks = request.checks && s.ownTest ? { checks: request.checks.list.map(() => ({ ran: true, passed: fixed ? s.ownTest!.after : s.ownTest!.before, timedOut: false })) } : {};
@@ -2173,12 +2186,12 @@ describe('start_run fixing what it proves', () => {
   // Erlang's own edit mends the call; it reports it no more once the edit's words are there.
   const MENDS = { report: erlangReport([{ check: 'pool-exhaustion', severity: 'warning', file: 'api/pay.js', line: 1, message: 'fetch has no timeout.' }]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
 
-  it('only tells of a finding whose edits change what somebody gets back, and asks no model for it', async () => {
+  it('puts in nothing of a finding whose edits change what somebody gets back while nobody takes them, and asks no model for it', async () => {
     for (const check of ['unbounded-query', 'no-timeout']) {
       const report = erlangReport([{ check, severity: 'error', file: 'api/pay.js', line: 1, message: 'It reads without a bound.' }]);
       const { ctx, project, head, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: { ...MENDS, report } });
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
-      expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings.map((f) => [f.rule, f.fix])).toEqual([[check, undefined]]);
+      expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings.map((f) => [f.rule, f.fix])).toEqual([[check, { state: 'open', attempts: 0, reason: 'its fix changes what the users of the app get, and was not asked about: nobody was here to ask' }]]);
       const branch = outcome.run!.plan.parts[0]!.branch!;
       expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')[0]).toBe('Fix csp-missing in server.js:2');
       expect(git(project, 'diff', '--name-only', head, branch, '--', 'api')).toBe('');
@@ -2225,6 +2238,36 @@ describe('start_run fixing what it proves', () => {
     if (state === 'open') expect(fix).toEqual({ state: 'open', attempts: 0, reason: 'not tried: no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same' });
     expect(git(project, 'show', `${outcome.run!.plan.parts[0]!.branch!}:api/pay.js`).includes('AbortSignal')).toBe(state === 'fixed');
     expect(fakes.calls()).toHaveLength(1);
+  });
+
+  it('takes an edit back that has to give the same answers when the values are others, and tries none where two rows were not seen', async () => {
+    const report = structuredClone(erlangReport([{ check: 'n-plus-one', severity: 'warning', file: 'api/pay.js', line: 1, message: 'One query for each item.' }])) as unknown as { findings: { where: Record<string, unknown> }[] };
+    report.findings[0]!.where.endpoints = [{ method: 'GET', route: '/' }];
+    const values = 'cccccccccccccccc';
+    const cases: [Record<string, unknown>, string | undefined, string, string?][] = [
+      [{ values, rows: 2 }, 'same', 'fixed'],
+      [{ values, rows: 2 }, 'other', 'open', 'the values GET / answers with, or their order, are no longer those of before the fix'],
+      [{ values, rows: 2 }, undefined, 'open', 'nothing showed whether GET / still answers with the same values'],
+      [{ values, rows: 1 }, 'same', 'open', 'not tried: no answer of GET / with two rows or more was seen in the VM before the fix, so nothing could show that each row stays the same'],
+      [{ rows: 2 }, 'same', 'open', 'not tried: two answers of GET / before the fix already differed, so nothing could show that a later one stays the same'],
+    ];
+    for (const [shape, after, state, said] of cases) {
+      const { ctx, project, head, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], 'n-plus-one': [null, null, null] } }, { erlang: { ...MENDS, report } });
+      const run = ctx.inspectors!.prover!.run;
+      ctx.inspectors!.prover!.run = async (r) => {
+        const out = await run(r);
+        if (!('control' in out) || !out.control) return out;
+        const c = JSON.parse(out.control) as { mode: string; answers: Record<string, object> };
+        c.answers['GET /'] = { ...c.answers['GET /'], ...(c.mode === 'baseline' ? { values: undefined, rows: undefined, ...shape } : { values: after }) };
+        return { ...out, control: JSON.stringify(c) };
+      };
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      const { fix } = outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!;
+      expect(fix?.state).toBe(state);
+      // Once the edits did not hold, the model hears why.
+      if (said) expect(after === 'same' ? (fix as { reason: string }).reason : fakes.calls().map((c) => `${c.argv.join(' ')}\n${c.stdin}`).join('\n')).toContain(said);
+      expect(git(project, 'diff', '--name-only', head, outcome.run!.plan.parts[0]!.branch!, '--', 'api') !== '').toBe(state === 'fixed');
+    }
   });
 
   it('says nothing of Erlang in the question of a run without it', async () => {
@@ -2299,6 +2342,269 @@ describe('start_run fixing what it proves', () => {
     const gone = await start(ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'bbbbbbbb' });
     expect(gone.forModel).toContain('Run bbbbbbbb handed no findings over, so this run uses only what it finds itself.');
   });
+
+  // Erlang's edit for a check whose edits change what users get, and the finding gone once it is in.
+  const QUERY = { check: 'unbounded-query', severity: 'warning' as const, file: 'api/pay.js', line: 1, message: 'The client chooses how many rows.' };
+  const OFFERS = { report: erlangReport([QUERY]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
+  type Answers = (OfferAnswer | (() => OfferAnswer))[];
+  const answering = (ctx: ToolContext, answers: Answers) => {
+    const offered: OfferRequest[] = [];
+    ctx.permit = { ...ctx.permit!, offer: async (r) => ((a) => (typeof a === 'function' ? a() : (a ?? 'leave')))((offered.push(r), answers.shift())) };
+    return offered;
+  };
+  const CSP_FIX: FakeAgentPlan = { fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } };
+  const BOTH = { inspectors: ['kerckhoffs', 'erlang'], fix: true };
+
+  it('asks about an offer once the fixes stand, and tries one taken in its own commit and its own VM, with its lock', async () => {
+    const { ctx, project, home, head, vms, fakes } = fixSetup(CSP_FIX, { erlang: OFFERS });
+    const updates: string[] = [];
+    ctx.progress = (u) => void updates.push(JSON.stringify(u));
+    let before = 0;
+    const offered = answering(ctx, [() => ((before = vms.length), 'take')]);
+    const { outcome, forModel } = await start(ctx, BOTH);
+    expect(before).toBe(2);
+    expect(vms).toHaveLength(3);
+    expect(fakes.calls()).toHaveLength(1);
+    expect(offered).toHaveLength(1);
+    expect(offered[0]).toMatchObject({ at: 1, of: 1, unasked: 0, facts: [['Changes', 'a list ends at a number of rows'], ['Why', 'The client chooses how many rows.'], ['Files', 'api/pay.js'], ['Edits by', 'Erlang'], ['Tried', 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code']] });
+    expect(JSON.stringify(offered[0]!.diff)).toContain('AbortSignal');
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Take the offer for unbounded-query in api/pay.js:1', 'Say how to check the locks']);
+    expect(lockAt(project, `${branch}~1`)!.read).toEqual([{ by: 'erlang', check: 'unbounded-query', file: 'api/pay.js' }]);
+    const rec = recordIn(home, outcome.run!.plan.id);
+    expect(rec.changes!.map((c) => [c.kind, c.held, c.offer?.answer])).toEqual([['fix', true, undefined], ['offer', true, 'taken']]);
+    expect(rec.changes![1]).toMatchObject({ commit: git(project, 'rev-parse', `${branch}~1`), lock: { read: true } });
+    expect(outcome.run!.parts.map((p) => p.findings[0]!.fix?.state)).toEqual(['fixed', 'fixed']);
+    expect(forModel).toContain('1 offer you took is on the branch: unbounded-query at api/pay.js:1.');
+    // The edits are for the run and the person's question alone.
+    for (const told of [JSON.stringify(outcome), ...updates, forModel, JSON.stringify(rec), JSON.stringify(fakes.calls())]) expect(told).not.toMatch(/AbortSignal|"edits"/);
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read', fixes: [{ rule: 'csp-missing' }, { rule: 'unbounded-query', offer: 'a list ends at a number of rows' }] });
+  });
+
+  const OUT: [string, (made: ReturnType<typeof fixSetup>) => void, string][] = [
+    ['left', ({ ctx }) => void answering(ctx, ['leave']), 'left'],
+    ['left with all the rest', ({ ctx }) => void answering(ctx, ['leave-rest']), 'left'],
+    ['answered by nobody', ({ ctx }) => void answering(ctx, ['none']), 'not-asked'],
+    ['answered with what is no answer', ({ ctx }) => void answering(ctx, ['once' as never]), 'not-asked'],
+    ['in a run with nobody to ask about it', () => {}, 'not-asked'],
+    ['in a chat with approvals off', ({ ctx }) => ((ctx.permit!.rules.mode = 'auto'), void answering(ctx, ['take'])), 'not-asked'],
+    ['when approvals are turned off while the question is up', ({ ctx }) => void answering(ctx, [() => ((ctx.permit!.rules.mode = 'auto'), 'take')]), 'not-asked'],
+    ['in a chat that turned read-only meanwhile', ({ ctx }) => void answering(ctx, [() => ((ctx.permit!.rules.mode = 'read-only'), 'take')]), 'not-asked'],
+  ];
+  it.each(OUT)('leaves the branch without the edits of an offer %s, and tries no VM for it', async (_how, prepare, answer) => {
+    const made = fixSetup(CSP_FIX, { erlang: OFFERS });
+    prepare(made);
+    const { outcome, forModel } = await start(made.ctx, BOTH);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(made.project, 'show', `${branch}:api/pay.js`)).toBe("fetch('https://pay.example')");
+    expect(git(made.project, 'log', '--format=%s', `${made.head}..${branch}`)).not.toContain('offer');
+    expect(made.vms).toHaveLength(2);
+    expect(made.fakes.calls()).toHaveLength(1);
+    expect(made.asked).toHaveLength(1);
+    const rec = recordIn(made.home, outcome.run!.plan.id);
+    expect(rec.changes!.at(-1)).toMatchObject({ kind: 'offer', held: false, offer: { answer, changes: expect.any(String), why: expect.any(String) } });
+    expect(rec.changes!.at(-1)!.commit).toBeUndefined();
+    expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'open', attempts: 0 });
+    expect(forModel).toMatch(answer === 'left' ? /1 offer was left out and is on no branch: unbounded-query at api\/pay\.js:1\./ : /1 offer was not asked about, since .+, and is on no branch: unbounded-query at api\/pay\.js:1\./);
+    expect(forModel).toContain('To be asked again, ask for the fixes again.');
+  });
+
+  it('takes none in a run that is stopped while it asks, and none where no run may start', async () => {
+    const made = fixSetup(CSP_FIX, { erlang: OFFERS });
+    const stop = new AbortController();
+    made.ctx.signal = stop.signal;
+    answering(made.ctx, [() => (stop.abort(), 'take')]);
+    const { outcome } = await start(made.ctx, BOTH);
+    expect(made.vms).toHaveLength(2);
+    expect(recordIn(made.home, outcome.run!.plan.id).changes!.at(-1)!.offer).toMatchObject({ answer: 'not-asked', reason: 'the run was stopped' });
+    for (const alter of [(c: ToolContext) => void (c.permit!.rules.mode = 'read-only'), (c: ToolContext) => void (c.permit = undefined)]) {
+      const none = fixSetup(CSP_FIX, { erlang: OFFERS });
+      const offered = answering(none.ctx, ['take']);
+      alter(none.ctx);
+      expect((await start(none.ctx, BOTH)).outcome.isError).toBe(true);
+      expect([offered, none.vms]).toEqual([[], []]);
+    }
+  });
+
+  it('asks again about what was open in the run it continues, takes none by itself, and keeps one that held', async () => {
+    const s = stoppedRun(CSP_FIX, 'compare', { erlang: OFFERS });
+    const first = await start(s.ctx, BOTH);
+    expect(recordIn(s.home, first.outcome.run!.plan.id).changes?.some((c) => c.kind === 'offer' && c.held)).toBeFalsy();
+    s.again();
+    const alone = await start(s.ctx, { continue: 'last' });
+    expect(git(s.project, 'show', `${alone.outcome.run!.plan.parts[0]!.branch!}:api/pay.js`)).not.toContain('AbortSignal');
+
+    const t = fixSetup(CSP_FIX, { erlang: OFFERS });
+    answering(t.ctx, ['take']);
+    let fixing = false;
+    t.ctx.progress = (u) => {
+      if (u.run.phase === 'fix') fixing = true;
+      else if (fixing) throw new Error('Trimates crashed');
+    };
+    await start(t.ctx, BOTH);
+    t.ctx.progress = undefined;
+    const offered = answering(t.ctx, []);
+    const { outcome } = await start(t.ctx, { continue: 'last' });
+    expect(offered).toEqual([]);
+    expect(git(t.project, 'show', `${outcome.run!.plan.parts[0]!.branch!}:api/pay.js`)).toContain('AbortSignal');
+    expect(recordIn(t.home, outcome.run!.plan.id).changes!.map((c) => [c.kind, c.held])).toEqual([['fix', true], ['offer', true]]);
+  });
+
+  it('takes an offer back when its VM cannot start, and says it could not be tried', async () => {
+    const { ctx, project, home, head } = fixSetup(CSP_FIX, { erlang: OFFERS });
+    const run = ctx.inspectors!.prover!.run;
+    let n = 0;
+    ctx.inspectors!.prover!.run = async (r) => (++n === 3 ? { error: 'no room for a VM' } : run(r));
+    answering(ctx, ['take']);
+    const { outcome, forModel } = await start(ctx, BOTH);
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(project, 'log', '--format=%s', `${head}..${branch}`)).toBe('Fix csp-missing in server.js:2');
+    expect(recordIn(home, outcome.run!.plan.id).changes!.at(-1)).toMatchObject({ kind: 'offer', held: false, offer: { answer: 'taken', reason: expect.stringMatching(/^it could not be tried: .*no room for a VM/) } });
+    expect(forModel).toMatch(/The offer you took for unbounded-query at api\/pay\.js:1 is on no branch: it could not be tried: .*no room for a VM/);
+  });
+
+  // Handed over by a check: an offer for what the VM proves.
+  const TITLE_MAY = [{ route: 'GET /', part: 'title' as const }];
+  const handOffer = (made: ReturnType<typeof fixSetup>, over: object = {}, text = HEADER_SET) => {
+    const offer = { changes: 'Scripts of other sites no longer load.', why: 'Anyone who gets a script in can read the page.', may: [] as typeof TITLE_MAY, edits: [{ ...EDITS[0]!, replace: text }], ...over };
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'm', offer }] as never }, (s) => s, {});
+  };
+  const HANDED = { inspectors: ['kerckhoffs'], fix: true, handed: 'abcdefgh' };
+
+  it('offers what a check handed over, asks no model for it, and names the check', async () => {
+    const made = fixSetup(CSP_FIX);
+    handOffer(made);
+    const offered = answering(made.ctx, ['take']);
+    const { outcome } = await start(made.ctx, HANDED);
+    expect(made.fakes.calls()).toEqual([]);
+    expect(offered[0]!.facts).toEqual([['Changes', 'Scripts of other sites no longer load.'], ['Why', 'Anyone who gets a script in can read the page.'], ['Files', 'server.js'], ['Said by', 'check abcdefgh'], ['Tried', 'not yet. A fresh copy tries it once you take it']]);
+    expect(git(made.project, 'log', '--format=%s', `${made.head}..${outcome.run!.plan.parts[0]!.branch!}`)).toBe('Take the offer for csp-missing in server.js:2');
+    expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'proved' });
+  });
+
+  it('makes no branch when the one offer is left out, and says how to be asked again, or that a new check is needed', async () => {
+    for (const moves of [false, true]) {
+      const made = fixSetup(CSP_FIX);
+      handOffer(made);
+      answering(made.ctx, [() => (moves && git(made.project, 'commit', '-q', '--allow-empty', '-m', 'on'), 'leave')]);
+      const { outcome, forModel } = await start(made.ctx, HANDED);
+      expect(git(made.project, 'branch', '--list', 'trimates/*')).toBe('');
+      expect(made.fakes.calls()).toEqual([]);
+      const again = moves ? 'The last commit is no longer the one check abcdefgh read, so being asked again takes a new check.' : 'To be asked again, ask for the fixes of check abcdefgh again.';
+      expect(forModel).toContain(again);
+      const told = await runTool({ id: 't2', name: 'explain_finding', input: { rule: 'csp-missing', run: outcome.run!.plan.id } }, made.ctx);
+      expect(told.forModel).toContain(again);
+    }
+  });
+
+  it('tells what an offer said it would alter from what else changed, and takes back one that changed more', async () => {
+    const BLANKS = `${HEADER_SET}// blank\n`;
+    for (const [may, text, state, said] of [
+      [TITLE_MAY, BLANKS, 'fixed', undefined],
+      [[], BLANKS, 'open', 'it was taken back: '],
+      [TITLE_MAY, HEADER_SET, 'fixed', 'it mends the problem, but no answer Trimates compared altered as it said it might'],
+    ] as const) {
+      const made = fixSetup(CSP_FIX);
+      handOffer(made, { may }, text);
+      answering(made.ctx, ['take']);
+      const { outcome, forModel } = await start(made.ctx, HANDED);
+      const fix = outcome.run!.parts[0]!.findings[0]!.fix!;
+      expect(fix.state).toBe(state);
+      const { offer } = recordIn(made.home, outcome.run!.plan.id).changes!.at(-1)!;
+      if (said) {
+        expect(offer!.reason).toContain(said);
+        expect(forModel).toContain(said);
+      } else expect([offer!.reason, fix]).toEqual([undefined, expect.objectContaining({ checked: expect.objectContaining({ besides: TITLE_MAY }) })]);
+      expect(made.fakes.calls()).toEqual([]);
+    }
+  });
+
+  const SEEN = 'If its value is a key, that key has been seen: have its provider replace it. No change to the code does that';
+  it('offers nothing for a key in a built file, and says that the key has to be replaced', async () => {
+    const BUNDLE = { check: 'secret-in-bundle', severity: 'error', file: 'web/app.js', line: 1, message: 'A key.', kerckhoffs: { basis: 'value', secret: { kind: 'secret key', length: 32 }, fix: { kind: 'guided', note: 'Move it.' } } };
+    const made = fixSetup(CSP_FIX, { kerckhoffs: { report: report1([CSP, BUNDLE] as never), exit: 1 } });
+    const offered = answering(made.ctx, ['take']);
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(offered).toEqual([]);
+    const reason = `nothing was offered for it, since Kerckhoffs brings no edits for it. ${SEEN}`;
+    expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'secret-in-bundle')!.fix).toEqual({ state: 'open', attempts: 0, reason });
+    expect(forModel).toContain(reason);
+    expect(recordIn(made.home, outcome.run!.plan.id).findings.find((f) => f.rule === 'secret-in-bundle')!.fix!.reason).toBe(reason);
+  });
+
+  it('says of a public name in a file git ignores that no change to it can go on a branch', async () => {
+    const made = fixSetup(CSP_FIX);
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'kerckhoffs', rule: 'secret-public-prefix', severity: 'high', file: '.env.local', line: 1, message: 'm' }] }, (s) => s, {});
+    const { outcome } = await start(made.ctx, HANDED);
+    expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'secret-public-prefix')!.fix).toEqual({ state: 'open', attempts: 0, reason: `nothing was offered for it, since .env.local is not in the commit, so a change to it cannot go on a branch. ${SEEN}` });
+  });
+
+  it('says nothing of a fix for either in a run that only reports', async () => {
+    const made = fixSetup(CSP_FIX, { kerckhoffs: { report: report1([CSP, { check: 'secret-in-bundle', severity: 'error', file: 'web/app.js', line: 1, message: 'A key.' }] as never), exit: 1 } });
+    const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => f.fix)).toEqual(outcome.run!.parts[0]!.findings.map(() => undefined));
+  });
+
+  it('does not offer what no copy can try, and says so beside the finding', async () => {
+    const statics = report1([{ ...CSP, kerckhoffs: undefined }, { check: 'rls-disabled', severity: 'error', file: 'server.js', line: 1, message: 'Row-level security is off.', kerckhoffs: { fix: { kind: 'auto', edits: EDITS } } }] as never);
+    const made = fixSetup(CSP_FIX, { kerckhoffs: { report: statics, exit: 1 } });
+    const offered = answering(made.ctx, ['take']);
+    const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(offered).toEqual([]);
+    expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'rls-disabled')!.fix).toEqual({ state: 'open', attempts: 0, reason: 'its fix changes what the users of the app get, and is not offered: Trimates could not try it, since a copy in a VM cannot show who would lose access' });
+    expect(recordIn(made.home, outcome.run!.plan.id).changes!.map((c) => c.kind)).toEqual(['fix']);
+  });
+
+  it('hides a secret beside the edits of an offer in what the person is shown', async () => {
+    const value = `${'plain'}Looking${'Value'}77`;
+    const made = fixSetup(CSP_FIX, { erlang: { report: erlangReport([{ ...QUERY, message: `${'x'.repeat(150)} ${value} on` }]), exit: 1 }, files: { ...BASE, 'api/pay.js': `fetch('https://pay.example')\nconst s = '${value}'\n` } });
+    made.ctx.env = { ...made.ctx.env, SHOP_SECRET: value };
+    const offered = answering(made.ctx, []);
+    await start(made.ctx, BOTH);
+    expect(JSON.stringify(offered)).toContain('AbortSignal');
+    expect(JSON.stringify(offered)).toContain('const s = ');
+    expect(JSON.stringify(offered)).not.toContain(value);
+    expect(JSON.stringify(offered)).not.toContain(value.slice(0, 6));
+  });
+
+  it('leaves out an offer that does not read, with its edits, and says so', async () => {
+    const made = fixSetup(CSP_FIX);
+    handOffer(made);
+    const file = join(made.home, '.trimates', 'runs', 'abcdefgh', 'handed.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('Anyone who gets a script in can read the page.', ' '));
+    const offered = answering(made.ctx, ['take']);
+    const { forModel } = await start(made.ctx, HANDED);
+    expect(offered).toEqual([]);
+    expect(forModel).toContain('The offer check abcdefgh handed over for csp-missing at server.js was left out with its edits: it does not say why.');
+  });
+
+  it('asks about five at most, the gravest first, and says how many more there are', async () => {
+    const files = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`api/q${i}.js`, "fetch('https://pay.example')\n"]));
+    const report = erlangReport(Array.from({ length: 7 }, (_, i) => ({ ...QUERY, severity: i === 6 ? ('error' as const) : ('warning' as const), file: `api/q${i}.js` })));
+    const made = fixSetup(CSP_FIX, { erlang: { report, exit: 1 }, files: { ...BASE, ...files } });
+    const offered = answering(made.ctx, ['leave', 'leave-rest']);
+    const { forModel } = await start(made.ctx, BOTH);
+    expect(offered.map((o) => [o.at, o.of, o.unasked, o.facts[2]![1]])).toEqual([[1, 5, 2, 'api/q6.js'], [2, 5, 2, 'api/q0.js']]);
+    expect(forModel).toContain('5 offers were left out and are on no branch: ');
+    expect(forModel).toContain('2 offers were not asked about, since no more than 5 are asked about in one run, and are on no branch: ');
+  });
+
+  it('says in the first question that offers may follow and what each costs, only when some can, and that this yes takes none', async () => {
+    const some = fixSetup(CSP_FIX, { erlang: OFFERS });
+    await start(some.ctx, BOTH);
+    const said = Object.fromEntries(some.asked[0]!.facts!);
+    expect(some.asked[0]!.reason).toContain('After the fixes, Trimates may offer changes to what your users see or can do. It asks for each one, and tries each you take in one more VM.');
+    expect(said['Asks later']).toBe('about each change to what your users see or can do; this yes takes none');
+    expect(said.Costs).toContain('up to 5 more VMs, one for each offer you take');
+    const handed = fixSetup(CSP_FIX);
+    handOffer(handed);
+    await start(handed.ctx, HANDED);
+    expect(handed.asked[0]!.reason).toContain('Trimates may offer changes');
+    const none = fixSetup(CSP_FIX);
+    await start(none.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(JSON.stringify(none.asked[0])).not.toMatch(/offer/);
+  });
+
 
   const recordOf = (home: string, id: string) => JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8'));
   // A run stopped right after the VM named by when has answered: the proving VM, or the first reproof.

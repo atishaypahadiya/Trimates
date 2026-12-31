@@ -406,7 +406,7 @@ function closing(report: RunReport): string | undefined {
 export function reportLines(report: RunReport, width: number, expanded = false): Line[] {
   const out: Line[] = [];
   report.parts.forEach((p, i) => out.push(...(i ? [[]] : []), ...partLines(p, report, width, expanded)));
-  for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^This run continued run /.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
+  for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^(?:This run continued run |\d+ offers? |To be asked again|The last commit is no longer the one check )/.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
   const end = closing(report);
   if (end) out.push([], ...wrap([{ text: end }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;
