@@ -12,6 +12,8 @@ import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './r
 
 // What a check found, in ~/.trimates/runs/<id>/handed.json, for a run that fixes to take up. The run changes code by it,
 // so it is read as strictly as a VM's answer: a finding with anything in it that is not known is left out, and counted.
+// It says nothing of proof: the run proves each finding again in a VM of its own, and what was seen and the edits only
+// guide the fix. One it cannot prove again is treated as found by reading, and never called proved.
 
 const FORMAT = 'trimates-handed/1';
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -23,6 +25,8 @@ export type Handed = { findings: HandedFinding[]; dropped: number };
 
 export const handedFile = (home: string, id: string) => join(home, 'runs', id, 'handed.json');
 
+// '' is the top of the repository.
+const isRel = (v: unknown): v is string => v === '' || (isPath(v) && v.split('/').every((p) => p !== '' && p !== '.' && p !== '..'));
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const oneOf = <T extends string>(v: unknown, list: readonly T[]): v is T => list.includes(v as T);
 const count = (v: unknown, least = 0): v is number => Number.isInteger(v) && (v as number) >= least && (v as number) <= 1_000_000;
@@ -57,7 +61,7 @@ function shownOf(v: unknown): Shown | undefined {
 
 function causeOf(v: unknown): Finding['cause'] {
   const c = obj(v);
-  return only(c, ['file', 'line']) && isPath(c.file) && !c.file.startsWith('/') && !c.file.split('/').includes('..') && count(c.line, 1) ? { file: c.file, line: c.line } : undefined;
+  return only(c, ['file', 'line']) && c.file !== '' && isRel(c.file) && count(c.line, 1) ? { file: c.file, line: c.line } : undefined;
 }
 
 function readyOf(v: unknown): Finding['ready'] {
@@ -96,6 +100,7 @@ function findingOf(v: unknown): HandedFinding | undefined {
 // hold a secret, are left out and their finding is kept. dropped: the findings that are not in the file.
 export function writeHanded(home: string, id: string, found: { commit: string; repo: string; rel: string; findings: HandedFinding[] }, hide: (s: string) => string, env: NodeJS.ProcessEnv): { written: number; dropped: number } | { error: string } {
   if (!RUN_ID.test(id)) return { error: `${oneLine(id).slice(0, 40)} is not a run id` };
+  if (!isRel(found.rel)) return { error: `${oneLine(found.rel).slice(0, 40)} is not a folder in the repository` };
   const files = commitFiles(found.repo, found.commit);
   if (!COMMIT.test(found.commit) || !files) return { error: `${oneLine(found.commit).slice(0, 40)} is not a commit git could read` };
   const clean = (s: string) => redact(hide(s), env);
@@ -107,11 +112,12 @@ export function writeHanded(home: string, id: string, found: { commit: string; r
     const routes = f.routes?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
     return findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}) }) ?? [];
   }).slice(0, MAX_FINDINGS);
-  const error = writePrivate(home, id, 'handed.json', JSON.stringify({ format: FORMAT, commit: found.commit, findings }));
+  const error = writePrivate(home, id, 'handed.json', JSON.stringify({ format: FORMAT, commit: found.commit, rel: found.rel, findings }));
   return error ? { error } : { written: findings.length, dropped: problems.length - findings.length };
 }
 
-export function readHanded(home: string, id: string, commit: string): Handed | { error: string } {
+// rel: the folder this run is on, as writeHanded has it.
+export function readHanded(home: string, id: string, commit: string, rel: string): Handed | { error: string } {
   if (!RUN_ID.test(id)) return { error: `${oneLine(id).slice(0, 40)} is not a run id` };
   let text: string;
   try {
@@ -125,8 +131,9 @@ export function readHanded(home: string, id: string, commit: string): Handed | {
   } catch {
     r = {};
   }
-  if (r.format !== FORMAT || !only(r, ['format', 'commit', 'findings']) || typeof r.commit !== 'string' || !COMMIT.test(r.commit) || !Array.isArray(r.findings)) return { error: `what run ${id} handed over could not be read` };
+  if (r.format !== FORMAT || !only(r, ['format', 'commit', 'rel', 'findings']) || typeof r.commit !== 'string' || !COMMIT.test(r.commit) || !isRel(r.rel) || !Array.isArray(r.findings)) return { error: `what run ${id} handed over could not be read` };
   if (r.commit !== commit) return { error: `what run ${id} handed over was found at ${r.commit.slice(0, 7)}, not at ${oneLine(commit).slice(0, 7)}` };
+  if (r.rel !== rel) return { error: `what run ${id} handed over was found in another folder, ${r.rel || 'the top of the repository'}` };
   const findings = r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []);
   return { findings, dropped: r.findings.length - findings.length };
 }

@@ -35,8 +35,8 @@ const write = (home: string, findings: HandedFinding[], hide = (s: string) => s,
 const readBack = (findings: unknown[], more: Record<string, unknown> = {}) => {
   const home = temp();
   write(home, []);
-  writeFileSync(handedFile(home, ID), JSON.stringify({ format: 'trimates-handed/1', commit, findings, ...more }));
-  return readHanded(home, ID, commit);
+  writeFileSync(handedFile(home, ID), JSON.stringify({ format: 'trimates-handed/1', commit, rel: '', findings, ...more }));
+  return readHanded(home, ID, commit, '');
 };
 
 describe('the findings a check hands to a run', () => {
@@ -45,7 +45,7 @@ describe('the findings a check hands to a run', () => {
     expect(write(home, [full, plain])).toEqual({ written: 2, dropped: 0 });
     expect(readdirSync(join(home, 'runs', ID))).toEqual(['handed.json']);
     expect(statSync(handedFile(home, ID)).mode & 0o777).toBe(0o600);
-    const back = readHanded(home, ID, commit);
+    const back = readHanded(home, ID, commit, '');
     if ('error' in back) throw new Error(back.error);
     expect(back.dropped).toBe(0);
     expect(back.findings[0]).toMatchObject(full);
@@ -71,16 +71,25 @@ describe('the findings a check hands to a run', () => {
   it('are taken only for the commit they were found at, and only in the format they are written in', () => {
     const home = temp();
     write(home, [full]);
-    expect(readHanded(home, ID, 'b'.repeat(40))).toEqual({ error: `what run ${ID} handed over was found at ${commit.slice(0, 7)}, not at bbbbbbb` });
-    expect(readHanded(home, 'abcdefgg', commit)).toHaveProperty('error');
-    expect(readHanded(home, '../../etc', commit)).toHaveProperty('error');
+    expect(readHanded(home, ID, 'b'.repeat(40), '')).toEqual({ error: `what run ${ID} handed over was found at ${commit.slice(0, 7)}, not at bbbbbbb` });
+    expect(readHanded(home, 'abcdefgg', commit, '')).toHaveProperty('error');
+    expect(readHanded(home, '../../etc', commit, '')).toHaveProperty('error');
     expect(readBack([plain], { format: 'trimates-handed/2' })).toHaveProperty('error');
     expect(readBack([plain], { format: undefined })).toHaveProperty('error');
     expect(readBack([plain], { commit: 'HEAD' })).toHaveProperty('error');
     writeFileSync(handedFile(home, ID), '{');
-    expect(readHanded(home, ID, commit)).toHaveProperty('error');
+    expect(readHanded(home, ID, commit, '')).toHaveProperty('error');
     expect(writeHanded(home, '../x', { commit, repo, rel: '', findings: [] }, (s) => s, {})).toHaveProperty('error');
     expect(writeHanded(home, ID, { commit: 'b'.repeat(40), repo, rel: '', findings: [full] }, (s) => s, {})).toHaveProperty('error');
+  });
+
+  it('are taken only for the folder they were found in', () => {
+    const home = temp();
+    expect(writeHanded(home, ID, { commit, repo, rel: 'apps/web', findings: [plain] }, (s) => s, {})).toEqual({ written: 1, dropped: 0 });
+    expect(readHanded(home, ID, commit, 'apps/web')).toEqual({ findings: [plain], dropped: 0 });
+    for (const rel of ['', 'apps', 'apps/api']) expect(readHanded(home, ID, commit, rel), rel).toEqual({ error: `what run ${ID} handed over was found in another folder, apps/web` });
+    for (const rel of [undefined, 7, '../x', '/x', 'a//b', 'a\nb']) expect(readBack([plain], { rel }), String(rel)).toEqual({ error: `what run ${ID} handed over could not be read` });
+    expect(writeHanded(home, ID, { commit, repo, rel: '../x', findings: [plain] }, (s) => s, {})).toHaveProperty('error');
   });
 
   it('lose the one finding with a field that is unknown or not what it should be, and keep the others', () => {
