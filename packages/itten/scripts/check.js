@@ -427,7 +427,7 @@ if (runs('fixtures') || runs('parity')) try {
   if (stillGuard({ page: d({ tiles: 3, unexplained: 1 }), twin: none, dPage: none, dTwin: none }).length !== 1) fail('Moving tiles', 'the guard lets an unexplained moving tile on the test print pass');
   if (stillGuard({ page: none, twin: none, dPage: none, dTwin: d({ tiles: 1, unexplained: 0 }) }).length !== 1) fail('Moving tiles', 'the guard lets a moving tile on a distinct page pass, explained or not');
   // The fixtures' 0.3.3 baseline matches these runs through fp/2: nothing
-  // new, nothing fixed, at whichever widths this check swept.
+  // new, and nothing gone but what is named there, at whichever widths this check swept.
   { const { against: againstBaseline } = await import('./fingerprint-test.js');
     for (const [k, pg] of [['test-print', '/fixtures/index.html'], ['clean-twin', '/fixtures/clean.html'], ['distinct-test-print', '/fixtures/distinct.html'], ['distinct-clean-twin', '/fixtures/distinct-clean.html']]) for (const x of againstBaseline(r.reports[k], pg, k)) fail('Fingerprints', x); }
   for (const pr of r.problems ?? []) fail('Fixtures', pr);

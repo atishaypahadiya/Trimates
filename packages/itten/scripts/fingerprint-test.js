@@ -30,6 +30,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // What an fp/1 scale fingerprint looked like.
 export const MEASURED = /^(spacing-scale|type-scale)\|(fixed|fluid)\||^type-scale\|lh\||^spacing-unit\|px\|/;
 
+// What 0.3.3 reported and Itten no longer does, on purpose: a line and the heading of the next section only happen to be near
+// each other. The line is still reported against its own section.
+const GONE = { 'test-print': ['near-miss-edge|#d03 > p:nth-of-type(2) | #d04 > h2|l'] };
+
 // A real report of a fixture page against the fixtures' 0.3.3 baseline.
 export function against(report, page, name) {
   const fails = [];
@@ -42,7 +46,8 @@ export function against(report, page, name) {
   }
   const c = compare(report, base, 'fixtures/itten-baseline.json', page);
   if (!c.found) fails.push(`${name}: the baseline has no entry for ${page}`);
-  if (c.new.length || c.fixed.length) fails.push(`${name}: against the 0.3.3 baseline, ${c.new.length} new (${c.new.map((id) => all.find((f) => f.id === id)?.fingerprint).join('; ')}) and ${c.fixed.length} fixed (${c.fixed.map((f) => f.was ?? f.fingerprint).join('; ')})`);
+  const gone = c.fixed.map((f) => f.was ?? f.fingerprint);
+  if (c.new.length || gone.slice().sort().join('\n') !== (GONE[name] ?? []).slice().sort().join('\n')) fails.push(`${name}: against the 0.3.3 baseline, ${c.new.length} new (${c.new.map((id) => all.find((f) => f.id === id)?.fingerprint).join('; ')}) and ${gone.length} fixed (${gone.join('; ')})${GONE[name] ? `, where ${GONE[name].length} is meant to be gone` : ''}`);
   return fails;
 }
 
