@@ -192,6 +192,7 @@ function installLast(lines: string[], code: number | null, recipe: AppRecipe): s
     const step = install.map((l) => YARN_STEPS.find((s) => new RegExp(`^\\W*YN0000: \\W*${s}$`).test(l.trim()))).findLast(Boolean);
     return `the install did not finish in 15 minutes${step ? `; Yarn was at its ${step.toLowerCase()}` : ''}`;
   }
+  if (command && install.some((l) => /^\s*code: 'ERR_OSSL_EVP_UNSUPPORTED',?$/.test(l))) return `${command} needs an older Node than the ${recipe.node ?? '22'} in the VM: a package it builds with uses a hash that Node has refused since version 17 (ERR_OSSL_EVP_UNSUPPORTED)`;
   const codes = install.flatMap((l) => /^npm error code (E[A-Z0-9_]{2,30})$|^\s*(ERR_PNPM_[A-Z_]{3,60})\b|^\W*(YN\d{4}): /.exec(l)?.slice(1).filter(Boolean) ?? []);
   const last = codes.findLast((c) => !YARN_NOTICES.has(c));
   if (!last) {
