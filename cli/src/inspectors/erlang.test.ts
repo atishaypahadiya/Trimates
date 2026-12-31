@@ -321,36 +321,39 @@ describe('a source file closed only for the word secret in its path', () => {
   const OPEN = ['src/secrets/rotate.js', 'src/secret-values.ts'];
   const SHUT = ['src/dressed-secret.ts', 'secrets.json', '.env'];
 
+  const run = (s: ReturnType<typeof project>, fake: ReturnType<typeof fakeErlang>, more = {}) =>
+    inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, ...more }).done;
+
+  // Of the run that may read them only a finding comes back, so what it could read is asked by one.
+  const says = (file: string) => ({ file, report: erlangReport([{ check: 'no-timeout', severity: 'warning', file, line: 2, message: 'it holds @@' }], { status: 'partial', reason: 'not read: @@' }) });
+
   it('is read by Erlang, and a key under its ending, a list of values in JSON and .env are not', async () => {
     const s = project();
-    const fake = fakeErlang(temp('e'), { readFrom: [...OPEN, ...SHUT], report: erlangReport([]) });
-    const out = (await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
-    for (const f of OPEN) expect(out).toContain(`read ${f}: done`);
-    for (const f of SHUT) expect(out).toContain(`read ${f}: EPERM`);
-    const without = fakeErlang(temp('e'), { readFrom: OPEN, report: erlangReport([]) });
-    const shut = (await inspect({ adapter: { ...ERLANG, readsSecretSources: undefined }, path: without.program, target: s.project, env: { PATH: without.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
-    for (const f of OPEN) expect(shut).toContain(`read ${f}: EPERM`);
+    for (const file of [...OPEN, ...SHUT]) {
+      const r = await run(s, fakeErlang(temp('e'), { ifRead: says(file), report: erlangReport([]) }));
+      expect(r.findings.map((f) => f.file), file).toEqual(OPEN.includes(file) ? [file] : []);
+    }
   });
 
-  it('gives no value back in what is printed, in a finding or beside one, and no line of its own', async () => {
+  it('gives nothing back that the run which read it printed, reported or streamed', async () => {
     const s = project();
-    const finding = (file: string) => ({ check: 'no-timeout', severity: 'warning' as const, file, line: 2, message: `a call with blue-Door-7 and zq81mfk20slw93hf7 in ${file}` });
-    const fake = fakeErlang(temp('e'), { printFrom: OPEN, report: erlangReport([finding(OPEN[0]!), finding('src/payments.js')]), exit: 1 });
-    const streamed: string[] = [];
-    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) }).done;
-    expect(r.findings).toHaveLength(2);
-    for (const v of ['blue-Door-7', 'zq81mfk20slw93hf7']) expect(JSON.stringify(r) + streamed.join('\n')).not.toContain(v);
-    expect(r.findings[0]!.snippet).toBeUndefined();
-    expect(r.findings[0]!.file).toBe(OPEN[0]);
+    const out: string[] = [];
+    const more = { onLine: (l: string) => out.push(l), onReport: (j: string) => out.push(j) };
+    for (const file of OPEN) out.push(JSON.stringify(await run(s, fakeErlang(temp('e'), { printFrom: OPEN, ifRead: says(file), report: erlangReport([]) }), more)));
+    expect(out.join('\n')).toContain('own words are left out');
+    for (const v of ['blue-Door', 'zq81mfk20']) expect(out.join('\n')).not.toContain(v);
   });
 
-  it('that changed while it ran leaves nothing of the run', async () => {
-    const s = project();
-    const fake = fakeErlang(temp('e'), { delayMs: 400, printFrom: OPEN, report: erlangReport([]) });
-    const inspection = inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome });
-    writeFileSync(join(s.project, OPEN[1]!), "export const SECRETS = { house: 'green-Door-9' };\n");
-    const r = await inspection.done;
-    expect(r).toMatchObject({ status: 'error', findings: [], raw: [] });
-    expect(JSON.stringify(r)).not.toContain('green-Door-9');
+  it('is not looked for where there is none, and a run that is stopped stays stopped', async () => {
+    const s = service();
+    const once = fakeErlang(temp('e'), { report: erlangReport([]) });
+    await run(s, once);
+    expect(once.calls()).toHaveLength(1);
+    const both = project();
+    const slow = fakeErlang(temp('e'), { report: erlangReport([]), delayMs: 400 });
+    const i = inspect({ adapter: ERLANG, path: slow.program, target: both.project, env: { PATH: slow.path }, home: both.home, trimatesHome: both.trimatesHome });
+    while (slow.calls().length < 2) await new Promise((done) => setTimeout(done, 20));
+    i.stop();
+    expect(await i.done).toMatchObject({ status: 'error', findings: [], error: 'Erlang was stopped before it finished.' });
   });
 });

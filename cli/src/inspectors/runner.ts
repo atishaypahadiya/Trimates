@@ -9,8 +9,8 @@ import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
-import { placeOf, textsOf } from './ready.js';
-import { inSources, sameSources, secretSources } from './secret-sources.js';
+import { textsOf } from './ready.js';
+import { type SecretSources, secretSources, withSecretSources } from './secret-sources.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -165,6 +165,32 @@ const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => (
 // Trimates' own that goes when the run does, reads no credential outside the folder it inspects, and, when
 // it is offline, reaches no network. Its output and its findings are scrubbed as a tool's are.
 export function inspect(request: InspectRequest): Inspection {
+  const { adapter, target } = request;
+  const first = inspectOnce(request);
+  if (!adapter.readsSecretSources || first.pid === undefined) return first;
+  let now = first;
+  let stopped = false;
+  const done = first.done.then(async (shut): Promise<InspectorResult> => {
+    const sources = stopped || shut.status === 'error' ? undefined : secretSources(target);
+    if (!sources?.files.length) return shut;
+    // Nothing it prints or reports leaves here.
+    const { onLine: _, onReport: __, ...quiet } = request;
+    now = inspectOnce(quiet, sources);
+    const open = await now.done;
+    if (open.ended === 'stopped') return { ...failed(`${adapter.name} was stopped before it finished.`, shut.ms + open.ms), ended: 'stopped' };
+    return withSecretSources(target, adapter.name, shut, open);
+  });
+  return {
+    pid: first.pid,
+    done,
+    stop: () => {
+      stopped = true;
+      now.stop();
+    },
+  };
+}
+
+function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspection {
   const { adapter, target, home } = request;
   const notRun = (why: string): Inspection => ({ pid: undefined, done: Promise.resolve(failed(`${adapter.name} was not run: ${why}.`)), stop: () => {} });
   const refused = refusedFolder(target, home);
@@ -185,11 +211,10 @@ export function inspect(request: InspectRequest): Inspection {
   // credentials has every env file's values hidden, and, once it has ended, the value at each place its
   // findings give: its lines are held until then (cli/CONTRACT.md).
   const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
-  const sources = adapter.readsSecretSources ? secretSources(target) : undefined;
-  const known = [...(sources?.values ?? []), ...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : [])];
+  const known = [...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : [])];
   const hold = adapter.readsSecrets;
   // Values first, while each is still whole, then what is left of a key's shape.
-  const withShapes = (hide: (s: string) => string) => (hold || sources?.files.length ? (s: string) => hidingShapes(hide(s)) : hide);
+  const withShapes = (hide: (s: string) => string) => (hold ? (s: string) => hidingShapes(hide(s)) : hide);
   const hideValues = withShapes(hiding(known.sort((a, b) => b.length - a.length)));
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
@@ -214,7 +239,7 @@ export function inspect(request: InspectRequest): Inspection {
     noLinks: true,
     // Only the files Trimates has read whole itself, so each value in them is known and hidden.
     ...(examples && 'files' in examples && examples.files.length ? { envExamples: examples.files.map((f) => join(target, f.name)) } : {}),
-    ...(sources?.files.length ? { sources: [...sources.files.map((f) => f.file), ...sources.folders].map((f) => join(target, f)) } : {}),
+    ...(sources ? { sources: [...sources.files, ...sources.folders].map((f) => join(target, f)) } : {}),
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   const cleanWith = (hide: (s: string) => string) => (s: string) => reportText(hide(s), request.env);
@@ -256,16 +281,7 @@ export function inspect(request: InspectRequest): Inspection {
     const clean = cleanWith(hideAll);
     // An edit with a value in it cannot be hidden in part and still be the same edit.
     const safe = (s: string) => redact(hideAll(s), request.env) === s;
-    // What a file with a closed name says is not passed on, and an edit of it would quote it.
-    const closed = (file: string) => sources !== undefined && inSources(sources.files, file);
-    const findings: Finding[] = judged.findings.map(({ ready, snippet, ...f }) => ({
-      ...f,
-      ...(ready && !closed(f.file) && !ready.some((e) => closed(placeOf(e))) && textsOf(ready).every(safe) ? { ready } : {}),
-      rule: clean(f.rule),
-      file: clean(f.file),
-      message: clean(f.message),
-      ...(snippet && !closed(f.file) ? { snippet: clean(snippet) } : {}),
-    }));
+    const findings: Finding[] = judged.findings.map(({ ready, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
     return {
       ...judged,
       findings,
@@ -280,8 +296,7 @@ export function inspect(request: InspectRequest): Inspection {
     ? result
     : result.then((r): InspectorResult => {
         // A file changed or added while it ran can hold a value Trimates never saw, so none of it is kept.
-        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms)
-          : sources && !sameSources(target, sources.files) ? failed(`A source file with "secret" in its path changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms) : r;
+        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms) : r;
         for (const line of kept.raw) request.onLine?.(line);
         return kept;
       });
