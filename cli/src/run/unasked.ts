@@ -1,5 +1,6 @@
 import type { Finding } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
+import type { Baselines, Changes } from './control.js';
 
 // The checks whose own edits a run may put in without a question of their own: with them the app gives everybody the same
 // answers as before, or a VM has to prove the change first. A check that is not here has its finding told and its edits
@@ -10,12 +11,31 @@ const UNASKED: Partial<Record<Inspector, readonly string[]>> = {
 };
 
 // Their edits rewrite the code that makes the answer, so one goes in only where the app gave that answer in the VM first:
-// a route that was not asked, or that refused, would look the same after any change.
+// a route that was not asked, or that refused, would look the same after any change, and so would a list with no rows.
 const SAME_ANSWER = new Set(['blocking-work', 'n-plus-one']);
-export const answerUnseen = (f: Finding, answers: { route: string; status: number }[]): string | undefined =>
-  !SAME_ANSWER.has(f.rule) || (f.routes?.length && f.routes.every((r) => answers.some((a) => a.route === r && a.status < 400)))
-    ? undefined
-    : 'no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same';
+const EACH_ROW = new Set(['n-plus-one']);
+export function answerUnseen(f: Finding, before: Baselines | undefined): string | undefined {
+  if (!SAME_ANSWER.has(f.rule)) return undefined;
+  const seen = (f.routes ?? []).map((route) => ({ route, was: before?.[route] }));
+  if (!seen.length || seen.some(({ was }) => !was || 'none' in was || was.status >= 400)) return 'no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same';
+  for (const { route, was } of seen) {
+    if (!was || 'none' in was) continue;
+    if (was.values === undefined) return `two answers of ${route} before the fix already differed, so nothing could show that a later one stays the same`;
+    if (EACH_ROW.has(f.rule) && (was.rows ?? 0) < 2) return `no answer of ${route} with two rows or more was seen in the VM before the fix, so nothing could show that each row stays the same`;
+  }
+  return undefined;
+}
+
+// Why a VM with the change does not bear out that the answers stayed as they were.
+export function answerOther(f: Finding, changes: Changes | undefined): string | undefined {
+  if (!SAME_ANSWER.has(f.rule)) return undefined;
+  for (const route of f.routes ?? []) {
+    const c = changes?.[route];
+    if (!c || 'unreachable' in c || !c.values) return `nothing showed whether ${route} still answers with the same values`;
+    if (c.values === 'other') return `the values ${route} answers with, or their order, are no longer those of before the fix`;
+  }
+  return undefined;
+}
 
 // The edits that change what somebody gets back, and what. Each is the owner's to decide, so a run offers it with these words.
 export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {
@@ -32,8 +52,8 @@ export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, strin
     'public-key-open-table': 'people lose access that the table gave them',
     'rls-disabled': 'nobody reaches the table until it has policies',
     'rls-permissive': 'people lose access that the policies gave them',
-    'secret-in-bundle': 'source maps are no longer built',
     'secret-public-prefix': 'a setting gets another name',
+    'source-map-sources': 'source maps are no longer built',
   },
 };
 

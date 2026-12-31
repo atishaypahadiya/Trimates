@@ -45,7 +45,7 @@ import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { lockFixes } from './locks.js';
 import { LOCK_FILE } from '../run/lock.js';
-import { alteredNothing, askOffers, asTaken, type Offered, offeredIn, offersSaid, openSaid } from './offers.js';
+import { alteredNothing, askOffers, asTaken, keySeenSaid, type Offered, offeredIn, offersSaid, openSaid } from './offers.js';
 import { asData, foldName, holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -450,7 +450,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? (compared.targets.length ? undefined : 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one'));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
-  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, statuses);
+  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, baselines);
   const toRead = reading.filter((f) => !heldBack.has(f) && !untried(f));
   const waitingFix = (f: ProvedFinding): ProvedFinding => ({ ...f, fix: { state: 'open', attempts: 0, reason: notOffered.get(f) ?? openSaid(offers.find((o) => o.findings.includes(f))!.change.offer) } });
   const whereOf = (f: ProvedFinding) => `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`;
@@ -1314,6 +1314,12 @@ export const startRun: Tool = {
     for (const p of handed ? results.values() : []) {
       const extra = handed!.findings.filter((h) => h.inspector === p.inspector && !p.findings.some((f) => alike(h, f)));
       if (extra.length && !p.couldntTest) results.set(p.inspector, { ...p, findings: [...p.findings, ...extra.map(({ ready: _, plan: _p, offer: _o, ...h }): ProvedFinding => ({ ...h, proof: { state: 'couldnt-test', reason: `check ${handedId} found it, and this run did not find it again` } }))] });
+    }
+    const secrets = fixing && results.get('kerckhoffs');
+    if (secrets && !secrets.couldntTest) {
+      const inCommit = new Set(commitFiles(repo!.root, repo!.head)?.files);
+      const seen = (f: ProvedFinding) => (f.fix ? undefined : keySeenSaid(f, inCommit.has(repo!.rel ? `${repo!.rel}/${f.file}` : f.file)));
+      results.set('kerckhoffs', { ...secrets, findings: secrets.findings.map((f) => ((reason) => (reason ? { ...f, fix: { state: 'open' as const, attempts: 0, reason } } : f))(seen(f))) });
     }
     // Read again at the end, since the person can commit while a run goes on.
     const nowAt = repo && probeRepo(target, ctx.home);

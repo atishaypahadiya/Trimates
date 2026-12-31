@@ -19,7 +19,8 @@ type VmLoad = { kind: Load['kind']; url?: string; path?: string[]; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
-type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
+// values: a digest of all the answer says, kept when it was the same twice; rows: the most items in one list of a JSON answer.
+type Shape = { status: number; whole?: string; values?: string; rows?: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -36,7 +37,9 @@ type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean
 // unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared; uses and
 // unused, the same for what the code does with no address.
 // loosened: what the page's policy now allows of scripts that it did not before the fix.
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
+// values: whether the answer still says the same, in the same order. A copy that makes up ids as it starts says another
+// thing with no fault, so it breaks only a fix that must leave the answer as it was.
+export type Change = { status: [number, number]; changed: Feature[]; values?: 'same' | 'other'; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
 export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'unsafe-inline-attr', 'data-script', 'blob-script', 'wildcard-script', 'no-script-src', 'no-policy', 'not-compared'] as const;
 export type Loose = (typeof LOOSE)[number];
 export type Changes = Record<string, Change>;
@@ -170,6 +173,8 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     for (const k of ['forms', 'scripts', 'links'] as const) if (count(a[k])) shape[k] = a[k] as number;
     if (typeof a.body === 'boolean') shape.body = a.body;
     if (hex(a.whole)) shape.whole = a.whole as string;
+    if (hex(a.values)) shape.values = a.values as string;
+    if (count(a.rows)) shape.rows = a.rows as number;
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
@@ -212,7 +217,7 @@ export function readChanges(json: string | undefined): Changes | undefined {
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_USES && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
     const loosened = [...new Set((Array.isArray(a.loosened) ? a.loosened : []).filter((x): x is Loose => LOOSE.includes(x as Loose)))];
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(a.values === 'same' || a.values === 'other' ? { values: a.values } : {}), ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
 }

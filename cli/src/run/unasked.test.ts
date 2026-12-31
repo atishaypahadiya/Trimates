@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ASKS_FIRST, goesInUnasked, withoutAsked } from './unasked.js';
 
+// The files whose edits are of a check with another name than theirs.
+const CHECKS_IN: Record<string, string[]> = { 'per-item.js': ['n-plus-one', 'per-row-writes'], 'secret-in-bundle.js': ['source-map-sources'] };
 const PACKAGES = new URL('../../../packages/', import.meta.url).pathname;
 
 describe('edits that go in without a question of their own', () => {
@@ -17,7 +19,7 @@ describe('edits that go in without a question of their own', () => {
   // So that a check which begins to bring edits is judged before it goes out.
   it.each(['erlang', 'kerckhoffs'] as const)('has judged every check of %s that brings edits', (tool) => {
     const dir = join(PACKAGES, tool, 'checks');
-    const brings = readdirSync(dir).filter((f) => f.endsWith('.js') && /kind: 'auto'|\b(?:enable|policy)Fix\(/.test(readFileSync(join(dir, f), 'utf8'))).flatMap((f) => (f === 'per-item.js' ? ['n-plus-one', 'per-row-writes'] : [f.slice(0, -3)]));
+    const brings = readdirSync(dir).filter((f) => f.endsWith('.js') && /kind: 'auto'|\b(?:enable|policy)Fix\(/.test(readFileSync(join(dir, f), 'utf8'))).flatMap((f) => (CHECKS_IN[f] ?? [f.slice(0, -3)]));
     expect(brings.length).toBeGreaterThan(4);
     expect(brings.filter((rule) => !goesInUnasked(tool, rule) && !ASKS_FIRST[tool]?.[rule])).toEqual([]);
   });
