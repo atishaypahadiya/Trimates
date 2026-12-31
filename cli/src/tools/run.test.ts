@@ -14,6 +14,7 @@ import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
 import { STATIC_REASON } from '../run/proof.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
+import { runCommand } from '../agent/run-command.js';
 import { runTool } from './index.js';
 import { branchProofOf } from './run.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
@@ -223,12 +224,32 @@ describe('start_run', { timeout: 30_000 }, () => {
     const parts = outcome.run!.parts;
     expect(parts.map((p) => p.inspector)).toEqual(['kerckhoffs', 'itten', 'erlang']);
     expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing /);
-    expect(parts[1]!.couldntTest).toBe('Itten checks a page your dev server is serving on this computer, and no address was given');
+    expect(parts[1]).toEqual({ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true });
     expect(parts[2]!.couldntTest).toBeUndefined();
     expect(outcome.run!.plan.parts).toEqual([{ inspector: 'kerckhoffs' }, { inspector: 'itten' }, { inspector: 'erlang', reads: expect.stringMatching(/^the code at /) }]);
     expect(e!.calls()).toHaveLength(1);
     expect(i!.calls()).toEqual([]);
-    expect(forModel).toContain("Itten couldn't test: Itten checks a page");
+    expect(forModel).toContain('Itten was not run: this project has no page to look at.');
+  });
+
+  it('looks at the page of the dev server already running from the project, in the one question /run asks', async () => {
+    const { ctx, asked, i, k, e, project } = setup({ itten: {}, files: { 'index.html': '<h1>shop</h1>\n' } });
+    ctx.inspectors!.lsof = async (args) => `p7\nn${args.includes('cwd') ? project : '*:5173'}\n`;
+    const { outcome } = await start(ctx, runCommand('/run')!);
+    expect(asked).toHaveLength(1);
+    expect(Object.fromEntries(asked[0]!.facts!).Reads).toMatch(/and the page at http:\/\/localhost:5173\/$/);
+    expect([k, e, i].map((x) => x!.calls().length)).toEqual([1, 1, 1]);
+    expect(outcome.run!.parts.map((p) => [p.inspector, p.couldntTest])).toEqual([['kerckhoffs', undefined], ['erlang', undefined], ['itten', undefined]]);
+  });
+
+  it('says in the question and in the report that a page was not looked at, and what to do, when no server is up', async () => {
+    const { ctx, asked, i, k, e } = setup({ itten: {}, files: { 'index.html': '<h1>shop</h1>\n', 'package.json': JSON.stringify({ scripts: { dev: 'vite' } }) } });
+    ctx.inspectors!.lsof = async () => '';
+    const { outcome } = await start(ctx, runCommand('/run')!);
+    const why = 'its page was not looked at, since no server of this project is running. Start it with npm run dev, then type /run again';
+    expect(Object.fromEntries(asked[0]!.facts!)["Can't"]).toContain(why);
+    expect([k, e, i].map((x) => x!.calls().length)).toEqual([1, 1, 0]);
+    expect(outcome.run!.parts[2]).toEqual({ inspector: 'itten', findings: [], couldntTest: why });
   });
 
   it('asks about the page in the same question, and loads it from the project, not the checkout', async () => {

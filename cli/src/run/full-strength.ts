@@ -279,7 +279,7 @@ const BY_PACKAGE = new Set(['error-detail']);
 // file: where the finding is, for what was changed in the copy (altered.ts).
 export type Held = ((rule: string, routes: string[], seen: boolean, file?: string) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean, file?: string) => string[] };
 // What a developer's command often leaves out of its own accord.
-const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
+const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'plan-page']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
   const known = new Map<string, string | undefined>();
   const ask = (name: string, routes: string[]) => {

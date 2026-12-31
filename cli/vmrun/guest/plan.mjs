@@ -356,7 +356,8 @@ export function send(base, { method, path, body, type, session, claims = undefin
     const req = request({ host, port: url.port, method, path, agent: false, ...(from ? { localAddress: from } : {}), headers: { host: url.host, 'user-agent': 'trimates', accept: browser ? 'text/html,application/xhtml+xml,*/*;q=0.8' : 'application/json, text/html;q=0.9, */*;q=0.1', ...(browser && body !== undefined ? { origin: url.origin } : {}), ...(claims ? { 'x-forwarded-for': claims, 'x-real-ip': claims } : {}), ...(body === undefined ? {} : { 'content-type': type, 'content-length': Buffer.byteLength(body) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      const end = () => finish({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+      const local = String(req.socket?.localAddress ?? '').replace(/^::ffff:/, '');
+      const end = () => finish({ local, status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
       res.on('data', (d) => { size += d.length; parts.push(d); if (size > LIMITS.answer) res.destroy(); });
       res.on('end', end);
       res.on('close', end);
@@ -465,8 +466,8 @@ export function procsOf() {
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', apart = (one, other) => one !== other, restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, apart, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
 }
 
 const FIELDS = ['email', 'user', 'phone', 'digits', 'name', 'password'];
@@ -499,7 +500,10 @@ async function runPart(part, copy, restart) {
     const session = step.signed ? entered.get(step.signed) : as === 'nobody' ? undefined : p[as].session;
     // What a step says of its own sender, it says of whoever stands in for them.
     const own = as === 'C' && p[step.by]?.is ? new Map([...words, ...FIELDS.map((f) => [`${step.by}.${f}`, fieldOf(p.C.is, f)])]) : words;
-    const r = onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    // A second address that is the first one again tells nothing of others: then there is none.
+    const same_ = from !== undefined && from === copy.second && !(copy.local && copy.apart(from, copy.local));
+    const r = same_ ? { status: 0, text: '', to: '', headers: {}, cookies: [], nowhere: true } : onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    if (from === undefined && r.local) copy.local = r.local;
     // Kept by the app from then on, it says nothing of what the app keeps of an account by itself.
     copy.typed ||= /\{[AB]\.password\}/.test(text(step)) && ok(r) && !sessionOf(r);
     if (as === 'nobody' && !onSocket(step) && signedIn(r)) entered.set(step.id, sessionOf(r));
@@ -634,6 +638,8 @@ const JUDGE = {
     const linked = [...uses(other)].some((w) => !FIXED.has(w) && unguessable(words.get(w)));
     const given_ = gifts(part, own.by, { own, other });
     const gift = given_.length > 0;
+    // Asked for by a name that holds the mark, an app may only say the name back.
+    const echoed = [...uses(other)].some((w) => String(words.get(w)).includes(words.get('mark')));
     const shared = gift || shown(json(mine), words) || made.some(([s, r]) => s.by === own.by && shown(json(r), words)) || part.steps.some((s) => s.by === own.by && shown(s.json ?? s.form, words));
     const below = pathOf(other).slice(pathOf(own).length);
     const under = pathOf(other).startsWith(`${pathOf(own)}/`);
@@ -683,7 +689,7 @@ const JUDGE = {
       return (await makes('C')) && past(other.by, 'C');
     }));
     // Asked last, and only where nothing else stands against it.
-    const sure = async (yes, more) => { if (!yes) return { state: 'seen', facts: more }; const is = await forNew(); return { state: is ? 'held' : 'seen', facts: { ...more, ...(is ? {} : { onlyThem: true }) } }; };
+    const sure = async (yes, more) => { if (!yes) return { state: 'seen', facts: { ...more, ...(more.alone || more.added || more.echoed ? {} : { shown: true }) } }; const is = await forNew(); return { state: is ? 'held' : 'seen', facts: { ...more, ...(is ? {} : { onlyThem: true, shown: true }) } }; };
     const above = /^(GET \/.*[^/])\/\{[^{}/]+\}$/.exec(own.send)?.[1];
     const known = [ask.line === undefined ? undefined : by.get(ask.line).send, above];
     const others = (copy.routes ?? []).filter((x) => /^GET \/[^:*{]*$/.test(x) && !known.includes(x) && !/log-?out|sign-?out|export|download|stream|events/i.test(x)).slice(0, 12);
@@ -728,7 +734,7 @@ const JUDGE = {
         // What the app shows to people with no account at all, it may mean to.
         const anyone = await go(other, 'nobody');
         const open = ok(anyone) && has(anyone, 'mark');
-        return sure(more.line && !linked && !form && !shared && !open && same && !l.it && !l.on && json(mine) !== undefined, { ...more, open, ...(same ? {} : { beside: true }) });
+        return sure(more.line && !echoed && !linked && !form && !shared && !open && same && !l.it && !l.on && json(mine) !== undefined, { ...more, open, ...(same ? {} : { beside: true }), ...(echoed ? { echoed } : {}) });
       };
       const theirs = await go(other);
       if (ok(theirs) && has(theirs, 'mark')) return reached(theirs);
@@ -825,7 +831,7 @@ const JUDGE = {
         back(mine_);
         words.set('mark2', mark2);
         const now = how === 'read' ? undefined : await go(own);
-        if (how === 'read' ? ok(r) && has(r, 'mark') : how === 'delete' ? worked(r) && gone(now) : ok(now) && has(now, 'mark2')) return { state: 'seen', facts: { ...facts, status: r.status, mixed: true } };
+        if (how === 'read' ? ok(r) && has(r, 'mark') : how === 'delete' ? worked(r) && gone(now) : ok(now) && has(now, 'mark2')) return { state: 'seen', facts: { ...facts, status: r.status, mixed: true, ...(echoed ? {} : { shown: true }) } };
         back(theirs);
       }
       // The first account may be the administrator's, and its things better kept than those of others.
@@ -1045,6 +1051,7 @@ const JUDGE = {
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
+      const beside = await go(still, still.by, copy.second);
       const was = [copy.socket(copy.url), copy.procs()];
       // Else it may be turned away as one that is there already, before its odd value is looked at.
       if (own) words.set('mark', newMark());
@@ -1059,7 +1066,7 @@ const JUDGE = {
       const late = answered(r) ? copy.now() - back > 250 : back - began > 1000;
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, late, worker, looked, waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
+      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
     };
     const first = await once();
     const { r, down, up } = first;
@@ -1081,7 +1088,8 @@ const JUDGE = {
       need(!others.status, 'the app turned away the one who had sent it, and went on answering others');
       await sleep(copy.downMs);
       const later = await go(still);
-      return { state: others.nowhere || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
+      // Only an address that was answered before can show that it is answered no more.
+      return { state: others.nowhere || !first.beside || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
     }
     if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
@@ -1134,12 +1142,16 @@ const JUDGE = {
       return all;
     };
     const finds = (re, x) => texts(x).some((t) => re.test(t));
+    // What a page of the app's own answers twice alike is so of the copy. Whether that runs as the app is run, the Mac knows.
+    const twice = async (has) => { if (!s.send.startsWith('GET ')) return {}; const x = await go(s); return x.status === r.status && has(x) ? { shown: true, twice: true } : {}; };
+    // Put there by an earlier step or at a sign-up, and not by the request that is looked at.
+    const planted = (words_) => words_.length > 0 && words_.every((w) => ![...uses(s)].some((u) => String(words.get(u)).includes(String(words.get(w)))) && (/^[AB]\./.test(w) || part.steps.some((x) => x !== s && x.by !== 'nobody' && uses(x).has(w))));
     const absent = () => {
       need(!r.cut, 'the answer was too long to be read to its end');
       need(/^(?:$|text\/|application\/(?:[\w.+-]*\+)?(?:json|xml|javascript|x-ndjson|x-www-form-urlencoded))/i.test(String(r.headers['content-type'] ?? '')) && !r.headers['content-encoding'] && !r.text.includes('\0'), 'the answer is no text, and what is packed in it was not read');
       return { state: 'refuted', facts }; };
     if (ask.status && ask.has === undefined && ask.lacks === undefined) {
-      if (r.status === ask.status) return { state: 'seen', facts };
+      if (r.status === ask.status) return { state: 'seen', facts: { ...facts, ...(await twice(() => true)) } };
       need(!turnedAway(r), `it was turned away with ${r.status} before that`);
       return { state: 'refuted', facts };
     }
@@ -1163,7 +1175,7 @@ const JUDGE = {
       need(['mark', 'mark2'].some((w) => r.text.includes(scriptOf(words.get(w)))), 'the answer does not hold the script as it was sent');
       need(!/<meta[^>]+content-security-policy/i.test(r.text), 'the page names a policy of its own, and only a browser would tell what it allows');
       const runs = runsAsPage(r.headers);
-      if (runs) return { state: 'seen', facts: { ...facts, page: true } };
+      if (runs) return { state: 'seen', facts: { ...facts, page: true, shown: true } };
       need(runs === false, 'whether a browser would run it, its headers do not say');
       // Under another type or name the app may only have believed what it was told.
       need(pagesOf(part).every((f) => f.as === undefined && f.name === undefined), 'the file was sent as something else, and handed out as that');
@@ -1176,7 +1188,7 @@ const JUDGE = {
         // A place in a snippet somebody sent is no place in the app: the file has to be there.
         const sure = ask.pattern === 'sql' ? finds(SURE_SQL, r) && !part.steps.some((x) => typed([x.json, x.form, [...new URLSearchParams(queryOf(x)).values()]])) : texts(r).some((t) => [...t.matchAll(/(?:file:\/\/)?(\/[^\s():]{1,300}):\d+:\d+/g)].some((m) => copy.has(m[1])));
         // Frameworks show where an error came from in development, and this copy may not run as production does.
-        return { state: sure && copy.production && r.status >= 400 && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
+        return { state: 'seen', facts: { ...facts, ...(sure && copy.production && r.status >= 400 && (await forAll((x) => finds(re, x))) ? { shown: true } : {}) } };
       }
       need(ask.pattern === 'hash' || copy.production || r.status >= 400, 'the copy does not run as production does');
       need(ask.pattern === 'hash' ? ok(r) : r.status >= 400 && !turnedAway(r), `it was answered ${r.status}, which is not the answer asked about`);
@@ -1197,18 +1209,28 @@ const JUDGE = {
       // A password, or its hash, belongs in no answer but to the one who had just typed it; whether anything else does, a
       // person knows.
       const secret = only && typeof v === 'string' && ((!copy.typed && ['A', 'B'].some((w) => v === words.get(`${w}.password`))) || (PATTERNS.hash.test(v) && ofAccount([v]) && (await account())));
-      return { state: secret && (await forAll((x) => at(json(x), ask.field))) ? 'held' : 'seen', facts };
+      if (secret && (await forAll((x) => at(json(x), ask.field)))) return { state: 'held', facts };
+      const holds = [...words].filter(([k, w]) => /^(?:mark2?$|[AB]\.)/.test(k) && String(w).length >= 6 && String(v).includes(String(w))).map(([k]) => k);
+      return { state: 'seen', facts: { ...facts, ...(planted(holds) ? { shown: true } : await twice((x) => same(at(json(x), ask.field), v))) } };
     }
     const wanted = fillText(ask.has ?? ask.lacks, words, String).toLowerCase();
     const tight = (t) => t.toLowerCase().replace(/\s+/g, '');
     const inIt = (t) => t.toLowerCase().includes(wanted) || tight(t).includes(tight(wanted));
     // Each cookie is a line of its own, and what one has the next may lack.
-    const lines = ask.header === undefined ? undefined : [r.headers[ask.header] ?? ''].flat();
+    const linesOf = (x) => (ask.header === undefined ? undefined : [x.headers[ask.header] ?? ''].flat());
+    const lines = linesOf(r);
     // A cookie's own name may hold the word of an attribute.
     const attribute = ask.header === 'set-cookie' && /^(?:httponly|secure|partitioned|samesite(?:=\w+)?)$/.test(wanted);
     const onLine = (l) => (attribute ? l.toLowerCase().split(';').slice(1).some((x) => x.replace(/\s/g, '').split(wanted.includes('=') ? '\0' : '=')[0] === wanted) : inIt(l));
-    const yes = ask.has !== undefined ? (lines ? lines.some(onLine) : texts(r).some(inIt)) : lines ? lines.some((l) => !onLine(l)) : !texts(r).some(inIt);
-    if (yes) { need(ask.has !== undefined || lines || !r.cut, 'the answer was too long to be read to its end'); return { state: 'seen', facts }; }
+    const says = (x) => { const all = linesOf(x); return ask.has !== undefined ? (all ? all.some(onLine) : texts(x).some(inIt)) : all ? all.some((l) => !onLine(l)) : !texts(x).some(inIt); };
+    if (says(r)) {
+      need(ask.has !== undefined || lines || !r.cut, 'the answer was too long to be read to its end');
+      if (ask.has !== undefined && planted([...ask.has.matchAll(WORD)].map((m) => m[1]))) return { state: 'seen', facts: { ...facts, planted: true, shown: true } };
+      // A page can say in many ways what one text says, but a tag only as a tag. Some headers an app sends to another
+      // origin alone, and a cookie is marked for https only where the app is asked over it.
+      const tells = ask.has !== undefined || (lines ? !ask.header.startsWith('access-control-') && !(attribute && wanted === 'secure') : /^<[a-z]/.test(wanted) && /^text\/html/i.test(String(r.headers['content-type'] ?? '')));
+      return { state: 'seen', facts: { ...facts, ...(tells ? await twice(says) : {}) } };
+    }
     if (lines) {
       need(ask.status || r.status < 400, `it was answered ${r.status}, and what it says of itself when it works is not known`);
       need(!ask.header.startsWith('access-control-'), 'an app may send that header only to a page of another origin, and none asked');
@@ -1234,7 +1256,7 @@ const JUDGE = {
     if (out) {
       need(taken, `the file was answered ${first.status}`);
       need(has(await go(out), 'mark'), 'the file was not found there, and where it went is not known');
-      return { state: 'seen', facts: { ...facts, out: true } };
+      return { state: 'seen', facts: { ...facts, out: true, shown: true } };
     }
     // Refused as what it is, it may go in as what it is not.
     // As a text it has no first bytes for the app to miss.
@@ -1248,7 +1270,7 @@ const JUDGE = {
       if (ok(r)) { taken = true; Object.assign(facts, { status: r.status, disguised: true }); }
     }
     if (taken) {
-      if (ask.back !== undefined) { const r = await go(by.get(ask.back)); need(ok(r) && has(r, 'mark'), 'the file was taken, and did not come back when it was read'); facts.kept = true; }
+      if (ask.back !== undefined) { const r = await go(by.get(ask.back)); need(ok(r) && has(r, 'mark'), 'the file was taken, and did not come back when it was read'); facts.kept = facts.shown = true; }
       return { state: 'seen', facts };
     }
     // What makes it large may be what the app cannot read.
@@ -1261,6 +1283,7 @@ const JUDGE = {
     const read = step('read');
     const door = ask.opens === undefined ? undefined : by.get(ask.opens);
     if (door) need(turnedAway(await go(door)), 'what it is said to open was open before');
+    const early = [...uses(read)].every((w) => FIXED.has(w)) ? await go(read) : undefined;
     await prepare();
     const own = part.steps.filter((s) => s.by === read.by && s !== read && s !== door);
     const want = fillValue(ask.want, words);
@@ -1344,7 +1367,18 @@ const JUDGE = {
       const x = await go(read, 'C');
       return ok(shows) && has(shows, 'mark') && ok(x) && is(x);
     }));
-    return { state: beyond && admin && read.by === 'B' && is(r) && (await counts()) && (await forNew()) ? 'held' : 'seen', facts: { by: read.by, ...(is(r) ? {} : { other: true }), ...(door ? { opened } : {}) } };
+    const facts = { by: read.by, ...(is(r) ? {} : { other: true }), ...(door ? { opened } : {}) };
+    if (beyond && admin && read.by === 'B' && is(r) && (await counts()) && (await forNew())) return { state: 'held', facts };
+    // It was another before the steps, or is another when they send another: then it is they that made it so.
+    const made = async () => {
+      if (early && ok(early)) return !is(early);
+      const other = typeof ask.want === 'boolean' ? !ask.want : typeof ask.want === 'number' ? ask.want + 7 : typeof ask.want === 'string' && !NUMBER.test(ask.want) ? (RANK.test(ask.want) ? 'member' : `${ask.want} 2`) : undefined;
+      if (other === undefined || !part.steps.some((s) => sets(s.json ?? null, name, ask.want))) return false;
+      for (const s of part.steps) if (s !== read && s !== door && !worked(await go(s.json === undefined ? s : { ...s, json: put(s.json, name, ask.want, other) }))) return false;
+      const x = await go(read);
+      return ok(x) && same(at(json(x), ask.at), fillValue(other, words));
+    };
+    return { state: 'seen', facts: { ...facts, ...(is(r) && (await made()) ? { shown: true } : {}) } };
   },
 
   lasts,

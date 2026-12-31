@@ -106,7 +106,7 @@ async function tried(ways: Ways, part: object) {
   expect(checkPlan(plan(part), [])).toBeUndefined();
   const people = await peopleOf(a.url, PEOPLE);
   expect(people.why).toBeUndefined();
-  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true })))[0].parts[0];
 }
 
 describe('the form of a page', () => {
@@ -271,7 +271,7 @@ describe('a claim tried by a form', () => {
     const held: Held = (_, routes) => (asked.push(routes), undefined);
     const vm = JSON.stringify({ format: 'trimates-plans/1', plans: [{ id: 't', parts: [{ state: 'seen', facts: { how: 'change', line: true, form: true }, sent: RENAMES.steps.map((s) => ({ id: s.id })) }] }], entered: [] });
     const read = (h: Held) => readPlans(vm, { plans: [plan(RENAMES) as unknown as Plan], routes: ['GET /teams/:id'], held: h, files: { files: [], read: () => undefined }, say: (s) => s });
-    expect((await read(free))[0]!.parts[0]).toMatchObject({ state: 'seen', said: expect.stringContaining('changed what the first account had written, on the form of /teams/:id') });
+    expect((await read(free))[0]!.parts[0]).toMatchObject({ state: 'seen', said: expect.stringContaining('the first account then read there what a second account had written, on the form of /teams/:id') });
     const refuted = vm.replace('"seen"', '"refuted"');
     await readPlans(refuted, { plans: [plan(RENAMES) as unknown as Plan], routes: [], held, files: { files: [], read: () => undefined }, say: (s) => s });
     expect(asked).toEqual([[]]);

@@ -8,6 +8,7 @@ import type { Brain, ToolSpec } from '../brain/brain.js';
 import type { InspectorFound } from '../inspectors/index.js';
 import type { Finding } from '../inspectors/types.js';
 import type { ComparedSummary } from '../run/control.js';
+import type { Lsof } from '../run/dev-server.js';
 import type { RunStop } from '../ui/report.js';
 import type { LiveRun, PartResult, RunPlan } from '../run/types.js';
 import type { VmFailure, VmRequest, VmResult } from '../run/vm.js';
@@ -65,6 +66,8 @@ export type Inspectors = {
   prover?: Prover;
   // How Itten's browsers are looked for and installed; Playwright's own when left out.
   chromium?: { check: typeof chromiumFor; install: typeof installChromium };
+  // How the servers running on this Mac are looked for; lsof itself when left out.
+  lsof?: Lsof;
 };
 
 export type Prover = {

@@ -250,6 +250,19 @@ describe("a run's report", () => {
     ]);
   });
 
+  it('says for each of the three what it did and did not do, in the same place, and one with nothing to look at without a cross', () => {
+    const plan = { ...PLAN, fix: false, parts: [{ inspector: 'kerckhoffs' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'erlang' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'itten' as const, reads: 'the page at http://localhost:5173/' }] };
+    const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' } });
+    const second = (parts: PartResult[]) => parts.map((p) => text(reportLines({ parts: [p], plan }, 120))[1]);
+    expect(second([{ inspector: 'kerckhoffs', findings: [proved] }, { inspector: 'erlang', findings: [] }, { inspector: 'itten', findings: [] }])).toEqual([
+      '  Read the code at 1a2b3c4, and tried what it found on a running copy of the app.',
+      '  Read the code at 1a2b3c4. No load was sent to the app.',
+      '  Measured the page at http://localhost:5173/ on phone, tablet and desktop widths. No other page was opened.',
+    ]);
+    expect(second([{ inspector: 'kerckhoffs', findings: [k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2 })] }])).toEqual(['  Read the code at 1a2b3c4.']);
+    expect(text(reportLines({ parts: [{ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true }], plan }, 120))[0]).toBe('● Itten · this project has no page to look at');
+  });
+
   it('says a part that could not test at all, with its reason, and judges none of its findings', () => {
     const part: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'contrast', file: 'body', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
     const lines = reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102);

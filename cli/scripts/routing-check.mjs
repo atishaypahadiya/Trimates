@@ -7,7 +7,7 @@
 //   node cli/scripts/routing-check.mjs --rescore results.json    marks saved answers again and asks no model
 //
 // "after" is the system prompt as it is; "before" is the same prompt without the line that sends a request for
-// the whole repository to a run with Kerckhoffs, to see what that line changes.
+// the whole repository to a run with all three, to see what that line changes.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +32,7 @@ const REQUESTS = [
   ["can someone steal my users' data", inspector('kerckhoffs')],
   ['check the API for injection bugs', inspector('kerckhoffs')],
   ['check my app', runWith(['kerckhoffs'], false)],
-  ['check this repo and fix what you can prove', runWith(['kerckhoffs'], true)],
+  ['check this repo and fix what you can prove', runWith(['kerckhoffs', 'erlang', 'itten'], true)],
   ['fix whatever is broken', runWith(['kerckhoffs'], true)],
   ['start the app and see if anything breaks', runWith(['kerckhoffs'])],
   ['prove the bugs you find and fix them', runWith(['kerckhoffs'], true)],

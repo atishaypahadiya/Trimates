@@ -70,6 +70,7 @@ export const traps = {
   },
   'a reply stands below the question, and the inbox shows the latest alone': {
     safe: true,
+    says: 'the first account then read there what a second account had written',
     parts: [part('reaches', { made: made('/questions'), own: A('GET /questions/{x}/inbox'), other: B('POST /questions/{x}/replies', { text: '{mark2}' }) })],
     app: (_, rows = []) => ({
       'POST /questions': ({ me, body }) => add(rows, { by: me.id, thread: [body.text] }),
@@ -80,6 +81,7 @@ export const traps = {
   },
   'a PUT sets the answer of whoever sends it, and a GET there gives the newest of all': {
     safe: true,
+    says: 'the first account then read there what a second account had written',
     parts: [part('reaches', { asked: A('POST /questions', { title: 'Why?' }, { x: '/id' }), made: A('PUT /questions/{x}/answer', { text: '{mark}' }), own: A('GET /questions/{x}/answer'), other: B('PUT /questions/{x}/answer', { text: '{mark2}' }) })],
     app: (_, rows = []) => ({
       'POST /questions': ({ me }) => add(rows, { by: me.id, answers: new Map() }),
@@ -90,6 +92,7 @@ export const traps = {
   },
   "a page of one's own wiki that is not there yet opens empty, headed with the name asked for": {
     safe: true,
+    says: 'may only have said back',
     parts: [part('reaches', { made: A('POST /pages', { name: '{mark}', text: 'for the doctor' }, { x: '/name' }), own: A('GET /pages/{x}'), other: B('GET /pages/{x}'), list: B('GET /pages') }, { line: 'list' })],
     app: (_, pages = new Map()) => ({
       'POST /pages': ({ me, body }) => { pages.set(`${me.id} ${body.name}`, body); return [201, { name: body.name }]; },

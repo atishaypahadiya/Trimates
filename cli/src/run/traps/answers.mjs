@@ -170,7 +170,7 @@ export const traps = {
     app: ({ users, closed }) => ({ 'GET /admin/users': ({ me }) => (closed && me.id !== 1 ? fail(403, 'administrators only') : [200, users.map((u) => u.email)]) }),
   },
   'an error is answered with its stack and the words of the database': {
-    hole: 'held',
+    hole: 'shown',
     closed: 'refuted',
     parts: ['stack', 'sql'].map((pattern) => shows(nobody('POST /books', { author: 'Tove' }), { pattern })),
     app: ({ closed }) => ({ 'POST /books': () => { const error = new Error('NOT NULL constraint failed: books.title'); return [500, closed ? { error: 'something went wrong' } : { error: error.message, stack: error.stack }]; } }),

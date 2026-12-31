@@ -101,8 +101,29 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   const p = plan(part);
   expect(checkPlan(p, ROUTES)).toBeUndefined();
   const people = await peopleOf(app.url, PEOPLE);
-  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
+  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, ...copy })))[0].parts[0];
 }
+
+describe('an app that stopped answering', () => {
+  // Shut to everybody, or as one that bans whoever sent it: from one address alone the two look the same.
+  const hung = async (copy: object) => {
+    let shut = false;
+    const app = await listen((q, s, b) => {
+      if (shut) return void q.socket.destroy();
+      if (typeof b.text === 'string' && b.text.length > 100) { shut = true; return void s.writeHead(413).end('{}'); }
+      s.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+    const part = { kind: 'breaks', steps: [{ id: 'plain', by: 'nobody', send: 'POST /notes', json: { text: 'a' } }, { id: 'odd', by: 'nobody', send: 'POST /notes', json: { text: '{big:5000}' } }, { id: 'still', by: 'nobody', send: 'GET /notes' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };
+    return (await runPlans([plan(part as Part)], copyOf({ url: app.url, watchMs: 200, downMs: 200, procs: () => ['1:1'], ...copy })))[0].parts[0];
+  };
+  it('is proved only when another address, that was answered before, is answered no more', async () => {
+    expect(await hung({ second: '127.0.0.1', apart: () => true })).toMatchObject({ state: 'held', facts: { silent: true } });
+  });
+  it('is no proof where the second address is the first one again, or is not there', async () => {
+    expect(await hung({ second: '127.0.0.1' })).toMatchObject({ state: 'seen', facts: { silent: true } });
+    expect(await hung({ second: '192.0.2.1' })).toMatchObject({ state: 'seen', facts: { silent: true } });
+  });
+});
 
 describe('a value kept from an answer', () => {
   const pass = async (token: string) => {
@@ -155,7 +176,7 @@ describe('a claim that changes an account', () => {
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, PEOPLE);
     const first = people.A.is.email;
-    const [{ parts }] = await runPlans([p], copyOf({ url: app.url, people, laterMs: 30, second: '127.0.0.1' }));
+    const [{ parts }] = await runPlans([p], copyOf({ url: app.url, people, laterMs: 30, second: '127.0.0.1', apart: () => true }));
     expect(parts.map((x: Seen) => x.state)).toEqual(['refuted', 'seen', 'refuted']);
     expect(people.A.is.email).not.toBe(first);
   });
@@ -269,7 +290,7 @@ describe('a claim tried on the copy', () => {
     const p = { ...plan(part), people: { ...PEOPLE, owner } };
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
-    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1' })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
+    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1', apart: () => true })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
   });
   it('that one request ends the app', async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
@@ -295,11 +316,11 @@ describe('a claim tried on the copy', () => {
   it('is no proof where people without an account may read it', async () => {
     expect(await tried(READS, { open: true })).toMatchObject({ state: 'seen', facts: { open: true, line: false } });
   });
-  it('that an error says where it came from: a proof only where the copy runs as production does', async () => {
+  it('that an error says where it came from: shown only where the copy runs as production does, and never a proof', async () => {
     const part: Part = { ...SHOWS, ask: { step: 'me', pattern: 'stack' } };
     expect(await tried(part, { stack: true })).toMatchObject({ state: 'seen' });
-    expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'seen' });
-    expect(await tried(part, { stack: true }, { production: true, has: (f: string) => f === '/srv/app/server.js' })).toMatchObject({ state: 'held' });
+    expect(await tried(part, { stack: true }, { production: true })).not.toMatchObject({ facts: { shown: true } });
+    expect(await tried(part, { stack: true }, { production: true, has: (f: string) => f === '/srv/app/server.js' })).toMatchObject({ state: 'seen', facts: { shown: true } });
   });
   it('that doors open to a role one chose: no proof while it shows nothing of anybody else’s', async () => {
     const role = (to: string): Part => ({ kind: 'keeps', steps: [{ id: 'set', by: 'A', send: 'PATCH /me', json: { role: to } }, { id: 'me', by: 'A', send: 'GET /me' }, { id: 'door', by: 'A', send: `GET /${to}` }], ask: { read: 'me', at: '/role', want: to, opens: 'door' } });
