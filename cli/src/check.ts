@@ -1,0 +1,72 @@
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { trimatesHome } from './config/store.js';
+import { detectInspectors, INSPECTORS, notReady } from './inspectors/index.js';
+import { inspect } from './inspectors/runner.js';
+import { heldInReport, LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
+import { partResult } from './run/proof.js';
+
+type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
+export type LocksChecked = { lines: string[]; exit: 0 | 1 | 2 };
+
+export const check = (): Promise<LocksChecked> => checkLocks({ folder: realpathSync(process.cwd()), env: process.env, home: homedir(), trimatesHome: trimatesHome() });
+
+// The locks of a folder read against its code as it stands: 0 when every one holds, 1 when one is broken, else 2 when of
+// one nothing could tell. The app is not started, and no model and no network is asked.
+export async function checkLocks(o: Asked): Promise<LocksChecked> {
+  const file = join(o.folder, LOCK_FILE);
+  if (!lstatSync(file, { throwIfNoEntry: false })) return { lines: [`There is no ${LOCK_FILE} in this folder, so nothing was checked.`], exit: 2 };
+  const got = lstatSync(file).isFile() ? await readLock(readFileSync(file, 'utf8')) : { wrong: 'it is not a plain file' };
+  if ('wrong' in got) return { lines: [`${LOCK_FILE} is wrong: ${got.wrong}. No lock was checked.`], exit: 2 };
+  const { read, tries } = got.lock;
+  const found = read.length ? await detectInspectors(o.env, undefined, o.bundled) : [];
+  const parts = await Promise.all(
+    INSPECTORS.map(async (adapter) => {
+      if (adapter.input === 'page') return { lines: [`${adapter.name}: not read. Its rules are about a page as it is shown, and check starts nothing.`], broken: 0, unsure: 0 };
+      const mine = read.filter((l) => l.by === adapter.id);
+      if (!mine.length) return { lines: [`${adapter.name}: no locks.`], broken: 0, unsure: 0 };
+      const at = found.find((f) => f.id === adapter.id);
+      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome }).done) : undefined;
+      const lost = part ? (part.couldntTest ?? (part.partial && `${adapter.name} read only part of the code: ${part.partial}`)) : notReady(adapter, at);
+      const broken: string[] = [];
+      const unsure: string[] = [];
+      for (const l of mine) {
+        const held = heldInReport(l, part?.findings ?? []);
+        const why = away(o.folder, l) ?? lost ?? (held.state === 'unsure' ? `${adapter.name} says that it did not judge it` : undefined);
+        // Seen in a part of the code, it is there, whatever else was left unread.
+        if (held.state === 'broken') broken.push(`  ${l.check} is back in ${l.file}${held.line ? `, line ${held.line}` : ''}`);
+        else if (why) unsure.push(`  ${l.check} in ${l.file}: ${why}`);
+      }
+      const n = (count: number, one: string, more: string) => (count ? [`${count} ${count === 1 ? one : more}`] : []);
+      const holds = mine.length - broken.length - unsure.length;
+      const said = [...n(holds, 'lock holds', 'locks hold'), ...n(broken.length, 'lock is broken', 'locks are broken'), ...(unsure.length ? [`it could not tell of ${unsure.length}`] : [])].join(', ');
+      return { lines: [`${adapter.name}: ${said}.`, ...broken, ...unsure], broken: broken.length, unsure: unsure.length };
+    }),
+  );
+  return {
+    lines: [...parts.flatMap((p) => p.lines), ...(tries.length ? [`Not tried, since that takes a running copy of the app: ${tries.map((t) => t.plan.id).join(', ')}.`] : [])],
+    exit: parts.some((p) => p.broken) ? 1 : parts.some((p) => p.unsure) ? 2 : 0,
+  };
+}
+
+// Why the tool did not come to the file, though it may have read all it was to read.
+function away(folder: string, l: ReadLock): string | undefined {
+  const at = join(folder, l.file);
+  const st = lstatSync(at, { throwIfNoEntry: false });
+  if (!st) return 'it is gone or has another name';
+  if (!st.isFile() || realpathSync(at) !== join(realpathSync(folder), l.file)) return 'it is not a plain file';
+  const config = `${l.by}.config.json`;
+  let exclude: unknown;
+  try {
+    exclude = (JSON.parse(readFileSync(join(folder, config), 'utf8')) as { exclude?: unknown } | null)?.exclude;
+  } catch {
+    // None there, or one the tool itself refuses and says so.
+    return undefined;
+  }
+  const out = (Array.isArray(exclude) ? exclude : []).some((e) => {
+    const p = typeof e === 'string' ? e.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '') : '';
+    return p !== '' && (l.file === p || l.file.startsWith(`${p}/`));
+  });
+  return out ? `${config} leaves it out` : undefined;
+}
