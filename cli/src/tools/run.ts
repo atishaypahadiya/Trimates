@@ -9,10 +9,11 @@ import { inspectorOf, notReady } from '../inspectors/index.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
-import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
+import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { fixBranch, shortId } from '../run/ids.js';
-import { commitMessage, fixLoop, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
-import { type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, refusedSaid, summaryOf } from '../run/control.js';
+import { changesOf } from '../run/change.js';
+import { fixLoop, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
+import { besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, readSaid, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -21,9 +22,11 @@ import { vmMinutes } from '../run/vm-times.js';
 import { routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
 import { appName } from '../run/started-app.js';
 import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
+import { type HandedFinding, readHanded } from '../run/handed.js';
+import { applyReady, readBeside } from '../run/ready.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
-import { findingKey, type FindingTrail, recordedFindings, reuseProof, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
+import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
 import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
 import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
@@ -109,7 +112,9 @@ export const VM_SIZE = '2 CPUs and 4 GiB';
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = []): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string): Promise<'yes' | ToolOutcome> {
+  // Named wherever the person decides: this run may change code for what nobody has shown to be a problem.
+  const unproved = fixing !== undefined && parts.some((p) => !p.cannot && p.inspector === 'erlang');
   const proving = provings[0];
   const several = provings.length > 1;
   const saving = provings.some((p) => p.save);
@@ -134,13 +139,14 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
-    title: fixing ? 'Start a run that fixes what it proves' : 'Start a report-only run',
+    title: fixing ? `Start a run that fixes what it proves${unproved ? ', and what Erlang finds by reading' : ''}` : 'Start a report-only run',
     facts: [
       ['Folder', oneLine(scope)],
       ['Reads', reads],
       ...(cannot.length ? [["Can't", cannot.join('; nor ')] as [string, string]] : []),
       ...(vm.starts.length ? [['Starts', `${vm.starts.join('; ')}. To start ${several ? 'one' : 'it'} another way, say no and give the command`] as [string, string]] : []),
       ['Runs', runs],
+      ...(unproved ? [['Not proved', 'the run may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for'] as [string, string]] : []),
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
       ...(fixing?.instead ? [['Instead', `${fixing.instead}, your /agent choice, is turned off in this version of Trimates, so ${fixing.name} writes the fixes; your choice is kept`] as [string, string]] : []),
@@ -164,7 +170,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking ${fixing.name}.${unproved ? ` It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -269,7 +275,7 @@ function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, strin
 // and no app of the run was left unchecked, since a fix can touch what they share.
 export function branchProofOf(proofs: BranchProof[], untested: string[] | undefined): BranchProof {
   if (proofs.length !== 1) return 'not-reproved';
-  return proofs[0] === 'proved' && untested?.length ? 'to-check' : proofs[0]!;
+  return proofs[0] !== 'not-reproved' && untested?.length ? 'to-check' : proofs[0]!;
 }
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
@@ -282,17 +288,23 @@ const safeName = (s: string) => s.replace(/[^A-Za-z0-9-]+/g, '_').slice(0, 80);
 // seen: for a continued run, where the VM saw each of part's findings, kept in place of the report.
 // trail is what the run's record keeps of each fix: its commit and diff, its attempts' patches and reasons.
 // settled hears, after each round, the findings and trail as they stand, and the commits of the fixes that held.
-type FixSoFar = { part: PartResult; trail: Map<string, FindingTrail>; chain: string[] };
-async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string; lacking?: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<{ part: PartResult; result: FixResult; fixes: FixRecord[]; compared?: ComparedSummary; trail: Map<string, FindingTrail>; chain: string[] }> {
+// reading: what was only read, with what became of it; changes: each change tried.
+type FixSoFar = { part: PartResult; reading: ProvedFinding[]; trail: Map<string, FindingTrail>; chain: string[]; changes: RecordChange[] };
+// What a run fixes by besides what its VM proves: what was only read in the code, with the inspectors' own edits; the
+// routes the code of the commit shows; and the code read again as it stands.
+type Besides = { reading: ProvedFinding[]; routes: string[]; read: NonNullable<FixSteps['read']> };
+// Two inspectors can name a check alike, so what is not Kerckhoffs' says whose it is.
+const trailKey = (f: ProvedFinding) => (f.inspector === 'kerckhoffs' ? findingKey(f) : `${f.inspector}\u0000${findingKey(f)}`);
+async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string; lacking?: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, besides: Besides, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void): Promise<FixSoFar & { by: { model: boolean; edits: boolean }; result: FixResult; fixes: FixRecord[]; compared?: ComparedSummary }> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
   const checkout = [wt.path, real(wt.path)];
   let copies = 0;
   let patches = 0;
-  // Each fix's commit by its message, followed through each rebuild, so the record can name the one that held.
-  let owner = new Map<string, string>();
-  const reasons = new Map<string, string[]>();
+  const by = { model: false, edits: false };
+  let held: { commit: string; findings: Finding[] }[] = [];
+  const reasons = new Map<Finding, string[]>();
   // Built before any fix of the run reached the checkout, by the caller, since a fix can move the lines the
   // reports point at.
   const hideText = control.hide ?? projectHider(folder, located, report);
@@ -301,6 +313,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const named = (rule: string) => `${proving.app?.label ? `${safeName(proving.app.key)}-` : ''}${safeName(rule)}`;
   const steps: FixSteps = {
     async agent(prompt, about) {
+      by.model = true;
       if (fixing.agent === 'own') {
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
         let said = '';
@@ -331,27 +344,18 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       }
       return { done: true };
     },
-    async commit(message) {
-      const made = await commitRunWorktree(wt, base, message, opts);
-      if ('commit' in made) {
-        owner.delete(message);
-        owner.set(message, made.commit);
-      }
-      return made;
+    async ready(edits) {
+      const put = applyReady(folder, edits);
+      if ('refused' in put) return put;
+      by.edits = true;
+      return { applied: true };
     },
+    read: besides.read,
+    commit: (message) => commitRunWorktree(wt, base, message, opts),
     discard: () => discardInRunWorktree(wt, opts),
-    async rebuild(keep) {
-      const r = await rebuildRunWorktree(wt, base, keep, opts);
-      if ('error' in r) return r;
-      const messageOf = new Map([...owner].map(([m, c]) => [c, m]));
-      owner = new Map();
-      keep.filter((c) => !r.dropped.includes(c)).forEach((c, i) => {
-        const m = messageOf.get(c);
-        if (m && r.kept[i]) owner.set(m, r.kept[i]!);
-      });
-      return r;
-    },
-    gaveUp: (f, reason) => reasons.set(findingKey(f), [...(reasons.get(findingKey(f)) ?? []), reason]),
+    rebuild: (keep) => rebuildRunWorktree(wt, base, keep, opts),
+    kept: (changes) => void (held = changes),
+    gaveUp: (f, reason) => void reasons.set(f, [...(reasons.get(f) ?? []), reason]),
     async savePatch(commit, name) {
       const made = await patchOfCommit(wt, commit, opts);
       if ('error' in made) return made;
@@ -395,33 +399,56 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const testable = planned.flatMap((x) => ('owned' in x.plan ? [{ finding: x.finding, plan: x.plan as Plan }] : []));
   const before = provedSeen ? testable.map((x) => provedSeen[own.indexOf(x.finding)]) : report;
   const runs = join(trimatesHome, 'runs');
+  const { reading } = besides;
+  const statuses = compared.targets.flatMap((route) => {
+    const b = baselines?.[route];
+    return b && 'status' in b && typeof b.status === 'number' ? [{ route, status: b.status }] : [];
+  });
+  const whereOf = (f: ProvedFinding) => `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`;
   function soFar(result: FixResult): FixSoFar & { fixes: FixRecord[] } {
-    const chain = result.head && [...owner.values()].at(-1) === result.head ? [...owner.values()] : [];
+    const commitOf = (f: Finding) => held.find((c) => c.findings.includes(f))?.commit;
     const trail = new Map<string, FindingTrail>();
     const fixes: FixRecord[] = [];
+    // f as the run knows it, and as the loop was given it.
+    const after = (f: ProvedFinding, given: Finding, o: FixResult['outcomes'][number]): ProvedFinding => {
+      const commit = commitOf(given);
+      trail.set(trailKey(f), { ...(reasons.get(given) ? { reasons: reasons.get(given)! } : {}), ...(o.state === 'fixed' && commit ? { commit } : {}), ...(o.state === 'open' && o.patches.length ? { patches: o.patches.map((p) => relative(runs, p)) } : {}) });
+      if (o.state === 'fixed') fixes.push({ rule: f.rule, where: whereOf(f), checked: o.checked });
+      return { ...f, fix: o.state === 'fixed' ? { state: 'fixed', checked: o.checked } : { state: 'open', attempts: o.attempts, reason: o.reason } };
+    };
     const findings = part.findings.map((f) => {
       const i = proved.indexOf(f);
       if (i < 0) return f;
       const p = planned[i]!.plan;
       if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
-      const o = result.outcomes[testable.findIndex((x) => x.finding === own[i])]!;
-      const commit = owner.get(commitMessage(f));
-      trail.set(findingKey(f), { ...(reasons.get(findingKey(f)) ? { reasons: reasons.get(findingKey(f))! } : {}), ...(o.state === 'fixed' && commit && chain.includes(commit) ? { commit } : {}), ...(o.state === 'open' && o.patches.length ? { patches: o.patches.map((p) => relative(runs, p)) } : {}) });
-      if (o.state === 'fixed') fixes.push({ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`, checked: o.checked });
-      return { ...f, fix: o.state === 'fixed' ? { state: 'fixed' as const, checked: o.checked } : { state: 'open' as const, attempts: o.attempts, reason: o.reason } };
+      return after(f, own[i]!, result.outcomes[testable.findIndex((x) => x.finding === own[i])]!);
     });
-    return { part: { ...part, findings }, trail, chain, fixes };
+    const read = reading.map((f, i) => (lackingWhy ? { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not tried: ${lackingWhy}` } } : after(f, f, result.outcomes[testable.length + i]!)));
+    const changeOf = (at: number[], given: Finding[], whole: ProvedFinding[], how: 'probe' | 'reading', first: number): RecordChange[] => {
+      const o = result.outcomes[first + at[0]!];
+      if (!o || (o.state === 'open' && !o.attempts)) return [];
+      const commit = commitOf(given[at[0]!]!);
+      const patch = o.state === 'open' ? o.patches.at(-1) : undefined;
+      const may = how === 'probe' ? at.flatMap((i) => testable[i]!.plan.may ?? []) : [];
+      const measured = (found: boolean) => ({ how, found, answers: statuses });
+      return [{ kind: 'fix', held: o.state === 'fixed', mends: at.map((i) => whole[i]!).map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) })), ...(commit ? { commit } : {}), ...(patch ? { patch: relative(runs, patch) } : {}), before: measured(true), ...(o.state === 'fixed' ? { after: measured(false) } : {}), ...(may.length ? { may } : {}) }];
+    };
+    const given = testable.map((x) => x.finding);
+    const changes = [...changesOf(given).flatMap((at) => changeOf(at, given, given.map((f) => proved[own.indexOf(f)]!), 'probe', 0)), ...(lackingWhy ? [] : changesOf(reading).flatMap((at) => changeOf(at, reading, reading, 'reading', testable.length)))];
+    return { part: { ...part, findings }, reading: read, trail, chain: held.map((c) => c.commit), changes, fixes };
   }
-  const result: FixResult = testable.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief) : { outcomes: [], proof: 'not-reproved', vms: 0, notes: [] };
-  const { part: done, trail, chain, fixes } = soFar(result);
+  const lackingWhy = unset ? unset.why : undefined;
+  const toRead = lackingWhy ? [] : reading;
+  const result: FixResult = testable.length || toRead.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief, { reading: toRead as ReadFinding[], routes: besides.routes }) : { outcomes: [], proof: 'not-reproved', vms: 0, notes: [] };
+  const { part: done, reading: read, trail, chain, changes, fixes } = soFar(result);
   // Each fix that held, kept as its own patch beside the attempts, so show_fix has it after the checkout is gone.
   // Not given the run's signal: a run stopped after a fix held still keeps it.
   const kept = join(dirname(fixing.patches), 'fixes');
   let n = 0;
-  for (const [key, t] of trail) {
-    if (!t.commit) continue;
-    const made = await patchOfCommit(wt, t.commit, { home: ctx.home });
-    const rule = key.split('\u0000')[0]!;
+  for (const { commit, findings } of held) {
+    const mended = [...trail.values()].filter((t) => t.commit === commit);
+    const made = await patchOfCommit(wt, commit, { home: ctx.home });
+    const { rule } = findings[0]!;
     if ('error' in made) {
       result.notes.push(`The fix for ${rule} could not be kept as a patch: ${made.error}`);
       continue;
@@ -430,17 +457,35 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     try {
       mkdirSync(kept, { recursive: true, mode: 0o700 });
       writeFileSync(file, made.patch, { mode: 0o600, flag: 'wx' });
-      t.patch = relative(runs, file);
+      for (const t of mended) t.patch = relative(runs, file);
+      for (const c of changes) if (c.commit === commit) c.patch = relative(runs, file);
     } catch (e) {
       result.notes.push(`The fix for ${rule} could not be kept as a patch: ${(e as Error).message}`);
     }
   }
   // Only a VM that ran with a fix that held compared anything after the fixes.
-  return { part: done, result, fixes, ...(fixes.length ? { compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) } } : {}), trail, chain };
+  return { part: done, reading: read, by, result, fixes, changes, ...(fixes.length ? { compared: { ...summaryOf(compared), ...(result.files ? { files: result.files } : {}) } } : {}), trail, chain };
 }
 
 // A fix that held, as merge_run will describe it: the finding, and what was checked.
 export type FixRecord = { rule: string; where: string; checked: Checked };
+
+// What tells an inspector what to report: a change to it can hide a problem and mend none.
+const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
+
+// The code read again, as the checkout stands, by each inspector that read it before the fixes; base: the commit they read.
+async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string } | { error: string }> {
+  const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
+  if ('error' in changed) return changed;
+  const steers = changed.files.find((f) => STEERS.has(f.split('/').at(-1)!));
+  if (steers) return { error: `a change of this run touches ${steers}, which tells an inspector what to report` };
+  const readers = runnable.filter((p) => !p.page && before.some((b) => b.inspector === p.inspector && !b.couldntTest));
+  const parts = await Promise.all(readers.map(async (p) => partResult(p.inspector, await inspectIn(p, folder, wt, `${scope} with the fixes`, ctx))));
+  const lost = parts.find((p) => p.couldntTest);
+  if (lost) return { error: `${INSPECTORS[lost.inspector].name} could not be run again: ${lost.couldntTest}` };
+  const partial = parts.flatMap((p) => (p.partial ? [`${INSPECTORS[p.inspector].name}: ${p.partial}`] : [])).join('; ');
+  return { found: parts.flatMap((p) => p.findings), ...(partial ? { partial } : {}) };
+}
 
 // The other inspectors, on the fixed checkout: Erlang reads the code again when the fixes changed any, and
 // says what it finds that it did not before; Itten cannot, since the page it reads is served from the
@@ -481,16 +526,21 @@ const BRANCH_SAID: Record<BranchProof, string> = {
 };
 
 // What the model hears of the fixes: where they are, each proved finding's outcome, and what is the user's to do.
-function fixesForModel(fixing: Fixing, done: PartResult[], branch: string | undefined, proven: BranchProof, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
+function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, done: PartResult[], branch: string | undefined, proven: BranchProof, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
   const tried = done.find((p) => p.inspector === 'kerckhoffs')?.findings.filter((f) => f.fix) ?? [];
-  if (!tried.length) return ["Nothing was fixed: the VM proved none of Kerckhoffs' findings, so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
+  const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
+  if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of Kerckhoffs' findings, so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
+  const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${readSaid(c.read!)}.${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const all = [...tried, ...read];
   return [
     [
       branch
-        ? `Fixes by ${fixing.name}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
+        ? `Fixes by ${names([...(by.model || !by.edits ? [fixing.name] : []), ...(by.edits ? ["the inspectors' own edits"] : [])])}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
-      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : f.fix!.attempts ? `still open after ${f.fix!.attempts} ${f.fix!.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix!.reason}` : `still open: ${f.fix!.reason}`}`),
-      ...(tried.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(tried.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
+      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.besides?.length ? `.${besideSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : openSaid(f)}`),
+      ...read.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' && f.fix!.checked?.read ? readFixSaid(f.fix!.checked) : openSaid(f)}`),
+      ...(all.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(all.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
       ...checks,
@@ -504,7 +554,7 @@ export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now. With fix, the user's coding agent then fixes each finding the VM proves, in the run's own checkout, and Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
+      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by the inspector's own edits or by the user's coding agent; so is what Erlang finds by reading and brings edits for, which is never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
     parameters: {
       type: 'object',
       properties: {
@@ -514,6 +564,7 @@ export const startRun: Tool = {
         start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or finds it in the repository's files and asks." },
         starts: { type: 'object', additionalProperties: { type: 'string' }, description: "When the folder holds several apps: each app's start command as the user gave it, by the app's folder from the top of the repository (\".\" for the top), as a run named it. Only for apps a run could not start or start right; Trimates finds the rest itself." },
         fix: { type: 'boolean', description: "true only when the user asked, in their own words, for what the run proves to be fixed (such as 'fix them'). Needs kerckhoffs. The user is asked once, for the whole run." },
+        handed: { type: 'string', description: 'With fix: the id a check gave when it handed over what it found, only as it gave it.' },
         agent: { type: 'string', enum: [...AGENT_IDS], description: 'With fix: fix with this installed agent instead of the one chosen with /agent.' },
         continue: { type: 'string', description: 'Only when the user asks to continue a run that stopped or crashed: "last", or the run\'s id. It takes the inspectors and fix from that run unless given, reuses what its VM proved and tries only the fixes still open. The user is asked first, as for any run.' },
       },
@@ -540,7 +591,7 @@ export const startRun: Tool = {
     const asked = Array.isArray(input.inspectors) ? input.inspectors : [];
     const requested = [...new Set(asked.filter((i): i is Inspector => typeof i === 'string' && Object.hasOwn(INSPECTORS, i)))];
     if (!requested.length || requested.length !== new Set(asked).size) return fail(`Name the inspectors to run, from ${Object.keys(INSPECTORS).join(', ')}.`);
-    if (fix && !requested.includes('kerckhoffs')) return fail('Only what Kerckhoffs proves can be fixed: start the run with kerckhoffs among the inspectors.');
+    if (fix && !requested.includes('kerckhoffs')) return fail('Only what Kerckhoffs proves can be fixed, and what Erlang brings edits for, since Kerckhoffs tries the app after each fix: start the run with kerckhoffs among the inspectors.');
 
     const target = real(resolvePath(str(input.target) ?? '.', ctx));
     let folder = false;
@@ -584,6 +635,11 @@ export const startRun: Tool = {
     }
 
     const scope = tidy(target, ctx.home);
+    // What a check handed over guides the fixes and proves nothing: this run proves again what it can.
+    const handedId = fix ? str(input.handed) : undefined;
+    if (handedId !== undefined && !RUN_ID.test(handedId)) return fail('handed is the id a check gave when it handed over what it found.');
+    const got = handedId && repo && trimatesHome ? readHanded(trimatesHome, handedId, repo.head, repo.rel) : undefined;
+    const handed = got && 'findings' in got ? got : undefined;
     const id = shortId();
     const reads = (p: Part): string => (p.page ? `the page at ${p.page.url}` : `the code at ${short(repo!.head)}`);
     const plan: RunPlan = {
@@ -646,13 +702,13 @@ export const startRun: Tool = {
       ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${p.adapter.name}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
-    ]);
+    ], handed && handedId);
     if (yes !== 'yes') return yes;
     // The run's record, kept from here to its end; a run on a page alone has no commit to keep it by.
     let record: RunRecord | undefined;
     let notKept: string | undefined;
     const trails = new Map<string, FindingTrail>();
-    const trailOf = (f: ProvedFinding) => (f.inspector === 'kerckhoffs' ? trails.get(findingKey(f)) : undefined);
+    const trailOf = (f: ProvedFinding) => trails.get(trailKey(f));
     const save = (change: Partial<RunRecord>) => {
       if (!record) return;
       Object.assign(record, change, { updatedAt: new Date().toISOString() });
@@ -721,6 +777,10 @@ export const startRun: Tool = {
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
     const shown: string[] = [...shownLater];
+    if (got && 'error' in got) shown.push(`${got.error[0]!.toUpperCase()}${got.error.slice(1)}, so this run uses only what it finds itself.`);
+    if (handed?.dropped) shown.push(`${handed.dropped} of the findings check ${handedId} handed over could not be read, so ${handed.dropped === 1 ? 'it was' : 'they were'} left out.`);
+    const strays = handed?.findings.filter((h) => !requested.includes(h.inspector)).length ?? 0;
+    if (strays) shown.push(`Of what check ${handedId} handed over, ${strays} ${strays === 1 ? 'finding is' : 'findings are'} of an inspector that is not in this run.`);
     let wt: RunWorktree | undefined;
     if (repo) {
       await pruneRunWorktrees(repo.root, { home: ctx.home, signal: ctx.signal });
@@ -745,6 +805,45 @@ export const startRun: Tool = {
     let chain: string[] = [];
     let fixHead: string | undefined;
     const said = new Map<Inspector, string>();
+    let changes: RecordChange[] = [];
+    const fixedBy = { model: false, edits: false };
+    const alsoBy = (by: typeof fixedBy) => {
+      fixedBy.model ||= by.model;
+      fixedBy.edits ||= by.edits;
+    };
+
+    const alike = (a: HandedFinding, f: ProvedFinding) => a.inspector === f.inspector && a.rule === f.rule && a.file === f.file && a.line === f.line;
+    // Each finding with what a check handed over of it; the run's own edits come before a check's.
+    const guided = (f: ProvedFinding): ProvedFinding => {
+      const h = handed?.findings.find((x) => alike(x, f));
+      return h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f;
+    };
+    // What Erlang found with edits of its own, which this run may fix though nothing proves it.
+    let toRead: ProvedFinding[] = [];
+    const prepare = () => {
+      const files = fixing && repo ? commitFiles(repo.root, repo.head) : undefined;
+      if (!files) return;
+      for (const inspector of ['kerckhoffs', 'erlang'] as const) {
+        const p = results.get(inspector);
+        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map(guided) });
+      }
+      const erlang = results.get('erlang');
+      toRead = erlang && !erlang.couldntTest ? erlang.findings.filter((f) => f.ready && !f.look && !f.notRun) : [];
+    };
+    const fixedByReading = (list: ProvedFinding[]) => {
+      const p = results.get('erlang');
+      const fixes = new Map(list.flatMap((f) => (f.fix ? [[findingKey({ ...f, app: undefined }), f.fix] as const] : [])));
+      if (p) results.set('erlang', { ...p, findings: p.findings.map((f) => (fixes.has(findingKey(f)) ? { ...f, fix: fixes.get(findingKey(f))! } : f)) });
+    };
+    // Every finding a fix run records as it goes: what was only read too, so a run that continues it keeps those fixes.
+    const recorded = (k: PartResult) => {
+      const erlang = results.get('erlang');
+      return recordedFindings([k, ...(fixing && erlang && !erlang.couldntTest ? [erlang] : [])], trailOf);
+    };
+    const besidesFor = (reading: ProvedFinding[], wt: RunWorktree, folder: string, base: string): Besides => {
+      const before = [...results.values()];
+      return { reading, routes, read: () => readAgain(runnable, before, wt, folder, base, scope, ctx) };
+    };
 
     // Several apps: each finding goes to the app whose folder holds it, and each app with findings is started in a
     // VM of its own, those with a server first and then the most findings; then each app's fixes are made on top of the last app's.
@@ -753,7 +852,13 @@ export const startRun: Tool = {
       const salt = newSalt();
       const examples = examplesFor(folder, routes);
       const dirs = provings.map((p) => p.app!.dir);
-      const { groups, nowhere, order } = shareOut(read.findings, provings, rel, skipped);
+      const shared = shareOut([...read.findings, ...toRead], provings, rel, skipped);
+      const { order } = shared;
+      const only = (f: ProvedFinding, inspector: Inspector) => f.inspector === inspector;
+      const groups = new Map([...shared.groups].map(([dir, list]) => [dir, list.filter((f) => only(f, 'kerckhoffs'))]));
+      const readIn = (dir: string) => (shared.groups.get(dir) ?? []).filter((f) => only(f, 'erlang'));
+      const nowhere = shared.nowhere.filter((f) => only(f, 'kerckhoffs'));
+      fixedByReading(shared.nowhere.filter((f) => only(f, 'erlang')).map((f) => ({ ...f, fix: { state: 'open', attempts: 0, reason: f.proof.state === 'couldnt-test' ? `not tried: ${f.proof.reason}` : 'it was not tried' } })));
       const idle = provings.filter((p) => !groups.has(p.app!.dir));
       if (idle.length) shown.push(`${names(idle.map((p) => appName(p.app!.dir)))} had no findings to prove, so ${idle.length === 1 ? 'it was' : 'they were'} not started.`);
       type AppRun = { p: Proving; part: PartResult; report?: string; control?: string; lacking?: string; left: Left[]; brief?: PolicyBrief };
@@ -769,7 +874,7 @@ export const startRun: Tool = {
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input);
         // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
-        proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...f, app: p.app!.dir })) };
+        proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...guided(f), app: p.app!.dir })) };
         const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
@@ -782,9 +887,9 @@ export const startRun: Tool = {
         if (proved.report) for (const t of p.app!.talksTo) if (dirs.includes(t)) shown.push(`${appName(p.app!.dir)} calls ${appName(t)}, which was not running in ${appName(p.app!.dir)}'s VM, so what it does with ${appName(t)}'s answers was not probed.`);
         results.set('kerckhoffs', current());
         const so = current();
-        save({ proved: runs.some((r) => r.report), findings: recordedFindings([so], trailOf), ...(so.partial ? { partial: so.partial } : {}) });
+        save({ proved: runs.some((r) => r.report), findings: recorded(so), ...(so.partial ? { partial: so.partial } : {}) });
       }
-      const fixable = runs.filter((r) => r.report && r.part.findings.some((f) => f.proof.state === 'proved'));
+      const fixable = runs.filter((r) => r.report && (readIn(r.p.app!.dir).length || r.part.findings.some((f) => f.proof.state === 'proved')));
       if (!fixing || !fixable.length || ctx.signal.aborted) return;
       // Each app's secrets read while the checkout is still at the base commit: one app's fix can move another's.
       const hides = new Map(fixable.map((r) => [r, projectHider(folder, located, r.report!)]));
@@ -806,12 +911,16 @@ export const startRun: Tool = {
             break;
           }
         }
-        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), ...(r.lacking ? { lacking: r.lacking } : {}), left: r.left, salt, examples, ...(r.brief ? { brief: r.brief } : {}), hide: hides.get(r)! }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, undefined, (so) => {
+        const fixed = await fixOnCopy(r.part, located, r.report!, { ...(r.control ? { baselines: r.control } : {}), ...(r.lacking ? { lacking: r.lacking } : {}), left: r.left, salt, examples, ...(r.brief ? { brief: r.brief } : {}), hide: hides.get(r)! }, r.p, fixing, { ...wt, head }, folder, rel, project, () => tell('fix'), ctx, besidesFor(readIn(r.p.app!.dir), wt, folder, base), undefined, (so) => {
           for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
           r.part = so.part;
-          save({ findings: recordedFindings([current()], trailOf), chain: [...chain, ...so.chain] });
+          fixedByReading(so.reading);
+          save({ findings: recorded(current()), chain: [...chain, ...so.chain], changes: [...changes, ...so.changes] });
         });
         r.part = fixed.part;
+        fixedByReading(fixed.reading);
+        changes = [...changes, ...fixed.changes];
+        alsoBy(fixed.by);
         for (const [key, t] of fixed.trail) trails.set(key, { ...trails.get(key), ...t });
         chain = [...chain, ...fixed.chain];
         if (fixed.compared) {
@@ -889,8 +998,9 @@ export const startRun: Tool = {
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
+      prepare();
       const read = results.get('kerckhoffs');
-      if (read && !read.couldntTest && read.findings.length && !ctx.signal.aborted) {
+      if (read && !read.couldntTest && (read.findings.length || toRead.length) && !ctx.signal.aborted) {
         // What the run it continues proved stands in for the VM, when Kerckhoffs finds the same here.
         // The project's own checks are read here, before any fix the earlier run kept goes back on the checkout.
         if (from && proving && wt && fixing) proving.checks = checksOf(proving, wt, repo!.rel);
@@ -911,6 +1021,7 @@ export const startRun: Tool = {
           const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input);
           // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
           const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel, proved.addresses, reuse ? 'a continued run does not read again what the app ships' : undefined) : undefined;
+          proved.part = { ...proved.part, findings: proved.part.findings.map(guided) };
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);
@@ -920,26 +1031,35 @@ export const startRun: Tool = {
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
           const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}) } : undefined;
-          save({ proved: !!(reuse || proved.report), findings: recordedFindings([proved.part], trailOf), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
-          if (fixing && (proved.report || reuse) && proved.part.findings.some((f) => f.proof.state === 'proved') && !ctx.signal.aborted) {
+          save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
+          if (fixing && (proved.report || reuse) && (toRead.length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
             tell('fix');
             // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
             const hide = projectHider(inCheckout!, located, proved.report ?? '');
             // The fixes that held in the run it continues go back on the checkout first, and are not tried again.
             let fixWt: RunWorktree | undefined = wt;
             let carried: ProvedFinding[] = [];
+            let carriedRead: ProvedFinding[] = [];
             if (reuse?.chain.length) {
               const back = await rebuildRunWorktree(wt, repo!.head, reuse.chain, { home: ctx.home, signal: ctx.signal });
               if (!('error' in back) && !back.dropped.length) {
                 fixWt = { ...wt, head: back.head };
                 carried = proved.part.findings.filter((f) => f.fix?.state === 'fixed');
                 chain = back.kept;
-                for (const f of carried) {
-                  const was = from!.findings.find((r) => findingKey(r) === findingKey(f))?.fix;
+                const earlier = (f: ProvedFinding) => from!.findings.find((r) => r.inspector === f.inspector && findingKey(r) === findingKey(f))?.fix;
+                carriedRead = toRead.flatMap((f) => {
+                  const was = earlier(f);
+                  return was?.state === 'fixed' && was.checked?.read ? [{ ...f, fix: { state: 'fixed' as const, checked: was.checked } }] : [];
+                });
+                toRead = toRead.filter((f) => !carriedRead.some((c) => findingKey(c) === findingKey(f)));
+                fixedByReading(carriedRead);
+                changes = (from!.changes ?? []).filter((c) => c.held && c.commit && reuse.chain.includes(c.commit)).map((c) => ({ ...c, commit: back.kept[reuse.chain.indexOf(c.commit!)]! }));
+                for (const f of [...carried, ...carriedRead]) {
+                  const was = earlier(f);
                   const at = was?.commit ? reuse.chain.indexOf(was.commit) : -1;
-                  trails.set(findingKey(f), { ...trails.get(findingKey(f)), ...(at >= 0 ? { commit: back.kept[at]! } : {}), ...(was?.patch ? { patch: was.patch } : {}) });
+                  trails.set(trailKey(f), { ...trails.get(trailKey(f)), ...(at >= 0 ? { commit: back.kept[at]! } : {}), ...(was?.patch ? { patch: was.patch } : {}) });
                 }
-                fixNotes.push(`The fixes for ${names(carried.map((f) => `${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}`))} were made and reproved in run ${from!.id}; this run did not check them again one by one.`);
+                fixNotes.push(`The fixes for ${names([...carried, ...carriedRead].map((f) => `${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}`))} were made and ${carriedRead.length ? 'checked' : 'reproved'} in run ${from!.id}; this run did not check them again one by one.`);
               } else {
                 shown.push(`The fixes run ${from!.id} kept, up to ${short(reuse.chain.at(-1)!)}, could not be put back, so they are tried again: ${'error' in back ? back.error : `${back.dropped.length} of their ${back.dropped.length === 1 ? 'commit is' : 'commits are'} gone or no longer ${back.dropped.length === 1 ? 'applies' : 'apply'}`}.`);
                 const reset = await rebuildRunWorktree(wt, repo!.head, [], { home: ctx.home, signal: ctx.signal });
@@ -951,30 +1071,34 @@ export const startRun: Tool = {
             }
             const open = { ...proved.part, findings: proved.part.findings.filter((f) => !carried.includes(f)) };
             const fixed = fixWt
-              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief!, hide } : { ...(proved.control ? { baselines: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline!.left, salt, examples, brief: brief!, hide }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
+              ? await fixOnCopy(open, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief!, hide } : { ...(proved.control ? { baselines: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline!.left, salt, examples, brief: brief!, hide }, proving, fixing, fixWt, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, besidesFor(toRead, wt, inCheckout!, repo!.head), reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
                   // Kept as it goes, so a run that ends here without finishing still carries what held.
                   for (const [key, t] of so.trail) trails.set(key, { ...trails.get(key), ...t });
                   const now = proved.part.findings.map((f) => (carried.includes(f) ? f : so.part.findings[open.findings.indexOf(f)]!));
-                  save({ findings: recordedFindings([{ ...so.part, findings: now }], trailOf), chain: [...chain, ...so.chain] });
+                  fixedByReading(so.reading);
+                  save({ findings: recorded({ ...so.part, findings: now }), chain: [...chain, ...so.chain], changes: [...changes, ...so.changes] });
                 })
               : undefined;
             if (fixed) {
               results.set('kerckhoffs', { ...fixed.part, findings: proved.part.findings.map((f) => (carried.includes(f) ? f : fixed.part.findings[open.findings.indexOf(f)]!)) });
               for (const [key, t] of fixed.trail) trails.set(key, { ...trails.get(key), ...t });
+              fixedByReading(fixed.reading);
               chain = [...chain, ...fixed.chain];
+              changes = [...changes, ...fixed.changes];
+              alsoBy(fixed.by);
               compared = mergeCompared(fixed.compared ? [fixed.compared] : [], beside);
               fixNotes.push(...fixed.result.notes);
               patched = fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
             }
-            fixHead = fixed?.result.head ?? (carried.length ? fixWt?.head : undefined);
+            fixHead = fixed?.result.head ?? (carried.length || carriedRead.length ? fixWt?.head : undefined);
             // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
             // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
-            const tipProof: BranchProof = !carried.length && fixed?.result.head ? branchProofOf([fixed.result.proof], beside) : 'not-reproved';
+            const tipProof: BranchProof = !carried.length && !carriedRead.length && fixed?.result.head ? branchProofOf([fixed.result.proof], beside) : 'not-reproved';
             if (fixed && fixHead) {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixHead, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
-                const earlier = carried.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
+                const earlier = [...carried, ...carriedRead].flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
                 const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes], ...(compared ? { compared } : {}) });
                 if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
@@ -1011,15 +1135,20 @@ export const startRun: Tool = {
       shown.push(...answersSaid(answered, down, files && !serverUp ? spokenOf(files, repo!.rel) : []));
     }
 
+    // What a check found and this run did not is told, as what it is: seen once, elsewhere, and not proved here.
+    for (const p of handed ? results.values() : []) {
+      const extra = handed!.findings.filter((h) => h.inspector === p.inspector && !p.findings.some((f) => alike(h, f)));
+      if (extra.length && !p.couldntTest) results.set(p.inspector, { ...p, findings: [...p.findings, ...extra.map(({ ready: _, ...h }): ProvedFinding => ({ ...h, proof: { state: 'couldnt-test', reason: `check ${handedId} found it, and this run did not find it again` } }))] });
+    }
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? notRun(p));
     const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
     tell('prove');
     const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const stopped = ctx.signal.aborted;
-    save({ state: stopped ? 'stopped' : 'finished', ...(stopped ? {} : { phase: 'result' }), findings: recordedFindings(done, trailOf), ...(branch ? { branch } : {}), ...(fixHead ? { fixHead, chain } : {}) });
+    save({ state: stopped ? 'stopped' : 'finished', ...(stopped ? {} : { phase: 'result' }), findings: recordedFindings(done, trailOf), ...(branch ? { branch } : {}), ...(fixHead ? { fixHead, chain } : {}), ...(changes.length ? { changes } : {}) });
     if (notKept) shown.push(`Trimates could not keep the run's record, so it cannot be continued or explained later: ${notKept}.`);
-    const fixed = fixing ? fixesForModel(fixing, done, branch, proven, patched, fixNotes, crossChecks, compared, ctx) : [];
+    const fixed = fixing ? fixesForModel(fixing, fixedBy, done, branch, proven, patched, fixNotes, crossChecks, compared, ctx) : [];
     return {
       output: forModel(plan, done, said, [...continued, ...fixed, ...shown.map((n) => `${n} Tell the user.`), ...asks]),
       ...(stopped ? { isError: true, failed: true } : {}),
