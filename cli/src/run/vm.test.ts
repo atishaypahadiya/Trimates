@@ -278,6 +278,16 @@ esac
     expect(await running).toEqual({ error: 'the run was stopped while the app was being proved', stage: 'stopped' });
     expect(existsSync(cleaned)).toBe(true);
   });
+
+  it('leaves the runner to delete the VM when a second stop comes while it does', async () => {
+    const stop = new AbortController();
+    const [deleting, deleted] = [join(root, 'deleting'), join(root, 'deleted')];
+    const running = run(`trap 'touch "${deleting}"; sh -c "sleep 1; touch ${deleted}"; exit 143' TERM; sleep 30 & wait`, { signal: stop.signal, timeoutMs: 1500 });
+    await expect.poll(() => existsSync(deleting), { timeout: 15_000 }).toBe(true);
+    stop.abort();
+    expect(await running).toMatchObject({ stage: 'stopped' });
+    expect(existsSync(deleted)).toBe(true);
+  });
 });
 
 describe('whether a copy can be run here', () => {
