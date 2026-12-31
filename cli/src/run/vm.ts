@@ -7,6 +7,7 @@ import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
 import { type AppRecipe, REGISTRIES } from './recipe.js';
 import { oneLine } from '../tools/paths.js';
+import { type Compared, readCompared, readRunning, type Running } from './altered.js';
 import { readSeen, type Seen } from './started-app.js';
 // @ts-expect-error: the guest's own script, plain JavaScript, which the package ships beside dist
 import { plainWords } from '../../vmrun/guest/hide.mjs';
@@ -32,8 +33,10 @@ export type VmMade = { name: string; gone: boolean };
 export type VmStart = { port?: number; status?: number; path?: string; address?: string; attempts?: number; added?: string[]; needs?: string[]; alone?: true };
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
+// compared, running, outward: for a recipe a model had a hand in, what the copy holds that the commit does not, what
+// the app's user had running, and how many packets of theirs the wall stopped.
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true; compared?: Compared; running?: Running[]; outward?: number };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -213,6 +216,7 @@ const beforeSaid = (b: { what: string; why: Why }) => (b.why.said.startsWith('fo
 function installFailure(lines: string[], recipe: AppRecipe): Why | undefined {
   const from = lines.findLastIndex((l) => l === 'launch: install');
   const after = lines.slice(from + 1);
+  if (recipe.model?.files.some((f) => after.includes(`guest: the change to ${f.path} could not be made in the copy`))) return why('a change the recipe makes to a file could not be made in the copy');
   const end = after.findIndex((l) => /^launch: (run|probe)$/.test(l));
   const install = end < 0 ? after : after.slice(0, end);
   const missed = install.flatMap((l) => /^guest: github (\d{1,2}) (private|failed)$/.exec(l)?.slice(1, 3) ?? []);
@@ -386,6 +390,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.node ? { node: r.recipe.node } : {}),
       ...(r.recipe.bun ? { bun: true } : {}),
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
+      ...(r.recipe.model ? { model: { files: r.recipe.model.files, loose: r.recipe.model.loose } } : {}),
       ...(r.log ? { log: true } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
@@ -491,9 +496,12 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const past = parsed.appStarted ? [] : wentWrongBefore((readOut(join(r.out, 'launch.log')) ?? '').slice(-512 * 1024).split('\n').map(printable).filter(Boolean), r.recipe).slice(0, 2).map((b) => `${beforeSaid(b)}${b.why.line ? ` (it printed "${b.why.line}")` : ''}`);
       const told = readStart(parsed.start);
       const start = past.length ? { ...told, needs: [...past, ...(told?.needs ?? []).filter((n) => !/ failed in the VM, so what it makes is missing$/.test(n))] } : told;
+      const compared = r.recipe.model ? readCompared(parsed.compared) : undefined;
+      const running = r.recipe.model ? readRunning(parsed.running) : undefined;
+      const outward = r.recipe.model && Number.isInteger(parsed.outward) && (parsed.outward as number) > 0 ? (parsed.outward as number) : undefined;
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}), ...(compared ? { compared } : {}), ...(running?.length ? { running } : {}), ...(outward ? { outward } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

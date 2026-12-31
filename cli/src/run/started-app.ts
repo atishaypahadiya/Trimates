@@ -12,7 +12,8 @@ export type AppScope = { answered?: Answered; started: string | { why: string };
 // What the VM saw answering on the app's port (vmrun/guest/guest.sh, listeners()), checked: every socket the
 // app's processes listen on, and those processes with their parents, each folder and argument as the guest read
 // it. The app wrote all of it, so none of it is ever shown: it only points at folders Trimates already knows.
-export type SeenProc = { pid: number; ppid: number; cwd: string; argv: string[] };
+// exe: the program itself, which is the kernel's to say.
+export type SeenProc = { pid: number; ppid: number; cwd: string; argv: string[]; exe?: string };
 export type Seen = { port: number; sockets: { port: number; pids: number[] }[]; procs: SeenProc[] };
 
 // Where the VM puts the repository; the run's folder is inside it at the run's dir.
@@ -43,13 +44,14 @@ export function readSeen(x: unknown): Seen | undefined {
   }
   const procs: SeenProc[] = [];
   for (const p of r.procs as unknown[]) {
-    const o = p as { pid?: unknown; ppid?: unknown; cwd?: unknown; argv?: unknown } | null;
+    const o = p as { pid?: unknown; ppid?: unknown; cwd?: unknown; argv?: unknown; exe?: unknown } | null;
     if (!o || !isPid(o.pid) || !isPid(o.ppid)) return undefined;
     const cwd = unbase64(o.cwd, 4096);
     const argv = unbase64(o.argv, 16384);
-    if (cwd === undefined || argv === undefined) return undefined;
+    const exe = o.exe === undefined ? undefined : unbase64(o.exe, 4096);
+    if (cwd === undefined || argv === undefined || (o.exe !== undefined && exe === undefined)) return undefined;
     // readlink without -n ends the folder with a newline.
-    procs.push({ pid: o.pid, ppid: o.ppid, cwd: cwd.replace(/\n$/, ''), argv: argv.split('\0').filter((a) => a !== '').slice(0, MAX_ARGS) });
+    procs.push({ pid: o.pid, ppid: o.ppid, cwd: cwd.replace(/\n$/, ''), argv: argv.split('\0').filter((a) => a !== '').slice(0, MAX_ARGS), ...(exe ? { exe } : {}) });
   }
   return { port: r.port, sockets, procs };
 }

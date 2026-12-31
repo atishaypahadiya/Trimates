@@ -8,6 +8,7 @@ import { SENSITIVE_VAR } from '../tools/shell.js';
 import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, serviceOf, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
 import type { CommitFiles } from './commit-files.js';
 import { exampleShapes } from './env-shape.js';
+import { checkFiles, type FileChange, Refused, workOf } from './model-changes.js';
 import type { AppRecipe } from './recipe.js';
 import { mayChoose, undecided, weakens } from './weakens.js';
 import { commandsSaid, linesOf, type Said, type SaidKind, saidKind, scan, scriptSays, scriptsIn, settingSaid } from './recipe-said.js';
@@ -59,7 +60,7 @@ const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|prisma)$/;
 const NOT_SOURCE = /\.(?:test|spec)\.[^/]+$|\.d\.[cm]?ts$|(?:^|\/)(?:node_modules|dist|build)\//;
 const ENV_FILE = /^\.?env$|^\.env|\.env$|\.env\.|^\.dev\.vars|^env\.(?!(?:d\.)?[cm]?[jt]sx?$)/i;
 const KEY_FILE = /\.(?:p8|jks|keystore|crt|cer|der|ppk|gpg|asc)$/i;
-const isExample = (file: string) => ENV_EXAMPLES.has(posix.basename(file));
+export const isExample = (file: string) => ENV_EXAMPLES.has(posix.basename(file));
 
 // Whether the model may see a file, or cite it: a plain path, and nothing that holds a credential by its name.
 export function mayShow(file: string): boolean {
@@ -258,15 +259,32 @@ function saidBy(project: Project, c: { run: string; file: string; line: number }
   return plain(run);
 }
 
+// Whether the project says this command itself, for this folder, on whatever line. A README's word is not enough here: it
+// tells a person what to type, and what that changes in the copy is looked at.
+export function saidInProject(project: Project, run: string, dir: string, readme = false): boolean {
+  const own = scriptsIn(project.read(dir ? `${dir}/package.json` : 'package.json') ?? '');
+  const script = scriptRun(run);
+  if (script) return own?.has(script.name) === true && !UNSAFE.test(own.get(script.name)!.body);
+  if (INSTALLS.test(run)) return managersOf(project, dir).has(run.replace(/^corepack /, '').split(' ')[0]!);
+  return [...project.tracked].some((file) => {
+    const kind = saidKind(file);
+    if (!kind || (kind === 'readme' && !readme) || !mayShow(file)) return false;
+    const text = project.read(file);
+    if (text === undefined) return false;
+    if (kind === 'package') return [...(scriptsIn(text)?.values() ?? [])].some((s) => !UNSAFE.test(s.body) && scriptSays(s).some((x) => x.run === run && speaksExactly(file, dir, x.cd)));
+    return commandsSaid(kind, text).some((s) => s.run === run && speaksFor(project, kind, file, s, dir));
+  });
+}
+
 // A script runs in its own package's folder, or in the one it moves to first.
 function speaksExactly(file: string, dir: string, cd: string | undefined): boolean {
   const home = posix.dirname(file) === '.' ? '' : posix.dirname(file);
   return (cd === undefined ? home : posix.join(home, cd).replace(/^\.$|\/$/g, '')) === dir;
 }
 
-type Cite = { run: string; file: string; line: number };
+type Cite = { run: string; file?: string; line?: number };
 type Command = Cite | 'keep';
-type Setting = { name: string; file: string; line: number } | { name: string; as: ValueKind } | { name: string; leaveOut?: true };
+type Setting = { name: string; value: string } | { name: string; file: string; line: number } | { name: string; as: ValueKind } | { name: string; leaveOut?: true };
 type Proposal = {
   folder: string;
   install?: { folder: string; command: Cite } | 'keep';
@@ -276,6 +294,7 @@ type Proposal = {
   seed: Command[];
   services: Service[];
   settings: Setting[];
+  files?: unknown;
   port?: number;
 };
 
@@ -295,6 +314,7 @@ const isKeep = (x: unknown) => isObject(x) && Object.keys(x).length === 1 && x.k
 const isLine = (x: unknown): x is number => Number.isInteger(x) && (x as number) > 0;
 
 function cite(o: Record<string, unknown>, what: string): Cite {
+  if (typeof o.run === 'string' && !('file' in o) && !('line' in o)) return { run: o.run };
   if (typeof o.run !== 'string' || typeof o.file !== 'string' || !isLine(o.line)) throw new Wrong(`${what} must give its command, its file and its line.`);
   return { run: o.run, file: o.file, line: o.line };
 }
@@ -305,8 +325,11 @@ function listOf<T>(x: unknown, what: string, max: number, each: (item: unknown) 
   return x.map(each);
 }
 
-function readProposal(x: unknown, folders: ReadonlySet<string>): Proposal {
-  const o = fields(x, 'The recipe', ['folder', 'install', 'steps', 'start', 'migrate', 'seed', 'services', 'settings'], ['port']);
+// own: a recipe that may hold commands with no line of the project, plain values and changed files.
+function readProposal(x: unknown, folders: ReadonlySet<string>, own = false): Proposal {
+  const o = fields(x, 'The recipe', ['folder', 'install', 'steps', 'start', 'migrate', 'seed', 'services', 'settings'], own ? ['port', 'files'] : ['port']);
+  const said = own ? [] : ['file', 'line'];
+  const maySay = own ? ['file', 'line'] : [];
   const folder = (v: unknown, what: string): string => {
     if (typeof v !== 'string' || (v !== '' && (!PLAIN_FOLDER.test(v) || v.split('/').some((p) => p === '.' || p === '..')))) throw new Wrong(`${what} names a folder that is not a plain path.`);
     if (!folders.has(v)) throw new Wrong(`${what} names a folder that is not in the commit.`);
@@ -314,17 +337,21 @@ function readProposal(x: unknown, folders: ReadonlySet<string>): Proposal {
   };
   const placed = (v: unknown, what: string) => {
     if (isKeep(v)) return 'keep' as const;
-    const c = fields(v, what, ['folder', 'run', 'file', 'line']);
+    const c = fields(v, what, ['folder', 'run', ...said], maySay);
     return { folder: folder(c.folder, what), command: cite(c, what) };
   };
-  const command = (v: unknown, what: string): Command => (isKeep(v) ? 'keep' : cite(fields(v, what, ['run', 'file', 'line']), what));
+  const command = (v: unknown, what: string): Command => (isKeep(v) ? 'keep' : cite(fields(v, what, ['run', ...said], maySay), what));
   const services = listOf(o.services, 'The list of services', 4, (s) => {
     if (s !== 'postgres' && s !== 'redis' && s !== 'mysql' && s !== 'mongodb') throw new Wrong('The recipe asks for a service other than postgres, redis, mysql or mongodb.');
     return s;
   });
   const settings = listOf(o.settings, 'The list of settings', MAX_SETTINGS, (s): Setting => {
-    const v = fields(s, 'A setting', ['name'], ['file', 'line', 'leaveOut', 'as']);
+    const v = fields(s, 'A setting', ['name'], ['file', 'line', 'leaveOut', 'as', ...(own ? ['value'] : [])]);
     if (typeof v.name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.name)) throw new Wrong('A setting has a name that is not plain.');
+    if ('value' in v) {
+      if (typeof v.value !== 'string' || Object.keys(v).length !== 2) throw new Wrong('A setting with a value gives its name and that value alone, as text.');
+      return { name: v.name, value: v.value };
+    }
     if ('leaveOut' in v) {
       if (v.leaveOut !== true || 'file' in v || 'line' in v || 'as' in v) throw new Wrong('A setting is both left out and given.');
       return { name: v.name, leaveOut: true };
@@ -349,6 +376,7 @@ function readProposal(x: unknown, folders: ReadonlySet<string>): Proposal {
     seed: listOf(o.seed, 'The list of seeds', MAX_COMMANDS, (s) => command(s, 'A seed')),
     services: [...new Set(services)].sort(),
     settings,
+    ...(own && o.files !== undefined ? { files: o.files } : {}),
     ...(port !== undefined ? { port: port as number } : {}),
   };
 }
@@ -360,12 +388,24 @@ const bare = (run: string) => run.replace(/^corepack /, '').replace(/^(?:(npm|pn
 // The same for two recipes the VM would run alike.
 export function recipeKey(r: TryRecipe): string {
   const dir = r.appDir ?? '';
-  return JSON.stringify([dir, r.install ? [r.installDir ?? dir, bare(r.install)] : null, stepsOf(r).map((s) => [s.dir, bare(s.run)]), bare(r.start), (r.migrate ?? []).map(bare), (r.seed ?? []).map(bare), [...(r.services ?? [])].sort(), Object.entries(r.env).sort(([a], [b]) => (a < b ? -1 : 1)), Object.entries(r.shapes ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), r.port ?? null]);
+  return JSON.stringify([dir, r.install ? [r.installDir ?? dir, bare(r.install)] : null, stepsOf(r).map((s) => [s.dir, bare(s.run)]), bare(r.start), (r.migrate ?? []).map(bare), (r.seed ?? []).map(bare), [...(r.services ?? [])].sort(), Object.entries(r.env).sort(([a], [b]) => (a < b ? -1 : 1)), Object.entries(r.shapes ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), r.port ?? null, ...(r.model?.files.length ? [r.model.files] : [])]);
 }
 
 const USES_BUN = /(?:^|[\s;&|(])bunx?(?=\s|$)/;
 // The VM and Trimates give these themselves.
 const NOT_SETTINGS = /^(?:PORT|HOST|HOSTNAME|CI|PATH|HOME|PWD|__proto__|npm_.*)$/;
+
+// What a loader reads runs code or finds other code, whatever the project uses the name for.
+const LOADS = /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BASH_ENV|ENV|LD_\w+|NODE_EXTRA_CA_CERTS|NODE_CONFIG|npm_\w+)$/i;
+function plainValue(name: string, value: string): string {
+  if (weakens(name, value)) throw new Wrong(`That value of ${name} would make the copy weaker than the app, so it is not given.`);
+  if (secretSetting(name)) throw new Wrong(`${name} may be a secret, so only Trimates makes up its value.`);
+  if (LOADS.test(name)) throw new Wrong(`${name} can load other code, so a recipe does not give it.`);
+  if (!ONE_LINE.test(value) || /[$`]/.test(value)) throw new Wrong(`The value of ${name} is not plain text.`);
+  if (/:\/\/[^/]*@/.test(value) || withoutOpaque(value) !== value || hidingShapes(value) !== value || scrub(value) !== value) throw new Wrong(`The value of ${name} may hold a secret.`);
+  if (!mayChoose(name, value)) throw new Wrong(`${name} may open something the project does not, so only a line of the project can say it.`);
+  return value;
+}
 
 function settingValue(project: Project, s: { name: string; file: string; line: number }, services: Service[]): string {
   if (secretSetting(s.name)) throw new Wrong(`${s.name} may be a secret, so only Trimates makes up its value.`);
@@ -387,21 +427,24 @@ export type Checked = { recipe: TryRecipe; cited: Cited[] } | { why: string };
 // The recipe a proposal gives, or why it is refused. rules: the recipe Trimates made, whose addresses to download
 // from, GitHub packages and all else that is no field of a proposal go on unchanged. last: the one tried last, which
 // keep takes from.
-export function checkProposal(o: { files: ModelFiles; rules: TryRecipe; last?: TryRecipe; tried?: readonly TryRecipe[]; proposal: unknown }): Checked {
-  return checkWith(openProject(o.files), o.rules, o.last ?? o.rules, o.tried ?? [o.rules], o.proposal);
+export function checkProposal(o: { files: ModelFiles; rules: TryRecipe; last?: TryRecipe; tried?: readonly TryRecipe[]; proposal: unknown; own?: boolean }): Checked {
+  return checkWith(openProject(o.files), o.rules, o.last ?? o.rules, o.tried ?? (o.own ? [] : [o.rules]), o.proposal, o.own);
 }
 
-function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: readonly TryRecipe[], proposal: unknown): Checked {
+function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: readonly TryRecipe[], proposal: unknown, own = false): Checked {
   try {
-    const p = readProposal(proposal, project.folders);
+    const p = readProposal(proposal, project.folders, own);
     if (p.services.includes('mongodb') && !rules.services?.includes('mongodb')) throw new Wrong('The recipe needs MongoDB, which this run does not download.');
     const lastDir = last.appDir ?? '';
     const cited: Cited[] = [];
     const said = (c: Cite, dir: string, what: Cited['what'], label: string) => {
-      const r = saidBy(project, c, dir, label);
+      const { file, line } = c;
+      const quoted = file !== undefined && line !== undefined ? saidBy(project, { run: c.run, file, line }, dir, label) : { why: `The ${label} names no line of the project.` };
+      // One the project does not say so is the model's own, and is held to the rules for those.
+      const r = 'run' in quoted || !own ? quoted : ONE_LINE.test(c.run) ? { run: c.run.trim() } : { why: `The ${label} is not one plain line of at most 300 characters.` };
       if ('why' in r) throw new Wrong(r.why);
       if (USES_BUN.test(r.run) && !rules.bun) throw new Wrong(`The ${label} needs Bun, which this run does not download.`);
-      cited.push({ what, said: r.run, file: c.file, line: c.line });
+      if ('run' in quoted) cited.push({ what, said: r.run, file: file!, line: line! });
       return r.run;
     };
     const kept = (label: string) => {
@@ -444,6 +487,7 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
         if (weakens(s.name, valueAs(s.as))) throw new Wrong(`${s.name} as ${s.as} would make the copy weaker than the app, so it is not given.`);
         env[s.name] = valueAs(s.as);
       }
+      else if ('value' in s) env[s.name] = plainValue(s.name, s.value);
       else if ('file' in s) {
         const value = settingValue(project, s, p.services);
         if (weakens(s.name, value)) throw new Wrong(`The value of ${s.name} on that line would make the copy weaker than the app, so it is not given.`);
@@ -460,7 +504,8 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
     }
     if (Object.keys(env).length > MAX_ENV) throw new Wrong('The recipe has too many settings.');
 
-    const { install: _i, installDir: _d, build: _b, mayFail: _m, steps: _s, port: _p, shapes: _h, ...carried } = rules;
+    const files: FileChange[] = own ? checkFiles(project, p.files ?? []) : [];
+    const { install: _i, installDir: _d, build: _b, mayFail: _m, steps: _s, port: _p, shapes: _h, model: _w, ...carried } = rules;
     const port = p.port ?? (p.folder === lastDir ? last.port : undefined);
     const recipe: TryRecipe = {
       ...carried,
@@ -476,11 +521,12 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
       ...(Object.keys(shapes).length ? { shapes } : {}),
       ...(port !== undefined ? { port } : {}),
     };
+    if (own) recipe.model = workOf(project, recipe, rules, files, true)!;
     const key = recipeKey(recipe);
     if (tried.some((t) => recipeKey(t) === key)) return { why: 'The same recipe was already tried.' };
     return { recipe, cited };
   } catch (error) {
-    if (error instanceof Wrong) return { why: error.message };
+    if (error instanceof Wrong || error instanceof Refused) return { why: error.message };
     throw error;
   }
 }
@@ -555,7 +601,7 @@ export function fileFor(project: Project, file: string, hide: (text: string) => 
 
 const recipeShown = (r: TryRecipe) => {
   const shown = (list: string[] = []) => list.map(maskSet);
-  return JSON.stringify({ folder: r.appDir ?? '', install: r.install ? { folder: r.installDir ?? r.appDir ?? '', run: maskSet(r.install) } : null, steps: stepsOf(r).map((s) => ({ folder: s.dir, run: maskSet(s.run) })), start: maskSet(r.start), migrate: shown(r.migrate), seed: shown(r.seed), services: r.services ?? [], settings: Object.keys(r.env), port: r.port ?? null }, null, 1);
+  return JSON.stringify({ folder: r.appDir ?? '', install: r.install ? { folder: r.installDir ?? r.appDir ?? '', run: maskSet(r.install) } : null, steps: stepsOf(r).map((s) => ({ folder: s.dir, run: maskSet(s.run) })), start: maskSet(r.start), migrate: shown(r.migrate), seed: shown(r.seed), services: r.services ?? [], settings: Object.keys(r.env), port: r.port ?? null, ...(r.model ? { files: r.model.files } : {}) }, null, 1);
 };
 
 export type ProposalInput = {
@@ -570,6 +616,8 @@ export type ProposalInput = {
   hide: (text: string) => string;
   signal: AbortSignal;
   timeoutMs?: number;
+  // For a recipe that may hold changes of the model's own: what it is told, and the files it is shown from the start.
+  own?: { system: string; shows: readonly string[] };
 };
 
 function firstMessage(project: Project, o: ProposalInput): string {
@@ -585,7 +633,7 @@ function firstMessage(project: Project, o: ProposalInput): string {
     ...(said(now) ? [quoted('What the VM says went wrong', said(now))] : []),
     quoted('The end of the log', lastOf(o.hide(maskSet(now.log)))),
     quoted(`The files of the project${more ? `, without ${more} more` : ''}`, shown.join('\n')),
-    ...packages.map((f) => fileFor(project, f, o.hide)),
+    ...[...new Set([...packages, ...(o.own?.shows ?? [])])].map((f) => fileFor(project, f, o.hide)),
     'Answer with one JSON object: files to read, or the next recipe.',
   ].join('\n\n');
 }
@@ -620,7 +668,7 @@ export async function proposeRecipe(o: ProposalInput): Promise<Proposed> {
   return proposeWith(openProject(o.files), o);
 }
 
-async function proposeWith(project: Project, o: ProposalInput): Promise<Proposed> {
+export async function proposeWith(project: Project, o: ProposalInput): Promise<Proposed> {
   const began = Date.now();
   let tokens: number | undefined;
   const done = (r: { recipe: TryRecipe; cited: Cited[] } | { why: string; end?: true }): Proposed => ({ ...r, ...(tokens !== undefined ? { tokens } : {}), ms: Date.now() - began });
@@ -643,7 +691,7 @@ async function proposeWith(project: Project, o: ProposalInput): Promise<Proposed
   let corrected = false;
   try {
     for (;;) {
-      const asking = o.ask(SYSTEM, messages, limit.signal).catch((): Asked => ({ error: 'The model could not be asked.' }));
+      const asking = o.ask(o.own?.system ?? SYSTEM, messages, limit.signal).catch((): Asked => ({ error: 'The model could not be asked.' }));
       const answer = await Promise.race([asking, cut]);
       if (answer === 'stopped') return done({ why: SAID.stopped, end: true });
       if (answer === 'timeout') return done({ why: SAID.timeout });
@@ -666,7 +714,7 @@ async function proposeWith(project: Project, o: ProposalInput): Promise<Proposed
         });
         continue;
       }
-      const checked: Checked = !reply ? { why: SAID.malformed } : 'read' in reply ? { why: SAID.reads } : checkWith(project, o.rules, o.failed.at(-1)!.recipe, o.failed.map((f) => f.recipe), reply.recipe);
+      const checked: Checked = !reply ? { why: SAID.malformed } : 'read' in reply ? { why: SAID.reads } : checkWith(project, o.rules, o.failed.at(-1)!.recipe, o.failed.map((f) => f.recipe), reply.recipe, o.own !== undefined);
       if ('recipe' in checked || corrected) return done(checked);
       corrected = true;
       messages.push({ role: 'user', content: `Trimates refused that: ${checked.why} You may correct it once. Answer with one JSON object, the recipe.` });

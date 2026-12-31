@@ -105,6 +105,7 @@ limactl shell --workdir / "$name" sudo install -d -m 0700 -o "$me" /opt/vmrun/in
 limactl copy "$here/../guest/guest.sh" "$name:/opt/vmrun/in/guest.sh" >>"$log" 2>&1
 limactl copy "$here/../guest/control.mjs" "$name:/opt/vmrun/in/control.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/start.mjs" "$name:/opt/vmrun/in/start.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/compare.mjs" "$name:/opt/vmrun/in/compare.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/mongo.mjs" "$name:/opt/vmrun/in/mongo.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/store.mjs" "$name:/opt/vmrun/in/store.mjs" >>"$log" 2>&1
@@ -116,6 +117,7 @@ limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
 guest install -m 0644 /opt/vmrun/in/control.mjs /opt/vmrun/control.mjs
 guest install -m 0644 /opt/vmrun/in/start.mjs /opt/vmrun/start.mjs
+guest install -m 0644 /opt/vmrun/in/compare.mjs /opt/vmrun/compare.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
 guest install -m 0644 /opt/vmrun/in/mongo.mjs /opt/vmrun/mongo.mjs
 guest install -m 0644 /opt/vmrun/in/store.mjs /opt/vmrun/store.mjs

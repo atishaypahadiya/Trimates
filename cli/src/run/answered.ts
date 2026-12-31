@@ -50,9 +50,9 @@ const RUNTIME = /^(?:node|nodejs|bun|deno|tsx|ts-node|ts-node-dev|nodemon|babel-
 const RUNNER = /^(?:npx|bunx|exec|run|dlx|x|corepack|npm|pnpm|yarn|cross-env|dotenv|--|env)$/;
 const WITH_VALUE = /^(?:-r|--require|--import|--loader|--experimental-loader|-C|--conditions|--env-file|--env-file-if-exists|--title|-P|--project|--tsconfig)$/;
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
-type Ran = { tool: string } | { file: string };
+export type Ran = { tool: string } | { file: string };
 // What one process runs: a tool known by name, or a file of the project's own.
-function ranBy(argv: string[]): Ran | undefined {
+export function ranBy(argv: string[]): Ran | undefined {
   if (/^next-server\b/.test(argv[0] ?? '')) return { tool: 'next' };
   let words = argv;
   if (/(?:^|\/)(?:sh|bash|dash|ash)$/.test(argv[0] ?? '')) {

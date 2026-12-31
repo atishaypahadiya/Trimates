@@ -28,6 +28,8 @@ MIRRORED='github.com codeload.github.com api.github.com'
 PROXY=http://127.0.0.1:3128
 # The project's own secret values, root's alone: hidden here in all that leaves the VM.
 SECRETS=/opt/vmrun/secrets.json
+# The commit's files as they were before any project code ran, for a recipe a model had a hand in: root's alone too.
+COMMIT=/opt/vmrun/commit.json
 
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
@@ -50,6 +52,9 @@ valid_recipe() {
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
     and (.beside == null or .beside == true)
+    and (.model == null or (.model | type == "object"
+      and (.loose | type == "array" and length <= 40 and all(type == "string" and test("^(install|start|(steps|migrate|seed)[.][0-9]{1,2})$")))
+      and (.files | type == "array" and length <= 5 and all((.path | type == "string" and length > 0 and folder and (split("/") | map(ascii_downcase) | index(".git") == null)) and ((.content | type == "string") or ((.find | type == "string" and length > 0) and (.replace | type == "string")))))))
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
@@ -351,6 +356,7 @@ table inet trimates {
     type filter hook output priority 0; policy accept;
     oifname "lo" accept
     oifname "$w" tcp sport 22 accept
+    oifname "$w" meta skuid "$APP_USER" counter drop
     oifname "$w" drop
   }
   chain trimates_forward {
@@ -391,9 +397,24 @@ clone() {
   # recipe's dummy values only.
   "${g[@]}" -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
   while IFS= read -r f; do [[ -z $f ]] || rm -f "$WORK/$f"; done < "$OUT/.env-removed"
+  local held=''
+  if by_model; then held=$(mktemp /opt/vmrun/tree.XXXXXX); "${g[@]}" -C "$WORK" ls-tree -r -z --full-tree "$sha" > "$held"; fi
   rm -rf "$WORK/.git" /opt/vmrun/repo.bundle
   chown -R -h "$APP_USER:$APP_USER" "$WORK"
   chmod 0755 "$WORK"
+  # After the last change of root's own, since the time of each file's is kept.
+  [[ -z $held ]] || { /usr/local/bin/node /opt/vmrun/compare.mjs take "$WORK" "$COMMIT" < "$held"; rm -f "$held"; }
+}
+
+by_model() { [[ $(recipe '.model != null') == true ]]; }
+# Around a command of the recipe that is not the project's own: what it changes is found by comparing.
+marked() {
+  local name=$1 code=0; shift
+  [[ $(jq -r --arg n "$name" '(.model.loose // []) | index($n) != null' "$R") == true ]] || { "$@"; return; }
+  /usr/local/bin/node /opt/vmrun/compare.mjs mark "$WORK" "$COMMIT"
+  "$@" || code=$?
+  /usr/local/bin/node /opt/vmrun/compare.mjs since "$WORK" "$COMMIT"
+  return "$code"
 }
 
 egress_report() {
@@ -579,7 +600,7 @@ image_steps() {
     dir=$(jq -r --argjson i "$i" '.steps[$i].dir' "$R"); from=$SECONDS
     echo "guest: step $i" >&2
     # The image's settings for its running app come last in it, so a step has only those set before it.
-    building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
+    marked "steps.$i" building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
     left=$(( left - (SECONDS - from) )); [[ $left -gt 0 ]] || return 124
   done
 }
@@ -588,14 +609,15 @@ install_stage() {
   local dir app; dir=$WORK/$(recipe '.installDir // .dir // ""'); app=$WORK/$(recipe '.appDir // .dir // ""')
   phase root-only root_only
   phase clone clone
+  if by_model; then phase changes as_app /usr/local/bin/node /opt/vmrun/compare.mjs apply "$WORK" "$R"; fi
   if [[ $(recipe '((.examples // []) + (.envFiles // [])) | length') -gt 0 ]]; then phase examples example_settings; fi
   if [[ $(recipe '((.links // []) + (.folders // [])) | length') -gt 0 ]]; then phase places image_places; fi
   phase wall-install wall_install
   resolvectl flush-caches
   phase dns-closed dns_closed
   if [[ $(recipe '.install // ""') != "" ]]; then
-    if [[ $(recipe '(.github // []) | length') -gt 0 ]]; then phase install github_install "$dir"
-    else phase install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"; fi
+    if [[ $(recipe '(.github // []) | length') -gt 0 ]]; then phase install marked install github_install "$dir"
+    else phase install marked install as_app timeout --kill-after=10 900 bash -c "cd '$dir' && $(recipe .install)"; fi
   fi
   if [[ $(recipe '(.globals // []) | length') -gt 0 ]]; then
     local -a names=()
@@ -686,6 +708,18 @@ canary() {
 # arguments. Trimates decides which app started from this, not from the start command alone. The app owns
 # these processes and can write anything into them, so each folder and argument list goes out base64-encoded,
 # whole, and Trimates reads it as untrusted text.
+# One a model's recipe left running outside the unit is part of its start as well.
+of_app() { grep -qs 'trimates-app\.service' "/proc/$1/cgroup" || { [[ ${EVERY:-} == true ]] && [[ $(stat -c %U "/proc/$1" 2>/dev/null) == "$APP_USER" ]]; }; }
+# The app's packets the wall stopped so far.
+stopped_at_wall() { nft -j list chain inet trimates trimates_output 2>/dev/null | jq '[.. | .counter? | objects | .packets] | add // 0' 2>/dev/null || echo 0; }
+
+# After the probe, so a file changed while it asked is seen, and with nothing of the app's left that could put one back.
+compare_copy() {
+  pkill -KILL -u "$APP_USER" 2>/dev/null || true
+  if [[ $(recipe '.model.loose | index("start") != null') == true && -e $COMMIT.mark ]]; then /usr/local/bin/node /opt/vmrun/compare.mjs since "$WORK" "$COMMIT" || return 0; fi
+  /usr/local/bin/node /opt/vmrun/compare.mjs look "$WORK" "$R" "$COMMIT" > "$OUT/.compared.raw" && hidden_json "$OUT/.compared.raw" "$OUT/.compared" || true
+}
+
 listeners() {
   local port=$1 line lport pid p n=0
   local -A taken=()
@@ -695,19 +729,21 @@ listeners() {
     [[ $lport =~ ^[0-9]+$ ]] || continue
     local pids=() 
     while IFS= read -r pid; do
-      grep -qs 'trimates-app\.service' "/proc/$pid/cgroup" && pids+=("$pid")
+      of_app "$pid" && pids+=("$pid")
     done < <(grep -o 'pid=[0-9]*' <<<"$line" | cut -d= -f2 | sort -un)
     [[ ${#pids[@]} -gt 0 ]] || continue
     socks=$(jq -c --argjson port "$lport" --argjson pids "$(printf '%s\n' "${pids[@]}" | jq -s .)" '. + [{ port: $port, pids: $pids }]' <<<"$socks")
     for pid in "${pids[@]}"; do
       p=$pid
-      while [[ -n $p && $p != 0 && -z ${taken[$p]:-} ]] && (( n < 64 )) && grep -qs 'trimates-app\.service' "/proc/$p/cgroup"; do
+      while [[ -n $p && $p != 0 && -z ${taken[$p]:-} ]] && (( n < 64 )) && of_app "$p"; do
         taken[$p]=1; n=$((n + 1))
-        local ppid cwd argv
+        local ppid cwd argv exe
         ppid=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status" 2>/dev/null || echo 0)
         cwd=$(readlink -n "/proc/$p/cwd" 2>/dev/null | head -c 4096 | base64 -w0 || true)
         argv=$(head -c 16384 "/proc/$p/cmdline" 2>/dev/null | base64 -w0 || true)
-        procs=$(jq -c --argjson pid "$p" --argjson ppid "${ppid:-0}" --arg cwd "$cwd" --arg argv "$argv" '. + [{ pid: $pid, ppid: $ppid, cwd: $cwd, argv: $argv }]' <<<"$procs")
+        # Its command line is the program's to rewrite; which program it is, the kernel's to say.
+        exe=$(readlink -n "/proc/$p/exe" 2>/dev/null | head -c 4096 | base64 -w0 || true)
+        procs=$(jq -c --argjson pid "$p" --argjson ppid "${ppid:-0}" --arg cwd "$cwd" --arg argv "$argv" --arg exe "$exe" '. + [{ pid: $pid, ppid: $ppid, cwd: $cwd, argv: $argv, exe: $exe }]' <<<"$procs")
         p=$ppid
       done
     done
@@ -723,6 +759,8 @@ run_stage() {
   systemctl stop squid
   phase wall-run wall_run
   phase canary canary
+  local walled EVERY=false; walled=$(stopped_at_wall)
+  if by_model; then EVERY=true; fi
 
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
@@ -751,6 +789,11 @@ run_stage() {
   # A record that does not parse is none: run.json must still be written.
   if [[ $ready == true ]]; then
     listener=$(listeners "$port" 2>/dev/null | /usr/local/bin/node /opt/vmrun/hide.mjs listener "$SECRETS" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$listener" || listener=null
+  fi
+
+  local running=null
+  if by_model; then
+    running=$(/usr/local/bin/node /opt/vmrun/compare.mjs running 2>/dev/null | /usr/local/bin/node /opt/vmrun/hide.mjs listener "$SECRETS" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$running" || running=null
   fi
 
   local probe_exit=null
@@ -787,8 +830,10 @@ run_stage() {
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
-  if [[ $ready != true && $(recipe '.log == true') == true ]]; then journalctl -u trimates-app --no-pager -n 300 -o cat 2>/dev/null | tail -c 65536 | hidden_lines | tail -c 32768 | iconv -c -f utf-8 -t utf-8 > "$OUT/.applog" || : > "$OUT/.applog"; else : > "$OUT/.applog"; fi
+  if [[ $(recipe '.log == true') == true ]] && { [[ $ready != true ]] || by_model; }; then journalctl -u trimates-app --no-pager -n 300 -o cat 2>/dev/null | tail -c 65536 | hidden_lines | tail -c 32768 | iconv -c -f utf-8 -t utf-8 > "$OUT/.applog" || : > "$OUT/.applog"; else : > "$OUT/.applog"; fi
+  local outward=$(( $(stopped_at_wall) - walled ))
   systemctl stop trimates-app 2>/dev/null || true
+  if by_model; then compare_copy; fi
   # They judge a fix, and an app that did not start is given none.
   if [[ $ready == true && $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
@@ -798,6 +843,7 @@ run_stage() {
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
+    --slurpfile compared <(jq -c 'objects' "$OUT/.compared" 2>/dev/null || true) --argjson outward "$outward" --argjson running "$running" \
     --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --argjson fonts "$([[ -e $OUT/.fonts ]] && echo true || echo null)" --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
@@ -810,12 +856,15 @@ run_stage() {
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs, alone } | with_entries(select(.value != null))),
       listener: $listener,
+      compared: ($compared[0] // null),
+      running: $running,
+      outward: $outward,
       fontsAnswered: $fonts,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.fonts
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.fonts "$OUT"/.compared "$OUT"/.compared.raw
   chmod -R a+rX "$OUT"
 }
 

@@ -142,7 +142,8 @@ export const runsInProduction = (start: string): boolean => /\bNODE_ENV=["']?pro
 const BY_PACKAGE = new Set(['error-detail']);
 // Why what a copy showed of a rule on these routes, or did not, says nothing sure of the app; undefined when it does.
 // names: the settings that say it, NODE_ENV among them; none when it is not for a setting.
-export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[] };
+// file: where the finding is, for what was changed in the copy (altered.ts).
+export type Held = ((rule: string, routes: string[], seen: boolean, file?: string) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean, file?: string) => string[] };
 // What a developer's command often leaves out of its own accord.
 const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
@@ -171,7 +172,7 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
 export const byHand = (seen: boolean, why: string) => `${seen ? 'seen' : 'not seen'} on the copy, but ${why}; check it by hand`;
 export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], held: Held): ProvedFinding[] {
   return findings.map((f, i) => {
-    const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i), f.proof.state === 'proved');
+    const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i), f.proof.state === 'proved', f.file);
     return why ? { ...f, proof: { state: 'couldnt-test', reason: byHand(f.proof.state === 'proved', why) } } : f;
   });
 }

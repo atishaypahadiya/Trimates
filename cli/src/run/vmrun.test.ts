@@ -228,11 +228,11 @@ describe("the proving VM's settings", () => {
     // A check's folder is one in the checkout, and its run a bounded string, or the recipe is refused.
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('(.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder)');
-    expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n(?: {2}#.*\n)* {2}if \[\[ \$ready == true && \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
+    expect(guest).toMatch(/systemctl stop trimates-app 2>\/dev\/null \|\| true\n {2}if by_model; then compare_copy; fi\n(?: {2}#.*\n)* {2}if \[\[ \$ready == true && \$\(recipe '\(\.checks \/\/ \[\]\) \| length'\) -gt 0 \]\]; then phase checks project_checks; fi/);
   });
 
   // GPT review of e36bf4f6, finding 2.
-  it("hides the project's secrets inside the VM in all it sends back as text, and the app's log only when it did not start and a model will read it", () => {
+  it("hides the project's secrets inside the VM in all it sends back as text, and the app's log only when it did not start, or may not count as started, and a model will read it", () => {
     const guest = read('guest/guest.sh');
     // Collected while the env files and the history are still there, before any project code runs.
     const clone = guest.match(/^clone\(\) \{\n(?:.*\n)*?\}$/m)![0];
@@ -243,11 +243,11 @@ describe("the proving VM's settings", () => {
     expect(guest).not.toMatch(/cp \/srv\/probe\/report\.json/);
     const logs = guest.split('\n').filter((l) => l.includes('journalctl'));
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/^ {2}if \[\[ \$ready != true && \$\(recipe '\.log == true'\) == true \]\]; then journalctl [^|]*\| tail -c 65536 \| hidden_lines \| tail -c 32768 \| iconv -c -f utf-8 -t utf-8 > "\$OUT\/\.applog" \|\| : > "\$OUT\/\.applog"; else : > "\$OUT\/\.applog"; fi$/);
+    expect(logs[0]).toMatch(/^ {2}if \[\[ \$\(recipe '\.log == true'\) == true \]\] && \{ \[\[ \$ready != true \]\] \|\| by_model; \}; then journalctl [^|]*\| tail -c 65536 \| hidden_lines \| tail -c 32768 \| iconv -c -f utf-8 -t utf-8 > "\$OUT\/\.applog" \|\| : > "\$OUT\/\.applog"; else : > "\$OUT\/\.applog"; fi$/);
     expect(guest).toContain('hide.mjs listener "$SECRETS"');
     expect(guest).toContain('start.mjs "$R" "$OUT/.start" "$SECRETS"');
     expect(read('guest/start.mjs')).not.toMatch(/\blog:/);
-    expect(read('host/launch.sh')).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/hide\.mjs \/opt\/vmrun\/hide\.mjs$/m);
+    for (const f of ['hide', 'compare']) expect(read('host/launch.sh')).toMatch(new RegExp(`^guest install -m 0644 /opt/vmrun/in/${f}\\.mjs /opt/vmrun/${f}\\.mjs$`, 'm'));
   });
 
   it('makes the VM the size the run question says it costs', () => {

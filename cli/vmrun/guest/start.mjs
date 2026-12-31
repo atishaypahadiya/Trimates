@@ -12,6 +12,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { keepMark, keepSince, offIn, touchedIn } from './compare.mjs';
 import { hider, plainWords, valuesIn } from './hide.mjs';
 import { ANSI, errorLine, lastLines, logLines, ownLine, printable } from './reasons.mjs';
 
@@ -24,6 +25,8 @@ const MOST_TRIES = 10;
 // How long the server beside a page is waited for once the page answers.
 const BESIDE_MS = 60_000;
 const REQUEST_MS = 30_000;
+// How long after its first answer a server a model's recipe started must still be there.
+const STAYS_MS = 10_000;
 const STEP_MS = 300_000;
 // What of the steps before the app is sent: the Mac reads five in all (readStart in src/run/vm.ts).
 const MOST_BEFORE = 4;
@@ -80,6 +83,14 @@ export function weakens(name, value) {
   const strong = strongValue(name);
   return strong !== undefined && (strong === 'true' ? NO : YES).test(value.trim());
 }
+
+// The same for a server already running, whatever gave it the setting: names alone, since a value may be a secret.
+// A framework sets the mode itself, so that one is judged on the Mac.
+export const offAround = (environ) => environ.split('\0').flatMap((e) => {
+  const at = e.indexOf('=');
+  const name = e.slice(0, at);
+  return at > 0 && /^[A-Za-z_]\w{0,127}$/.test(name) && name !== 'NODE_ENV' && weakens(name, e.slice(at + 1)) ? [name] : [];
+});
 
 export function switchValue(name) {
   const n = name.toUpperCase();
@@ -441,7 +452,10 @@ export function stoppedSaid(result, log, services, hide = plainWords, known = un
   const said = known ?? needFrom(log, services, hide);
   const last = lastLines(logLines(log), hide);
   const with_ = (s) => (said ? `${s}: ${said}` : last ? `${s}; ${shownLast(last)}` : s);
-  if (result.state === 'failing') return with_(`it started on port ${result.at.port} but answered every request with ${result.status}`);
+  if (result.state === 'off') return `it was not started: ${result.off.slice(0, 3).join(' and ')} would make the copy weaker than the app`;
+  if (result.state === 'page') return `what answered on port ${result.at.port} was ${result.page}, not a page of the app itself`;
+  if (result.state === 'gone') return with_(`it answered on port ${result.at.port}, and no longer did ${STAYS_MS / 1000} s later`);
+  if (result.state === 'failing') return with_(`it started on port ${result.at.port} but answered every request with ${result.status}${result.status === 502 ? ', as a proxy does when the server behind it is not there' : ''}`);
   if (result.state === 'silent') return with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`);
   if (result.state === 'not-listening') return with_(`it ran for ${WAIT_MS / 1000} s without listening on any port${/\b[Ww]atching for (?:file )?changes\b/.test(log) ? ', and only waits for files to change' : ''}`);
   return said ?? (last ? `it stopped before it listened on any port; ${shownLast(last)}, ${NOTHING_MORE}` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why');
@@ -454,8 +468,11 @@ export const namingMadeUp = (env, hide) => {
 };
 
 function steps(recipe, dir, env, needs, kind, hide) {
-  for (const command of recipe[kind] ?? []) {
+  for (const [i, command] of (recipe[kind] ?? []).entries()) {
+    const loose = recipe.model?.loose?.includes(`${kind}.${i}`);
+    if (loose) keepMark(COPY, COMMIT);
     const r = asApp(dir, env, command);
+    if (loose) keepSince(COPY, COMMIT);
     if (r.status !== 0) {
       const outs = [r.stderr, r.stdout].filter(Boolean);
       const said = outs.map((o) => needFrom(o, recipe.services ?? [], hide)).find(Boolean) ?? outs.map((o) => lastLines(logLines(o), hide)).find(Boolean) ?? `exit ${r.status}`;
@@ -473,14 +490,15 @@ function start(recipe, dir, env) {
 
 // Every TCP socket in ss's listing that a process of the app's unit holds, as addresses to ask. The databases
 // Trimates starts, and anything else in the VM, are other units: a server of theirs answering is not the app.
-export function appSockets(ssOut, cgroupOf) {
+// own: whether a process outside that unit counts too: one a model's recipe left running is part of its start.
+export function appSockets(ssOut, cgroupOf, own = () => false) {
   const found = [];
   for (const line of ssOut.split('\n')) {
     const cols = line.trim().split(/\s+/);
     const at = askAt(cols[3] ?? '');
     if (!at) continue;
     const pids = [...line.matchAll(/pid=(\d+)/g)].map((m) => m[1]);
-    if (pids.some((p) => (cgroupOf(p) ?? '').split('\n').some((l) => l.endsWith(`/${UNIT}.service`))) && !found.some((f) => f.port === at.port)) found.push(at);
+    if (pids.some((p) => (cgroupOf(p) ?? '').split('\n').some((l) => l.endsWith(`/${UNIT}.service`)) || own(p)) && !found.some((f) => f.port === at.port)) found.push(at);
   }
   return found;
 }
@@ -493,13 +511,16 @@ export function pageOnly(ssOut, port, argvOf) {
   return pids.length > 0 && pids.every((p) => argvOf(p).slice(0, 3).some((a) => PAGE_SERVER.test(a)));
 }
 
-const argvOf = (pid) => {
+const COPY = '/srv/app';
+const COMMIT = '/opt/vmrun/commit.json';
+const readProc = (pid, name) => {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    return readFileSync(`/proc/${pid}/${name}`, 'utf8');
   } catch {
-    return [];
+    return '';
   }
 };
+const argvOf = (pid) => readProc(pid, 'cmdline').split('\0');
 const cgroupOf = (pid) => {
   try {
     return readFileSync(`/proc/${pid}/cgroup`, 'utf8');
@@ -507,7 +528,19 @@ const cgroupOf = (pid) => {
     return undefined;
   }
 };
-const listening = () => appSockets(sh('ss', ['-Hltnp']).stdout ?? '', cgroupOf);
+let everyProcess = false;
+const appUser = () => /^app:[^:]*:(\d+):/m.exec(readFileSync('/etc/passwd', 'utf8'))?.[1];
+const uidOf = (pid) => {
+  try {
+    return /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1];
+  } catch {
+    return undefined;
+  }
+};
+const listening = () => {
+  const uid = everyProcess ? appUser() : undefined;
+  return appSockets(sh('ss', ['-Hltnp']).stdout ?? '', cgroupOf, uid ? (p) => uidOf(p) === uid : undefined);
+};
 
 function get(at, path) {
   return new Promise((done) => {
@@ -520,6 +553,52 @@ function get(at, path) {
     req.on('error', () => done(0));
     req.end();
   });
+}
+
+const TITLE_MAX = 64 * 1024;
+// What a page that answers is when it is none of the app's own, by its address and its title alone.
+export function pageKind(path, body) {
+  const title = /<title[^>]*>([^<]{0,300})<\/title>/i.exec(body)?.[1].replace(/\s+/g, ' ').trim() ?? '';
+  if (/^Directory listing for |^Index of \//i.test(title)) return 'a list of files';
+  if (/^(?:error|\d{3}\b.{0,60}\berror\b.*)$|\b(?:internal server error|application error|runtime error|bad gateway|service unavailable|something went wrong|configuration error)\b/i.test(title)) return 'an error page';
+  if (/^\/(?:[\w-]+\/)?(?:setup|install(?:er|ation)?|onboarding|wizard|first-run)(?:[/?]|$)/i.test(path) || /\b(?:(?:setup|installation) wizard|installer|initial setup|first[- ]run setup)\b/i.test(title)) return 'a setup page';
+  return undefined;
+}
+// The page a request ends at, over the redirects of the same server.
+async function readPage(at, path) {
+  for (let left = 4; left > 0; left--) {
+    const got = await new Promise((done) => {
+      const req = request({ host: at.host, port: at.port, path, method: 'GET', headers: { host: `localhost:${at.port}`, 'user-agent': 'trimates', accept: 'text/html,*/*;q=0.8' }, agent: false, timeout: REQUEST_MS }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => (body.length < TITLE_MAX ? (body += d) : req.destroy()));
+        const end = () => done({ to: res.statusCode >= 300 && res.statusCode < 400 ? res.headers.location : undefined, body });
+        res.on('end', end);
+        res.on('close', end);
+      });
+      req.on('timeout', () => req.destroy());
+      req.on('error', () => done({ body: '' }));
+      req.end();
+    });
+    if (!got.to) return pageKind(path, got.body);
+    try {
+      const to = new URL(got.to, `http://localhost:${at.port}`);
+      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname) || Number(to.port || 80) !== at.port) return undefined;
+      path = `${to.pathname}${to.search}`;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// Whether a server that answered still does a while later, held by a process that held it then.
+export async function steady(ask, holders, wait = sleep, ms = STAYS_MS) {
+  const were = holders();
+  await wait(ms);
+  const status = await ask();
+  const are = holders();
+  return answered(status) && are.some((p) => were.includes(p));
 }
 
 const active = () => ['active', 'activating', 'reloading'].includes((sh('systemctl', ['is-active', UNIT]).stdout ?? '').trim());
@@ -568,6 +647,19 @@ async function answer(recipe) {
   if (last.state === 'failing') return last;
   const still = ownPorts(listening(), recipe.port);
   return still.length ? { state: 'silent', at: still[0] } : { state: 'not-listening' };
+}
+
+// One a model's recipe started is up only when it stays, shows a page of its own, and was given nothing that turns a
+// protection off.
+async function answerStays(recipe) {
+  const up = await answer(recipe);
+  if (up.state !== 'up' || up.alone) return up;
+  const held = () => holding(sh('ss', ['-Hltnp']).stdout ?? '', up.at.port);
+  if (!(await steady(() => get(up.at, up.path), held))) return { state: 'gone', at: up.at };
+  const off = [...new Set([...held().flatMap((p) => offAround(readProc(p, 'environ'))), ...offIn(COPY, touchedIn(COMMIT))])];
+  if (off.length) return { state: 'off', off };
+  const page = await readPage(up.at, up.path);
+  return page ? { state: 'page', at: up.at, page } : up;
 }
 
 // What the next try is given besides: what the log says is missing, and what it says must have a form it does not
@@ -674,10 +766,20 @@ export async function main(recipePath, resultPath, secretsPath) {
   steps(recipe, dir, env, needs, 'migrate', hide);
   steps(recipe, dir, env, needs, 'seed', hide);
   const startedAt = Date.now();
-  const { result, attempts, log } = await tries(recipe, added, (given, n) => {
+  everyProcess = recipe.model !== undefined;
+  const before = recipe.model ? offIn(COPY, [...touchedIn(COMMIT), ...recipe.model.files.map((f) => f.path)]) : [];
+  const loose = recipe.model?.loose?.includes('start');
+  if (loose) keepMark(COPY, COMMIT);
+  const { result, attempts, log } = before.length ? { result: { state: 'off', off: before }, attempts: 0, log: '' } : await tries(recipe, added, async (given, n) => {
     if (n > 1 && recipe.devVars) devVars(dir, given);
     start(recipe, dir, given);
-    return answer(recipe);
+    const up = await (recipe.model ? answerStays(recipe) : answer(recipe));
+    if (loose && up.state === 'up') {
+      keepSince(COPY, COMMIT);
+      const off = offIn(COPY, touchedIn(COMMIT));
+      if (off.length) return { state: 'off', off };
+    }
+    return up;
   }, journal);
   if (result.state !== 'up') {
     const unserved = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout);

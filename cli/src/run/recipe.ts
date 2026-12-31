@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, ftruncateSync, openSync, readSync, wri
 import { join } from 'node:path';
 import type { Shape } from './env-shape.js';
 import { gitHubDeps, type GitHubDeps, keptFrom } from './github-deps.js';
+import type { ModelWork } from './model-changes.js';
 import type { NodeMajor } from './node-major.js';
 
 // How the copy in the VM is installed, built and started, and what it may reach while installing.
@@ -49,6 +50,8 @@ export type AppRecipe = {
   folders?: string[];
   // The start command runs a web page's dev server and a server beside it, so the page answering is not enough.
   beside?: true;
+  // What of it a model wrote itself, past the project's own commands: the copy is then compared with the commit.
+  model?: ModelWork;
 };
 
 export type Store = { port: number; name: string };
