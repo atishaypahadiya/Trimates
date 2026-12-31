@@ -98,6 +98,19 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `ROUNDS` | `5` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 | `BURST` | `20` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 
+## lib/mounts.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+| `MOST` | `12` |  |
+
+## lib/nest.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+
 ## lib/pgwire.js
 
 | Constant | Value | Comment in the source |

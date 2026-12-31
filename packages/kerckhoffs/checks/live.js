@@ -32,8 +32,10 @@ import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
+import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { nestOf } from '../lib/nest.js';
 import { META as HEADER_META } from './security-headers.js';
 import { META as LIMIT_META } from './rate-limits.js';
 import { META as ERROR_META } from './errors-and-logs.js';
@@ -126,18 +128,28 @@ export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthentica
 // followed also has app (the framework), at (paths to ask for whose ids are
 // not there) and may(what, as), why a request is not sent to it, or null.
 // every: also takes each route, those no request is sent to included.
-export function routeTable(root, gaps = [], every = []) {
+// lost takes the ones whose address was not found, and apart the apps whose
+// routes were not, each with why.
+export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    // A test's own app, or a tool's bundle, is not what the project serves.
+    if (isAside(file)) return;
     const read = readJs(root, file, []);
     if (!read) return;
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     for (const r of routes) {
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
-      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
+      const row = { method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' };
+      if (r.unplaced) lost.push({ ...row, why: r.unplaced });
+      else for (const p of r.places ?? [r]) out.push({ ...row, path: p.path, signedIn: signedIn || !!p.asks });
     }
   });
-  every.push(...out);
+  const nest = perFile(gaps, '.', () => nestOf(root)) ?? { routes: [], lost: [], gaps: [] };
+  for (const { cls, m, ...r } of nest.routes) out.push({ ...r, project: projectOf(root, r.file) ?? '.' });
+  for (const { cls, m, ...r } of nest.lost) lost.push({ ...r, project: projectOf(root, r.file) ?? '.' });
+  apart.push(...nest.gaps);
+  every.push(...out, ...lost);
   const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
   return [...read, ...followed(root)];
 }

@@ -1,0 +1,239 @@
+// Which routes are read from a project's code: each one it serves, at the
+// address it answers on, and nothing it only asks somebody else for. Every
+// case names both what must be there and that nothing else is.
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { routeTable } from '../checks/live.js';
+import { enter, leave } from '../lib/scope.js';
+
+const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'kerckhoffs-routes-')));
+let failed = 0;
+let n = 0;
+
+function table(files) {
+  const dir = join(ROOT, `${++n}`);
+  for (const [file, text] of Object.entries({ 'package.json': '{"dependencies":{"express":"5"}}', ...files })) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+  enter(dir, [], null, new Map());
+  try { return routeTable(dir); } finally { leave(); }
+}
+
+// want: 'GET /a', or 'GET /a!' where a stranger is turned away.
+function reads(label, files, want) {
+  let got;
+  try { got = table(files).map((r) => `${r.method} ${r.path}${r.signedIn ? '!' : ''}`).sort(); } catch (e) { got = [`${e.stack}`]; }
+  const same = got.join('\n') === [...want].sort().join('\n');
+  if (!same) failed++;
+  console.log(`${same ? 'ok  ' : 'FAIL'} ${label}${same ? '' : `\n     want ${[...want].sort().join(', ') || 'none'}\n     got  ${got.join(', ') || 'none'}`}`);
+}
+
+// ---- What an app asks for is not what it serves ----
+
+reads('a page that posts through an injected client serves nothing', {
+  'data.service.ts': `export class DataService {
+  constructor(private http: HttpClient) {}
+  add(benchmark: Benchmark) { return this.http.post('/api/v1/benchmarks', benchmark); }
+  move(a: string) { return this.http.post('/api/v1/transfer', { from: a }); }
+}`,
+}, []);
+reads('a class that asks through its own get() serves nothing', {
+  'connector.ts': "class Connector { list(signal) { return this.get('/project/services', servicesSchema, signal); } }",
+}, []);
+reads('axios and a client made with it serve nothing', {
+  'client.js': "import axios from 'axios';\nconst api = axios.create({ baseURL: '/api' });\naxios.post('/login', credentials);\napi.post('/orders', order);\napi.get('/orders', options).then(show);\n",
+}, []);
+reads('a client imported from another file serves nothing', {
+  'http.js': "import ky from 'ky';\nexport const backend = ky.create({ prefixUrl: '/api' });\n",
+  'page.js': "import { backend } from './http.js';\nimport { payload } from './payload.js';\nbackend.post('/orders', payload);\n",
+}, []);
+reads('a test that asks the app serves nothing', {
+  'client.js': "const agent = request.agent(app);\nagent.post('/login', user);\nawait agent.get('/me', headers);\n",
+}, []);
+reads('a tool kept in the repository serves nothing', {
+  '.yarn/releases/yarn-4.cjs': "const app = express();\napp.post('/-/v1/login', (req, res) => res.end());\n",
+}, []);
+
+reads('a route is read however its app came to be there', {
+  'made.js': "import express from 'express';\nimport { router } from './router.js';\nconst server = express();\nserver.get('/made', list);\nserver.use(router);\nserver.use(require('./named'));\n",
+  'given.js': "export default function routes(app, users) { app.get('/given', users.list); }\n",
+  'imported.js': "import { router } from './router.js';\nimport { show } from './show.js';\nrouter.get('/imported', show);\n",
+  'router.js': "import { Router } from 'express';\nexport const router = Router();\n",
+  'show.js': 'export const show = (req, res) => res.end();\n',
+  'held.js': "class Server { constructor() { this.app = express(); this.app.get('/held', this.index); this.router = Router(); this.router.post('/kept', (req, res) => res.end()); } }\n",
+  'named.js': "const api = express.Router();\napi.post('/api-by-name', save);\nmodule.exports = api;\n",
+  'renamed.js': "import make, { Router as Routes } from 'express';\nconst it = make();\nconst part = Routes();\npart.get('/part', (req, res) => res.end());\nit.use('/renamed', part);\n",
+  'inline.js': "thing.get('/inline', (req, res) => res.end());\n",
+}, ['GET /made', 'GET /given', 'GET /imported', 'GET /held', 'POST /kept', 'POST /api-by-name', 'GET /renamed/part', 'GET /inline']);
+
+// ---- A route is at the address its router is mounted at ----
+
+const EXPRESS = "import express from 'express';\nconst app = express();\n";
+const END = '(req, res) => res.end()';
+
+reads('a router another file mounts', {
+  'index.js': `${EXPRESS}import auth from './auth.js';\napp.use('/auth', auth);\napp.get('/', ${END});\n`,
+  'auth.js': `import { Router } from 'express';\nconst router = Router();\nrouter.post('/signup', ${END});\nrouter.get('/', ${END});\nexport default router;\n`,
+}, ['GET /', 'POST /auth/signup', 'GET /auth']);
+reads('routers in routers, with a parameter on the way, and CommonJS', {
+  'index.js': "const express = require('express');\nconst app = express();\napp.use('/api', require('./api'));\n",
+  'api.js': "const router = require('express').Router();\nconst items = require('./items');\nrouter.use('/orgs/:org/items', items);\nmodule.exports = router;\n",
+  'items.js': `const express = require('express');\nconst router = express.Router({ mergeParams: true });\nrouter.get('/:id', ${END});\nmodule.exports = router;\n`,
+}, ['GET /api/orgs/:org/items/:id']);
+reads('routers of one file, each at its own place', {
+  'index.js': `${EXPRESS}const users = express.Router();\nconst admin = express.Router();\nusers.get('/me', ${END});\nadmin.get('/stats', ${END});\napp.use('/users', users);\napp.use('/admin', admin);\n`,
+}, ['GET /users/me', 'GET /admin/stats']);
+reads('two routers a file exports by name', {
+  'index.js': `${EXPRESS}import { users, admin as staff } from './routers.js';\napp.use('/users', users);\napp.use('/admin', staff);\n`,
+  'routers.js': `import { Router } from 'express';\nexport const users = Router();\nexport const admin = Router();\nusers.get('/me', ${END});\nadmin.get('/stats', ${END});\n`,
+}, ['GET /users/me', 'GET /admin/stats']);
+reads('a router mounted twice answers at both, and one with no path at none of its own', {
+  'index.js': `${EXPRESS}import r from './r.js';\nimport plain from './plain.js';\napp.use('/v1', r);\napp.use('/v2', r);\napp.use(plain);\n`,
+  'r.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`,
+  'plain.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/y', ${END});\nexport default r;\n`,
+}, ['GET /v1/x', 'GET /v2/x', 'GET /y']);
+reads('a list of paths and a constant one', {
+  'index.js': `${EXPRESS}import r from './r.js';\nimport { BASE } from './base.js';\nconst V = '/v3';\napp.use(['/a', '/b'], r);\napp.use(V, r);\napp.use(BASE, r);\napp.use(\`\${BASE}/deep\`, r);\n`,
+  'base.js': "export const BASE = '/base';\n",
+  'r.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`,
+}, ['GET /a/x', 'GET /b/x', 'GET /v3/x', 'GET /base/x', 'GET /base/deep/x']);
+reads('a path from a setting: what the example file says, or what the code falls back on', {
+  '.env.example': 'API_URL=/api/v1\n',
+  'index.js': `${EXPRESS}import r from './r.js';\nconst api = process.env.API_URL;\napp.use(\`\${api}/r\`, r);\napp.use(process.env.BASE || '/base', r);\n`,
+  'r.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`,
+}, ['GET /api/v1/r/x', 'GET /base/x']);
+reads('a path only somebody\'s own setting knows is not guessed', {
+  '.env': 'API_URL=/api/v1\n',
+  'index.js': `${EXPRESS}import r from './r.js';\napp.use(process.env.API_URL, r);\napp.get('/a', ${END});\n`,
+  'r.js': `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`,
+}, ['GET /a']);
+reads('a function that makes the router, and one that is given the app', {
+  'index.js': `${EXPRESS}import make from './make.js';\nimport add from './add.js';\napp.use('/made', make(db));\nadd(app);\n`,
+  'make.js': `import { Router } from 'express';\nexport default function make(db) { const router = Router(); router.get('/x', ${END}); return router; }\n`,
+  'add.js': `export default (app) => { app.get('/given', ${END}); };\n`,
+}, ['GET /made/x', 'GET /given']);
+reads('a sign-in asked for where the router is mounted holds for its routes', {
+  'index.js': `${EXPRESS}import account from './account.js';\nimport { requireUser } from './auth.js';\napp.use('/account', requireUser, account);\napp.get('/open', ${END});\n`,
+  'auth.js': 'export function requireUser(req, res, next) { if (!req.user) return res.status(401).end(); next(); }\n',
+  'account.js': `import { Router } from 'express';\nconst router = Router();\nrouter.get('/me', ${END});\nexport default router;\n`,
+}, ['GET /account/me!', 'GET /open']);
+reads('route() with several methods, and calls in a chain', {
+  'index.js': `${EXPRESS}app.route('/books').get(${END}).post(${END});\napp.get('/a', ${END}).post('/b', ${END});\n`,
+}, ['GET /books', 'POST /books', 'GET /a', 'POST /b']);
+reads('a router nothing mounts serves nothing', {
+  'index.js': `${EXPRESS}app.get('/a', ${END});\n`,
+  'old.js': `import { Router } from 'express';\nconst router = Router();\nrouter.get('/old', ${END});\nexport default router;\n`,
+}, ['GET /a']);
+
+// NestJS, held against what Nest prints as it starts for the same code.
+const NEST = {
+  'package.json': JSON.stringify({ dependencies: { '@nestjs/core': '11.0.0', '@nestjs/common': '11.0.0' } }),
+  'src/main.ts': "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nasync function bootstrap() { const app = await NestFactory.create(AppModule); await app.listen(3000); }\nbootstrap();\n",
+  'src/auth.guard.ts': `import { CanActivate, ExecutionContext, Injectable, UnauthorizedException, SetMetadata } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+export const IS_PUBLIC = 'isPublic';
+export const Public = () => SetMetadata(IS_PUBLIC, true);
+@Injectable()
+export class SessionGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector, private readonly sessions: Sessions) {}
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const open = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [context.getHandler(), context.getClass()]);
+    if (open) return true;
+    const req = context.switchToHttp().getRequest();
+    const session = await this.sessions.find(req.cookies.sid);
+    if (!session) throw new UnauthorizedException();
+    return true;
+  }
+}
+`,
+};
+const module = (controllers, more = '') => `import { Module } from '@nestjs/common';\nimport { ${controllers} } from './c';\n@Module({ controllers: [${controllers}]${more} })\nexport class AppModule {}\n`;
+reads('nest: controllers a module lists, with their guards, and not one that none lists', {
+  ...NEST, 'src/app.module.ts': module('Books'),
+  'src/c.ts': `import { Controller, Get, Post, Param, UseGuards } from '@nestjs/common';
+import { SessionGuard } from './auth.guard';
+@Controller('books')
+export class Books {
+  constructor(private readonly db: Db) {}
+  @Get() all(): Promise<{ id: string }[]> { return this.db.all(); }
+  @Get(':id') one(@Param('id') id: string) { return this.db.one(id); }
+  @UseGuards(SessionGuard) @Post() async add(): Promise<void> { await this.db.add(); }
+}
+@Controller('forgotten')
+export class Forgotten { @Get() x() { return 1; } }
+`,
+}, ['GET /books', 'GET /books/:id', 'POST /books!']);
+reads('nest: a prefix, what it leaves out, versions and lists of paths', {
+  ...NEST, 'src/app.module.ts': module('Books, Health'),
+  'src/main.ts': "import { NestFactory } from '@nestjs/core';\nimport { VersioningType, RequestMethod } from '@nestjs/common';\nimport { AppModule } from './app.module';\nimport { PREFIX } from './names';\nasync function bootstrap() { const app = await NestFactory.create(AppModule); setUp(app); await app.listen(3000); }\nfunction setUp(app) { app.setGlobalPrefix(PREFIX, { exclude: ['health', { path: 'books/feed', method: RequestMethod.GET }] }); app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' }); }\nbootstrap();\n",
+  'src/names.ts': "export const PREFIX = 'api';\nexport const PATHS = { BOOKS: 'books' } as const;\n",
+  'src/c.ts': `import { Controller, Get, Post, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { PATHS } from './names';
+@Controller(PATHS.BOOKS)
+export class Books { @Get(['', 'all']) all() { return []; } @Version('2') @Post() add() {} }
+@Controller({ path: 'health', version: VERSION_NEUTRAL })
+export class Health { @Get() up() { return 'up'; } }
+`,
+}, ['GET /api/v1/books', 'GET /api/v1/books/all', 'POST /api/v2/books', 'GET /health']);
+reads('nest: a guard for the whole app, and the mark it lets past', {
+  ...NEST,
+  'src/app.module.ts': `import { Module } from '@nestjs/common';\nimport { APP_GUARD } from '@nestjs/core';\nimport { SessionGuard } from './auth.guard';\nimport { InnerModule } from './inner.module';\n@Module({ imports: [InnerModule.forRoot()], providers: [{ provide: APP_GUARD, useClass: SessionGuard }] })\nexport class AppModule {}\n`,
+  'src/inner.module.ts': "import { Module } from '@nestjs/common';\nimport { Inner } from './c';\n@Module({})\nexport class InnerModule { static forRoot() { return { module: InnerModule, controllers: [Inner] }; } }\n",
+  'src/c.ts': "import { Controller, Get, Post } from '@nestjs/common';\nimport { Public } from './auth.guard';\n@Controller()\nexport class Inner { @Public() @Post('login') login() {} @Get('me') me() {} }\n",
+}, ['POST /login', 'GET /me!']);
+reads('nest: a project\'s own decorators, a base class, and guards that ask nobody who they are', {
+  ...NEST, 'src/app.module.ts': module('Pets'),
+  'src/marks.ts': `import { applyDecorators, Controller, UseGuards, CanActivate } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
+import { AuthGuard } from '@nestjs/passport';
+import { SessionGuard } from './auth.guard';
+export const Api = (path: string) => applyDecorators(Controller(\`v1/\${path}\`), UseGuards(ThrottlerGuard));
+export function SignedIn(...more) { return applyDecorators(UseGuards(SessionGuard, ...more)); }
+export class LoginGuard extends AuthGuard('local') {}
+export class JwtGuard extends AuthGuard('jwt') {}
+export class MaybeGuard extends AuthGuard('jwt') { handleRequest(err, user) { return user; } }
+`,
+  'src/c.ts': `import { Get, Post, Delete, Patch, UseGuards } from '@nestjs/common';
+import { Api, SignedIn, LoginGuard, JwtGuard, MaybeGuard } from './marks';
+abstract class Base { @Get('count') count() { return 0; } @Get('list') list() { return []; } }
+@Api('pets')
+export class Pets extends Base {
+  @UseGuards(LoginGuard) @Post('login') login() {}
+  @UseGuards(JwtGuard) @Delete(':id') remove() {}
+  @UseGuards(MaybeGuard) @Get('feed') feed() {}
+  @SignedIn() @Patch(':id') change() {}
+  override list() { return [1]; }
+}
+`,
+}, ['GET /v1/pets/count', 'POST /v1/pets/login', 'DELETE /v1/pets/:id!', 'GET /v1/pets/feed', 'PATCH /v1/pets/:id!']);
+reads('nest: middleware that asks for a sign-in, and modules put on a path', {
+  ...NEST,
+  'src/app.module.ts': `import { Module, NestModule, MiddlewareConsumer, UnauthorizedException } from '@nestjs/common';
+import { RouterModule } from '@nestjs/core';
+import { ShopModule } from './shop.module';
+class SessionMiddleware { use(req, res, next) { if (!req.session?.user) throw new UnauthorizedException(); next(); } }
+@Module({ imports: [ShopModule, RouterModule.register([{ path: 'shop', module: ShopModule }])] })
+export class AppModule implements NestModule { configure(consumer: MiddlewareConsumer) { consumer.apply(SessionMiddleware).exclude('shop/items').forRoutes('*'); } }
+`,
+  'src/shop.module.ts': "import { Module } from '@nestjs/common';\nimport { Shop } from './c';\n@Module({ controllers: [Shop] })\nexport class ShopModule {}\n",
+  'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller()\nexport class Shop { @Get('items') items() {} @Get('orders') orders() {} }\n",
+}, ['GET /shop/items', 'GET /shop/orders!']);
+reads('nest: an app made in a function that is given the module', {
+  ...NEST,
+  'src/main.ts': "import { NestFactory } from '@nestjs/core';\nexport async function createApp(module) { const app = await NestFactory.create(module); app.setGlobalPrefix('api'); return app; }\n",
+  'src/start.ts': "import { createApp } from './main';\nimport { AppModule } from './app.module';\ncreateApp(AppModule);\n",
+  'src/app.module.ts': module('One'),
+  'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('one')\nexport class One { @Get() x() {} }\n",
+}, ['GET /api/one']);
+reads('nest: a prefix that is not in the code leaves no address to ask', {
+  ...NEST, 'src/app.module.ts': module('One'),
+  'src/main.ts': "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nasync function bootstrap() { const app = await NestFactory.create(AppModule); app.setGlobalPrefix(app.get(Config).get('prefix')); }\nbootstrap();\n",
+  'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('one')\nexport class One { @Get() x() {} }\n",
+}, []);
+
+rmSync(ROOT, { recursive: true, force: true });
+console.log(failed ? `routes-test: ${failed} failed` : `routes-test: ${n} passed`);
+process.exit(failed ? 1 : 0);

@@ -148,7 +148,9 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    const table = routeTable(root, [], known);
+    const lost = [];
+    const apart = [];
+    const table = routeTable(root, [], known, lost, apart);
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
     followed = apps(root).used.length > 0;
@@ -163,6 +165,9 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    // Written in the code, and at no address a caller could ask.
+    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
+    if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;
   } finally { leave(); }
