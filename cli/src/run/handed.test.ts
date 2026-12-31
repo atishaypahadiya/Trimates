@@ -183,3 +183,36 @@ describe('the findings a check hands to a run', () => {
       expect(await readBack([{ ...plain, plan }]), JSON.stringify(plan)).toEqual({ findings: [plain], dropped: 0, plansRefused: [{ rule: 'nosniff', file: 'GET /', why: expect.any(String) }] });
   });
 });
+
+describe('an offer a check hands over', () => {
+  const OFFER = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', may: [{ route: 'GET /list', part: 'body' as const }] };
+
+  it('comes back with its finding and its edits', async () => {
+    const home = temp();
+    expect(write(home, [{ ...full, offer: OFFER }])).toEqual({ written: 1, dropped: 0 });
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(back.findings[0]).toMatchObject({ ...full, offer: OFFER });
+    expect(back.offersRefused).toBeUndefined();
+  });
+
+  it('leaves the finding, without the edits, when it is refused, and says why: they would go in as a fix nobody was asked about', async () => {
+    const home = temp();
+    write(home, [{ ...full, offer: OFFER }, { ...plain, offer: OFFER }]);
+    const { findings } = JSON.parse(readFileSync(handedFile(home, ID), 'utf8')) as { findings: Record<string, unknown>[] };
+    const back = await readBack([{ ...findings[0], offer: { ...OFFER, why: '' } }, findings[1]]);
+    if ('error' in back) throw new Error(back.error);
+    expect(back.dropped).toBe(0);
+    expect(back.findings.map((f) => [f.rule, f.offer, f.ready])).toEqual([['no-timeout', undefined, undefined], ['nosniff', undefined, undefined]]);
+    expect(back.offersRefused).toEqual([
+      { rule: 'no-timeout', file: 'a.js', why: expect.stringContaining('it does not say why') },
+      { rule: 'nosniff', file: 'GET /', why: 'it brings no edits' },
+    ]);
+  });
+
+  it('has the secrets of the project taken out of its words', async () => {
+    const home = temp();
+    write(home, [{ ...full, offer: { ...OFFER, why: 'the key is hunter2hunter2' } }], (s) => s.replaceAll('hunter2hunter2', '[hidden]'));
+    expect(readFileSync(handedFile(home, ID), 'utf8')).not.toContain('hunter2');
+  });
+});

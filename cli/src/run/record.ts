@@ -6,6 +6,7 @@ import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
+import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
@@ -25,7 +26,11 @@ export type Measure = { how: 'probe' | 'reading'; found: boolean; answers?: { ro
 // chain. after is left out when no measurement of the changed code was made.
 // Whether its fix is locked, by what a tool reads and by requests to a copy: true, or why not.
 export type LockSaid = { read?: true | string; try?: true | string };
-export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid };
+// answer: what the person said; not-asked is every way nobody was. reason: why one that was taken was not kept, or why one
+// was not asked. check: the check that handed it over, at whose commit alone it can be asked again.
+export const ANSWERS = ['taken', 'left', 'not-asked'] as const;
+export type OfferSaid = { changes: string; why: string; answer: (typeof ANSWERS)[number]; reason?: string; check?: string };
+export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid; offer?: OfferSaid };
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -194,8 +199,18 @@ function lockOf(v: unknown): LockSaid | undefined {
   return read || tried ? { ...(read ? { read } : {}), ...(tried ? { try: tried } : {}) } : undefined;
 }
 
+function offerSaidOf(v: unknown): OfferSaid | undefined {
+  const o = obj(v);
+  const [changes, why, reason] = [said(o.changes, MAX_SAID), said(o.why, MAX_SAID), said(o.reason, MAX_REASON)];
+  const answer = ANSWERS.find((a) => a === o.answer);
+  return changes && why && answer ? { changes, why, answer, ...(reason ? { reason } : {}), ...(typeof o.check === 'string' && RUN_ID.test(o.check) ? { check: o.check } : {}) } : undefined;
+}
+
 function changeOf(v: unknown): RecordChange | undefined {
   const c = obj(v);
+  const offer = offerSaidOf(c.offer);
+  // One nobody took is never read as standing in the code.
+  if (c.offer !== undefined && (!offer || c.kind !== 'offer' || (c.held === true && offer.answer !== 'taken'))) return undefined;
   const lock = lockOf(c.lock);
   const before = measureOf(c.before);
   const after = c.after === undefined ? undefined : measureOf(c.after);
@@ -216,6 +231,7 @@ function changeOf(v: unknown): RecordChange | undefined {
     ...(after ? { after } : {}),
     ...(c.may ? { may: (c.may as Beside[]).map(({ route, part }) => ({ route, part })) } : {}),
     ...(lock ? { lock } : {}),
+    ...(offer ? { offer } : {}),
   };
 }
 
