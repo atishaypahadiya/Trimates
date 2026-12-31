@@ -22,6 +22,7 @@ export function heldIn(json: string, lock: { check: string; file: string }): Hel
     return unsure('its report could not be read');
   }
   const by = String(r.specialist);
+  if (by !== 'kerckhoffs' && by !== 'erlang') return unsure('its report could not be read');
   const own = obj(r[by]);
   const findings = list(r.findings).map(obj);
   if (!Array.isArray(r.findings) || findings.some((f) => typeof f.check !== 'string')) return unsure('its report could not be read');

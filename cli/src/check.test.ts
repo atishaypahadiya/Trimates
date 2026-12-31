@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -96,5 +97,21 @@ describe('trimates check', () => {
     expect(wrong.k.calls()).toEqual([]);
     rmSync(join(wrong.folder, 'trimates.lock.json'));
     expect(await wrong.run()).toEqual({ exit: 2, lines: ['There is no trimates.lock.json in this folder, so nothing was checked.'] });
+  });
+});
+
+describe('trimates check that is stopped', () => {
+  it('leaves no report and no inspector behind', async () => {
+    const { folder, e, k } = setup({ erlang: { hang: true, ignoreTerm: true } });
+    const tmp = temp();
+    const child = spawn(process.execPath, [join(import.meta.dirname, '../dist/cli.js'), 'check'], { cwd: folder, env: { ...process.env, ...k.vars, ...e.vars, TMPDIR: tmp, HOME: temp(), TRIMATES_HOME: temp() }, stdio: 'ignore' });
+    const ended = new Promise((done) => child.once('exit', done));
+    const reports = () => readdirSync(tmp).filter((n) => n.startsWith('trimates-report-'));
+    while (child.exitCode === null && !reports().some((n) => existsSync(join(tmp, n, 'report.json')) && e.calls().length)) await new Promise((done) => setTimeout(done, 20));
+    child.kill('SIGINT');
+    expect(await ended).toBe(130);
+    expect(reports()).toEqual([]);
+    const { pid } = e.calls()[0]!;
+    await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }).toBe(false);
   });
 });

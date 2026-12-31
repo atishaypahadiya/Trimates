@@ -5,7 +5,7 @@ import { startOf } from './locate.js';
 import { agentEnv } from '../agents/env.js';
 import type { Fence } from '../sandbox/fence.js';
 import { checkouts, gitFence, gitLine } from '../sandbox/git-programs.js';
-import { launch, redact, shownLines } from '../sandbox/launch.js';
+import { atExit, launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { heldIn, type Judge } from '../run/held.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
@@ -35,7 +35,8 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
-  // What answers by the report as it was written, in words of Trimates' own. The report itself never leaves here.
+  // What answers by the report as it was written, in words of Trimates' own. The report itself never leaves here. A result
+  // that is partial or an error comes first: what was not read is not known to hold.
   onReport?: (judge: Judge) => void;
   // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
   // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
@@ -166,20 +167,26 @@ const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => (
 // and not past the next start where it was killed.
 const REPORT_DIR = 'trimates-report-';
 const reportDirs = new Set<string>();
+// One that cannot be removed is no reason for an inspection to fail.
+const remove = (dir: string) => {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {}
+};
 const gone = (dir: string) => {
-  rmSync(dir, { recursive: true, force: true });
+  remove(dir);
   reportDirs.delete(dir);
 };
 let swept = false;
 function reportDir(): string {
   if (!swept) {
     swept = true;
-    process.once('exit', () => reportDirs.forEach(gone));
+    atExit(() => reportDirs.forEach(gone));
     for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith(REPORT_DIR))) {
       const at = join(tmpdir(), name);
       const st = lstatSync(at, { throwIfNoEntry: false });
       // Another Trimates may be at work in a newer one.
-      if (st?.isDirectory() && st.uid === process.getuid?.() && Date.now() - st.mtimeMs > 24 * 60 * 60 * 1000) rmSync(at, { recursive: true, force: true });
+      if (st?.isDirectory() && st.uid === process.getuid?.() && Date.now() - st.mtimeMs > 24 * 60 * 60 * 1000) remove(at);
     }
   }
   const dir = mkdtempSync(join(tmpdir(), REPORT_DIR));

@@ -60,6 +60,21 @@ const signal = (target: number, sig: NodeJS.Signals) => {
 // Every call still running, so a Trimates that exits for any reason leaves no agent behind.
 const running = new Set<{ kill: () => void }>();
 let exitHook = false;
+const after = new Set<() => void>();
+
+function hookExit() {
+  if (exitHook) return;
+  exitHook = true;
+  process.once('exit', () => {
+    for (const r of running) r.kill();
+    for (const f of after) f();
+  });
+}
+// Done as Trimates exits, once nothing it started is left to undo it.
+export function atExit(f: () => void): void {
+  after.add(f);
+  hookExit();
+}
 
 // What a program says, as it may reach the model, the screen or a saved conversation: key shapes and
 // Trimates' keys scrubbed, NAME=value lines of credential-like names hidden, and the value of every such
@@ -137,12 +152,7 @@ export const failedLaunch = (error: string): Launched => ({ pid: undefined, done
 // Runs a program in its own process group, its output cleaned and scrubbed line by line into a capped ring,
 // stopped by timeout, abort or stop() with SIGTERM then SIGKILL, and nothing it started left behind.
 export function launch(spec: LaunchSpec): Launched {
-  if (!exitHook) {
-    exitHook = true;
-    process.once('exit', () => {
-      for (const r of running) r.kill();
-    });
-  }
+  hookExit();
   const { timeoutMs } = spec;
   const startedAt = Date.now();
   const request = { env: spec.redact, signal: spec.signal, onLine: spec.onLine };
