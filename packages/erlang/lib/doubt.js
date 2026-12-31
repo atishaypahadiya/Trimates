@@ -27,13 +27,28 @@ export const TURNED_DOWN = {
 };
 
 
+const PAGE = new Set(['document', 'window', 'localStorage']);
+// A server has things of its own called document, so a name the file declares is not the page's.
+function readsPage(sf) {
+  if (!/\b(?:localStorage|document|window)\s*\??\./.test(sf.text)) return false;
+  const used = new Set();
+  const own = new Set();
+  const walk = (n) => {
+    if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && PAGE.has(n.expression.text)) used.add(n.expression.text);
+    if ((ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isImportClause(n) || ts.isImportSpecifier(n) || ts.isFunctionDeclaration(n)) && n.name && ts.isIdentifier(n.name)) own.add(n.name.text);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return [...used].some((name) => !own.has(name));
+}
+
 // What runs where no request waits for it: a visitor's browser, or a script
 // that somebody starts. Null where the code does not say so.
 export function notServed(cx, rel, H) {
   const sf = cx.sourceFile(rel);
   if (/(?:^|\/)(?:scripts?|tools?|bin|cli|examples?|seeds?|migrations?|benchmarks?)\//.test(rel) || /^#!/.test(sf.text)) return 'a script somebody starts';
   if (isClient(sf) || /\.(?:vue|svelte)$/.test(rel) || /(?:^|\/)(?:hooks|components|stores?|composables|client|frontend|public)\//.test(rel) && !H.handlers.some((h) => relOf(h.fn.getSourceFile().fileName) === rel)) return 'code of the browser\'s';
-  if (/\bfrom\s+['"](?:react-dom|react-native|expo[\w-]*|@tanstack\/react-query|swr|zustand)\b|\b(?:use(?:State|Effect|Query|Mutation)|localStorage\.|document\.|window\.)/.test(sf.text)) return 'code of the browser\'s';
+  if (/\bfrom\s+['"](?:react-dom|react-native|expo[\w-]*|@tanstack\/react-query|swr|zustand)\b|\buse(?:State|Effect|Query|Mutation)\b/.test(sf.text) || readsPage(sf)) return 'code of the browser\'s';
   return null;
 }
 

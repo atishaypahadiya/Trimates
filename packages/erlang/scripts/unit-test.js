@@ -1991,6 +1991,11 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: where no route was found at all it is a problem', said({ 'load.js': ask("'https://a.example/' + id") }, 'no-timeout'), 'error');
   is('no-timeout: what fills the database is by hand', said({ 'prisma/seed.js': ask("'https://a.example/' + id") }, 'no-timeout'), /^by hand: it is in a script/);
   is('no-timeout: an address with no host is asked for by a page', said({ 'load.js': ask('`/api/${id}`') }, 'no-timeout'), /^by hand: it is in code of the browser's/);
+  const named = (line, top = '') => said({ 'load.js': top + ask("'https://a.example/' + id", line) }, 'no-timeout');
+  is("no-timeout: a variable of the file's own named document is no page", named('', "const pages = new Map();\nexport function keep(url, document) { document.catch(() => pages.delete(url)); }\n"), 'error');
+  is('no-timeout: a page named in a comment or in text is no page', named("const tag = 'window.ready = 1'; // read from document.title\n"), 'error');
+  is("no-timeout: the page's own document is", named("document.title = id; "), /^by hand: it is in code of the browser's/);
+  is("no-timeout: the page's own storage is", named("const t = window.localStorage.getItem('t'); "), /^by hand: it is in code of the browser's/);
   is('no-timeout: a package made of pages is of the browser', said({ 'web/package.json': '{"dependencies":{"react-dom":"19.0.0"}}', 'web/load.js': ask('base + id'), 'api/package.json': '{"dependencies":{"express":"5.0.0"}}', 'api/a.js': servesB }, 'no-timeout'), /^by hand: it is in code of the browser's/);
   is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
   is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
