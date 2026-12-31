@@ -32,8 +32,9 @@ import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, declOf, origin, isLib, symbolAt, functionName, evalObject, lookup } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
-import { findHandlers } from '../lib/handlers.js';
+import { findHandlers, functionOf } from '../lib/handlers.js';
 import { outboundOf } from '../lib/outbound.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'pool-exhaustion';
@@ -128,13 +129,20 @@ export function run(root, { handlers: brief = [] } = {}) {
     return ts.isCallExpression(call) && unwrap(call.expression) === p ? call : null;
   };
   // A use that gives the client to other code, which then owns its release.
-  function handedOff(use) {
+  function handedOff(use, depth = 0) {
     const p = parentOf(use);
-    if (ts.isCallExpression(p) && p.arguments.some((a) => unwrap(a) === use)) return true;
+    if (ts.isCallExpression(p) && p.arguments.some((a) => unwrap(a) === use)) return keeps(functionOf(cx, p.expression), p.arguments.findIndex((a) => unwrap(a) === use), depth);
     if (ts.isReturnStatement(p) || ts.isArrowFunction(p) || ts.isArrayLiteralExpression(p) || ts.isShorthandPropertyAssignment(p) || (ts.isPropertyAssignment(p) && p.initializer === use)) return true;
     if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.right === use) return true;
     if (ts.isVariableDeclaration(p) && p.initializer === use) return true;
     return false;
+  }
+  // Whether a function given the client releases it or passes it on. One that
+  // only asks with it gives it back as it was. One that cannot be read may.
+  function keeps(fn, i, depth) {
+    const param = fn?.parameters[i];
+    if (!fn?.body || !param || !ts.isIdentifier(param.name) || param.dotDotDotToken || depth > 3 || fn.parameters.some((q) => q.dotDotDotToken)) return true;
+    return usesOf(param, fn).some((u) => releaseCall(u) || handedOff(u, depth + 1));
   }
   const exits = (block, before) => {
     let found = false;
@@ -221,7 +229,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     const bound = boundTo(call);
     if (!bound) { stats.skipped.unassigned++; return; }
     const reach = H.reach(call);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', call); return; }
     const fn = enclosingFunction(call);
     const uses = usesOf(bound.decl, fn);
     const releases = uses.map(releaseCall).filter(Boolean);
@@ -300,5 +308,5 @@ export function run(root, { handlers: brief = [] } = {}) {
       extension: { strength: f.strength, client: 'pg', ...f.extension, ...(f.unsure ? { unresolved: true } : {}), fix: f.fix },
     });
   });
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

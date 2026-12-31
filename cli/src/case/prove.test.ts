@@ -41,6 +41,13 @@ describe('a try the model asked for', () => {
     for (const other of [finding({ rule: 'csrf' }), finding({ routes: ['GET /other'], file: 'GET /other' })]) expect(probeSaid(copy([{ dir: '', rows: rows('seen') }], [{ finding: other, state: 'seen', on: [] }]), 'ssrf', ROUTE, 'a.js')).toMatchObject({ state: 'not-tried' });
   });
 
+  it('is no answer when a setting of the copy may be why, whether the probe saw it or not', () => {
+    const held = (rule: string, on: string[], seen: boolean) => (rule === 'ssrf' && on[0] === ROUTE ? `${seen ? 'saw' : 'missed'} by its FETCH_MODE` : undefined);
+    expect(probeSaid(copy([{ dir: '', rows: rows('not-seen'), held }]), 'ssrf', ROUTE, 'a.js')).toEqual({ state: 'not-tried', reason: 'not seen on the copy, but missed by its FETCH_MODE; check it by hand' });
+    const why = 'seen on the copy, but its FETCH_MODE is made up; check it by hand';
+    expect(probeSaid(copy([{ dir: '', rows: rows('seen'), held }], [{ finding: finding(), state: 'not-tried', reason: why, on: [ROUTE] }]), 'ssrf', ROUTE, 'a.js')).toEqual({ state: 'not-tried', reason: why });
+  });
+
   it('is answered by the app the problem is in, and by no other', () => {
     const of = (dir: string) => (file: string) => (file.startsWith(`${dir}/`) ? undefined : `this run started ${dir}`);
     const both = copy([{ dir: 'web', rows: rows('not-seen'), elsewhere: of('web'), copy: 0 }, { dir: 'api', rows: [], elsewhere: of('api'), copy: 1 }]);

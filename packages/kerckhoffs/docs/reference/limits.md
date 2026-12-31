@@ -45,9 +45,9 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `STEPS` | `6000` |  |
-| `DEEP` | `60` | They read what they are given, and keep nothing of it that code could change. |
-| `CALLERS` | `30` | They read what they are given, and keep nothing of it that code could change. |
-| `LARGEST` | `1500000` (`1_500_000`) | They read what they are given, and keep nothing of it that code could change. |
+| `DEEP` | `60` |  |
+| `CALLERS` | `30` |  |
+| `LARGEST` | `1500000` (`1_500_000`) |  |
 
 ## lib/follow.js
 
@@ -106,6 +106,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `TIMEOUT` | `10000` |  |
 | `PROTOCOL` | `196608` |  |
 | `MAX_ITERATIONS` | `1000000` | pbkdf2 cannot be interrupted, so the server's iteration count is capped. |
+
+## lib/proofs.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `MANY` | `300` | More tries a minute than this hold nobody up who guesses. |
 
 ## lib/refs.js
 

@@ -114,6 +114,10 @@ const THRESHOLDS = {
   clipping: [],
   overlap: [],
   'broken-word': [],
+  'heading-divider': [
+    ...T(C, /if \(top - at > (\d+) \|\| top < at\) return null;/, 'px, the most between the line and the top of the heading\'s text'),
+    ...T(C, /rule\.r\.width < (\d+)\) continue;/, 'px, the shortest line judged'),
+  ],
   'target-size': T(C, /targets\?\.minimum \?\? (\d+), comf = system\?\.targets\?\.comfortable \?\? (\d+)/, 'px, the minimum without a system value (targets.minimum); below it and outside the WCAG 2.5.8 exceptions is an error', 'px, the comfortable size without a system value (targets.comfortable); below it is info'),
   'spacing-scale': [
     ...T(I, /const spOn = \(v\) => !sp \|\| sp\.some\(\(s\) => Math\.abs\(s - v\) < ([\d.]+)\)/, 'px, how close a value must be to a step of the spacing scale'),

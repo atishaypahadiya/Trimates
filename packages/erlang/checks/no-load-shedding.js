@@ -26,6 +26,7 @@ import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
 import { proxyFiles } from '../lib/proxies.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'no-load-shedding';
@@ -148,6 +149,7 @@ export function run(root, { handlers: brief = [] } = {}) {
 
   stats.apps = apps.length;
   const bounded = stats.maxConnections.length || stats.proxyLimits.length;
+  if (!H.handlers.length) for (const app of apps) leftOut('no-handler', app.node);
   if (!H.handlers.length && apps.length) stats.notes.push('No request handler was found, so the apps were not judged. Name entry points under handlers in erlang.config.json to judge them.');
   if (H.handlers.length && !bounded) {
     for (const app of apps) {
@@ -190,5 +192,5 @@ export function run(root, { handlers: brief = [] } = {}) {
       extension: { strength: 'SHOULD', fix: f.fix },
     });
   });
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

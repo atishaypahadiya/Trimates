@@ -201,6 +201,27 @@ const CASES = [
   ['pii-in-url', 'the email in the address is written in the code', "app.get('/who', async (req, res) => { const r = await fetch('https://api.example.com/find?email=demo@example.com'); res.json(await r.json()); });\n", true],
 ];
 
+// jwt.verify with a function to call back does not throw: only the function knows that the token was wrong.
+const called = (args) => `${layered(`jwt.verify(req.headers.authorization, process.env.S, ${args});`)}`;
+for (const [name, args, quiet] of [
+  ['goes on whatever comes back', '() => next()', 'by hand'], ['goes on with the options before it', "{ algorithms: ['HS256'] }, () => next()", 'by hand'], ['only writes the error down', '(err, user) => { if (err) console.log(err); req.user = user; next(); }', 'by hand'],
+  ['is a name', 'done); function done() { next(); } void (0', 'by hand'], ['refuses on an error', '(err, user) => { if (err) return res.status(401).end(); req.user = user; next(); }', true], ['goes on only without an error', '(err, user) => { if (!err) { req.user = user; next(); } else res.status(401).end(); }', true],
+]) CASES.push(['unauthenticated-write', `the function that jwt.verify calls back ${name}`, called(args), quiet]);
+const limited = (settings) => `import express from 'express';\nconst app = express();\napp.use(express.json());\nimport { rateLimit } from 'express-rate-limit';\nconst LOW = 5;\nconst lim = rateLimit(${settings});\napp.post('/login', lim, async (req, res) => { if (!(await checkPassword(req.body.password))) return res.status(401).end(); res.json({ ok: true }); });\napp.listen(3000);`;
+for (const [settings, quiet] of [
+  ['', true], ['{ windowMs: 60000, limit: 5 }', true], ['{ windowMs: 15 * 60 * 1000, max: 100 }', true], ['{ windowMs: 60000, limit: LOW }', true], ['{ limit: 5, keyGenerator: (req) => req.ip }', true], ['{ limit: 5, keyGenerator: (req) => `${ipKeyGenerator(req.ip)}:${req.body.email}` }', true],
+  ["{ limit: 5, keyGenerator: (req) => String(req.body.email) }", true], ['{ windowMs: 60000, limit: 100000 }', 'by hand'], ['{ windowMs: 100, limit: 50 }', 'by hand'], ['{ max: 0 }', 'by hand'], ['{ limit: Infinity }', 'by hand'], ['{ limit: 5, keyGenerator: () => Math.random() + "" }', 'by hand'], ['{ limit: 5, keyGenerator: (req) => req.ip + Date.now() }', 'by hand'], ['{ limit: 5, keyGenerator: (req) => req.body.nonce }', 'by hand'],
+]) CASES.push(['auth-rate-limit', `rateLimit(${settings})`, limited(settings), quiet, 'src/app.js']);
+
+const failing = (body) => `import express from 'express';\nconst app = express();\napp.get('/a', async (req, res) => { ${body} });\napp.listen(3000);`;
+CASES.push(['error-detail', 'the error is thrown again inside what is sent', failing('res.json(await load(req.params.id).catch((e) => { throw e; }));'), /thrown on or let go/, 'src/app.js']);
+CASES.push(['error-detail', 'nothing is sent when it fails', failing('res.json(await load(req.params.id).catch((e) => null));'), /thrown on or let go/, 'src/app.js']);
+CASES.push(['error-detail', 'the error is what is sent when it fails', failing('res.json(await load(req.params.id).catch((e) => { return e.message; }));'), false, 'src/app.js']);
+CASES.push(['error-detail', 'the error is sent inside a function that also throws', failing('res.json(await load(req.params.id).catch((e) => { if (e.code) throw e; return e.message; }));'), false, 'src/app.js']);
+const bearer = (first) => `import express from 'express';\nimport jwt from 'jsonwebtoken';\n${first}\nconst app = express();\napp.use(express.json());\napp.delete('/orders/:id', async (req, res) => { const user = jwt.verify(req.headers.authorization, process.env.S); await db.order.deleteMany({ where: { id: req.params.id, userId: user.id } }); res.end(); });\napp.listen(3000);`;
+CASES.push(['csrf', 'a package for cookies is taken in and never used', bearer("import cookieSession from 'cookie-session';"), 'nothing to ask', 'src/app.js']);
+CASES.push(['csrf', 'the same package is used', "import express from 'express';\nimport cookieSession from 'cookie-session';\nconst app = express();\napp.use(express.urlencoded({ extended: true }));\napp.use(cookieSession({ keys: [process.env.K], sameSite: 'none' }));\napp.post('/a', async (req, res) => { if (!req.session.user) return res.status(401).end(); await db.order.create({ data: { userId: req.session.user } }); res.end(); });\napp.listen(3000);", 'by hand', 'src/app.js']);
+
 let failed = 0;
 CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));

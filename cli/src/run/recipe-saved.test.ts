@@ -21,6 +21,14 @@ describe('how an app started, as TRIMATES.md keeps it', () => {
     const back = savedRecipesIn(text)[''] as Extract<SavedRecipe, { recipe: unknown }>;
     expect(fromSaved(back.recipe, RULES).env.SQLPASSWORD).toBe(r.env.SQLPASSWORD);
   });
+  it('gives back no setting that would make the copy weaker than the app, whoever wrote the file', () => {
+    const text = withSavedRecipes(undefined, { '': toSaved(TRIED, RULES) }).replace('"C":"plain"', '"C":"plain","AUTH_DISABLED":"true","SKIP_CSRF":{"as":"true"},"RATE_LIMIT_ENABLED":"true"');
+    const back = savedRecipesIn(text)[''] as Extract<SavedRecipe, { recipe: unknown }>;
+    const { env } = fromSaved(back.recipe, RULES);
+    expect(env).toMatchObject({ C: 'plain', RATE_LIMIT_ENABLED: 'true' });
+    expect(env).not.toHaveProperty('AUTH_DISABLED');
+    expect(env).not.toHaveProperty('SKIP_CSRF');
+  });
   it('changes its own section alone, and takes an app out', () => {
     const one = withSavedRecipes('# T\n\n## Services\n\nredis\n', { '': { dockerfile: 'Dockerfile' }, api: { dockerfile: 'api/Dockerfile' } });
     const two = withSavedRecipes(`${one}\n## After\n\nx\n`, { api: undefined });
@@ -33,7 +41,7 @@ describe('how an app started, as TRIMATES.md keeps it', () => {
     const good = (toSaved(TRIED, RULES) as { recipe: Record<string, unknown> }).recipe;
     const reads = (x: unknown, dir = 'api') => Object.keys(savedRecipesIn(`## Start recipes\n\n\`\`\`json\n${JSON.stringify({ [dir]: x })}\n\`\`\`\n`)).length;
     expect(reads(good)).toBe(1);
-    for (const bad of [{ folder: '../x' }, { folder: '/etc' }, { start: 'a\nb' }, { start: 'x'.repeat(301) }, { start: 'a\u202e' }, { steps: [{ folder: '..', run: 'a' }] }, { steps: Array(21).fill({ folder: '', run: 'a' }) }, { services: ['mongodb'] }, { port: 70000 }, { settings: { PATH: '/x' } }, { settings: { API_KEY: 'real-value' } }, { settings: { 'A B': null } }, { settings: { K: { shape: 'evil' } } }, { migrate: 'x' }]) expect([bad, reads({ ...good, ...bad })]).toEqual([bad, 0]);
+    for (const bad of [{ folder: '../x' }, { folder: '/etc' }, { start: 'a\nb' }, { start: 'x'.repeat(301) }, { start: 'a\u202e' }, { steps: [{ folder: '..', run: 'a' }] }, { steps: Array(21).fill({ folder: '', run: 'a' }) }, { services: ['oracle'] }, { port: 70000 }, { settings: { PATH: '/x' } }, { settings: { API_KEY: 'real-value' } }, { settings: { 'A B': null } }, { settings: { K: { shape: 'evil' } } }, { migrate: 'x' }]) expect([bad, reads({ ...good, ...bad })]).toEqual([bad, 0]);
     expect(reads(good, '../up')).toBe(0);
     for (const dockerfile of ['../Dockerfile', '/etc/passwd', '.env', 'a b', '']) expect([dockerfile, reads({ dockerfile })]).toEqual([dockerfile, 0]);
     expect(savedRecipesIn('## Start recipes\n\n```json\n{oops\n```\n')).toEqual({});

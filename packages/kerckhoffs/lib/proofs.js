@@ -231,6 +231,22 @@ function looksUp(follow, reach) {
   });
 }
 
+// jwt.verify(token, key, (err, user) => ...) throws nothing: the function that
+// it calls back is told of a wrong token, and has to refuse it before token w.
+// null where no function is called back.
+function toldOfError({ tokens }, c, w, ifs) {
+  const args = c.args ? parts(tokens, ...c.args) : [];
+  const last = args.at(-1);
+  if (args.length < 3 || isPunct(tokens[last[0]], '{')) return null;
+  const [a, b] = last;
+  const o = tokens.findIndex((t, k) => k >= a && k <= b && isPunct(t, '('));
+  const err = o >= 0 && tokens[o + 1]?.type === 'name' ? tokens[o + 1].value : null;
+  if (!err || !(w > a && w <= b) || !flat(tokens, a, b).some((t) => isPunct(t, '=>') || isName(t, 'function'))) return false;
+  if (ifs.some(({ at, cond }) => at > a && cond[0] === cond[1] && isName(tokens[cond[0]], err))) return true;
+  for (let k = o; k < w; k++) if (isName(tokens[k], 'if') && isPunct(tokens[k + 2], '!') && isName(tokens[k + 3], err) && isPunct(tokens[k + 4], ')') && isPunct(tokens[k + 5], '{') && closing(tokens, k + 5) >= w) return true;
+  return false;
+}
+
 // A refusal for the want of a caller, on every way to token w.
 export function refusesStrangers(follow, ctx, from, w, depth = 0) {
   const { tokens } = ctx;
@@ -247,6 +263,7 @@ export function refusesStrangers(follow, ctx, from, w, depth = 0) {
   for (const c of calls) {
     const def = follow.target(ctx, c);
     if (!settles(follow, ctx, c, def)) continue;
+    if (def?.ext && /^jsonwebtoken/.test(def.ext) && c.name === 'verify') { const told = toldOfError(ctx, c, w, ifs); if (told && !ctx.throwing) return yes(ctx, c.at, 'a caller nobody knows is refused first'); if (told !== null) continue; }
     if (def?.ext && (SESSIONS.test(def.ext) && c.name === 'protect' || TOKENS.test(def.ext) && CHECKS.test(c.name) && c.name !== 'decrypt')) return yes(ctx, c.at, 'a caller nobody knows is refused first');
     if (!def?.range || depth > 2) continue;
     const { ctx: at, range: [a, b] } = def;
@@ -514,10 +531,36 @@ export function sitesFor(follow, { r, ctx, home, uses }, w) {
 }
 
 const COUNTER = /^(?:express-rate-limit|express-slow-down|express-brute|rate-limiter-flexible|@upstash\/ratelimit|@arcjet\/|limiter)/;
+// More tries a minute than this hold nobody up who guesses.
+const MANY = 300;
+function numberIn(ctx, a, b, left = 3) {
+  const { tokens } = ctx;
+  if (a === b && tokens[a].type === 'name') { const init = left && boundTo(ctx, 0, a, tokens[a].value); return init ? numberIn(ctx, ...init, left - 1) : NaN; }
+  let n = 1;
+  for (let k = a; k <= b; k++) if ((k - a) % 2 ? !isPunct(tokens[k], '*') : tokens[k].type !== 'num') return NaN; else if (!((k - a) % 2)) n *= Number(tokens[k].value.replace(/_/g, ''));
+  return n;
+}
+// Whether the settings of a limiter hold anybody to it: a limit that is low
+// enough, counted by where a request comes from or by whose account it is. Its own defaults do.
+function holdsBack(c) {
+  if (!c.args) return true;
+  const { tokens } = c.ctx;
+  const [given] = parts(tokens, ...c.args);
+  if (!given) return true;
+  if (!isPunct(tokens[given[0]], '{')) return false;
+  const own = parts(tokens, given[0], closing(tokens, given[0]));
+  const at = (names) => own.find(([a]) => isName(tokens[a], names));
+  const value = (names, other) => { const p = at(names); return p ? isPunct(tokens[p[0] + 1], ':') ? numberIn(c.ctx, p[0] + 2, p[1]) : NaN : other; };
+  if (at('skip') || own.some(([a]) => isPunct(tokens[a], '...'))) return false;
+  const most = value(['limit', 'max'], 5);
+  const key = at('keyGenerator');
+  const by = key ? flat(tokens, ...key).filter((t) => t.type === 'name').map((t) => t.value) : ['ip'];
+  return most > 0 && most / (value('windowMs', 60_000) / 60_000) <= MANY && by.some((x) => /^(?:ip|ipKeyGenerator|remoteAddress|user|userId|session|auth|jwtPayload|account|email|username|phone)$/.test(x)) && !by.some((x) => /random|uuid|nanoid|^(?:Date|performance|now|hrtime)$/i.test(x));
+}
 // Whether tries are counted and turned away in front of a route.
 export function limitFor(follow, { r, home, uses }) {
   const layers = layersOf(follow, home, r, uses);
-  const front = byLayers(follow, { r, home, uses }, (l) => { const p = alone(l) && l.packages.find((c) => COUNTER.test(c.spec ?? '') && !(c.args && flat(c.ctx.tokens, ...c.args).some((t) => isName(t, 'skip')))); return p ? { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} counts the requests in front of it` } : null; });
+  const front = byLayers(follow, { r, home, uses }, (l) => { const p = alone(l) && l.packages.find((c) => COUNTER.test(c.spec ?? '') && holdsBack(c)); return p ? { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} counts the requests in front of it` } : null; });
   if (front) return front;
   return layers.some(limits) ? seems({ file: home.file, line: r.line }, 'a layer in front of it looks like a limit, and that it counts and refuses was not followed') : null;
 }

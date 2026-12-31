@@ -44,7 +44,7 @@ One file, a report/1 in JSON (UTF-8, two-space indent, trailing newline):
 - at `<file>` when `--out` is given.
 - otherwise at `dist/reports/<name of dir>/report.json` inside the Erlang directory, not the working directory.
 
-Each finding is also printed to standard output, one line per finding. A last line gives the status, the failing findings (errors and warnings) and the info findings counted apart, and the report's path: `complete: 2 failing (1 error, 1 warning), 3 info. Report: ...`. Standard output is for people; the report is the interface.
+Each finding is also printed to standard output, one line per finding. Where something was not judged, one line starting `Not judged:` says what, how many places and the first three. A last line gives the status, the failing findings (errors and warnings) and the info findings counted apart, and the report's path: `complete: 2 failing (1 error, 1 warning), 3 info. Report: ...`. Standard output is for people; the report is the interface.
 
 **report/1** (`core/schema/report.schema.json`, a copy of Itten's at release v0.3.5):
 
@@ -55,12 +55,12 @@ Each finding is also printed to standard output, one line per finding. A last li
   - `partial`: something could not be read, and `reason` names each file and why.
   - `refused`: nothing was judged, and `reason` says why.
 - `findings`: a list of finding/1.
-- `erlang`: the run data. `scope` holds the config, the excluded paths and notes. `checks` holds, per check, the counts of files, handlers and queries read, and of what was skipped and why.
+- `erlang`: the run data. `scope` holds the config, the excluded paths and notes. `checks` holds, per check, the counts of files, handlers and queries read, and of what was skipped and why. `notJudged` is there only when a whole piece was not read or could not be judged: a list of `{ kind, what, count, places }`, `places` the first three. `kind` is `folder`, `file-type`, `no-handler`, `client` or `package`. A piece in it is no finding and does not change the exit code; a report with no findings and a `notJudged` is no all-clear.
 
 **finding/1** (`core/schema/finding.schema.json`, Itten's at v0.3.5):
 
 - `check`: one of `no-timeout`, `n-plus-one`, `per-row-writes`, `unbounded-query`, `pool-sizing`, `retry-policy`, `retry-budget`, `missing-index`, `pool-exhaustion`, `blocking-work`, `oversized-payload`, `memory-growth`, `no-cache`, `cold-start`, `no-load-shedding`, `rls-cost`, `deadline-order`, `dynamic-page`, `client-load`.
-- `severity`: `error`, `warning` or `info`. A MUST rule gives `error` and a SHOULD rule gives `warning`. Errors and warnings fail a run; info never does. `info` with `erlang.unresolved` means Erlang could not decide, for example when no request handler was found or the database's limit is unknown.
+- `severity`: `error`, `warning` or `info`. A MUST rule gives `error` and a SHOULD rule gives `warning`. Errors and warnings fail a run; info never does. `info` with `erlang.byHand` means what it says holds, but the code does not show that a request pays for it; `byHand.why` says what is missing, and it is not counted as a problem. `info` with `erlang.unresolved` means Erlang could not decide, for example when no request handler was found or the database's limit is unknown.
 - `fingerprint`: built from the check, the file and enclosing function (or table and column), and the kind of defect, with no line number, so it survives edits that move lines. Several of the same kind in one function are told apart by their order (`|2`, `|3`). Renaming the file or function changes it. A fingerprint never holds a value measured at run time (a count, a time, a size), so a finding keeps its fingerprint from one run to the next; declared values may appear, such as a route, a rule or an upstream host named in a trace form. The rule is shared with Itten and Kerckhoffs.
 - `message`: what is wrong, why it matters and what it rests on.
 - `measured: []` and `floor: null`: nothing is measured by static checks.
@@ -216,7 +216,7 @@ In a timed form, every decoy stays at most half way to the bar it is judged agai
 ## Scope and limits
 
 - Static checks only: Erlang reads source and configuration and judges what they say.
-- Request handlers are found in Express, Fastify, `node:http` and Next.js. Database access is read through `pg`, Prisma and supabase-js.
+- Request handlers are found in Express, Fastify, Hono, `node:http`, Next.js, Cloudflare Workers, Bun and Deno. Database access is read through `pg`, Prisma, supabase-js, Drizzle, Cloudflare D1 and SQLite.
 - Known false negatives and positives are listed in `fixtures/CATALOGUE.md`, under Known gaps.
 - Erlang is for the owner's own code and services only.
 

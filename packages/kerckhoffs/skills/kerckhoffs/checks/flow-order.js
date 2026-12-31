@@ -419,5 +419,7 @@ export function run(root) {
     return false;
   }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes mark an order paid without the payment provider saying so'));
+  // One that is left to a person says what follows if nothing else asks for the money.
+  for (const said of findings) if (said.kerckhoffs?.byHand) said.message = said.message.replace('Anyone can send this request without paying, and', 'Unless something here takes the payment first, anyone can send this request without paying, and');
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

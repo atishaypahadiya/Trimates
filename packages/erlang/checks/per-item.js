@@ -49,6 +49,7 @@ import { indexCalls, tracer, short, FIXED_MAX } from '../lib/trace.js';
 import { findHandlers } from '../lib/handlers.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { replaceNode } from '../lib/fix.js';
+import { leftOut } from '../lib/left-out.js';
 
 export const CHECKS = ['n-plus-one', 'per-row-writes'];
 const RULE = { 'n-plus-one': ['DAT-01'], 'per-row-writes': ['DAT-02'] };
@@ -68,18 +69,18 @@ export function run(root, { handlers: brief = [] } = {}) {
     files: files.size,
     handlers: H.handlers.length,
     prisma: { version: prisma.version, from: prisma.from, batching: prisma.batching },
-    calls: { prisma: 0, pg: 0, 'supabase-js': 0 },
+    calls: { prisma: 0, pg: 0, 'supabase-js': 0, drizzle: 0, d1: 0, sqlite: 0 },
     perItem: 0,
     skipped: { batched: 0, fixedList: 0, outsideRequests: 0 },
     notes: H.notes,
   };
   const findings = [];
-  const { dbCall, isPrisma } = databases(cx);
+  const { dbCall, isPrisma } = databases(cx, prisma.models);
   const dbCalls = [];
   const { callers, passes } = indexCalls(cx, rels, gaps, (n) => {
     if (ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
       const d = dbCall(n);
-      if (d) { dbCalls.push(d); stats.calls[d.db]++; }
+      if (d) { stats.calls[d.db]++; if (d.db !== 'sqlite') dbCalls.push(d); }
     }
   });
   const { sizeOf, most, callbackOf } = tracer(cx, { H, callers, dbCall });
@@ -184,7 +185,7 @@ export function run(root, { handlers: brief = [] } = {}) {
     const used = cs.slice(0, upto + 1);
     const site = chain[0];
     const reach = H.reach(site);
-    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; return; }
+    if (H.handlers.length && !reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', site); return; }
     stats.perItem++;
     const check = d.op === 'write' ? 'per-row-writes' : 'n-plus-one';
     const t = timing(chain, used);
@@ -208,6 +209,8 @@ export function run(root, { handlers: brief = [] } = {}) {
     const so = endpoints.length ? `, so ${endpoints.join(' and ')} sends one ${per}` : `, one ${per}`;
     const why = d.db === 'pg' ? 'pg sends each statement on its own.'
       : d.db === 'supabase-js' ? 'supabase-js sends each call as an HTTP request of its own to the project\'s API.'
+      : d.db === 'drizzle' ? 'Drizzle sends each query on its own.'
+      : d.db === 'd1' ? 'D1 is asked over the network, once for each statement.'
       : d.op === 'write' ? 'Prisma sends every write on its own, even in Promise.all or a batch $transaction.'
         : batchable && !prisma.batching ? `Prisma ${prisma.version} does not batch findUnique.`
           : batchable ? 'Awaited one at a time, the calls cannot be batched.'
@@ -242,6 +245,14 @@ export function run(root, { handlers: brief = [] } = {}) {
         ? 'Write the rows in one call: insert or upsert takes an array of rows; when every row gets the same change, one update or delete with .in(\'id\', ids); for a change that differs per row, one upsert of the changed rows or one rpc that takes them all.'
         : d.method === 'rpc' ? 'Call the function once with the whole list (an array argument), and match the results back by key.'
           : 'Read the related rows in one call: embed the relation in the select the list comes from (select(\'*, customer:customers(*)\')), or one select with .in(\'id\', ids) over the ids, matched back by id.';
+    } else if (d.db === 'drizzle') {
+      note = check === 'per-row-writes'
+        ? 'Write the rows in one statement: insert(table).values(rows) takes an array (with onConflictDoUpdate for changes); when every row gets the same change, one update or delete with inArray(table.id, ids).'
+        : 'Read the related rows in one query: a join in the query the list comes from, or one select with inArray(table.id, ids), matched back by id.';
+    } else if (d.db === 'd1') {
+      note = check === 'per-row-writes'
+        ? 'Send the writes in one call: db.batch(rows.map((r) => stmt.bind(r.a, r.b))) runs them all in one transaction.'
+        : 'Read the related rows in one statement: a join in the query the list comes from, or one with WHERE id IN (...) over the ids, matched back by id. db.batch([...]) sends several statements in one call.';
     } else if (check === 'per-row-writes') {
       note = d.db === 'pg'
         ? 'Write the rows in one statement: INSERT ... SELECT * FROM unnest($1::type[], $2::type[]) or a multi-row VALUES list; for a change that differs per row, UPDATE ... FROM unnest(...) AS v(...) WHERE ... = v.key.'

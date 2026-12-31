@@ -23,6 +23,15 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - An object or a list of the code that is handed to a function that is not followed, `_.merge(conf, req.body)` or `Object.defineProperty(conf, ...)`, or that is put in a list or an object that goes there, is no longer taken for written in the code after that, unless what gets it only reads.
 - A sanitizer counts as one only with settings that are read whole and known to be harmless. `DOMPurify.sanitize(html, { ADD_TAGS: ['script'] })`, `sanitizeHtml(html, { allowedTags: false })` and the like are reported by hand, and so is every use of DOMPurify in a project that calls `setConfig()` or `addHook()`.
 - A field, a list or a `Map` is taken for written in the code only where every place that names it is one of the forms that only read.
+- A `Dockerfile` whose last stage copies an environment file by a name with a variable in it, such as `COPY .env.$APP_ENV .env`, is reported.
+- `jwt.verify()` with a callback counts as a refusal only where the callback refuses on an error, and `express-rate-limit` as a limit only with a limit that is low enough and a key that stays the same.
+- A field that a class made from another one changes, in any file, no longer counts as written in the code.
+- Changing the defaults of `sanitize-html` or `xss` anywhere in a project puts every call of it by hand, also one with no settings.
+- A redirect whose host is compared after it was resolved against an address, and that is sent on as it came, is by hand: `https:evil.example` passes such a check, and leads to another site from a page served over http. The fix that is named now goes to the address that was compared.
+- `--live` takes an answer as the route's own only where the app answers a path it does not have in another way, now in every framework. An Express router that hangs under another path than its file says answered 404, and `unauthenticated-write` and `auth-rate-limit` read that as the route's own answer.
+- The library's own `defaults` count as harmless settings of `sanitize-html`, and only those of the library itself.
+- An error that is thrown on, or dropped, inside what a route sends is no longer reported as sent to the client.
+- A package for cookies that is imported and never used no longer makes an app one that knows its users by a cookie.
 - Names and values that are put in an object or a `Map` as the code runs are followed through `Object.entries()`, `Object.fromEntries()`, `Map` and `Promise.allSettled()`.
 - **Five kinds of protection no longer count as proved, and end to check by hand:** tries counted in the project's own code, a list of allowed hosts, a role in a team, a number held between two ends in the handler, and a password checked in a helper. So do a payment looked up first, a header set on one route alone, and an Express app that reads only JSON. Code that does these right is now listed too, and the repaired half of our own test pairs says so.
 - **A value typed for a command is to check by hand** where the file also answers requests or other code names it.

@@ -118,8 +118,13 @@ export function collect(opts) {
     // Opacity and visibility are tested directly as well: not every engine
     // honours checkVisibility's options (WebKit counts opacity: 0 as visible).
     const op = parseFloat(s.opacity) * (parent ? parent.op : 1);
-    const vis = r.width > 1 && r.height > 1 && op > 0.02 && s.visibility === 'visible' && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    const e = { el, s, r, tag, graphic, vis, parent, op };
+    // A fixed sheet or menu wholly beyond the edge waits there until it is
+    // called, and no scrolling brings it in.
+    const out = r.right <= 0 || r.left >= innerWidth || r.bottom <= 0 || r.top >= innerHeight;
+    const parked = out && (s.position === 'fixed' && !parent?.moved || !!parent?.parked);
+    const vis = !parked && r.width > 1 && r.height > 1 && op > 0.02 && s.visibility === 'visible' && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const moved = !!parent?.moved || s.transform !== 'none' || s.filter !== 'none' || s.perspective !== 'none';
+    const e = { el, s, r, tag, graphic, vis, parent, op, parked, moved };
     entries.push(e); byEl.set(el, e);
     if (graphic) {
       counts.graphics++;
@@ -220,6 +225,25 @@ export function collect(opts) {
     }[k];
   };
   const clips = (e) => e.s.overflowX !== 'visible' || e.s.overflowY !== 'visible' || e.s.clipPath !== 'none';
+
+  // The part of a box on the element that its clipping ancestors leave to be
+  // seen, or null. What is placed against a further ancestor is not clipped
+  // by those in between.
+  const seenPart = (e, q) => {
+    let { left, right, top, bottom } = q, pos = 'static';
+    for (let a = e; a && a.el !== document.body; a = a.parent) {
+      const holds = a.s.transform !== 'none' || a.s.filter !== 'none';
+      const between = a !== e && (pos === 'absolute' && a.s.position === 'static' && !holds || pos === 'fixed' && !holds);
+      if (between) continue;
+      pos = a.s.position;
+      if (a.s.display === 'inline' || !clips(a)) continue;
+      const x = a.s.overflowX !== 'visible', y = a.s.overflowY !== 'visible';
+      if (x) { left = Math.max(left, a.r.left); right = Math.min(right, a.r.right); }
+      if (y) { top = Math.max(top, a.r.top); bottom = Math.min(bottom, a.r.bottom); }
+      if (right <= left || bottom <= top) return null;
+    }
+    return { left, right, top, bottom };
+  };
 
   // ------------------------------------------------- spacing and type
   // These two checks only observe here. Values are judged across the whole
@@ -633,7 +657,9 @@ export function collect(opts) {
       if (!live(t, 'overlap')) continue;
       const fs = parseFloat(t.s.fontSize);
       for (const q of lines(t)) {
-        const b = tight(q, fs); b.left += 1; b.right -= 1; b.t = t;
+        const b = seenPart(t, tight(q, fs));
+        if (!b) continue;
+        b.left += 1; b.right -= 1; b.t = t;
         if (b.right <= b.left) continue;
         for (let gx = Math.floor(b.left / B); gx <= Math.floor(b.right / B); gx++) {
           for (let gy = Math.floor(b.top / B); gy <= Math.floor(b.bottom / B); gy++) {
@@ -652,6 +678,39 @@ export function collect(opts) {
           }
         }
       }
+    }
+  }
+
+  // ------------------------------------------- heading against a divider
+  // A section's heading that starts on the line dividing it from what is
+  // above, with no space between: usually a padding another rule took away.
+  // What follows the heading must have room, or the block is a tight one on
+  // purpose, as a table's or a list's is.
+  if (want.has('heading-divider')) {
+    // A rule one pixel high is under the size that counts as visible.
+    const thin = (e) => !!e && !e.parked && e.op > 0.02 && e.s.visibility === 'visible' && e.r.width > 1 && e.r.height > 0 && e.r.height <= 4 && !e.textNodes?.length
+      && (['Top', 'Bottom'].some((q) => parseFloat(e.s[`border${q}Width`]) > 0 && !/none|hidden/.test(e.s[`border${q}Style`]) && col(e.s[`border${q}Color`])[3] > 0.05) || col(e.s.backgroundColor)[3] > 0.05);
+    const lineAbove = (h, top) => {
+      const drawn = (e, side) => parseFloat(e.s[`border${side}Width`]) > 0 && !/none|hidden/.test(e.s[`border${side}Style`]) && col(e.s[`border${side}Color`])[3] > 0.05;
+      for (let a = h; a && a.el !== document.body; a = a.parent) {
+        const at = a.r.top + parseFloat(a.s.borderTopWidth || 0);
+        if (top - at > 4 || top < at) return null;
+        if (drawn(a, 'Top')) return drawn(a, 'Left') || drawn(a, 'Right') ? null : a;
+        let p = a.el.previousElementSibling, e = p && byEl.get(p);
+        while (p && !e?.vis && !thin(e)) { p = p.previousElementSibling; e = p && byEl.get(p); }
+        if (e) return top - e.r.bottom <= 4 && top >= e.r.bottom - 1 && (thin(e) || drawn(e, 'Bottom') && !drawn(e, 'Left')) ? e : null;
+      }
+      return null;
+    };
+    for (const h of visEntries) {
+      if (!/^h[1-4]$/.test(h.tag) || !live(h, 'heading-divider')) continue;
+      const own = [...h.el.querySelectorAll('*')].map((x) => byEl.get(x)).filter((x) => x?.vis).concat(h).flatMap((x) => (x.textNodes?.length ? lines(x) : []));
+      if (!own.length || h.el.closest('table, li, summary, button, a, nav')) continue;
+      // Under a tight line height the letters' own box starts above the line's.
+      const top = Math.max(Math.min(...own.map((q) => q.top)), h.r.top + parseFloat(h.s.borderTopWidth || 0) + parseFloat(h.s.paddingTop || 0));
+      const rule = lineAbove(h, top);
+      if (!rule || rule.r.width < h.r.width * 0.9 || rule.r.width < 200) continue;
+      report('heading-divider', 'warning', sel(h.el), `The heading starts ${fmt(Math.max(0, top - (rule === h || rule.el.contains(h.el) ? rule.r.top + parseFloat(rule.s.borderTopWidth) : rule.r.bottom)))} px under the line above it, so it reads as part of what is above. Give it the space the section above has at its end.`, [h, rule]);
     }
   }
 

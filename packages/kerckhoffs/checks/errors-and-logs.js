@@ -755,11 +755,30 @@ function errorNames(tokens) {
 
 // The caught error tokens args (a response's arguments) carry: a name,
 // e.message, (e as Error).stack, String(e); null when none.
-function leakIn(args, names, app = false) {
+// res.json(await load().catch((e) => { throw e; })): what a function inside
+// throws does not come back to the answer around it.
+function withoutThrown(args) {
+  const out = [];
+  let depth = -1;
+  for (const [i, t] of args.entries()) {
+    const opens = ['(', '[', '{'].some((x) => isPunct(t, x));
+    const closes = [')', ']', '}'].some((x) => isPunct(t, x));
+    if (depth < 0 && isName(t, 'throw') && !isPunct(args[i - 1], '.')) depth = 0;
+    else if (depth === 0 && (closes || isPunct(t, ';'))) depth = -1;
+    else if (depth >= 0) depth += opens ? 1 : closes ? -1 : 0;
+    if (depth < 0) out.push(t);
+  }
+  return out;
+}
+
+function leakIn(given, names, app = false, all = false) {
+  const args = all ? given : withoutThrown(given);
   let other = null;
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a.type !== 'name' || !names.has(a.value) || isPunct(args[k - 1], '.') || isPunct(args[k + 1], ':')) continue;
+    // (e) => null: the name of what a function takes.
+    if (!all && (isPunct(args[k + 1], '=>') || isPunct(args[k + 1], ')') && isPunct(args[k + 2], '=>'))) continue;
     // err instanceof SeatTaken && err.message. Only in an app that is followed:
     // elsewhere what is said stays as it was.
     if (app && isName(args[k + 1], 'instanceof')) continue;
@@ -831,6 +850,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     if (close < 0) continue;
     const args = flat(tokens, i + 2, close - 1);
     const leak = leakIn(args, names, !!quiet);
+    if (!leak && !quiet && leakIn(args, names, false, true) && proved({ check: 'error-detail', file, line: t.line }, 'the error is thrown on or let go inside what is sent, which holds nothing of it', { file, line: t.line })) continue;
     if (leak && packed?.(t)) { left ??= t; continue; }
     if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));

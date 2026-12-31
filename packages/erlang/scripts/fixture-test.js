@@ -87,7 +87,7 @@ function runFixture(id) {
     copyTwin(id, twin);
     const prev = process.cwd();
     process.chdir(join(OUT, id, 'work'));
-    try { reports[twin] = scan(twin, { only: spec.checks ?? [spec.check] }); } finally { process.chdir(prev); }
+    try { reports[twin] = scan(twin, { only: spec.checks ?? [spec.check], weigh: false }); } finally { process.chdir(prev); }
     write(join(OUT, id, twin, 'report.json'), reports[twin]);
     problems.push(...problemsOf(reports[twin], `${id}/${twin}`));
   }

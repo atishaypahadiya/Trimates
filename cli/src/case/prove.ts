@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import type { Finding, InspectorResult, Located } from '../inspectors/types.js';
 import { partResult } from '../run/proof.js';
 import { otherApp, type ProbeRow, seenLive } from '../run/live-proof.js';
+import { byHand, type Held } from '../run/full-strength.js';
 import { appName } from '../run/started-app.js';
 import type { ProvedFinding, RunWorktree } from '../run/types.js';
 import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-copy.js';
@@ -17,8 +18,8 @@ export type Tried = { at?: number; copy?: number; finding: Finding; state: 'seen
 // signedIn: who could sign in to it, and what was tried as them; accounts: the same as numbers, for tried.json.
 export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[] };
 // What the probe did on one copy. gap, lacking: why its not seeing something there proves nothing. elsewhere: why a
-// file is not of the app that was started. copy: its place among the copies.
-export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; copy?: number };
+// file is not of the app that was started. held: why a setting of the copy may be all that an answer there shows. copy: its place among the copies.
+export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; held?: Held; copy?: number };
 export type CopyProof = { tried: Tried[]; copies: CopyRun[]; ask: string[]; said: string[]; partial: string[]; probes: ProbeRun[]; counted?: CountedReport[] };
 // What the counting said of one of Erlang's reports, by its place among those that could be counted.
 export type CountedReport = { at: number; copy?: number; state: Tried['state']; reason: string; on: string[] };
@@ -103,14 +104,17 @@ export function probeSaid(copy: CopyProof, rule: string, route: string, file: st
   // One route can be tried more than once: what any try saw comes first, then what could not be judged.
   const row = rows.find((r) => r.outcome === 'seen') ?? rows.find((r) => r.outcome !== 'not-seen') ?? rows[0];
   if (row?.outcome === 'seen') {
-    const is = copy.tried.find((t) => t.state === 'seen' && t.finding.rule === rule && (t.on.includes(route) || t.finding.routes?.includes(route) || t.finding.file === route) && t.copy === p.copy);
-    if (!is) return no('the probe saw something there, and its report does not say what', p);
+    const there = copy.tried.filter((t) => t.finding.rule === rule && (t.on.includes(route) || t.finding.routes?.includes(route) || t.finding.file === route) && t.copy === p.copy);
+    const is = there.find((t) => t.state === 'seen');
+    if (!is) return no(there.find((t) => t.state === 'not-tried' && t.reason)?.reason ?? 'the probe saw something there, and its report does not say what', p);
     // Seen, and left to a person by the probe itself: no answer either way.
     return is.finding.severity === 'info' ? no(`the probe leaves it to a person: ${is.finding.message}`, p) : { state: 'seen', is, ...at };
   }
   if (p.gap) return no(p.gap, p);
   if (!row) return no(`the probe did not run ${rule} on ${route}`, p);
   if (row.outcome !== 'not-seen') return no(row.reason ?? 'the probe could not tell', p);
+  const why = p.held?.(rule, [route], false);
+  if (why) return no(byHand(false, why), p);
   return p.lacking ? no(`the app answered in the VM, but ${p.lacking}, so not seeing it there proves nothing`, p) : { state: 'not-seen', ...at };
 }
 

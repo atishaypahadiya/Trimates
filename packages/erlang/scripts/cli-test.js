@@ -51,7 +51,7 @@ writeFileSync(join(refusedConfig, 'erlang.config.json'), '{ "exclude": ["../outs
   const r = cli(planted, '--out', at);
   const rep = json(at);
   ok('<dir> --out <file>: findings exit 1, and the report is written to <file>', r.status === 1 && rep?.findings.length > 0 && rep.status === 'complete', `exit ${r.status}`);
-  ok('<dir> --out <file>: one line per finding, then the summary', r.stdout.trim().split('\n').length === rep.findings.length + 1);
+  ok('<dir> --out <file>: one line per finding, one for what was not judged, then the summary', r.stdout.trim().split('\n').length === rep.findings.length + (rep.erlang.notJudged ? 1 : 0) + 1 && /^complete: /.test(r.stdout.trim().split('\n').at(-1)));
   ok('<dir>: the report carries no absolute path', !JSON.stringify(rep).includes(ROOT));
 }
 {

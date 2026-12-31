@@ -23,6 +23,7 @@ import { unwrap, declOf, symbolAt, functionName } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
+import { leftOut } from '../lib/left-out.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'cold-start';
@@ -129,9 +130,9 @@ export function run(root, { handlers: brief = [] } = {}) {
     // assigns it, at module level or in a function no handler runs.
     const outer = fnOf(decl);
     if (within(decl, fn) || (outer && H.reach(decl).length)) { stats.skipped.perRequest++; return; }
-    if (!H.handlers.length) { stats.skipped.noHandlers++; return; }
+    if (!H.handlers.length) { stats.skipped.noHandlers++; leftOut('no-handler', n); return; }
     const reach = H.reach(n);
-    if (!reach.length) { stats.skipped.outsideRequests++; return; }
+    if (!reach.length) { stats.skipped.outsideRequests++; leftOut('no-handler', n); return; }
     const name = id.text;
     const labels = [...new Set(reach.map((h) => h.label))];
     const endpoints = [...new Map(reach.filter((h) => h.endpoint).map((h) => [h.label, h.endpoint])).values()];
@@ -178,5 +179,5 @@ export function run(root, { handlers: brief = [] } = {}) {
     });
   });
   if (!H.handlers.length && stats.skipped.noHandlers) stats.notes.push('No request handler was found, so values built on first use were not judged. Name entry points under handlers in erlang.config.json to judge them.');
-  return { findings: out, run: stats };
+  return { findings: out, run: stats, incomplete: gaps };
 }

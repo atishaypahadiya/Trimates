@@ -115,7 +115,10 @@ const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) 
 
 function proofOf(v: unknown): ProofState | undefined {
   const p = obj(v);
-  if (p.state === 'proved') return p.dev === true ? { state: 'proved', dev: true } : { state: 'proved' };
+  if (p.state === 'proved') {
+    const turned = said(p.turned, MAX_REASON);
+    return { state: 'proved', ...(turned ? { turned } : {}), ...(p.dev === true ? { dev: true as const } : {}), ...(p.unset === true ? { unset: true as const } : {}) };
+  }
   if (p.state === 'not-reproducible') {
     const reason = said(p.reason, MAX_REASON);
     return reason ? { state: 'not-reproducible', reason } : { state: 'not-reproducible' };

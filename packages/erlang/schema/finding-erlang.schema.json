@@ -26,9 +26,21 @@
         "node:https",
         "pg",
         "prisma",
-        "supabase-js"
+        "supabase-js",
+        "drizzle",
+        "d1",
+        "sqlite",
+        "nodemailer",
+        "resend"
       ],
       "description": "The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client."
+    },
+    "byHand": {
+      "type": "object",
+      "required": ["why"],
+      "additionalProperties": false,
+      "properties": { "why": { "type": "string", "minLength": 1, "description": "What the code does not show, in one clause." } },
+      "description": "What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem."
     },
     "unresolved": {
       "const": true,

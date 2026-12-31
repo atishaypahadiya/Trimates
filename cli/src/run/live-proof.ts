@@ -10,7 +10,7 @@ import type { ProofState, ProvedFinding } from './types.js';
 // Checks whose live probe needs no route and no signed-in caller: response headers on the app's own
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
-const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
+export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
 // Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
@@ -113,6 +113,20 @@ function gapFor(rule: string, live: Live): string | undefined {
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
 }
 
+// Files a host applies to what it serves, which the app's own server in the VM never reads.
+const HOST_FILE = /(?:^|\/)(?:_headers|vercel\.json|netlify\.toml|firebase\.json)$/;
+// A header report that any one answer can refute: the header is sent nowhere, or this one is on every response.
+const ON_EVERY_ANSWER = /\b(?:sets|send) no [\w-]+|\bon every response\b/;
+const NO_POLICY = /\b(?:sets|send) no Content-Security-Policy\b/;
+// Why the probe seeing nothing says nothing of this header report: it asked something else.
+function unasked(h: Finding): string | undefined {
+  const at = `${h.file}${h.line ? `:${h.line}` : ''}`;
+  if (HOST_FILE.test(h.file)) return `${at} is read by the host, and the VM starts the app without it`;
+  if (h.rule === 'csp-missing' && !NO_POLICY.test(h.message)) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
+  if (ROUTE_FREE.has(h.rule) && !ON_EVERY_ANSWER.test(h.message)) return `the live probe saw only the answers it asked for, and this report is of what ${at} sends, which may be on others`;
+  return undefined;
+}
+
 // What the probe did for each check on each route. gap: why its not seeing something proves nothing anywhere.
 export type ProbeRow = { rule: string; route: string; outcome: Probed['outcome']; reason?: string };
 export function probeRows(reportJson: string, text: (s: string) => string, probeExit: number | null): { rows: ProbeRow[]; gap?: string } {
@@ -204,7 +218,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
-    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read);
+    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 

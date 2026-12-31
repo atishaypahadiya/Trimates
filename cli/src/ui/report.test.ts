@@ -162,6 +162,20 @@ describe("a run's report", () => {
     expect(shown.split('\n')[0]).toBe('● Kerckhoffs · 2 to review · 1 ruled out');
   });
 
+  it('says a finding was seen though it is left to the person, and that a proof is from a copy without production mode', () => {
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'nosniff', file: 'GET /', proof: { state: 'couldnt-test', reason: 'seen on the copy, but its GATEKEEPER is from .env.example; check it by hand' } }),
+        k({ rule: 'cors-origin', severity: 'high', file: 'GET /api', proof: { state: 'proved', unset: true } }),
+      ],
+    };
+    const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 200)).join('\n');
+    expect(shown).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
+    expect(shown).not.toContain('not tested: seen');
+    expect(shown).toContain('seen on a copy that ran without NODE_ENV=production');
+  });
+
   it('says why a finding was ruled out, and that one was seen only on the dev server', () => {
     const part: PartResult = {
       inspector: 'kerckhoffs',
@@ -344,7 +358,8 @@ describe("a run's report", () => {
     expect(whatYouCanDo('x: it stopped before it listened on any port and printed nothing, so Trimates does not know why')).toBe('Run its start command in a fresh clone, with only what .env.example sets, to see why');
     expect(whatYouCanDo('x: it ran for 120 s without listening on any port')).toBe('If this is a server, put the command that starts it in TRIMATES.md, under ## Start command');
     expect(whatYouCanDo('x: a module could not be found (apps/api/dist/main.js): the install or build may not have made it')).toBe('Put its build before the start command in TRIMATES.md, under ## Start command');
-    expect(whatYouCanDo('x: it needs MongoDB, which Trimates does not run in the VM yet, so it cannot prove this app')).toBeUndefined();
+    expect(whatYouCanDo('x: it needs MongoDB, and nothing in the repository said so: name it in TRIMATES.md under ## Services')).toBe('Add mongodb to TRIMATES.md, under ## Services');
+    expect(whatYouCanDo('x: it needs RabbitMQ, which Trimates does not run in the VM yet, so it cannot prove this app')).toBeUndefined();
   });
 
   it('opens with Ctrl+O to each finding’s full message, its rule, and what was sent and seen', () => {

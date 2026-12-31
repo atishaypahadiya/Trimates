@@ -27,7 +27,7 @@ const OUT = join(ROOT, 'dist', 'fix');
 // What changed after a fix in dir: the report partial, the finding still
 // there, or anything new.
 export function after(dir, f, before, only) {
-  const r = scan(dir, { only });
+  const r = scan(dir, { only, weigh: false });
   const was = new Set(before.findings.map((x) => x.fingerprint));
   const now = r.findings.map((x) => x.fingerprint);
   const problems = [];
@@ -60,7 +60,7 @@ function main() {
     const only = spec.checks ?? [spec.check];
     const base = copyTwin(id, 'planted', join(OUT, id, 'base'));
     const cleanDir = join(ROOT, 'fixtures', id, 'clean');
-    const before = scan(base, { only });
+    const before = scan(base, { only, weigh: false });
     console.log(`\n${id}: ${spec.check} (${spec.plan})`);
     for (const d of spec.defects) {
       const f = before.findings.find((x) => catches(x, d));
@@ -90,7 +90,7 @@ function main() {
     const guidedLeft = new Set(before.findings.filter((f) => f.erlang?.fix?.kind === 'guided').map((f) => f.fingerprint));
     try {
       apply(all, autos.map((f) => f.erlang.fix));
-      const r = scan(all, { only });
+      const r = scan(all, { only, weigh: false });
       const left = r.findings.map((f) => f.fingerprint).filter((x) => !guidedLeft.has(x));
       ok(`all ${autos.length} auto fix(es) together: only guided findings are left`, r.status === 'complete' && !left.length, `${r.status}${left.length ? `, left: ${left.join(', ')}` : ''}`);
     } catch (e) {
@@ -105,7 +105,7 @@ function main() {
     const spec = specOf(id);
     const only = spec.checks;
     const base = join(OUT, id, 'base');
-    const before = scan(base, { only });
+    const before = scan(base, { only, weigh: false });
     const autoF = before.findings.find((x) => catches(x, spec.defects.find((d) => d.id === 'L07a')));
     const broken = { ...autoF.erlang.fix, edits: autoF.erlang.fix.edits.map((e) => ({ ...e, replace: e.replace.replace('{', '{ (') })) };
     const dirA = join(OUT, id, 'control-broken');

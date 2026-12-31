@@ -17,6 +17,10 @@
 //   pg         Pool and Client. Bounded when the config sets statement_timeout
 //              or query_timeout, and connectionTimeoutMillis; pg's default
 //              for each is no timeout.
+//   nodemailer a transport from createTransport over SMTP. Its defaults, 2
+//              minutes to connect and 10 of silence, outlast any request.
+//   resend     its client calls fetch with no signal of its own.
+//              Both only where a request waits for the send.
 //
 // The type checker follows identifiers across the project's modules: an
 // options object built elsewhere, an instance created in another file, and
@@ -32,6 +36,8 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, isGlobal, mutated, evalObject, lookup, isZero, symbolAt, nameOfFunction } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
+import { findHandlers } from '../lib/handlers.js';
+import { notServed } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { insertProperty, appendArgument, insertAfter } from '../lib/fix.js';
@@ -128,11 +134,14 @@ function judgeTimeoutOptions(cx, e, { got = false } = {}) {
 
 // ---- The check ----
 
-export function run(root) {
+export function run(root, { handlers: brief = [] } = {}) {
   const { files, gaps } = readSources(root);
   const cx = { ...build(files), files };
   const findings = [];
-  const stats = { files: files.size, calls: { fetch: 0, axios: 0, got: 0, 'node:http': 0, pg: 0 }, bounded: 0, deferred: 0 };
+  const rels = [...files.keys()].sort();
+  const H = findHandlers(cx, rels, gaps, brief);
+  const waited = (node) => H.reach(node).length > 0;
+  const stats = { files: files.size, calls: { fetch: 0, axios: 0, got: 0, 'node:http': 0, pg: 0, nodemailer: 0, resend: 0 }, bounded: 0, deferred: 0 };
 
   // Every call in the program, by the function it calls, for helpers whose
   // deadline depends on a parameter; and the axios defaults set anywhere.
@@ -178,6 +187,7 @@ export function run(root) {
   }
 
   function classifyCall(call) {
+    onMail(call);
     const o = origin(cx, call.expression);
     const isFetch = isGlobal(o, 'fetch')
       || (o.k === 'import' && o.module === 'undici' && o.path.at(-1) === 'fetch')
@@ -303,6 +313,7 @@ export function run(root) {
   // An instance is judged once, at its creation, with every call on it.
   function judgeInstances() {
     for (const [node, rec] of instances) {
+      if (rec.kind === 'nodemailer') { judgeTransport(node, rec); continue; }
       const own = rec.kind === 'axios' ? instanceVerdictAxios(rec.origin) : instanceVerdictGot(rec.origin);
       if (own === 'bounded') { stats.bounded += rec.none.length + rec.unknown.length; continue; }
       const name = symbolAt(node);
@@ -469,6 +480,60 @@ export function run(root) {
     add(make(node, 'pg', 'error', `The pg ${kind}${name ? ` ${name}` : ''} sets ${what.join(', and ')}; pg's default for each is no timeout.`, fix));
   }
 
+  // -- mail --
+
+  // What a client is made by, through the variable or the module it is kept in.
+  function madeBy(e, depth = 0) {
+    e = unwrap(e);
+    if (!e || depth > MAX_DEPTH) return null;
+    if (ts.isCallExpression(e) || ts.isNewExpression(e)) return e;
+    const id = ts.isIdentifier(e) ? e : ts.isPropertyAccessExpression(e) ? e.name : null;
+    const d = id && declOf(cx, id)?.decl;
+    return d && (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d)) && d.initializer ? madeBy(d.initializer, depth + 1) : null;
+  }
+
+  // Whether the function around a call goes on only once it has an answer.
+  // One raced against something else has its limit there.
+  function held(call) {
+    for (let n = call, up = n.parent; up; n = up, up = up.parent) {
+      if (ts.isAwaitExpression(up) || ts.isReturnStatement(up) || ts.isArrowFunction(up)) return true;
+      if (ts.isCallExpression(up) && /\brace$/.test(up.expression.getText())) return false;
+      if (ts.isStatement(up) || ts.isVoidExpression(up)) return false;
+    }
+    return false;
+  }
+
+  function onMail(call) {
+    const callee = unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !['sendMail', 'send', 'create'].includes(callee.name.text) || !held(call) || !waited(call)) return;
+    const smtp = callee.name.text === 'sendMail';
+    const box = smtp ? callee.expression : unwrap(callee.expression);
+    if (!smtp && !(ts.isPropertyAccessExpression(box) && ['emails', 'batch'].includes(box.name.text))) return;
+    const made = madeBy(smtp ? box : box.expression);
+    const o = made && origin(cx, made.expression);
+    if (o?.k !== 'import' || o.module !== (smtp ? 'nodemailer' : 'resend') || o.path.at(-1) !== (smtp ? 'createTransport' : 'Resend')) return;
+    if (!smtp) {
+      stats.calls.resend++;
+      if (/\bsignal\b/.test(call.arguments[1]?.getText() ?? '')) { stats.bounded++; return; }
+      return add(make(call, 'resend', 'warning', `The mail sent through Resend${inName(call)} has no deadline, and a request waits for it: Resend's client passes no signal to fetch.`, guided([call], 'Answer first and send the mail from a queue, or race the send against a timer.')));
+    }
+    stats.calls.nodemailer++;
+    const obj = evalObject(cx, made.arguments[0]);
+    const has = (k) => { const x = lookup(obj, k); return x.open ? null : !x.absent; };
+    // Transports that open no connection to a mail server.
+    if (['jsonTransport', 'streamTransport', 'sendmail', 'SES'].some((k) => has(k) !== false)) return;
+    const missing = ['connectionTimeout', 'socketTimeout'].filter((k) => has(k) === false);
+    if (!missing.length) { stats.bounded++; return; }
+    if (!instances.has(made)) instances.set(made, { kind: 'nodemailer', missing, literal: obj.literal, sends: [] });
+    instances.get(made).sends.push(call);
+  }
+
+  function judgeTransport(made, { missing, literal, sends }) {
+    const props = missing.map((k) => `${k}: ${MS}`).join(', ');
+    const fix = literal && unwrap(made.arguments[0]) === literal ? auto(made, [insertProperty(fileOf(made), literal, props)]) : guided([made], `Set ${missing.join(' and ')} on the transport.`);
+    add(make([...sends, made], 'nodemailer', 'warning', `A request waits for the mail sent at ${sends.map(where).join(', ')}, and its transport sets no ${missing.join(' or ')}: nodemailer's own are 2 minutes to connect and 10 minutes of silence.`, fix));
+  }
+
   judgeInstances();
 
   // ---- Findings ----
@@ -509,17 +574,20 @@ export function run(root) {
     const locations = list.map(locationOf);
     const key = (l) => `${l.file}#${l.symbol ?? '<module>'}`;
     const keyParts = [key(locations[0]), client, ...(extra.via ? [key(locations.at(-1))] : [])];
-    return { severity, client, message, fix, locations, keyParts, extra };
+    const where = list.some(waited) ? [] : list.map((n) => notServed(cx, fileOf(n), H));
+    const doubt = where.length && where.every(Boolean) ? `it is in ${where[0]}, so a slow answer holds up only the one who waits there` : null;
+    return { severity, client, message, fix, locations, keyParts, extra, doubt };
   }
 
   // Fingerprints: the check, the place and client, and an ordinal among
   // findings with the same parts, in file order.
   const counts = new Map();
+  const doubts = new Map();
   const out = findings.map((f) => {
     const base = fingerprint(CHECK, ...f.keyParts);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: f.severity,
@@ -530,6 +598,8 @@ export function run(root) {
       where: { locations: f.locations },
       extension: { strength: STRENGTH, client: f.client, ...(f.extra.unresolved ? { unresolved: true } : {}), ...(f.extra.calls ? { calls: f.extra.calls } : {}), fix: f.fix },
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

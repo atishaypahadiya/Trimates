@@ -101,6 +101,8 @@ const HELD_BACK = {
 // Next.js: cookies() from next/headers, request.cookies, and the session
 // libraries that keep the session in a cookie (next-auth, Auth.js, Clerk,
 // Supabase's SSR client).
+// A file without the imports whose names it never uses: a package that is only taken in reads no cookie.
+const used = (text) => text.replace(/^[ \t]*import\s+([\w$]+)\s+from\s+['"][^'"\n]+['"];?|(?<=;[ \t]*)import\s+([\w$]+)\s+from\s+['"][^'"\n]+['"];?/gm, (whole, a, b, at) => (new RegExp(`(?<![\\w$])${(a ?? b).replace(/\$/g, '\\$')}(?![\\w$])`).test(text.slice(0, at) + text.slice(at + whole.length)) ? whole : ''));
 const COOKIE_AUTH = /\bcookies\s*\(\s*\)|\.cookies\.(?:get|set|has)\s*\(|['"`](?:next-auth|@auth\/[\w-]+|@clerk\/nextjs[\w/-]*|@supabase\/ssr)['"`]|\breq\.cookies\b|\breq\.session\b|headers\.cookie\b|['"`]cookie['"`]|express-session|cookie-session|cookieSession|iron-session|getIronSession|\bres\.cookie\s*\(|['"`]set-cookie['"`]/i;
 const GUARD_NAME = /csrf|xsrf|csurf|lusca|sameOrigin|sameSite|checkOrigin|verifyOrigin|originCheck|fetchSite|secFetch/i;
 const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.origin\b|\[['"`]origin['"`]\]|\.get\(\s*['"`]origin['"`]\s*\)/i;
@@ -460,7 +462,7 @@ export function run(root) {
   // Server actions per project, for the allowedOrigins check.
   const actions = new Map();
   for (const file of files) perFile(gaps, file, () => {
-    if (COOKIE_AUTH.test(decode(readFileSync(join(root, file))))) cookieProjects.add(projectOf(root, file) ?? '.');
+    if (COOKIE_AUTH.test(used(decode(readFileSync(join(root, file)))))) cookieProjects.add(projectOf(root, file) ?? '.');
   });
   for (const file of files) perFile(gaps, file, () => {
     if (!cookieProjects.has(projectOf(root, file) ?? '.')) return;

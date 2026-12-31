@@ -58,6 +58,7 @@
             "clipping",
             "overlap",
             "broken-word",
+            "heading-divider",
             "target-size",
             "spacing-scale",
             "type-scale",

@@ -34,7 +34,7 @@ import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
-import { checksOf, COMMAND, findStarts, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { checksOf, COMMAND, findStarts, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -660,6 +660,8 @@ export const startRun: Tool = {
     const remember = (p: Proving) => {
       const dir = p.app?.dir ?? repo!.rel;
       if (p.said) shown.push(p.said);
+      shown.push(...standInSaid(p));
+      if (p.invented?.length) shown.push(`${p.app?.label ? `${p.app.label}: ` : ''}${inventedSaid(p.invented)}.`);
       if (p.save) worked[dir] = p.start;
       if (p.kept !== undefined) kept[dir] = p.kept ?? undefined;
     };
@@ -746,6 +748,7 @@ export const startRun: Tool = {
         const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report) remember(p);
+        else if (p.startLog) shown.push(`What ${appName(p.app!.dir)} printed as it failed to start is in ${p.startLog}.`);
         runs.push({ p, part: proved.part, ...(proved.report ? { report: proved.report } : {}), ...(proved.control ? { control: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline?.left ?? [], ...(brief ? { brief } : {}) });
         const seen = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
         const found = new Set(part.findings.map((f) => findingKey({ ...f, app: p.app!.dir })));
@@ -886,6 +889,7 @@ export const startRun: Tool = {
           results.set('kerckhoffs', proved.part);
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);
+          else if (proving.startLog) shown.push(`What the app printed as it failed to start is in ${proving.startLog}.`);
           const seen = reuse ? reuse.seen : proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(inCheckout!, located, proved.report, ctx.env)) : [];
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));

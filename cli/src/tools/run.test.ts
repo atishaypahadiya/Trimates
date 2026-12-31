@@ -569,10 +569,84 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect(Object.fromEntries(asked[1]!.facts!).Runs).toContain("as the project's Dockerfile (Dockerfile, line 7) says");
     });
 
+    it('starts an app that says it runs in production in that mode, and once more without it, said beside its proofs', async () => {
+      const files = { ...FILES, 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+      const { p, seen } = inTurn(down('it needs A'), UP);
+      const { ctx, asked } = withProver({ files }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.map((s) => [s.request.recipe.start, s.request.recipe.env.NODE_ENV])).toEqual([['npm start', 'production'], ['npm start', undefined]]);
+      expect(Object.fromEntries(asked[0]!.facts!).Runs).toContain('tries again with npm start without NODE_ENV=production');
+      expect(JSON.stringify(outcome.run!.notes)).toContain('did not start with NODE_ENV=production, which its own files say it runs with, and did without it');
+      const proved = outcome.run!.parts[0]!.findings.filter((f) => f.proof.state === 'proved');
+      expect(proved.length).toBeGreaterThan(0);
+      for (const f of proved) expect(f.proof).toMatchObject({ unset: true });
+    });
+
+    it('does not try again without production an app whose own entry file is not there', async () => {
+      const files = { ...FILES, 'fly.toml': '[env]\n  NODE_ENV = "production"\n' };
+      const gone = { ...down('a module could not be found (dist/main.js): the install or build may not have made it'), log: "Error: Cannot find module '/srv/app/dist/main.js'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}" };
+      const { p, seen } = inTurn(gone, gone);
+      const { ctx } = withProver({ files }, p);
+      await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js']);
+    });
+
+    it('leaves to the person what was seen with a setting from a sample file that the code reads before every route', async () => {
+      const { p } = inTurn(UP);
+      const { ctx } = withProver({ files: { ...FILES, '.env.example': 'GATEKEEPER=lax\n', 'server.js': "if (process.env.GATEKEEPER === 'on') app.use(guard);\napp.listen(1);\n" } }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      const { findings } = outcome.run!.parts[0]!;
+      expect(findings.some((f) => f.proof.state === 'proved')).toBe(false);
+      expect(JSON.stringify(findings)).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
+    });
+
+    describe('with a switch from a sample file', () => {
+      const probed = (outcome: string, report = LIVE) => ({ appStarted: true, probeExit: 1, report: report.replace('"notes":[]', `"notes":[],"probed":[{"check":"csp-missing","method":"GET","route":"/","outcome":"${outcome}"}]`) });
+      const without = JSON.stringify({ ...JSON.parse(LIVE), findings: JSON.parse(LIVE).findings.filter((f: { detection?: string[] }) => !f.detection?.includes('live')) });
+      const files = { ...FILES, '.env.example': 'GATEKEEPER=true\n', 'server.js': 'if (process.env.GATEKEEPER) app.use(guard);\napp.listen(1);\n' };
+      const go = async (...vms: Awaited<ReturnType<Prover['run']>>[]) => {
+        const { p, seen } = inTurn(...vms);
+        const { ctx, asked } = withProver({ files }, p);
+        const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+        return { seen, facts: Object.fromEntries(asked[0]!.facts!), findings: outcome.run!.parts[0]!.findings };
+      };
+
+      it('proves what copies with the switch the other way and with none at all show too, as the question said it might', async () => {
+        const { seen, facts, findings } = await go(probed('seen'));
+        expect(seen.map((s) => s.request.recipe.env.GATEKEEPER)).toEqual(['true', 'false', undefined]);
+        expect(facts.Runs).toContain('if what it sees may hang on GATEKEEPER');
+        expect(findings.find((f) => f.proof.state === 'proved')!.proof).toEqual({ state: 'proved', turned: 'seen on 3 copies, with GATEKEEPER=true; with GATEKEEPER=false; with GATEKEEPER not set' });
+      });
+
+      it('leaves it to the person where the switch decides it, and where another copy does not start', async () => {
+        const other = await go(probed('seen'), probed('not-seen', without));
+        expect(other.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(other.findings)).toContain('seen on the copy with GATEKEEPER=true, but not with GATEKEEPER=false');
+        const dead = await go(probed('seen'), down('it needs A'));
+        expect(dead.findings.some((f) => f.proof.state === 'proved')).toBe(false);
+        expect(JSON.stringify(dead.findings)).toContain('its GATEKEEPER is from .env.example');
+        expect(dead.seen).toHaveLength(3);
+      });
+    });
+
     it('gives a line of the Dockerfile it did not run as the first reason, when neither way starts it', async () => {
       const { ctx } = withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs ffmpeg')).p);
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
       expect(outcome.run!.parts[0]!.unproved).toBe("the app did not answer in the VM after npm start: it needs A. Trimates runs no apt-get install -y ffmpeg (line 4 of Dockerfile), which it may need. Following the project's Dockerfile (Dockerfile, line 7) did not start it either: it needs ffmpeg");
+    });
+
+    it('keeps on this Mac what the app printed each time it did not start, its secrets hidden, with no model to read it', async () => {
+      const { p, seen } = inTurn(down('it needs A', 'first TOKEN=hunter2hunter2'), down('it needs B', 'second'));
+      const { ctx, home } = withProver({ files: FILES }, p);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+      expect(seen.every((s) => s.request.log === true)).toBe(true);
+      const dir = join(home, '.trimates', 'start-logs');
+      const [file, ...more] = readdirSync(dir);
+      expect(more).toEqual([]);
+      const text = readFileSync(join(dir, file!), 'utf8');
+      expect(text).toMatch(/^Try 1: npm start\nWhat stopped it: it needs A\n\nfirst [\s\S]*\nTry 2: node dist\/main\.js\nWhat stopped it: it needs B\n\nsecond\n$/);
+      expect(text).not.toContain('hunter2');
+      expect(JSON.stringify(outcome.run!.notes)).toContain(join(dir, file!));
     });
 
     it('then runs a recipe the model works out from the project’s own lines, and keeps it whole', async () => {
@@ -907,6 +981,17 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     expect(ran2.outcome.run!.parts[0]!.findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: 'proving runs the app in a Lima VM, and Lima is not installed (brew install lima)' });
   });
 
+  it('names MongoDB, its release and where it comes from, only for a project that uses it', async () => {
+    const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
+    const uses = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' }, dependencies: { express: '^4', mongoose: '^8' } }), 'server.js': 'process.env.MONGODB_URI' } }, seen.p);
+    await start(uses.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(uses.asked[0]!.facts!).Runs).toContain("; that VM also downloads MongoDB's server 8.0.40 from MongoDB's own package server, repo.mongodb.org, and checks it by its SHA-256, before any of the project's code runs");
+    expect(seen.seen[0]!.request.recipe).toMatchObject({ services: ['mongodb'], env: { MONGODB_URI: 'mongodb://127.0.0.1:27017/app' } });
+    const not = withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
+    await start(not.ctx, { inspectors: ['kerckhoffs'] });
+    expect(Object.fromEntries(not.asked[0]!.facts!).Runs).not.toContain('MongoDB');
+  });
+
   it('names Bun, its release and where it comes from, before a VM downloads it for an app that runs on it', async () => {
     const seen = prover({ appStarted: true, probeExit: 1, report: LIVE });
     const bun = withProver({ files: { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'bun src/server.ts' } }), 'bun.lock': '{}' } }, seen.p);
@@ -994,6 +1079,8 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
 describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
   const SERVER = 'require("http").createServer((q, s) => s.end("ok")).listen(process.env.PORT)\n';
   const FILES = {
+    // As a real one says it; without that, what an error answers is left to the person (full-strength.ts).
+    'apps/api/fly.toml': '[env]\n  NODE_ENV = "production"\n',
     'package.json': JSON.stringify({ name: 'shop', private: true, workspaces: ['apps/*'] }),
     'package-lock.json': '{}',
     'apps/api/package.json': JSON.stringify({ name: '@shop/api', scripts: { start: 'node server.js' } }),
@@ -1005,7 +1092,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     { check: 'csp-missing', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'No Content-Security-Policy.' },
     { check: 'error-detail', severity: 'warning' as const, file: 'apps/api/server.js', line: 1, message: 'Errors are sent whole.' },
   ];
-  const WEB = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'No X-Content-Type-Options.' }];
+  const WEB = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/server.js', line: 1, message: 'The project sets no X-Content-Type-Options.' }];
   const live = (statics: typeof API, all: string[], open: string[]) =>
     JSON.stringify({ ...report1(statics), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: all.map((check) => ({ check, method: 'GET', route: '/', outcome: open.includes(check) ? 'seen' : 'not-seen' })) } } }).replace(
       '"findings":[',
@@ -1047,7 +1134,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(asked).toHaveLength(1);
     const said = Object.fromEntries(asked[0]!.facts!);
-    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another");
+    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(said.Starts).toBe("apps/api with npm start (node server.js), from package.json's start script; apps/web with npm start (node server.js), from package.json's start script. To start one another way, say no and give the command");
     expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
     expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
@@ -1157,7 +1244,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
     statics.push({ check: 'nosniff', severity: 'warning', file: 'apps/c/server.js', line: 1, message: 'No X-Content-Type-Options.' });
     const { ctx, asked, vms } = twoApps({}, { files, kerckhoffs: { report: report1(statics), exit: 1 } });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(vms).toHaveLength(4);
     expect(vms.slice(0, 2).map((v) => v.app).sort()).toEqual(['apps/api', 'apps/c']);
     const left = outcome.run!.parts[0]!.findings.filter((f) => !vms.some((v) => v.app === f.app));

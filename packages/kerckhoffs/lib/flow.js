@@ -28,8 +28,19 @@ const METHODS = /^(?:join|includes|indexOf|lastIndexOf|has|keys|toString|toLocal
 const SETTLED = /^(?:(?:isomorphic-)?dompurify|sanitize-html|xss|katex)$/;
 const CHANGED = 'it is handed to code that was not followed, which may change it';
 // They read what they are given, and keep nothing of it that code could change.
-const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|Symbol|fetch|structuredClone|encodeURIComponent|setTimeout|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle|watch|watchEffect|computed)$/;
-const ANSWERS = /^(?:json|send|render|status|end|write|log|debug|info|warn|error|trace|includes|indexOf|has|concat|join|test|query|execute|prepare|all|run|stringify|equal|deepEqual|isArray|enum|literal|createTextNode)$/;
+const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|Symbol|fetch|structuredClone|encodeURIComponent|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle)$/;
+const PLATFORM = /^(?:react|preact(?:\/hooks)?|vue|@vue\/.+|solid-js|svelte|node-fetch|undici|cross-fetch|(?:node:)?(?:url|buffer|util))$/;
+// What is known to only read what it is given: by the package and the name together, as a name alone says nothing.
+const LOGS = /^(?:log|debug|info|warn|error|trace|fatal|http|verbose|success|child)$/;
+const ANSWERS = /^(?:json|send|render|status|end|write|text|html|body|code|type|jsonp|view)$/;
+const WEB = /^(?:express|fastify|hono(?:\/.+)?|@hono\/.+|koa|@koa\/router|koa-router|next\/server|@fastify\/.+|express-promise-router|polka|restify|h3|elysia)$/;
+const TRUSTED = [
+  [/^(?:pg|pg-promise|postgres|mysql2?(?:\/.+)?|better-sqlite3|sqlite3?|node:sqlite|bun:sqlite|drizzle-orm(?:\/.+)?|kysely|knex|@prisma\/.+|@libsql\/.+|@neondatabase\/.+|@vercel\/postgres|@planetscale\/.+|mssql|mariadb)$/, /^(?:query|execute|prepare|all|run|get|values|batch)$/],
+  [/^(?:winston|pino|consola|loglevel|debug|bunyan|signale|log4js|tslog)$/, LOGS],
+  [WEB, new RegExp(`${ANSWERS.source}|${LOGS.source}`)],
+  [/^(?:node:)?assert(?:\/strict)?$/, /./],
+  [/^zod(?:\/.+)?$/, /^(?:enum|literal|nativeEnum)$/],
+];
 const UNFILLED = 'it is empty where it is made, and what fills it was not seen';
 const DEEP = 60;
 const CALLERS = 30;
@@ -115,7 +126,7 @@ export class Flow {
   }
 
   bind(f) {
-    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map(), refs: new Map(), mine: new Map(), selves: [] });
+    Object.assign(f, { parent: new Map(), scope: new Map(), calls: new Map(), passed: new Map(), tags: new Map(), exports: new Map(), stars: [], loose: [], types: new Map(), refs: new Map(), mine: new Map(), selves: [], classes: [], supers: [] });
     const add = (map, k, v) => { if (!k) return; if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
     const declare = (scope, name, props) => { const b = new Binding({ name, f, ...props }); if (!scope.names.has(name)) scope.names.set(name, b); return b; };
     const pattern = (scope, p, props, path = []) => {
@@ -131,6 +142,8 @@ export class Flow {
       f.parent.set(n, parent);
       if (n.type === 'Identifier') add(f.refs, n.name, n);
       else if (n.type === 'ThisExpression') f.selves.push(n);
+      else if (/^Class(?:Declaration|Expression)$/.test(n.type)) f.classes.push(n);
+      else if (isCall(n) && n.callee.type === 'Super') f.supers.push(n);
       else if (isMember(n) && bare(n.object).type === 'ThisExpression') add(f.mine, keyName(n.property, n.computed), n);
       let here = scope;
       if (n.type === 'Program' || isFn(n) || /^(?:BlockStatement|ForStatement|ForOfStatement|ForInStatement|CatchClause|SwitchStatement)$/.test(n.type)) here = { up: scope, names: new Map(), fn: isFn(n) || n.type === 'Program' ? n : scope.fn };
@@ -647,18 +660,27 @@ export class Flow {
         if (how === 'sort') this.under(fn.node.params[0], fn.f, one, seen, got);
         this.under(fn.node.params[at + 2], fn.f, st, seen, got);
         if (fn.node.params.some((x) => x.type === 'RestElement') || fn.node.type !== 'ArrowFunctionExpression' && /\barguments\b/.test(fn.f.text.slice(fn.node.start, fn.node.end))) lose();
-      } else if (one && !(args[0]?.type === 'Identifier' && READERS.test(args[0].name)) && args.length) { if (this.known(one, f) !== 'plain') lose({ ...one, copied: -1 }); }
+      } else if (one && !(args[0]?.type === 'Identifier' && this.reader(args[0].name, call, f)) && args.length) { if (this.known(one, f) !== 'plain') lose({ ...one, copied: -1 }); }
       if (/^(?:find|findLast)$/.test(how) && one) this.goes(call, f, one, seen, true, got);
       else if (how === 'filter') this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, seen, true, got);
       else if (how === 'sort') this.goes(call, f, st, seen, true, got);
       return;
     }
+    if (how === 'then' && !st.strip.length && isFn(bare(args[0]))) { this.under(bare(args[0]).params[0], f, st, seen, got); return; }
+    if (/^(?:catch|finally)$/.test(how)) { this.goes(call, f, st, seen, true, got); return; }
     if (/^(?:at|pop|shift|get)$/.test(how)) { const one = this.into(st, '*'); if (one) this.goes(call, f, one, seen, true, got); return; }
     if (/^(?:slice|concat|flat|values|toSorted|toReversed)$/.test(how)) { this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, seen, true, got); return; }
     if (how === 'entries' && !st.strip.length) { this.goes(call, f, { ...st, copied: st.before.length, pairs: 'list' }, seen, true, got); return; }
     if (how === 'reverse') { this.goes(call, f, st, seen, true, got); return; }
+    // A function that stands somewhere else and is one of its methods: this in it is what it is called on.
+    const fn = this.def(call.callee, f);
+    if (/^(?:FunctionDeclaration|FunctionExpression|ObjectMethod)$/.test(fn?.node?.type) && !(st.root?.f === fn.f && fn.node.start >= st.root.node.start && fn.node.end <= st.root.node.end) && !seen.has(fn.node.body)) {
+      seen.add(fn.node.body);
+      const around = (n) => { let at = fn.f.parent.get(n); while (at && (!isFn(at) || at.type === 'ArrowFunctionExpression')) at = fn.f.parent.get(at); return at; };
+      for (const t of fn.f.selves) if (around(t) === fn.node) this.goes(t, fn.f, st, seen, true, got);
+    }
     // A method that only reads, a method that is written out with it, whose this is looked at by itself, or a word.
-    if (METHODS.test(how) || !st.strip.length && !st.pairs && (plain() || how !== '*' && (this.known({ ...st, before: [...st.before, how] }, f) === 'plain' || isFn(this.def(call.callee, f)?.node)))) return;
+    if (METHODS.test(how) || !st.strip.length && !st.pairs && (plain() || how !== '*' && (this.known({ ...st, before: [...st.before, how] }, f) === 'plain' || isFn(this.def(call.callee, f)?.node) || this.inherited(call.callee, how, f)))) return;
     lose();
   }
 
@@ -684,7 +706,14 @@ export class Flow {
     if (own(/^Promise$/) && /^(?:resolve|all|race|allSettled)$/.test(name)) { this.goes(call, f, st, seen, true, got); return; }
     if (this.known(st, f) === 'plain' && !st.strip.length) return;
     if (own(/^Object$/) && /^(?:keys|hasOwn|is|isFrozen|isSealed|getOwnPropertyNames|getPrototypeOf)$/.test(name) || own(/^(?:JSON|console|Math|Number|String|Buffer|Response|NextResponse|Intl|performance)$/) || own(/^Array$/) && /^isArray$/.test(name) || own(/^Reflect$/) && /^(?:has|get|ownKeys)$/.test(name)) return;
-    if (!on && READERS.test(name) && [undefined, 'import'].includes(this.lookup(this.scopeOf(f, call), name)?.kind)) return;
+    if (!on && this.reader(name, call, f)) return;
+    // [].concat(held): a list is taken apart, and anything else is put in as it is.
+    if (on && name === 'concat' && !this.def(on, f)?.ext) {
+      const one = new Set(seen);
+      this.goes(call, f, st.strip.length || st.pairs ? st : { ...st, copied: st.before.length }, one, true, got);
+      this.goes(call, f, this.inside(st, '*'), seen, true, got);
+      return;
+    }
     if (name === 'call' && nameOf(on) === 'hasOwnProperty') return;
     // list.push(held): the list has it from here on.
     if (on && PUTS.test(name) && !this.def(call.callee, f)?.ext) {
@@ -699,7 +728,7 @@ export class Flow {
     if (d?.ext && SETTLED.test(d.ext)) return;
     const fn = d?.node && /^Class/.test(d.node.type) ? d.node.body.body.find((m) => m.kind === 'constructor') : d?.node;
     if (!isFn(fn)) {
-      if (!(on && ANSWERS.test(name))) lose();
+      if (!on || !this.onlyReads(on, name, f)) lose();
       return;
     }
     const q = fn.params[i];
@@ -708,6 +737,40 @@ export class Flow {
     this.under(q, d.f, st, seen, got);
     const field = q.type === 'TSParameterProperty' && (q.parameter.name ?? q.parameter.left?.name);
     if (field) this.onThis(field, d.f, st, seen, got);
+  }
+
+  // A function of the language, or of a package that is known, by its bare name.
+  reader(name, at, f) {
+    if (!READERS.test(name)) return false;
+    const b = this.lookup(this.scopeOf(f, at), name);
+    return !b || b.kind === 'import' && PLATFORM.test(this.module(f.file, b.from).ext ?? '');
+  }
+
+  // Whether on.name() is known to only read what it is given.
+  onlyReads(on, name, f) {
+    const d = this.def(on, f);
+    if (d?.ext) return TRUSTED.some(([from, names]) => from.test(d.ext) && names.test(name));
+    if (/^(?:ArrayExpression|StringLiteral|TemplateLiteral|RegExpLiteral)$/.test(on.type) || d?.node?.type === 'ArrayExpression' || this.counted(on, f)) return /^(?:includes|indexOf|lastIndexOf|has|join|test|exec)$/.test(name);
+    let at = on;
+    const path = [];
+    while (isMember(at) || isCall(at)) { if (isMember(at)) path.unshift(keyName(at.property, at.computed) ?? '*'); at = bare(at.object ?? at.callee); }
+    if (at.type !== 'Identifier') return false;
+    const b = this.lookup(this.scopeOf(f, at), at.name);
+    if (!b) return at.name === 'document' && !path.length && name === 'createTextNode';
+    if (b.kind !== 'param' || b.path.length) return false;
+    if (path[0] === 'log') return path.length === 1 && LOGS.test(name) && REQUEST_NAME.test(b.name);
+    return ANSWERS.test(name) && path.every((p) => ANSWERS.test(p)) && this.isAnswer(b, f);
+  }
+
+  // The parameter that a web framework answers through: known by who calls the function, by its type, or as the one beside the request.
+  isAnswer(b, f) {
+    const up = f.parent.get(b.fn);
+    const on = isCall(up) && isMember(bare(up.callee)) && this.def(bare(bare(up.callee).object), f);
+    if (on?.ext) return WEB.test(on.ext);
+    const type = b.type?.type === 'TSTypeReference' ? b.type.typeName.name ?? b.type.typeName.right?.name : null;
+    if (type) return /^(?:(?:Express|Next(?:Api)?)?Response|FastifyReply|ServerResponse|Context)$/.test(type);
+    const first = b.fn.params[0];
+    return b.index === 1 && first?.type === 'Identifier' && REQUEST_NAME.test(first.name) && /^(?:res|response|reply)$/.test(b.name);
   }
 
   // this.run, in run.bind(this).
@@ -723,9 +786,18 @@ export class Flow {
     const up = f.parent.get(fn);
     if ((isCall(up) || up?.type === 'NewExpression') && up.arguments.includes(fn)) {
       const how = nameOf(up.callee) ?? '';
-      if (/^(?:useMemo|useState|computed)$/.test(how)) { this.goes(up, f, st, seen, true, got); return; }
+      const on = isMember(bare(up.callee)) ? bare(bare(up.callee).object) : null;
+      const from = this.def(on ?? up.callee, f)?.ext;
+      if (!on) {
+        if (from && !PLATFORM.test(from)) lose();
+        else if (/^(?:useMemo|useState|computed)$/.test(how)) this.goes(up, f, st, seen, true, got);
+        else if (!/^(?:useEffect|useLayoutEffect|watchEffect|setTimeout)$/.test(how)) lose();
+        return;
+      }
+      if (from) { if (!WEB.test(from)) lose(); return; }
       if (/^(?:map|flatMap)$/.test(how)) { this.goes(up, f, this.inside(st, '*'), seen, true, got); return; }
-      if (!EACH.test(how) && !/^(?:reduce|then|catch|finally|get|post|put|patch|delete|all|use|on|once|useEffect|setTimeout|useCallback|addEventListener)$/.test(how)) lose();
+      if (/^(?:then|catch|finally|reduce)$/.test(how)) { this.goes(up, f, st, seen, true, got); return; }
+      if (!EACH.test(how) && how !== 'addEventListener') lose();
       return;
     }
     if (up?.callee === fn) { this.goes(up, f, st, seen, true, got); return; }
@@ -785,6 +857,9 @@ export class Flow {
     }
     return b?.kind === 'var' && !b.path.length && !b.writes.length && !b.puts.length && !this.others(b, at).length;
   }
+
+  // Whether what a parameter holds is only read in its function, under this name and any other.
+  onlyRead(b, f) { return !this.placed(this.refsOf(b, f), f, new Set([b]), [], true).length; }
 
   fits(w, path) {
     if (this.sink.scheme && /^(?:searchParams|search|hash|pathname)$/.test(w.path[0] ?? '')) return false;
@@ -971,21 +1046,78 @@ export class Flow {
   inClass(c, key) {
     this.classes ??= new Map();
     const id = `${c.f.file}|${c.node.start}|${key}`;
-    if (!this.classes.has(id)) {
-      const put = this.placed((c.f.mine.get(key) ?? []).filter((r) => this.classAt(r, c.f)?.node === c.node), c.f, new Set([`${c.f.file}|this.${key}`]), [], true);
-      // this[name] = x, keep(this): a field may be changed under no name of its own.
-      const whole = c.f.selves.filter((r) => this.classAt(r, c.f)?.node === c.node && !(isMember(c.f.parent.get(r)) && keyName(c.f.parent.get(r).property, c.f.parent.get(r).computed)));
-      const made = [c.f, ...(c.node.id ? this.files.filter((x) => x !== c.f.file && (this.text(x) ?? '').includes(`new ${c.node.id.name}`)).slice(0, 60).map((x) => this.open(x)).filter(Boolean) : [])].map((g) => [g, (g.calls.get(c.node.id?.name) ?? []).filter((n) => n.type === 'NewExpression' && this.def(n.callee, g)?.node === c.node)]);
-      const of = (list) => list.flatMap((w) => (!w.path.length ? w.lost ? [{ ...w, whole: true }] : [] : w.path[0] === key || w.path[0] === '*' ? [{ ...w, path: w.path.slice(1) }] : []));
-      put.push(...of(this.placed(whole, c.f, new Set(), [], true)));
-      for (const [g, list] of made) put.push(...of(this.placed(list, g, new Set(), [], true)));
-      put.push(...this.fromOutside(c, key));
-      this.classes.set(id, put);
+    if (this.classes.has(id)) return this.classes.get(id);
+    const put = [];
+    this.classes.set(id, put);
+    put.push(...this.placed((c.f.mine.get(key) ?? []).filter((r) => this.classAt(r, c.f)?.node === c.node), c.f, new Set([`${c.f.file}|this.${key}`]), [], true));
+    // this[name] = x, keep(this): a field may be changed under no name of its own.
+    const whole = c.f.selves.filter((r) => this.classAt(r, c.f)?.node === c.node && !(isMember(c.f.parent.get(r)) && keyName(c.f.parent.get(r).property, c.f.parent.get(r).computed)));
+    const of = (list) => list.flatMap((w) => (!w.path.length ? [w.lost ? { ...w, whole: true } : { ...w, node: { type: 'MemberExpression', object: w.node, property: { type: 'Identifier', name: key }, computed: false, start: w.node.start, end: w.node.end, loc: w.node.loc } }] : w.path[0] === key || w.path[0] === '*' ? [{ ...w, path: w.path.slice(1) }] : []));
+    put.push(...of(this.placed(whole, c.f, new Set(), [], true)));
+    for (const [g, list] of this.instances(c)) put.push(...of(this.placed(list, g, new Set(), [], true)));
+    put.push(...this.fromOutside(c, key));
+    const { heirs, lost } = this.heirs(c);
+    put.push(...lost.map((w) => ({ ...w, path: [], lost: true, whole: true })));
+    for (const h of heirs) {
+      put.push(...this.inClass(h, key));
+      for (const m of h.node.body.body) if (keyName(m.key ?? {}, m.computed) === key && !m.static) put.push(m.value ? { path: [], node: m.value, f: h.f } : { path: [], lost: true, whole: true, node: m, f: h.f });
+      // Those of the class's own file are read with its own.
+      if (h.f !== c.f) for (const [w] of h.f.loose) {
+        const l = w.type === 'AssignmentExpression' && bare(w.left);
+        if (isMember(l) && bare(l.object).type === 'ThisExpression' && keyName(l.property, l.computed) === key && this.classAt(w, h.f)?.node === h.node) put.push({ path: [], node: w.right, f: h.f });
+      }
     }
-    return this.classes.get(id);
+    return put;
   }
 
-  // one.name = x, one.names.push(x): what other code puts on an instance, in the files that speak of its class.
+  // Whether a method that is called on an instance is written in a class that its own was made from.
+  inherited(callee, how, f) {
+    let d = this.def(bare(callee).object, f);
+    for (let k = 0; d?.node && /^Class/.test(d.node.type) && k < 8; k++) {
+      if (d.node.body.body.some((m) => isFn(m) && m.kind === 'method' && keyName(m.key, m.computed) === how)) return true;
+      d = d.node.superClass ? this.def(d.node.superClass, d.f) : null;
+    }
+    return false;
+  }
+
+  // The files that may name a class, and whether one of them could not be read.
+  naming(c) {
+    const name = c.node.id?.name;
+    const plain = c.f.exports.get('default');
+    const any = !!plain && (bare(plain.node ?? plain) === c.node || (plain.node ?? plain).name === name);
+    return this.files.filter((x) => x !== c.f.file && /\.(?:[cm]?[jt]sx?|vue|svelte)$/.test(x) && (any || name && (this.text(x) ?? '').includes(name)));
+  }
+
+  // Where a class is made with new, under whatever name a file has it.
+  instances(c) {
+    c.node.made ??= [c.f, ...this.naming(c).filter((x) => /\bnew\b/.test(this.text(x) ?? '')).map((x) => this.open(x)).filter(Boolean)].map((g) => {
+      const names = new Set([c.node.id?.name, ...[...g.top.names].filter(([, b]) => b.kind === 'import').map(([local]) => local)]);
+      return [g, [...names].flatMap((local) => g.calls.get(local) ?? []).filter((n) => n.type === 'NewExpression' && this.def(n.callee, g)?.node === c.node)];
+    });
+    return c.node.made;
+  }
+
+  // The classes made from a class, and the places that may make one in a way that was not followed.
+  heirs(c) {
+    if (c.node.heirs) return c.node.heirs;
+    const got = { heirs: [], lost: [] };
+    c.node.heirs = got;
+    for (const file of [c.f.file, ...this.naming(c)]) {
+      if (file !== c.f.file && !/\bextends\b/.test(this.text(file) ?? '')) continue;
+      const g = this.open(file);
+      if (!g) { if (c.node.id && new RegExp(`\\bextends\\b[^{]*\\b${c.node.id.name.replace(/\$/g, '\\$')}(?![\\w$])`).test(this.text(file) ?? '')) got.lost.push({ node: c.node, f: c.f }); continue; }
+      for (const node of g.classes) {
+        if (!node.superClass || node === c.node) continue;
+        const from = bare(node.superClass);
+        if (this.def(from, g)?.node === c.node) { got.heirs.push({ node, f: g }); continue; }
+        // extends mix(C): what the function makes of it was not followed.
+        const within = (n) => n.type === 'Identifier' && this.def(n, g)?.node === c.node || children(n).some(within);
+        if (from.type !== 'Identifier' && !isMember(from) && within(from)) got.lost.push({ node, f: g });
+      }
+    }
+    return got;
+  }
+
   fromOutside(c, key) {
     const name = c.node.id?.name;
     if (!name) return [];
@@ -1130,6 +1262,16 @@ export class Flow {
     const maker = fn.kind === 'constructor' ? this.classAt(fn, f)?.node : null;
     let found = 0;
     let maybe = null;
+    if (maker) {
+      const { heirs, lost } = this.heirs({ node: maker, f });
+      for (const w of lost) this.start('unknown', w.node, w.f, path, 'a class is made from it in a way that was not followed');
+      for (const h of heirs) {
+        const up = h.f.supers.filter((x) => this.classAt(x, h.f)?.node === h.node);
+        if (!up.length || b.path[0] === '...' || up.some((x) => x.arguments.some((a) => a.type === 'SpreadElement'))) { this.start('unknown', h.node, h.f, path, 'a class made from it passes on what it is given'); continue; }
+        found += up.length;
+        for (const x of up) { const a = x.arguments[b.index]; if (a) this.at(a, h.f, null, path, depth); else if (!b.other) this.start('fixed', x, h.f); }
+      }
+    }
     for (const g of reach) {
       const names = new Set([name]);
       for (const [local, x] of g.top.names) if (x.kind === 'import' && (x.want === name || x.want === 'default') && this.def({ type: 'Identifier', name: local, top: true }, g)?.node === fn) names.add(local);
@@ -1373,10 +1515,19 @@ export class Flow {
     return false;
   }
 
+  // Whether the value that is asked about is also held to begin with a slash.
+  rooted(f) {
+    if (!this.about || this.about.f !== f) return false;
+    const { sink, doubt, about } = this;
+    this.sink = { begins: (arg) => /^\//.test(arg?.value ?? '') };
+    try { return this.guarded(about.n, f); } finally { this.sink = sink; this.doubt = doubt; this.about = about; }
+  }
+
   // Whether a check that stands before this place, or around it, leaves the
   // value only what is safe there.
   guarded(n, f) {
     this.doubt = null;
+    this.about = { n, f };
     if (n.start === undefined || n.start < 0) return false;
     const text = f.text.slice(n.start, n.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
     for (let at = n, up = f.parent.get(n); up; at = up, up = f.parent.get(up)) {

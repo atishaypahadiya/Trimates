@@ -41,6 +41,10 @@
 // - the fast tier (--fast) misses a planted layout or line defect on the
 //   test print, reports anything else or anything on the clean twin, or
 //   takes 30 s or more on either (scripts/fast-test.js);
+// - what nobody can see is reported, text is measured against itself where
+//   a page forbids inline styles, a heading on the line above it is missed,
+//   or a check that only reads numbers is a problem with no system declared
+//   (scripts/seen-test.js);
 // - itten fix leaves a fixture different from its hand-written twin, or the
 //   fixed page reports anything, or a second run changes something; keeps a
 //   planted failing fix; or edits a page in build output (scripts/fix-test.js);
@@ -553,6 +557,15 @@ try {
   for (const f of await fastTest()) fail('Fast tier', f);
 } catch (e) {
   fail('Fast tier', `the fast-tier test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// ------------------------------------------------------------- What is seen
+// What nobody can see is no flaw (scripts/seen-test.js).
+try {
+  const { run: seenTest } = await import('./seen-test.js');
+  for (const f of await seenTest()) fail('Seen', f);
+} catch (e) {
+  fail('Seen', `the test of what is seen could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------------------- Fix

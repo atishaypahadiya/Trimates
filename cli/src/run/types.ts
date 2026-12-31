@@ -12,7 +12,9 @@ export type Phase = (typeof FIX_PHASES)[number];
 // couldnt-test always says why, so a finding left unproved never reads as one that was checked.
 // dev: seen only on a dev server, of a check whose answer a dev server shapes, with nothing in the live site's
 // configuration to say either way. A finding ruled out says why when the VM's probe alone did not decide it.
-export type ProofState = { state: 'proved'; dev?: true } | { state: 'not-reproducible'; reason?: string } | { state: 'couldnt-test'; reason: string };
+// dev: seen only on a developer's server. unset: on a copy that ran without the NODE_ENV=production the project runs with,
+// since it did not start with it. turned: the copies it was seen on, with a setting in doubt each way.
+export type ProofState = { state: 'proved'; dev?: true; unset?: true; turned?: string } | { state: 'not-reproducible'; reason?: string } | { state: 'couldnt-test'; reason: string };
 
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
 export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };

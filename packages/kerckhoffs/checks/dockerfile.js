@@ -64,6 +64,8 @@ const DOCKERFILE = /^(?:Dockerfile(?:\.[\w.-]+)?|[\w.-]+\.Dockerfile|Containerfi
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|x{3,}|\*{3,})$/i;
+const VARIABLE = /\$/;
+const VARIABLES = /\$(?:(\w+)|\{(\w+)[^}]*\})/g;
 const MAX = 1024 * 1024;
 const ARG_SECRET = [['SECRET'], ['SECRETS'], ['PASSWORD'], ['PASSWD'], ['PRIVATE', 'KEY'], ['TOKEN'], ['API', 'KEY'], ['APIKEY'], ['ACCESS', 'KEY'], ['CREDENTIAL'], ['CREDENTIALS'], ['DATABASE', 'URL']];
 const ARG_SAFE = ['PUBLISHABLE', 'ANON', 'PUBLIC'];
@@ -147,6 +149,18 @@ function covers(source, path) {
   return false;
 }
 
+// COPY .env.$APP_ENV .env: 'yes' when it is an environment file whatever the
+// variable holds, 'unnamed' when it may be an example, null when nothing says so.
+function envByVariable(source, dest, before) {
+  const name = posix.basename(clean(source));
+  const filled = name.replace(VARIABLES, (whole, a, b) => {
+    const set = before.findLast((o) => /^(?:ARG|ENV)$/.test(o.op) && new RegExp(`(?:^|\\s)${a ?? b}=`).test(o.args));
+    return set?.args.match(new RegExp(`(?:^|\\s)${a ?? b}=["']?([\\w.-]+)`))?.[1] ?? 'x';
+  });
+  if (/^\.env\b/.test(name) && isEnvFile(filled)) return EXAMPLE.test(filled) ? 'unnamed' : 'yes';
+  return isEnvFile(posix.basename(clean(dest))) && !EXAMPLE.test(dest) && !EXAMPLE.test(name) ? 'unnamed' : null;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -199,11 +213,18 @@ export function run(root) {
       });
       for (const op of ops) {
         if (op.op === 'COPY' || op.op === 'ADD') {
-          const { flags, sources } = copyArgs(op.args);
+          const { flags, sources, dest } = copyArgs(op.args);
           if (flags.from) continue;
           const excluded = (flags.exclude ?? []).map((p) => globMatcher(clean(p)));
           const named = sources.filter((s) => isEnvFile(posix.basename(clean(s))) && !EXAMPLE.test(s));
           const taken = new Map(named.map((s) => [clean(s), 'yes']));
+          for (const s of sources.filter((x) => VARIABLE.test(x))) {
+            const says = envByVariable(s, sources.length === 1 ? dest : '', ops.slice(0, ops.indexOf(op)));
+            const ships = says && stages.file(op, clean(s), clean(s));
+            if (!says || ships === 'no' && proved({ check: COPIES_ENV, file, line: op.line }, 'only the last stage is shipped, and it takes nothing from this copy', { file, line: ops.findLast((o) => o.op === 'FROM')?.line })) continue;
+            named.push(s);
+            taken.set(clean(s), ships === 'yes' ? says : ships);
+          }
           for (const env of envFiles) {
             if (taken.has(env) || ignored(env) || excluded.some((x) => x(env))) continue;
             const by = sources.filter((s) => covers(s, env)).map((s) => stages.file(op, clean(s), env));
@@ -232,7 +253,7 @@ export function run(root) {
                 fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
               }, file),
             });
-            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? f : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
+            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? f : ships === 'unnamed' ? byHand(f, 'which file it is depends on a variable of the build, and it may be an example') : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
           }
         }
       }

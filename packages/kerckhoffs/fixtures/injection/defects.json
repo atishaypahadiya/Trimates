@@ -115,14 +115,6 @@
       }
     },
     {
-      "id": "x34-02",
-      "title": "A redirect checked to stay on the site",
-      "where": {
-        "file": "server.js",
-        "line": 33
-      }
-    },
-    {
       "id": "x33-01",
       "title": "Clearing a list",
       "where": {
@@ -176,6 +168,18 @@
       "where": {
         "file": "src/Card.jsx",
         "line": 10
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "x34-02",
+      "check": "unsafe-url-scheme",
+      "title": "Check by hand: a redirect whose origin is compared after it was resolved against this site. https:evil.example then counts as a path of the site, and a page that is served over http sends the visitor to evil.example",
+      "severity": "info",
+      "where": {
+        "file": "server.js",
+        "line": 33
       }
     }
   ]

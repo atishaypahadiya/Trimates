@@ -27,6 +27,7 @@
     "test:version": "node scripts/version-test.js",
     "test:skill": "node scripts/skill-test.js",
     "test:fast": "node scripts/fast-test.js",
+    "test:seen": "node scripts/seen-test.js",
     "test:fix": "node scripts/fix-test.js",
     "test:frozen": "node scripts/frozen-test.js",
     "test:sweep": "node scripts/sweep-test.js",
