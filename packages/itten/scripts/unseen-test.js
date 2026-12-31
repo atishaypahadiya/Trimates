@@ -35,6 +35,9 @@ export async function run({ quiet = true } = {}) {
         if (ok || f.check === 'typefaces') fails.push(`${name}: ${f.check} at ${ok?.sel ?? 'the page'}: ${f.message}`);
       }
     }
+    // An address that answers data is no page: the browser draws a viewer of its own round it.
+    const data = await inspect(`http://127.0.0.1:${port}/package.json`, { quiet, out: join(ROOT, 'dist', 'fixtures', 'unseen-data'), widths: [1280], keyWidths: [1280], engines: [], engineWidths: [], workers: 1, timings: false, aroundBreakpoints: false });
+    if (data.status !== 'refused' || !/application\/json/.test(data.reason ?? '')) fails.push(`an address that answers JSON: ${data.status}, ${data.reason ?? 'no reason'}`);
   } finally {
     server.close();
   }

@@ -854,6 +854,8 @@ async function pool(jobs, order, n, work) {
 // error that may pass (5xx, 408, 425, 429): nothing can be judged now, and
 // trying again may work. The run is refused and blocked; the command exits 75.
 export class Blocked extends Error {}
+// The address answered with something that is no web page, such as JSON: what is drawn then is the browser's.
+class NoPage extends Error {}
 const TEMPORARY = (status) => status >= 500 || [408, 425, 429].includes(status);
 // page.goto for the run's first load, with those failures as Blocked.
 async function firstLoad(page, url, opts) {
@@ -864,13 +866,15 @@ async function firstLoad(page, url, opts) {
     throw e;
   }
   if (res && TEMPORARY(res.status())) throw new Blocked(`the page answered HTTP ${res.status()}`);
+  const type = await page.evaluate(() => document.contentType).catch(() => null);
+  if (type && !/^(text\/html|application\/xhtml\+xml|image\/svg\+xml)$/.test(type)) throw new NoPage(`the address answered ${type}, not a web page`);
   return res;
 }
 
 export async function inspect(url, o = {}) {
   try { return await inspectRun(url, o); } catch (e) {
-    if (!(e instanceof Blocked)) throw e;
-    const report = { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
+    if (!(e instanceof Blocked) && !(e instanceof NoPage)) throw e;
+    const report = e instanceof NoPage ? refusedReport(url, `${e.message}; nothing was judged`) : { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
     if (o.out && !o.shard) { mkdirSync(resolve(o.out), { recursive: true }); writeFileSync(join(resolve(o.out), 'report.json'), JSON.stringify(report, null, 2)); }
     return report;
   }
