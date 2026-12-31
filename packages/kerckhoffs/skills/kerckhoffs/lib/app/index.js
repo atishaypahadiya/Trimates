@@ -336,7 +336,7 @@ function read(root) {
   // A file that uses the framework and gave no route is not an empty app, but
   // for one of NestJS's, whose routes are read at its controllers.
   for (const f of used) if (!result.routes.some((r) => r.framework === f.name) && !unread.some((u) => u.framework === f.name)) {
-    const { file } = own.find((o) => o.frameworks.includes(f) && !(ofNest(o.text) && web.modules.version(o.file, '@nestjs/core'))) ?? {};
+    const { file } = own.find((o) => o.frameworks.includes(f) && !(ofNest(o.text) && web.modules.version(o.file, '@nestjs/core').version)) ?? {};
     if (!file) continue;
     miss(f.name, { file, line: 1, why: `it imports ${f.id}, and no route was found`, whole: true });
   }
