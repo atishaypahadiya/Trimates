@@ -37,7 +37,7 @@
     "prepack": "npm run bundle",
     "pack:check": "node scripts/pack-check.js",
     "test:real": "bash scripts/real-inspectors.sh",
-    "test:vm": "TRIMATES_REAL_VM=1 vitest run src/run/vm.real.test.ts"
+    "test:vm": "TRIMATES_REAL_VM=1 vitest run src/run/vm.real.test.ts src/run/model-starts.real.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
