@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
-import { MAX_SAID, offerIn, offerOf, offersFirst } from './offers.js';
+import { MAX_SAID, offerIn, offersFirst, setApart } from './offers.js';
 
 const edit = (replace: string): ReadyEdit => ({ file: 'api/list.js', line: 1, column: 1, length: 3, replace });
-const found = (rule: string, ready?: ReadyEdit[], over: Partial<Finding> = {}) => ({ inspector: 'erlang' as const, rule, severity: 'medium' as const, file: 'api/list.js', line: 1, message: 'm', ...(ready ? { ready } : {}), ...over });
-const OFFER = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', may: [{ route: 'GET /list', part: 'body' as const }] };
+const found = (rule: string, ready?: ReadyEdit[], over: Partial<Finding> = {}): Finding => ({ rule, severity: 'medium' as const, file: 'api/list.js', line: 1, message: 'm', ...(ready ? { ready } : {}), ...over });
+const OFFER = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', may: [{ route: 'GET /list', part: 'body' as const }], edits: [edit('x')] };
+const offerOf = (f: ReturnType<typeof found>) => setApart(f).offer;
 
 describe('an offer a check hands over', () => {
   it('is read whole, or refused with why', () => {
@@ -18,7 +19,9 @@ describe('an offer a check hands over', () => {
       [{ ...OFFER, changes: 'two\nlines' }, 'it does not say what changes for the users in one short line'],
       [{ ...OFFER, why: 'x'.repeat(MAX_SAID + 1) }, 'it does not say why in one short line'],
       [{ ...OFFER, why: 'turned \u202e round' }, 'it does not say why in one short line'],
-      [{ changes: 'a', why: 'b' }, 'it does not say which answers it may alter'],
+      [{ ...OFFER, may: undefined }, 'it does not say which answers it may alter'],
+      [{ ...OFFER, edits: [] }, 'it brings no edits Trimates can read'],
+      [{ ...OFFER, edits: undefined }, 'it brings no edits Trimates can read'],
       [{ ...OFFER, may: [{ route: 'GET /list', part: 'everything' }] }, 'it does not say which answers it may alter'],
     ] as const)
       expect(offerIn(bad), JSON.stringify(bad)).toEqual({ refused: expect.stringContaining(why) });
@@ -31,6 +34,7 @@ describe('an edit of a tool that changes what users get', () => {
       changes: 'A list shows at most 200 rows, and 50 when no number is asked for.',
       why: 'One request can ask for the whole table, which is slow for everyone.',
       may: [],
+      edits: [edit('Math.min(Math.max(Number(req.query.n) || 50, 1), 200)')],
     });
     expect(offerOf(found('memory-growth', [edit('\n  if (seen.size > 10_000) seen.delete(seen.keys().next().value);')]))!.changes).toContain('10,000 entries');
     expect(offerOf(found('retry-policy', [edit('2')]))!.changes).toContain('after 3 attempts');
@@ -41,17 +45,17 @@ describe('an edit of a tool that changes what users get', () => {
     for (const rule of ['unbounded-query', 'memory-growth']) expect(offerOf(found(rule, [edit('other(1)')])), rule).toBeDefined();
   });
 
-  it('is none where users get the same, where there are no edits, or where another tool has a check of that name', () => {
+  it('is none where users get the same, or where there are no edits', () => {
     expect(offerOf(found('per-row-writes', [edit('await db.row.createMany({ data: rows });')]))).toBeUndefined();
     expect(offerOf(found('retry-policy', [edit('exponentialDelay')]))).toBeUndefined();
     expect(offerOf(found('blocking-work', [edit('await x')]))).toBeUndefined();
     expect(offerOf(found('unbounded-query'))).toBeUndefined();
-    expect(offerOf({ ...found('unbounded-query', [edit('x')]), inspector: 'itten' })).toBeUndefined();
+    const fix = found('blocking-work', [edit('await x')]);
+    expect(setApart(fix)).toEqual(fix);
   });
 
-  it('gives way to what a check said of it', () => {
-    expect(offerOf(found('unbounded-query', [edit('x')], { offer: OFFER }))).toEqual(OFFER);
-    expect(offerOf(found('nosniff', undefined, { offer: OFFER }))).toBeUndefined();
+  it('stands apart from the edits of a fix, where nothing that puts those in can reach it', () => {
+    expect(setApart(found('unbounded-query', [edit('x')]))).not.toHaveProperty('ready');
   });
 
   it('is said in one short line each', () => {

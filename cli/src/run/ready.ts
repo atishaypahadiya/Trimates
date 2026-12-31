@@ -59,7 +59,8 @@ function placesOf(text: string, lines: string): number[] {
 }
 
 // Each finding with what its edits stand on, read from the commit the inspector read and never from a folder that can
-// have changed since. rel is the inspected folder in the repository. One whose place is not in the commit loses its edits.
+// have changed since. rel is the inspected folder in the repository. One whose place is not in the commit loses its edits, and an
+// offer with them.
 export function readBeside(findings: Finding[], files: CommitFiles, rel: string): Finding[] {
   const inRepo = (path: string) => (rel ? `${rel}/${path}` : path);
   const beside = (e: ReadyEdit): ReadyEdit | undefined => {
@@ -75,9 +76,9 @@ export function readBeside(findings: Finding[], files: CommitFiles, rel: string)
     // A blank line has nothing to be known by once it has moved.
     return { ...e, was: { digest, lines, ...(lines.trim() && placesOf(text, lines).length === 1 ? { once: true as const } : {}) } };
   };
-  return findings.map(({ ready, ...f }) => {
-    const edits = editsOf(ready?.map(beside));
-    return edits ? { ...f, ready: edits } : f;
+  return findings.map(({ ready, offer, ...f }) => {
+    const [edits, offered] = [ready, offer?.edits].map((list) => editsOf(list?.map(beside)));
+    return { ...f, ...(edits ? { ready: edits } : {}), ...(offer && offered ? { offer: { ...offer, edits: offered } } : {}) };
   });
 }
 

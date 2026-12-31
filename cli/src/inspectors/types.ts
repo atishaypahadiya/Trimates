@@ -38,12 +38,13 @@ export type Finding = {
   cause?: { file: string; line: number };
   // The inspector's own edits that mend it: all of them go in, or none.
   ready?: ReadyEdit[];
-  // Its edits change what the app's users see or can do, so they go in only when the person takes them.
+  // Edits that change what the app's users see or can do, which go in only when the person takes them. They are never in
+  // ready, so that nothing which puts those in can reach them.
   offer?: Offer;
 };
 
 // changes: what is different for a user. may: the parts of the answers it is declared to alter.
-export type Offer = { changes: string; why: string; may: Beside[] };
+export type Offer = { changes: string; why: string; may: Beside[]; edits: ReadyEdit[] };
 
 // What works but is done in a riskier way, or is not there at all, is never called a hole.
 export const SORTS = ['hole', 'crash', 'slow', 'riskier', 'missing', 'stray'] as const;

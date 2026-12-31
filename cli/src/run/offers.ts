@@ -1,6 +1,5 @@
-import { only, textsOf } from '../inspectors/ready.js';
+import { editsOf, only, textsOf } from '../inspectors/ready.js';
 import { type Finding, type Offer, SEVERITIES, SORTS } from '../inspectors/types.js';
-import type { Inspector } from '../ui/theme.js';
 import { isBeside } from './control.js';
 
 // An offer is a change to what the app's users see or can do, so it goes in only on the person's word, one by one. It
@@ -20,13 +19,15 @@ const lineOf = (v: unknown, what: string): string | { refused: string } => {
 // Words of a check, which may be a model's: they are shown to the person as its words, and to no model as an instruction.
 export function offerIn(v: unknown): { offer: Offer } | { refused: string } {
   const o = (v && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
-  if (!Object.keys(o).length || !only(o, ['changes', 'why', 'may'])) return { refused: 'it could not be read' };
+  if (!Object.keys(o).length || !only(o, ['changes', 'why', 'may', 'edits'])) return { refused: 'it could not be read' };
   const changes = lineOf(o.changes, 'what changes for the users');
   if (typeof changes !== 'string') return changes;
   const why = lineOf(o.why, 'why');
   if (typeof why !== 'string') return why;
   if (!Array.isArray(o.may) || o.may.length > MAX_MAY || !o.may.every(isBeside)) return { refused: 'it does not say which answers it may alter' };
-  return { offer: { changes, why, may: o.may.map(({ route, part }) => ({ route, part })) } };
+  const edits = editsOf(o.edits);
+  if (!edits) return { refused: 'it brings no edits Trimates can read' };
+  return { offer: { changes, why, may: o.may.map(({ route, part }) => ({ route, part })), edits } };
 }
 
 type Words = { changes: string; why: string };
@@ -46,13 +47,13 @@ const LISTED: Record<string, (text: string) => Words | undefined> = {
   'retry-policy': (text) => (/^\d$/.test(text) ? { changes: `When a service the app calls fails, users get an error after ${Number(text) + 1} attempts instead of waiting on.`, why: 'It is called again without end, which keeps people waiting and the app busy.' } : undefined),
   'per-row-writes': (text) => (/\.(?:updateMany|deleteMany)\(/.test(text) ? { changes: 'Changing or deleting something that is already gone no longer gives an error.', why: 'One statement takes the place of one for every row, so it stays fast as the rows grow.' } : undefined),
 };
-export const LISTS_OFFERS: ReadonlySet<Inspector> = new Set<Inspector>(['erlang']);
 
-export function offerOf(f: Finding & { inspector: Inspector }): Offer | undefined {
-  if (!f.ready?.length) return undefined;
-  if (f.offer) return f.offer;
-  const words = f.inspector === 'erlang' && Object.hasOwn(LISTED, f.rule) ? LISTED[f.rule]!(f.ready.map((e) => ('file' in e ? e.replace : textsOf([e]).join('\n'))).join('\n')) : undefined;
-  return words && { ...words, may: [] };
+// Done as Erlang's report is read, so that what is on the list is never seen among the edits of a fix.
+export function setApart<F extends Finding>(f: F): F {
+  if (!f.ready || !Object.hasOwn(LISTED, f.rule)) return f;
+  const { ready, ...rest } = f;
+  const words = LISTED[f.rule]!(ready.map((e) => ('file' in e ? e.replace : textsOf([e]).join('\n'))).join('\n'));
+  return words ? ({ ...rest, offer: { ...words, may: [], edits: ready } } as unknown as F) : f;
 }
 
 // What a user feels first is the order the sorts stand in; one of no sort comes last.

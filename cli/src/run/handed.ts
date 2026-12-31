@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { editsOf, isPath, only, textsOf } from '../inspectors/ready.js';
-import { ASKERS, COUNTED, type Finding, MEASURED, MUST, type Must, SEVERITIES, type Severity, type Shown, SORTS, type Sort } from '../inspectors/types.js';
+import { ASKERS, COUNTED, type Finding, MEASURED, MUST, type Must, type Offer, SEVERITIES, type Severity, type Shown, SORTS, type Sort } from '../inspectors/types.js';
 import { redact } from '../sandbox/launch.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -16,8 +16,8 @@ import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './r
 // so it is read as strictly as a VM's answer: a finding with anything in it that is not known is left out, and counted.
 // It says nothing of proof: the run proves each finding again in a VM of its own, and what was seen and the edits only
 // guide the fix. One it cannot prove again is treated as found by reading, and never called proved. plan: the requests that
-// showed it, from which its lock is made once it is mended; it is held to all a plan in a lock is held to. offer: its edits
-// change what the app's users get. Where that does not read, the edits are left out with it: they would go in as a fix.
+// showed it, from which its lock is made once it is mended; it is held to all a plan in a lock is held to. offer: edits that
+// change what the app's users get, never among ready. One that is refused takes every edit of its finding with it.
 
 const FORMAT = 'trimates-handed/1';
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -82,6 +82,13 @@ function planText(v: unknown): string | undefined {
   return JSON.stringify(plan);
 }
 
+const offerTexts = (o: Offer) => [o.changes, o.why, ...o.may.map((b) => b.route), ...textsOf(o.edits)];
+function offerOf(v: unknown, f: HandedFinding): { offer: Offer } | { refused: string } {
+  if (f.ready) return { refused: 'it brings edits of a fix too, so which are offered cannot be told' };
+  const read = offerIn(v);
+  return 'refused' in read || readyOf(read.offer.edits) ? read : { refused: 'what stood where its edits go is not known' };
+}
+
 function findingOf(v: unknown): HandedFinding | undefined {
   const f = obj(v);
   const [rule, file] = [said(f.rule, 200), said(f.file, 500)];
@@ -118,14 +125,15 @@ export function writeHanded(home: string, id: string, found: { commit: string; r
   if (!COMMIT.test(found.commit) || !files) return { error: `${oneLine(found.commit).slice(0, 40)} is not a commit git could read` };
   const clean = (s: string) => redact(hide(s), env);
   // A check that did not run is no finding to mend.
-  const problems = found.findings.filter((f) => !(f as Finding).notRun);
+  // Edits beside an offer may be the offered ones, so they are not written as those of a fix.
+  const problems = found.findings.filter((f) => !(f as Finding).notRun).map(({ ready, ...f }) => (ready && !f.offer ? { ...f, ready } : f));
   const besides = readBeside(problems, files, found.rel) as HandedFinding[];
   const findings = besides.flatMap((f) => {
     const { inspector, severity, line, look, sort, shown, cause, ready, offer } = f;
     const routes = f.routes?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
     const found = findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}) });
     const plan = found && planText(f.plan);
-    return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}), ...(offer ? { offer: { ...offer, changes: clean(offer.changes), why: clean(offer.why) } } : {}) }] : [];
+    return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}), ...(offer && offerTexts(offer).every((t) => clean(t) === t) ? { offer: { changes: offer.changes, why: offer.why, may: offer.may.map(({ route, part }) => ({ route, part })), edits: offer.edits } } : {}) }] : [];
   }).slice(0, MAX_FINDINGS);
   const error = writePrivate(home, id, 'handed.json', JSON.stringify({ format: FORMAT, commit: found.commit, rel: found.rel, findings }));
   return error ? { error } : { written: findings.length, dropped: problems.length - findings.length };
@@ -159,7 +167,7 @@ export async function readHanded(home: string, id: string, commit: string, rel: 
     const plan = given === undefined ? undefined : isCheck(f.rule) ? await lockedPlan(given, f.rule) : { refused: 'its check has no plain name' };
     if (plan && 'refused' in plan) plansRefused.push({ rule: f.rule, file: f.file, why: plan.refused });
     const whole: HandedFinding = plan && 'plan' in plan ? { ...f, plan: plan.plan } : f;
-    const said = obj(v).offer === undefined ? undefined : f.ready ? offerIn(obj(v).offer) : { refused: 'it brings no edits' };
+    const said = obj(v).offer === undefined ? undefined : offerOf(obj(v).offer, f);
     if (said && 'refused' in said) {
       offersRefused.push({ rule: f.rule, file: f.file, why: said.refused });
       const { ready: _, ...left } = whole;
