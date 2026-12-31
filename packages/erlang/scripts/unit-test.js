@@ -1966,6 +1966,13 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('missing-index: one a query builder looks up by is a problem', said({ 'm/001.sql': sql, 'a.ts': 'export const mine = (db, id) => db.select().from(todos).where(eq(todos.userId, id));\n' }, 'missing-index'), 'warning');
   is('blocking-work: one look at the disk is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.json(fs.existsSync('/x')));\n` }, 'blocking-work'), /^by hand: it touches the disk once/);
   is('blocking-work: one for each of a list is a problem', said({ 'a.js': `${APP}app.post('/a', (q, r) => { for (const f of q.body.files) fs.writeFileSync('/x/' + f.name, f.text); r.end(); });\n` }, 'blocking-work'), 'warning');
+  const few = (body, top = '') => said({ 'a.js': `${APP}${top}app.get('/a', (q, r) => { ${body} });\n` }, 'blocking-work');
+  is('blocking-work: a look at each of two files named in the code is by hand', few("r.json(NAMES.filter((n) => fs.existsSync('/x/' + n)));", "const NAMES = ['a.lock', 'b.lock'];\n"), /^by hand: it touches the disk once/);
+  is('blocking-work: the texts of two files named in the code are by hand', few("r.send(['a.txt', 'b.txt'].filter((n) => n !== q.query.not).map((n) => fs.readFileSync('/x/' + n, 'utf8')).join());"), /^by hand: it touches the disk once/);
+  is('blocking-work: a list that grows is a problem', few("NAMES.push(q.query.n); r.json(NAMES.filter((n) => fs.existsSync('/x/' + n)));", "const NAMES = ['a.lock'];\n"), 'warning');
+  is('blocking-work: a short list for each of a long one is a problem', few("for (const d of fs.readdirSync('/x')) for (const n of ['a', 'b']) if (fs.existsSync(d + n)) r.write(d); r.end();"), /; warning$/);
+  is('blocking-work: every file of a folder read is a problem', few("r.send(fs.readdirSync('/x').map((n) => fs.readFileSync('/x/' + n, 'utf8')).join());"), /; warning$/);
+  is('blocking-work: a hash for each of a short list is a problem', few("r.json(['a', 'b'].map((n) => crypto.scryptSync(q.query.p, n, 64)));", "import crypto from 'node:crypto';\n"), 'warning');
   is('blocking-work: a copy that calls itself is a problem', said({ 'a.js': `${APP}function copy(a, b) { for (const e of fs.readdirSync(a)) copy(a + e, b + e); }\napp.post('/a', (q, r) => { copy('/x', '/y'); r.end(); });\n` }, 'blocking-work'), 'warning');
   const pgApp = "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\n";
   is('unbounded-query: one row for each group is by hand', said({ 'a.js': `${pgApp}app.get('/t', async (q, r) => r.json((await pool.query('select kind, count(*) from notes group by kind')).rows));\n` }, 'unbounded-query'), /^by hand: it gives one row for each group/);

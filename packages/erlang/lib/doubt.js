@@ -3,7 +3,7 @@
 // finding stays in the report as info, with what is left to check by hand.
 
 import { ts } from './program.js';
-import { unwrap, nameOf } from './resolve.js';
+import { unwrap, declOf, nameOf } from './resolve.js';
 import { functionOf, isClient } from './handlers.js';
 import { relOf } from './program.js';
 
@@ -67,14 +67,27 @@ export function looksUp(files, tables, column) {
   return false;
 }
 
-// Whether code runs once for each of many: in a loop, a callback over a list,
-// or a function that calls itself.
+// A list that is written in the code, which no use of the app makes longer.
+function written(cx, e, depth = 0) {
+  const t = unwrap(e);
+  if (!t || depth > 4) return false;
+  if (ts.isArrayLiteralExpression(t)) return t.elements.every((x) => !ts.isSpreadElement(x) || written(cx, x.expression, depth + 1) || /^\(?process\.env\b/.test(x.expression.getText()));
+  if (ts.isConditionalExpression(t)) return written(cx, t.whenTrue, depth + 1) && written(cx, t.whenFalse, depth + 1);
+  if (ts.isCallExpression(t)) { const c = unwrap(t.expression); return ts.isPropertyAccessExpression(c) && ['map', 'filter', 'slice'].includes(c.name.text) && written(cx, c.expression, depth + 1); }
+  if (!ts.isIdentifier(t)) return false;
+  const d = declOf(cx, t)?.decl;
+  if (!d || !ts.isVariableDeclaration(d) || !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) || !d.initializer) return false;
+  return !new RegExp(`\\b${escape(t.text)}\\s*\\.\\s*(?:push|unshift|splice)\\b|\\b${escape(t.text)}\\s*\\[[^\\]]+\\]\\s*=[^=]`).test(d.getSourceFile().text) && written(cx, d.initializer, depth + 1);
+}
+
+// Whether code runs once for each of many: in a loop, a callback over a list
+// that is not written in the code, or a function that calls itself.
 const EACH = new Set(['map', 'forEach', 'filter', 'flatMap', 'reduce', 'some', 'every', 'find', 'findIndex', 'sort']);
 export function repeated(cx, node) {
   for (let n = node, p = node.parent; p; n = p, p = p.parent) {
-    if ((ts.isForStatement(p) || ts.isForOfStatement(p) || ts.isForInStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p)) && p.statement === n) return true;
+    if ((ts.isForStatement(p) || ts.isForOfStatement(p) || ts.isForInStatement(p) || ts.isWhileStatement(p) || ts.isDoStatement(p)) && p.statement === n) { if (ts.isForOfStatement(p) && written(cx, p.expression)) continue; return true; }
     if (!ts.isFunctionLike(n)) continue;
-    if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(unwrap(p.expression)) && EACH.has(unwrap(p.expression).name.text)) return true;
+    if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(unwrap(p.expression)) && EACH.has(unwrap(p.expression).name.text)) { if (written(cx, unwrap(p.expression).expression)) continue; return true; }
     let self = false;
     const visit = (x) => { if (self) return; if (ts.isCallExpression(x) && functionOf(cx, x.expression) === n) self = true; ts.forEachChild(x, visit); };
     if (n.body) visit(n.body);
