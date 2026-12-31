@@ -273,7 +273,7 @@ function didLine(part: PartResult, reads: string | undefined): string | undefine
   if (part.inspector === 'itten') return `Measured ${printable(reads)} on phone, tablet and desktop widths. No other page was opened.`;
   if (part.inspector === 'erlang') return `Read ${printable(reads)}. No load was sent to the app.`;
   const tried = part.findings.some((f) => f.proof.state !== 'couldnt-test' || f.fix);
-  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.${part.routesSeen !== undefined ? ` ${routesSaid(part.routesSeen)}` : ''}`;
+  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.${part.routesSeen !== undefined ? ` ${routesSaid(part.routesSeen, part.routesFollowed)}` : ''}`;
 }
 
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {

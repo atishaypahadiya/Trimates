@@ -106,7 +106,7 @@ const clip = (s: string) => (s.length > MESSAGE_CHARS ? `${s.slice(0, MESSAGE_CH
 // What the model hears: the totals, what was left out, then the most severe findings one per line, then how
 // many more.
 export function findingsForModel(name: string, where: string, r: InspectorResult, notes: string[] = []): string {
-  const head = `${name} scanned ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${r.routesSeen !== undefined ? ` ${routesSaid(r.routesSeen)}` : ''}${notes.map((n) => `\n${n}`).join('')}`;
+  const head = `${name} scanned ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${r.routesSeen !== undefined ? ` ${routesSaid(r.routesSeen, r.routesFollowed)}` : ''}${notes.map((n) => `\n${n}`).join('')}`;
   const partial = r.partial ? `\nNot everything could be checked, so silence is not a clean bill: ${r.partial}` : '';
   if (!r.findings.length) return head + partial;
   const sorted = bySeverity(r.findings);

@@ -54,6 +54,11 @@ describe('how many routes Kerckhoffs saw', () => {
     expect(seen({ routes: [] })).toBe(0);
     expect(seen({})).toBeUndefined();
   });
+  it('and how many it followed to the end, or nothing where the numbers cannot be so', () => {
+    const followed = (routesFollowed: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routesFollowed } })) }).routesFollowed;
+    expect(followed({ of: 9, toTheEnd: 7, withDoubt: 2 })).toEqual({ of: 9, toTheEnd: 7, withDoubt: 2 });
+    for (const odd of [undefined, null, 'x', { of: 9 }, { of: 1, toTheEnd: 7, withDoubt: 2 }, { of: 9, toTheEnd: 1, withDoubt: 2 }, { of: 9, toTheEnd: -1, withDoubt: -2 }]) expect(followed(odd)).toBeUndefined();
+  });
 });
 
 describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {

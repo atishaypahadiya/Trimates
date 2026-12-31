@@ -167,6 +167,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
+    // Only where an app is followed is it known where the reading of a route stopped.
+    const ends = new Map();
+    for (const r of apps(root).routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }
+    const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
+    if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
     // Written in the code, and at no address a caller could ask.
     const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
     if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
