@@ -242,10 +242,10 @@ describe('start_run', { timeout: 30_000 }, () => {
   });
 
   it('says in the question and in the report that a page was not looked at, and what to do, when no server is up', async () => {
-    const { ctx, asked, i, k, e } = setup({ itten: {}, files: { 'index.html': '<h1>shop</h1>\n' } });
+    const { ctx, asked, i, k, e } = setup({ itten: {}, files: { 'index.html': '<h1>shop</h1>\n', 'package.json': JSON.stringify({ scripts: { dev: 'vite' } }) } });
     ctx.inspectors!.lsof = async () => '';
     const { outcome } = await start(ctx, runCommand('/run')!);
-    const why = 'its page was not looked at, since no server of this project is running. Start your dev server, then type /run again';
+    const why = 'its page was not looked at, since no server of this project is running. Start it with npm run dev, then type /run again';
     expect(Object.fromEntries(asked[0]!.facts!)["Can't"]).toContain(why);
     expect([k, e, i].map((x) => x!.calls().length)).toEqual([1, 1, 0]);
     expect(outcome.run!.parts[2]).toEqual({ inspector: 'itten', findings: [], couldntTest: why });

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { extname, relative, sep } from 'node:path';
+import { oneLine } from '../tools/paths.js';
 
 // The page of a project for Itten, when the person gave no address: a server of theirs that is already running from
 // this project's folder. Nothing is asked of any server here, since the run has not been agreed to yet, so where more
@@ -63,8 +64,32 @@ const NOT_SERVED = /(?:^|\/)(?:__tests__|__mocks__|tests?|spec|fixtures?|e2e|doc
 // Whether a project has something a browser would show. files: its files, from its top.
 export const hasPage = (files: readonly string[]): boolean => files.some((f) => PAGES.has(extname(f).toLowerCase()) && !NOT_SERVED.test(f) && !/\.(?:test|spec|stories)\.\w+$/.test(f));
 
+// A project's files, from its top, and the text of one.
+export type ProjectFiles = { files: readonly string[]; read: (file: string) => string | undefined };
+const DEV_SCRIPTS = ['dev', 'develop', 'start:dev', 'serve', 'start'];
+const LOCKS: [string, string][] = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']];
+// The command that serves the page while it is worked on, by the project's own scripts; the part nearest the top first.
+export function devCommand({ files, read }: ProjectFiles): string | undefined {
+  const has = new Set(files);
+  const within = (dir: string) => (dir ? files.filter((f) => f.startsWith(`${dir}/`)) : files);
+  const dirs = files.filter((f) => /(?:^|\/)package\.json$/.test(f) && !NOT_SERVED.test(f)).map((f) => f.slice(0, -'package.json'.length).replace(/\/$/, '')).sort((a, b) => (a ? a.split('/').length : 0) - (b ? b.split('/').length : 0) || (a < b ? -1 : 1));
+  for (const dir of dirs.slice(0, 100)) {
+    if (!hasPage(within(dir))) continue;
+    let scripts: Record<string, unknown> = {};
+    try {
+      scripts = (JSON.parse(read(dir ? `${dir}/package.json` : 'package.json') ?? '{}') as { scripts?: Record<string, unknown> }).scripts ?? {};
+    } catch {}
+    const script = DEV_SCRIPTS.find((s) => typeof scripts[s] === 'string' && scripts[s] !== '');
+    if (!script) continue;
+    const pm = LOCKS.find(([lock]) => (dir && has.has(`${dir}/${lock}`)) || has.has(lock))?.[1] ?? 'npm';
+    return `${pm} run ${script}${dir ? ` in ${oneLine(dir)}` : ''}`;
+  }
+  return undefined;
+}
+
 export type PageFound = { url: string } | { nothing: string } | { cannot: string };
-export async function pageFor(folder: string, files: readonly string[] | undefined, signal: AbortSignal, ask?: Lsof): Promise<PageFound> {
+export async function pageFor(folder: string, project: ProjectFiles | undefined, signal: AbortSignal, ask?: Lsof): Promise<PageFound> {
+  const files = project?.files;
   if (files && !hasPage(files)) return { nothing: 'this project has no page to look at' };
   const up = await serversIn(folder, signal, ask);
   // A server in a folder with no page of its own, as an api beside a web app, is not the one to look at.
@@ -72,6 +97,7 @@ export async function pageFor(folder: string, files: readonly string[] | undefin
   const these = shows.length ? shows : up;
   const at = (s: Listening) => `http://localhost:${s.port}/`;
   if (these.length === 1) return { url: at(these[0]!) };
-  if (!these.length) return { cannot: 'its page was not looked at, since no server of this project is running. Start your dev server, then type /run again' };
-  return { cannot: `its page was not looked at, since ${these.length} servers of this project are running (${these.slice(0, 4).map(at).join(', ')}${these.length > 4 ? ', …' : ''}). Type /run and the address of the one that shows the page` };
+  const command = project && devCommand(project);
+  if (!these.length) return { cannot: `its page was not looked at, since no server of this project is running. Start ${command ? `it with ${command}` : 'your dev server'}, then type /run again` };
+  return { cannot: `its page was not looked at, since ${these.length} servers of this project are running (${these.slice(0, 4).map(at).join(', ')}${these.length > 4 ? ', …' : ''}). Type /run ${at(these[0]!)}, or whichever shows the page` };
 }

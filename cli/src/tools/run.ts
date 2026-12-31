@@ -15,7 +15,7 @@ import { commitMessage, fixLoop, type FixResult, type FixSteps, MAX_VMS, type Po
 import { type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
-import { pageFor } from '../run/dev-server.js';
+import { pageFor, type ProjectFiles } from '../run/dev-server.js';
 import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
 import { routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
@@ -94,12 +94,14 @@ async function partsFor(requested: Inspector[], given: string | undefined, targe
   );
 }
 
-// The files of the last commit in this folder, from its top; none known where there is no commit to read.
-function filesIn(target: string, home: string): string[] | undefined {
+// The last commit's files in this folder, from its top; none known where there is no commit to read.
+function filesIn(target: string, home: string): ProjectFiles | undefined {
   const state = probeRepo(target, home);
   if (state.kind !== 'git' || state.head === null) return undefined;
+  const at = commitFiles(real(state.root), state.head);
   const top = relative(real(state.root), target);
-  return commitFiles(real(state.root), state.head)?.files.flatMap((f) => (!top ? [f] : f.startsWith(`${top}/`) ? [f.slice(top.length + 1)] : []));
+  if (!at || !top) return at;
+  return { files: at.files.flatMap((f) => (f.startsWith(`${top}/`) ? [f.slice(top.length + 1)] : [])), read: (f) => at.read(`${top}/${f}`) };
 }
 
 // launch.sh's own defaults, which Trimates leaves as they are; vmrun.test holds the two together.
