@@ -6,7 +6,7 @@
 import { posix } from 'node:path';
 
 const IMPORTED = /(?:\bfrom|\bimport|\brequire(?:\.resolve)?)\s*\(?\s*(['"`])[^'"`\n]+\1/g;
-const STRING = /(['"`])((?:\$\{[^}'"`]*\}|[^'"`\s])+)\1/g;
+const STRING = /(['"`])((?:\$\{[^}'"`]*\}|\$(?!\{)|[^'"`\s$])+)\1/g;
 const CODE = /\.[cm]?[jt]sx?$/;
 // What these name is compiled, linted, tested or watched, and not loaded.
 const TOOL = /(?:^|\/)\.?(?:eslint|tailwind|postcss|vitest|jest|playwright|prettier|babel|stylelint|cypress|tsup|uno|lint-?staged)[\w.-]*\.[cm]?[jt]s(?:on)?$/;

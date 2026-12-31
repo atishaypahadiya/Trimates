@@ -8,6 +8,7 @@ import { join, posix } from 'node:path';
 import { walk } from './env.js';
 import { jsFiles } from './routes.js';
 import { decode } from './isolate.js';
+import { namedIn, SETTINGS } from './named.js';
 
 const IMPORT = /(?:\bfrom|\bimport|\brequire(?:\.resolve)?)\s*\(?\s*['"`]([^'"`\n]+)['"`]/g;
 const STARTS = /\b(?:listen|serve|createServer)\s*\(|\bexport\s+default\b/;
@@ -53,8 +54,11 @@ export function loadsOf(root) {
     // An alias is not resolved: any file of that name counts.
     for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
   }
-  const packages = walk(root, (n) => n === 'package.json').flatMap((f) => { try { return [JSON.parse(text(f))]; } catch { return []; } });
-  return { texts, importers, packages, made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
+  const homes = walk(root, (n) => n === 'package.json');
+  const packages = homes.flatMap((f) => { try { return [JSON.parse(text(f))]; } catch { return []; } });
+  const beside = new Set(homes.map((f) => posix.dirname(f)));
+  const settings = walk(root, SETTINGS).filter((f) => beside.has(posix.dirname(f))).map(text);
+  return { texts, importers, packages, named: namedIn({ texts, settings, packages }), made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
 }
 
 // What may name a file and is no program: a page with a script of its own, and
@@ -78,6 +82,7 @@ export function unloaded(root, { servers = false } = {}) {
       const dir = posix.basename(posix.dirname(f));
       const named = quoted(posix.basename(stem(f)));
       if (BY_PLACE.test(f) || (servers ? /\bexport\s+default\b/ : STARTS).test(text) || known.made.some((loads) => loads(f))) return false;
+      if (known.named(f)) return false;
       if (known.manifests.some((t) => t === null || new RegExp(`(?<![\\w-])${named}(?![\\w-])`).test(t))) return false;
       if (known.loaders.some((t) => new RegExp(`['"\`/]${quoted(dir)}['"\`/]`).test(t))) return false;
       if (servers) {
