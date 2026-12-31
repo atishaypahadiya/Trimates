@@ -17,7 +17,8 @@ import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
-import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf } from '../run/full-strength.js';
+import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { changesNamed, LIMITS, receiverOf, startQuestion, startRounds } from '../run/model-start.js';
 import { type Ask, type Attempted, type Budget, type Failed, MAX_TRIES, type ModelFiles, nextTries, PROPOSAL_MINUTES, SAID, type Tried, type TryRecipe, withinBudget } from '../run/recipe-model.js';
@@ -155,7 +156,7 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
   return first!.how === 'rules' ? proving : startedWith(proving, first!);
 }
 
-export const standInSaid = (p: Proving): string[] => (p.recipe?.store ? [`${p.app?.label ?? 'The app'} kept its files in a stand-in Trimates runs in the VM, not in the project's own store, so what was seen on a route that may use it is to check by hand.`] : []);
+export const standInSaid = (p: Proving): string[] => [...(p.recipe?.store ? [`${p.app?.label ?? 'The app'} kept its files in a stand-in Trimates runs in the VM, not in the project's own store, so what was seen on a route that may use it is to check by hand.`] : []), ...(p.recipe?.mail ? [`${p.app?.label ?? 'The app'} sent its mail to a stand-in Trimates runs in the VM, which passes none on, so what was seen on a route that may use it is to check by hand.`] : [])];
 
 export const fontsSaid = (p: Proving): string[] => (p.fonts ? [`${p.app?.label ? `${p.app.label}: the` : 'The'} build in the VM got made-up answers in place of Google Fonts, so text there is drawn in a fallback font.`] : []);
 
@@ -526,7 +527,7 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   // Another app of the repository answers nothing here, whatever its code reads.
   const others = (proving.app?.beside ?? []).filter((d) => d && d !== dir && !dir.startsWith(`${d}/`));
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
-  return { ours, production, given, doubts: doubtsOf(ours, dir, given) };
+  return { ours, production, given, doubts: [...doubtsOf(ours, dir, given), ...(proving.recipe ? maybeUnset(ours, dir, secretsOf(proving.recipe, added)) : [])] };
 }
 function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string, rel: string): Held {
   const files = commitFiles(wt.path, copy.head);
