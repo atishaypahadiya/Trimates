@@ -2,6 +2,8 @@
 // nothing in the code shows that a request pays for it, or that it grows. The
 // finding stays in the report as info, with what is left to check by hand.
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { ts } from './program.js';
 import { unwrap, declOf, nameOf } from './resolve.js';
 import { functionOf, isClient } from './handlers.js';
@@ -33,6 +35,28 @@ export function notServed(cx, rel, H) {
   if (isClient(sf) || /\.(?:vue|svelte)$/.test(rel) || /(?:^|\/)(?:hooks|components|stores?|composables|client|frontend|public)\//.test(rel) && !H.handlers.some((h) => relOf(h.fn.getSourceFile().fileName) === rel)) return 'code of the browser\'s';
   if (/\bfrom\s+['"](?:react-dom|react-native|expo[\w-]*|@tanstack\/react-query|swr|zustand)\b|\b(?:use(?:State|Effect|Query|Mutation)|localStorage\.|document\.|window\.)/.test(sf.text)) return 'code of the browser\'s';
   return null;
+}
+
+const PAGES = /^(?:react-dom|vue|svelte|preact|solid-js|@angular\/core|wxt|plasmo)$/;
+// What may run it on a server: a framework that serves, or renders pages there.
+const SERVES = /^(?:next|nuxt|express|fastify|hono|koa|h3|astro|@nestjs\/core|@sveltejs\/kit|@remix-run\/.*|@react-router\/(?:node|serve|dev)|@tanstack\/(?:react|solid)-start|@angular\/ssr|@solidjs\/start|@trpc\/server|vike|waku)$/;
+// Whether a file is of a package that makes pages for the browser and serves none.
+export function pagesOnly(root, H) {
+  const by = new Map();
+  const nearest = (dir) => {
+    for (let d = dir; ; d = posix.dirname(d)) {
+      const at = join(root, d, 'package.json');
+      if (existsSync(at)) { try { return { dir: d, json: JSON.parse(readFileSync(at, 'utf8')) }; } catch { return null; } }
+      if (d === '.') return null;
+    }
+  };
+  const packageOf = (rel) => { const d = posix.dirname(rel); if (!by.has(d)) by.set(d, nearest(d)); return by.get(d); };
+  const serving = new Set(H.handlers.map((h) => packageOf(relOf(h.fn.getSourceFile().fileName))?.dir));
+  return (rel) => {
+    const p = packageOf(rel);
+    const needs = Object.keys({ ...p?.json.dependencies, ...p?.json.devDependencies });
+    return !!p && !serving.has(p.dir) && needs.some((n) => PAGES.test(n)) && !needs.some((n) => SERVES.test(n));
+  };
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
