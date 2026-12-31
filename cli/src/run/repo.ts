@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, join, posix, resolve, sep } from 'node:path';
+import { PLAIN_FOLDER } from './apps.js';
+import type { CommitFiles } from './commit-files.js';
 import { gitEnv, repoRisk } from '../tools/shell.js';
 
 export type RepoState = { kind: 'none' } | { kind: 'unsafe'; why: string } | { kind: 'git'; root: string; commonDir: string; head: string | null; dirty: boolean };
@@ -128,4 +130,21 @@ export function gitIdentity(root: string, home = homedir()): { name: string; ema
   const name = get('user.name');
   const email = get('user.email');
   return name && email ? { name, email } : undefined;
+}
+
+// The folders .gitmodules names that hold no file in the commit, so are empty wherever a copy of it is made: a commit
+// holds only where a submodule is, and fetching it into the person's own folder puts nothing in the copy.
+export function emptySubmodules(files: Pick<CommitFiles, 'files' | 'read'>): string[] {
+  const paths = [...(files.read('.gitmodules') ?? '').matchAll(/^\s*path\s*=\s*"?([^"\r\n]+?)"?\s*$/gm)].map((m) => posix.normalize(m[1]!).replace(/\/$/, ''));
+  return [...new Set(paths)].filter((p) => PLAIN_FOLDER.test(p) && !p.split('/').includes('..') && !files.files.some((f) => f.startsWith(`${p}/`))).slice(0, 20);
+}
+
+// Which of them what failed names, by its path or by an import that leads into it.
+export function submoduleNamed(empty: string[], said: string, dir: string): string | undefined {
+  const reached = said.split('\n').flatMap((l) => {
+    const from = /^\W*([\w@./-]{1,200}\.[cm]?[jt]sx?)[(:]\d/.exec(l)?.[1];
+    return [...l.matchAll(/['"](\.{1,2}\/[\w@./-]{1,200})['"]/g)].map((m) => posix.join(dir, from ? posix.dirname(from) : '', m[1]!));
+  });
+  const whole = (p: string) => new RegExp(`(?:^|[^\\w.-])${p.replace(/[.\\+*?^$()[\]{}|]/g, '\\$&')}(?![\\w-])`).test(said);
+  return empty.find((p) => reached.some((r) => r === p || r.startsWith(`${p}/`)) || whole(p));
 }

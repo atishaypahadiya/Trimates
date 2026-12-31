@@ -34,8 +34,9 @@ recipe() { jq -r "$1" "$R"; }
 valid_recipe() {
   jq -e 'def folder: (. // "") | type == "string" and test("^[A-Za-z0-9._@/-]*$") and (split("/") | index("..") == null) and (startswith("/") | not);
     def commands: (. // []) | type == "array" and length <= 10 and all(type == "string" and test("^[ -~]{1,300}$"));
+    def forms: (. // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|url|email|number(:[1-9][0-9]{0,8})?|(base64|hex):[1-9][0-9]{0,2}|text:[1-9][0-9]{0,2}(:[A-Za-z][A-Za-z0-9_.-]{0,11})?|(rsa|ec)-(private|public)(-base64)?|vapid-(private|public)|file:(google|key|cert|empty)|folder)$"))));
     # Never a folder the system or Trimates uses.
-    def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
+    def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github|given))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
     and (.mayFail == null or .mayFail == true) and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
     and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql" or . == "mongodb"))
@@ -47,7 +48,7 @@ valid_recipe() {
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
-    and ((.shapes // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|url|email|number(:[1-9][0-9]{0,8})?|(base64|hex):[1-9][0-9]{0,2}|text:[1-9][0-9]{0,2}(:[A-Za-z][A-Za-z0-9_.-]{0,11})?|(rsa|ec)-(private|public)(-base64)?)$")))))
+    and (.shapes | forms) and (.spareShapes | forms)
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
     and (.beside == null or .beside == true)
@@ -142,6 +143,16 @@ dns_closed() {
     [[ $(result_of "$d/$i") == blocked ]] || { echo "guest: probe $i was not refused by the install wall ($(result_of "$d/$i")); not installing" >&2; rm -rf "$d"; return 3; }
   done
   rm -rf "$d"
+}
+
+# A large build needs more than the VM's memory, and the kernel kills it. Allocated and not written: the image on the
+# Mac grows only by what is really swapped, 4 GiB at most, inside the disk the VM has always been given. What of a
+# project's secrets is swapped here is in this image already, in its clone; it is root's alone, and goes with the VM.
+SWAP=/opt/vmrun/swap
+add_swap() {
+  # Closed to others before it holds anything. One half made is taken away: it would only cost the project its disk.
+  { install -m 0600 /dev/null "$SWAP" && fallocate -l 4G "$SWAP" && mkswap "$SWAP" >/dev/null && swapon "$SWAP"; } ||
+    { rm -f "$SWAP"; echo "guest: no swap could be made, so a large build may be stopped for want of memory" >&2; }
 }
 
 provision() {
@@ -518,6 +529,20 @@ example_settings() {
 # Node gives itself half the VM's memory, too little for a large type check; the project's own NODE_OPTIONS win.
 HEAP=NODE_OPTIONS=--max-old-space-size=3072
 
+# A build as the app's user. One that stops at Google Fonts is run once more with answers for the addresses it asked,
+# told by a setting of that build alone: the address stays closed, and nothing is written into the project.
+FONTS=/opt/vmrun/fonts
+building() {
+  local code=0 said=/opt/vmrun/build.log
+  as_app "$@" 2>&1 | (umask 077; tee "$said") || code=$?
+  [[ $code != 0 && $code != 124 ]] && /usr/local/bin/node /opt/vmrun/fonts.mjs "$said" "$FONTS" || { rm -f "$said"; return "$code"; }
+  rm -f "$said"
+  # The Mac leaves out what the build before this line printed: it is not why a later one stops.
+  echo "guest: built again with answers for its fonts"
+  as_app NEXT_FONT_GOOGLE_MOCKED_RESPONSES="$FONTS/answers.js" "$@" || return
+  : > "$OUT/.fonts"
+}
+
 # A package that does not build is not the end: the app may start without it, and says so when it does not.
 # One time limit for them all, so they never hold the VM past its own.
 build_siblings() {
@@ -526,7 +551,7 @@ build_siblings() {
   while IFS=$'\t' read -r dir makes run; do
     [[ ! -e $WORK/$dir/$makes && $left -gt 0 ]] || continue
     from=$SECONDS
-    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
+    building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
     left=$(( left - (SECONDS - from) ))
   # read drops an empty field before a tab, and the root's folder is one.
   done < <(jq -r '.siblings[] | [(if .dir == "" then "." else .dir end), .makes, .run] | join("\t")' "$R")
@@ -557,7 +582,7 @@ image_steps() {
     dir=$(jq -r --argjson i "$i" '.steps[$i].dir' "$R"); from=$SECONDS
     echo "guest: step $i" >&2
     # The image's settings for its running app come last in it, so a step has only those set before it.
-    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
+    building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
     left=$(( left - (SECONDS - from) )); [[ $left -gt 0 ]] || return 124
   done
 }
@@ -588,7 +613,7 @@ install_stage() {
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
     # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
     if [[ $(recipe .mayFail) == true ]]; then phase build build_or_go_on "$app" "${envs[@]}"
-    else phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
+    else phase build building timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
@@ -597,7 +622,7 @@ install_stage() {
 # A step the app may start without. That it failed goes to start.mjs, which writes it beside what the app lacks.
 build_or_go_on() {
   local app=$1; shift
-  as_app timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
+  building timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
   echo "guest: that step failed, and the app is started without it" >&2
   : > "$OUT/.unmade"
 }
@@ -617,7 +642,7 @@ shipped_addresses() {
       p=${o%%/*}; [[ -e $app/$p ]] && p=$o
       [[ -n $o && ! -e $app/$p ]] && made+=("$p")
     done < <(recipe '.addresses.out[]?')
-    as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+    building timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
   fi
   if [[ -n $built ]]; then
     while IFS= read -r o; do
@@ -799,7 +824,7 @@ run_stage() {
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
     --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
-    --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
+    --argjson fonts "$([[ -e $OUT/.fonts ]] && echo true || echo null)" --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
       vm: { arch: $arch, kernel: $kernel },
@@ -810,11 +835,12 @@ run_stage() {
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs, alone } | with_entries(select(.value != null))),
       listener: $listener,
+      fontsAnswered: $fonts,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts
   chmod -R a+rX "$OUT"
 }
 
@@ -852,7 +878,7 @@ project_checks() {
 
 valid_recipe
 case $stage in
-  provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
+  provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase swap add_swap; phase provision provision ;;
   seal) seal ;;
   tool) tool ;;
   # What the project's own programs print goes to the launcher's log on the Mac.

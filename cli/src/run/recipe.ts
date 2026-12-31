@@ -19,6 +19,8 @@ export type AppRecipe = {
   siblings?: { dir: string; makes: string; run: string }[];
   envFiles?: string[];
   spare?: string[];
+  // The form each of those needs, for when it is given.
+  spareShapes?: Record<string, Shape>;
   start: string;
   egress: string[];
   // Fetched by a user of the VM's own before the install, and those the VM does without.

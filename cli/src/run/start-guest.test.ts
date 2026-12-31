@@ -2,12 +2,29 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { createECDH, createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, staticExport, stoppedSaid, namingMadeUp, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { errorLine, lastLines, logLines } from '../../vmrun/guest/reasons.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
+
+describe('a Next build that made a static export', () => {
+  const none = "Started trimates-app.service\nError: Could not find a production build in the '.next-static' directory. Try building your app with 'next build' before starting the production server.";
+  const record = (o: object) => () => JSON.stringify({ version: 1, outDirectory: '/srv/app/web/.next-static', success: true, ...o });
+
+  it('is said to have no server, by the words of next start or by the record of an export to a folder of its own', () => {
+    expect(staticExport('Error: "next start" does not work with "output: export" configuration. Use "npx serve@latest out" instead.', '/srv/app', () => '')).toContain('a static export');
+    expect(staticExport(none, '/srv/app/web', record({}))).toContain('a static export');
+  });
+
+  it('is not said of a build that is missing for another reason, nor of a standalone one, which next start serves', () => {
+    for (const r of [record({ outDirectory: '/srv/app/web/out' }), record({ success: false }), () => '', () => 'null']) expect(staticExport(none, '/srv/app/web', r)).toBeUndefined();
+    expect(staticExport('"next start" does not work with "output: standalone" configuration. Use "node .next/standalone/server.js" instead.', '/srv/app', record({}))).toBeUndefined();
+  });
+});
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
@@ -150,6 +167,30 @@ describe('the values made for a run', () => {
   });
 });
 
+describe('the keys web push takes, and a secret the code may go without', () => {
+  it('are the two halves of one key, each in the raw form that library checks', () => {
+    const pub = Buffer.from(shaped('vapid-public')!, 'base64url');
+    const priv = Buffer.from(shaped('vapid-private')!, 'base64url');
+    expect([pub.length, priv.length]).toEqual([65, 32]);
+    expect(shaped('vapid-public')).toMatch(/^[A-Za-z0-9_-]+$/);
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(priv);
+    expect(ecdh.getPublicKey()).toEqual(pub);
+  });
+
+  it('is given in the form the code decodes only once the app has stopped without it', () => {
+    const recipe = { spare: ['MAIL_KEY'], spareShapes: { MAIL_KEY: 'base64:32' } };
+    expect(madeFor(recipe)).toEqual({});
+    const seen = { reshaped: new Set(), spared: false };
+    const more = moreFor('it stopped', recipe, {}, seen);
+    expect(Buffer.from(more.MAIL_KEY, 'base64')).toHaveLength(32);
+    // Refused all the same, for another reason: the same form again would be no other try.
+    expect(moreFor('MAIL_KEY must decode to exactly 32 bytes', recipe, more, seen)).toEqual({});
+    expect(Buffer.from(moreFor('MAIL_KEY is required', recipe, {}, seen).MAIL_KEY, 'base64')).toHaveLength(32);
+  });
+});
+
+const last = (log: string) => lastLines(logLines(log), plainWords);
 describe('what the app needed, from its log', () => {
   it('reads the names of missing settings in the shapes common checks print, and nothing that is not a name', () => {
     const log = [
@@ -275,8 +316,8 @@ describe('what the app needed, from its log', () => {
     const line = JSON.stringify({ severity: 'ERROR', level: 50, time: 1, hostname: 'vm', err: { type: 'Error', message: "'allowedTokens' options must be a string[]", stack: 'Error: x\n at y' }, msg: 'other' });
     expect(needFrom(line, [], (s: string) => plainWords(s, new Set(['allowedTokens'])))).toBe("Error: 'allowedTokens' options must be a string[]");
     expect(needFrom(JSON.stringify({ level: 30, msg: 'Server listening' }), [])).toBeUndefined();
-    expect(lastFrom(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
-    expect(lastFrom('{not json')).toBe('{not json');
+    expect(last(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
+    expect(last('{not json')).toBe('{not json');
   });
 
   it('makes a throwaway value of the form a setting needs, a fresh one each time, and reads that form from the log', () => {
@@ -335,16 +376,103 @@ describe('what the app needed, from its log', () => {
     expect(sendable([need, 'y'.repeat(2401), 'short'])).toEqual([need, 'something it needs could not be set up, and what the VM read of it is too long to send', 'short']);
   });
 
-  it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {
-    expect(lastFrom('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe('listening soon "maybe"');
-    expect(lastFrom('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
+  it('reads past the fields of a printed error and the lines of what ran it to the line that says why', () => {
+    const why = (log: string) => errorLine(logLines(log));
+    expect(why("AbsentTableError: relation \"notes\" does not exist\n    at run (/srv/app/a.js:1:2) {\n  code: '42P01',\n  severity: 'ERROR',\n  detail: undefined\n}\n[ELIFECYCLE] Command failed with exit code 1.")).toBe('AbsentTableError: relation "notes" does not exist');
+    expect(why("could not start: Error: Migration 2 failed: no such function\n  at x (/srv/a.js:1:1) {\n  [cause]: error: no such function\n      at y (/srv/b.js:2:2) {\n    severity: 'ERROR'\n  }\n}")).toBe('could not start: Error: Migration 2 failed: no such function');
+    expect(why('[ERROR] a token must be set\nerror: script "dev" exited with code 1')).toBe('[ERROR] a token must be set');
+    expect(why('web:build: Error: no such file x\nweb:build: ERROR: command finished with error: command (/srv) npm run build exited (1)\nFailed:    web#build')).toBe('web:build: Error: no such file x');
+    expect(why('[0] Error: bad port\n[0] npm start exited with code 1')).toBe('[0] Error: bad port');
+    expect(why('src/a.cc:3:1: fatal error: missing.h: No such file\nmake: *** [a.o] Error 1\ngyp ERR! build error\ngyp ERR! stack Error: `make` failed with exit code: 2')).toBe('src/a.cc:3:1: fatal error: missing.h: No such file');
+    expect(why('Failed to start the gate: Error: no key')).toBe('Failed to start the gate: Error: no key');
+    expect(why('12:00 - Found 0 errors. Watching for file changes.')).toBeUndefined();
+  });
+
+  it('says of a program that never listened what it printed last, and that it only watches files', () => {
+    const said = stoppedSaid({ state: 'not-listening' }, 'Found 0 errors. Watching for file changes.', []);
+    expect(said).toBe('it ran for 120 s without listening on any port, and only waits for files to change; the last it printed was "Found 0 errors. Watching for file changes."');
+    expect(stoppedSaid({ state: 'exited' }, 'loading\n', [])).toBe('it stopped before it listened on any port; the last it printed was "loading", and Trimates does not know more');
+    expect(stoppedSaid({ state: 'exited' }, '', [])).toBe('it stopped before it listened on any port and printed nothing, so Trimates does not know why');
+  });
+
+  it('names a value Trimates made up as its own, not as something hidden', () => {
+    const made = 'trimates-made-up-abcdef012345';
+    expect(namingMadeUp({ PLAN_FILE: made }, (l: string) => l)(`Error: ENOENT: no such file, open '${made}'`)).toBe("Error: ENOENT: no such file, open 'the value Trimates made up for PLAN_FILE'");
+  });
+
+  it("quotes the app's own last lines when its log says nothing plain, and never systemd's or the package manager's", () => {
+    expect(last('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe('loading config / listening soon "maybe"');
+    expect(last('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
     // Whole, so the Mac can hide a value in it before anything cuts it.
-    expect(lastFrom(`${'a'.repeat(300)}\n`)).toHaveLength(300);
+    expect(last(`${'a'.repeat(300)}\n`)).toHaveLength(300);
     expect(needFrom('npm error code 1\nnpm error path /srv/app\nnpm error command failed', [])).toBeUndefined();
   });
 
   it('keeps nothing unprintable from the app’s log in what it says', () => {
     expect(needFrom('fatal: \u001b[31mboom\u001b[0m\u0007 failed', [])).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
+
+describe('how often the app is started', () => {
+  const UNIT = 'Started trimates-app.service - /usr/bin/bash -c "npm start".';
+  // An app that stops at the first setting it finds wrong, its journal kept from one start to the next as systemd keeps it.
+  async function app(stopsAt: (env: Record<string, string>, n: number) => string | undefined, o: { recipe?: object; ms?: number } = {}) {
+    let at = 0;
+    let journal = '';
+    const starts: Record<string, string>[] = [];
+    const added: Record<string, string> = {};
+    const out = await tries(o.recipe ?? {}, added, async (env: Record<string, string>) => {
+      starts.push({ ...env });
+      at += o.ms ?? 2000;
+      const said = stopsAt(env, starts.length);
+      journal += `${UNIT}\n${said ?? 'listening'}\n`;
+      return said === undefined ? { state: 'up' } : { state: 'exited' };
+    }, () => journal, () => at);
+    return { ...out, starts, added };
+  }
+  const inTurn = (names: string[]) => (env: Record<string, string>) => {
+    const n = names.find((x) => !(x in env));
+    return n && `Error: ${n} is required`;
+  };
+  const NAMES = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN', 'ELEVEN', 'TWELVE'].map((n) => `${n}_ID`);
+
+  it('goes on past three while each try stops at a setting no try before it named', async () => {
+    const r = await app(inTurn(NAMES.slice(0, 6)));
+    expect([r.result.state, r.attempts, Object.keys(r.added)]).toEqual(['up', 7, NAMES.slice(0, 6)]);
+    // Missing first, then of the wrong form: each of the two counts once.
+    const forms = await app((env) => ['A_KEY', 'B_KEY'].map((n) => (!env[n] ? `${n} is required` : !/^[0-9a-f]{64}$/.test(env[n]) ? `${n} must be 64 hex characters` : undefined)).find(Boolean));
+    expect([forms.result.state, forms.attempts]).toEqual(['up', 5]);
+  });
+
+  it('ends at ten tries, and at the time three may take, however much further each gets', async () => {
+    const all = await app(inTurn(NAMES));
+    expect([all.result.state, all.attempts]).toEqual(['exited', 10]);
+    expect(Object.keys(all.added)).toEqual(NAMES.slice(0, 9));
+    // Three always run, as before; a fourth only when it can end within three waits of 120 s.
+    expect((await app(inTurn(NAMES), { ms: 119_000 })).attempts).toBe(3);
+    expect((await app(inTurn(NAMES), { ms: 80_000 })).attempts).toBe(4);
+  });
+
+  it('is not led on by the same setting again, a form that keeps changing, or a list that names an old one', async () => {
+    expect((await app(() => 'A_KEY is required')).attempts).toBe(2);
+    expect((await app((_e, n) => (n === 1 ? 'A_KEY is required' : `A_KEY must be at least ${n * 50} characters`))).attempts).toBe(4);
+    expect((await app((_e, n) => `${NAMES.slice(0, n).join(' is required\n')} is required`)).attempts).toBe(3);
+    // A guess at what a silent app lacks says nothing of how far it got.
+    expect((await app((_e, n) => (n === 1 ? 'it stopped' : `A_KEY must be ${n * 8} bytes`), { recipe: { spare: ['A_KEY'] } })).attempts).toBe(4);
+  });
+
+  it('names more settings than the report can hold only within the first three', async () => {
+    const many = (n: number) => Array.from({ length: 9 }, (_, i) => `S${n}X${i}_ID is required`).join('\n');
+    const r = await app((_e, n) => many(n));
+    expect([r.attempts, Object.keys(r.added).length]).toEqual([3, 18]);
+  });
+
+  it('reads why it stopped from its last start alone, and names no setting it was never started with', async () => {
+    const r = await app((env, n) => (n < 3 ? inTurn(NAMES)(env) : 'Error: the disk is on fire'));
+    expect(r.attempts).toBe(3);
+    expect(needFrom(r.log, [])).toBe('Error: the disk is on fire');
+    const stuck = await app((_e, n) => `A_KEY must be ${n * 8} bytes`);
+    expect(stuck.added).toEqual(stuck.starts.at(-1));
   });
 });
 

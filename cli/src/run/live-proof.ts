@@ -1,3 +1,4 @@
+import { answerSaid } from './answered.js';
 import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
@@ -155,7 +156,9 @@ function notRun(rule: string, live: Live): string | undefined {
 function otherApp(h: Finding, scope: AppScope): string | undefined {
   const owner = scope.ownerOf(h.file);
   if (typeof scope.started !== 'string') return `Trimates can’t tell which app this run started (${scope.started.why}), so it can’t say whether ${appName(owner)} was running`;
-  return owner === scope.started ? undefined : `this run started ${appName(scope.started)}, not ${appName(owner)}`;
+  if (owner === scope.started) return undefined;
+  if (scope.answered && scope.answered.kind !== 'server') return `what answered in this run was ${answerSaid(scope.answered)}, not ${appName(owner)}`;
+  return `this run started ${appName(scope.started)}, not ${appName(owner)}`;
 }
 
 // Kerckhoffs' own words for a header that a web server's configuration in the project names. A header set in the app's

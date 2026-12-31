@@ -1,4 +1,4 @@
-import { madeUpValue, SECRET_ITSELF, type Service, VALUE_KINDS, valueAs } from './apps.js';
+import { MADE_HERE, madeUpValue, SECRET_ITSELF, type Service, VALUE_KINDS, valueAs } from './apps.js';
 import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
@@ -329,9 +329,9 @@ export function givenOf(recipe: Given, from: Record<string, string>, added: stri
   const store = recipe.store?.name;
   const services = recipe.services ?? [];
   const mail = new Set(recipe.mail?.names);
-  const given = Object.entries(recipe.env).filter(([n, v]) => mail.has(n) || (plain(n, v) && !its(n, v))).map(([name, value]) => mail.has(name) ? { name, from: 'set for a stand-in for its mail server, run by Trimates' } : name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
+  const given = Object.entries(recipe.env).filter(([n, v]) => mail.has(n) || (plain(n, v) && !its(n, v))).map(([name, value]) => mail.has(name) ? { name, from: 'set for a stand-in for its mail server, run by Trimates' } : name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) || from[name] === MADE_HERE ? MADE_HERE : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
   // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
-  return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
+  return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: MADE_HERE }))];
 }
 // The secrets made up for it, of which only that they are set at all can differ from the app's (set-at-all.ts).
 export function secretsOf(recipe: Given, added: string[] = []): string[] {
