@@ -16,8 +16,24 @@ const guess = (chars: number) => Math.ceil(chars / 3);
 
 const RECEIVER: Record<string, string> = { anthropic: 'Anthropic', google: 'Google', openai: 'OpenAI', chatgpt: 'OpenAI, on your ChatGPT plan', xai: 'xAI' };
 
-export function startQuestion(model: { name: string; provider: string; local?: boolean }, app: string, reason: string, cwd: string): PermissionRequest {
-  const receiver = RECEIVER[model.provider] ?? model.provider;
+// Who else reads what a server of the person's own is sent: the host it is on, or no one when that is this Mac.
+export function receiverOf(url: string, provider: string, model: string): string | undefined {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    // An IPv6 address without its brackets is no URL.
+    host = /^https?:\/\/::1(?::\d+)?\/?$/i.test(url) ? '::1' : '';
+  }
+  if (!host) return 'a server Trimates cannot read the address of';
+  if (!/^(?:localhost|127(?:\.\d{1,3}){3}|::1|\[::1\])$/i.test(host)) return host;
+  // Ollama runs a model of this name on its own servers, whatever address it is asked at.
+  return provider === 'ollama' && /[:-]cloud$/i.test(model) ? 'ollama.com, through the Ollama on this Mac' : undefined;
+}
+
+// receiver: whoever a server of the person's own hands it to; local: no one.
+export function startQuestion(model: { name: string; provider: string; local?: boolean; receiver?: string }, app: string, reason: string, cwd: string): PermissionRequest {
+  const receiver = model.receiver ?? RECEIVER[model.provider] ?? model.provider;
   return {
     title: `Let ${model.name} try to get ${app} running?`,
     command: '',

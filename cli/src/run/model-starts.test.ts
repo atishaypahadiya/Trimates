@@ -10,7 +10,7 @@ import { offAround, pageKind, steady, stoppedSaid } from '../../vmrun/guest/star
 import { alteredSaid, heldFor, judgeStart, readCompared } from './altered.js';
 import { atFullStrength, heldBack } from './full-strength.js';
 import { checkOwn, plainCommand } from './model-changes.js';
-import { LIMITS, startQuestion, startRounds } from './model-start.js';
+import { LIMITS, receiverOf, startQuestion, startRounds } from './model-start.js';
 import type { Ask, Asked, ModelFiles, TryRecipe } from './recipe-model.js';
 import { savedRecipesIn, savedStart, toSaved, withSavedRecipes } from './recipe-saved.js';
 import type { Seen } from './started-app.js';
@@ -341,6 +341,27 @@ describe('the question', () => {
     const q = startQuestion({ name: 'Kimi', provider: 'xai' }, 'the app', 'it needs A', '/x');
     expect(q.title).toBe('Let Kimi try to get the app running?');
     expect(JSON.stringify(q.facts)).toMatch(/it needs A.*5 tries, 25 minutes and 200,000 tokens/);
+  });
+});
+
+describe('a model on a server of the person’s own', () => {
+  const said = (url: string, model = 'qwen3') => {
+    const receiver = receiverOf(url, 'ollama', model);
+    return startQuestion({ name: 'qwen3', provider: 'ollama', ...(receiver ? { receiver } : { local: true as const }) }, 'the app', 'it needs A', '/x').facts!.at(-1)![1];
+  };
+  it('is said to keep all on this Mac only when its address is this Mac’s own', () => {
+    for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.8.9.1', '127.1', '[::1]', '[0:0:0:0:0:0:0:1]', '::1']) expect([host, said(`http://${host}:11434`)]).toEqual([host, expect.stringMatching(/^nothing leaves this Mac/)]);
+    expect(said('http://::1')).toMatch(/^nothing leaves this Mac/);
+  });
+  it('is said to be sent to the host it is on, wherever else that is', () => {
+    for (const [url, host] of [['http://192.168.1.9:11434', '192.168.1.9'], ['https://gpu.example.com', 'gpu.example.com'], ['http://127.0.0.1.example.com', '127.0.0.1.example.com'], ['http://localhost@evil.example', 'evil.example'], ['http://localhost.example.com:1', 'localhost.example.com'], ['http://0.0.0.0:8080', '0.0.0.0'], ['http://[2001:db8::1]:80', '[2001:db8::1]'], ['http://128.0.0.1', '128.0.0.1']] as const) {
+      expect(said(url)).toMatch(new RegExp(`^to ${host.replace(/[[\].]/g, '\\$&')}: `));
+      expect(said(url)).not.toContain('this Mac');
+    }
+    expect(said('not an address')).toMatch(/^to a server Trimates cannot read the address of: /);
+  });
+  it('is not said to stay when the program on this Mac hands it on', () => {
+    for (const model of ['gpt-oss:120b-cloud', 'glm-4.6:cloud']) expect(said('http://localhost:11434', model)).toMatch(/^to ollama\.com, through the Ollama on this Mac: /);
   });
 });
 

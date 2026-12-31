@@ -19,7 +19,7 @@ import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
-import { changesNamed, startQuestion, startRounds } from '../run/model-start.js';
+import { changesNamed, receiverOf, startQuestion, startRounds } from '../run/model-start.js';
 import { askWith, type Attempted, type Failed, MAX_TRIES, type ModelFiles, nextTries, PROPOSAL_MINUTES, SAID, type Tried, type TryRecipe } from '../run/recipe-model.js';
 import { emptySubmodules, submoduleNamed } from '../run/repo.js';
 import { alteredSaid, type Compared, heldFor, judgeStart } from '../run/altered.js';
@@ -75,7 +75,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
 export type Proving = { starter?: Starter; altered?: string[]; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
-type Starter = TryModel & { local?: true };
+type Starter = TryModel & { local?: true; receiver?: string };
 // The owner has not agreed yet to a ChatGPT plan doing this, so no one is asked whether it may.
 const NOT_YET = new Set(['chatgpt']);
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
@@ -465,7 +465,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
   const last = failed.at(-1)!;
   const reason = oneLine(o.hide(last.needs?.at(-1) ?? last.why ?? 'nothing answered')).replaceAll('"', "'").slice(0, 200);
   // A no is about this alone: the run goes on without a running copy.
-  const yes = await ctx.permit.ask(startQuestion({ name: starter.name, provider: starter.brain.provider, ...(starter.local ? { local: true } : {}) }, name, reason, oneLine(ctx.cwd)));
+  const yes = await ctx.permit.ask(startQuestion({ name: starter.name, provider: starter.brain.provider, ...(starter.local ? { local: true } : {}), ...(starter.receiver ? { receiver: starter.receiver } : {}) }, name, reason, oneLine(ctx.cwd)));
   if (yes === 'no' || ctx.signal.aborted) return { tried };
   const t = await trying(starter, (ask, run) => startRounds({ files, rules: from, failed: log, before: failed.filter((f) => f !== base), ask, hide: o.hide, signal: ctx.signal, attempt: (recipe, _n, ms) => run(recipe, ms) }), true);
   if (won) {
@@ -640,7 +640,9 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
   const chosen = ctx.agents?.chosen();
   const talker = ctx.agents?.same?.(Boolean(chosen && ctx.agents.off?.(chosen)));
   const model = talker?.kind === 'brain' ? { name: talker.name, brain: talker.brain } : undefined;
-  const starter: Starter | undefined = model ?? (talker?.kind === 'talks-only' && talker.brain ? { name: talker.name, brain: talker.brain, local: true } : undefined);
+  const own = talker?.kind === 'talks-only' && talker.own ? { name: talker.name, ...talker.own } : undefined;
+  const receiver = own && receiverOf(own.url, own.brain.provider, own.brain.model);
+  const starter: Starter | undefined = model ?? (own ? { name: own.name, brain: own.brain, ...(receiver ? { receiver } : { local: true as const }) } : undefined);
   const found = findApps(root, rel, { ...(savedOne ? { [rel]: savedOne } : {}), ...savedMany, ...givenStarts }, head);
   if (given !== undefined && found.apps.length > 1) return { error: `start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.` };
   // A command the person gave replaces the one read, and what the read one's script ran no longer applies.

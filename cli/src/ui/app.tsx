@@ -182,7 +182,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         const brain = talking.current;
         if ((config.agent !== undefined && !always) || !brain || !config.brain) return undefined;
         if (config.brain.kind === 'claude-code') return { kind: 'agent', agent: 'claude' };
-        if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model), brain };
+        if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model), own: { brain, url: config.brain.url } };
         return { kind: 'brain', name: modelName(brain.model), brain };
       },
       off: offAgent,

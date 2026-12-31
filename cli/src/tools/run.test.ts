@@ -764,10 +764,19 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
         expect(existsSync(join(made.project, 'TRIMATES.md'))).toBe(false);
       });
 
+      it('names the host of a server that is not this Mac, in the question', async () => {
+        const made = answering(withProver({ files: FILES }, inTurn(down('it needs A')).p), 'no');
+        const brain = talking(made, { recipe: own });
+        made.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3', own: { brain, url: 'http://gpu.example.com:11434' } });
+        await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect(made.asked[1]!.facts!.at(-1)![1]).toMatch(/^to gpu\.example\.com: /);
+        expect(JSON.stringify(made.asked[1])).not.toContain('this Mac');
+      });
+
       it('lets a local model try, says that nothing leaves this Mac, and never asks for a ChatGPT plan', async () => {
         const made = answering(withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs A'), up).p), 'once');
         const brain = talking(made, { recipe: own });
-        made.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3', brain });
+        made.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3', own: { brain, url: 'http://127.0.0.1:11434' } });
         const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
         expect(made.asked[1]!.facts!.at(-1)![1]).toMatch(/^nothing leaves this Mac/);
         expect(JSON.stringify(outcome.run!.notes)).toContain('did with a recipe qwen3 wrote');
