@@ -17,7 +17,7 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const WHO = new Set(['nobody', 'A', 'B', 'owner']);
 const ID = /^[a-z][a-z0-9]{0,19}$/;
 const POINTER = /^(?:\/[\w$.@-]{1,60}){1,8}$/;
-const FIXED = new Set(['mark', 'mark2', 'wrong', 'none.email', 'none.user', 'none.phone', 'none.digits', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'digits', 'name', 'password'].map((f) => `${p}.${f}`))]);
+const FIXED = new Set(['owner.password', 'mark', 'mark2', 'wrong', 'none.email', 'none.user', 'none.phone', 'none.digits', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'digits', 'name', 'password'].map((f) => `${p}.${f}`))]);
 const WORD = /\{([A-Za-z][\w.:]{0,60})\}/g;
 const BIG = /^\{big:(\d{1,7})\}$/;
 const MARK = 'tmk';
@@ -151,8 +151,8 @@ function checkPart(part, routes, kept0, where) {
   if (part.kind === 'limit') {
     if (!['none', 'round', 'locks'].includes(ask.want)) no(`${where}: want is none, round or locks`);
     if (!Number.isInteger(ask.times) || ask.times < 5 || ask.times > LIMITS.repeats) no(`${where}: times is 5 to ${LIMITS.repeats}`);
-    const right = (s) => s?.by === 'nobody' && /\{[AB]\.password\}/.test(text(s));
-    if (step('wrong').by !== 'nobody' || !right(step('right'))) no(`${where}: wrong and right are sent by nobody, and right holds {A.password}`);
+    const right = (s) => s?.by === 'nobody' && /\{(?:[AB]|owner)\.password\}/.test(text(s));
+    if (step('wrong').by !== 'nobody' || !right(step('right'))) no(`${where}: wrong and right are sent by nobody, and right holds {A.password} or {owner.password}`);
     // Everything here comes from one address, so an account that is shut is told from an address that is by a second one.
     if (ask.want === 'locks' && !(right(by.get(ask.other)) && /\{B\.password\}/.test(text(by.get(ask.other))))) no(`${where}: other is the right sign-in of B, to tell the account from the address`);
     if (ask.want === 'round' && !(right(by.get(ask.round)) && by.get(ask.round) !== step('right'))) no(`${where}: round is the same right sign-in written another way`);
@@ -320,6 +320,7 @@ async function runPart(part, copy) {
   const words = new Map();
   const p = copy.people;
   for (const w of ['A', 'B']) if (p[w]) for (const f of ['email', 'user', 'phone', 'digits', 'name', 'password']) words.set(`${w}.${f}`, f === 'digits' ? p[w].is.phone.replace(/\D/g, '').slice(-10) : p[w].is[f]);
+  if (p.owner?.is.password) words.set('owner.password', p.owner.is.password);
   const other = person('n');
   for (const [k, v] of [['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', other.email], ['none.user', other.user], ['none.phone', '+15555550199'], ['none.digits', '5555550199']]) words.set(k, v);
   const until = copy.now() + LIMITS.planMs;
@@ -557,7 +558,9 @@ export async function peopleOf(url, how, input, env = {}) {
   if (how?.owner) {
     const words = new Map(Object.entries(env).map(([k, v]) => [`setting:${k}`, v]));
     const e = await enter(how.owner, words).catch((error) => ({ why: error.message }));
-    if (e.session) out.owner = { is: {}, session: e.session };
+    const body = how.owner.json ?? how.owner.form ?? {};
+    const pass = Object.keys(body).find((k) => /pass/i.test(k));
+    if (e.session) out.owner = { is: pass ? { password: fillValue(body[pass], words) } : {}, session: e.session };
     else out.why ??= `the seed's own account: ${e.why}`;
   }
   return out;

@@ -192,6 +192,16 @@ describe('a claim tried on the copy', () => {
     expect(await tried(LOCKS)).toMatchObject({ state: 'held' });
     expect(await tried(LOCKS, { address: true })).toMatchObject({ state: 'none', kind: 'control-failed' });
   });
+  it('that anyone can lock the owner out, whose password is a setting', async () => {
+    const app = await notes();
+    await send(app.url, { method: 'POST', path: '/register', type: 'application/json', body: JSON.stringify({ email: 'root', password: 'made-up' }) });
+    const owner = { send: 'POST /login', json: { email: 'root', password: '{setting:ADMIN_PASSWORD}' } };
+    const part: Part = { ...LOCKS, steps: [signIn('wrong', 'root', '{wrong}'), signIn('right', 'root', '{owner.password}'), LOCKS.steps[2]!] };
+    const p = { ...plan(part), people: { ...PEOPLE, owner } };
+    expect(checkPlan(p, ROUTES)).toBeUndefined();
+    const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
+    expect((await runPlans([p], copyOf({ url: app.url, people })))[0].parts[0]).toMatchObject({ state: 'held' });
+  });
   it('that one request ends the app', async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
     expect(await tried(BREAKS)).toMatchObject({ state: 'refuted' });
