@@ -12,7 +12,7 @@ import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js'
 import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
-import { MAX_ASKED, untriedSaid } from '../run/offers.js';
+import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, readSaid, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
@@ -428,7 +428,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (cannot !== undefined) notOffered.set(f, `its fix changes what the users of the app get, and is not offered: Trimates could not try it, since ${cannot}`);
     }
     if (cannot !== undefined) return;
-    const { changes, why, may } = findings[0]!.offer!;
+    const { changes, why = whyOf(findings[0]!, (s) => redact(hideText(s), ctx.env)), may } = findings[0]!.offer!;
     offers.push({ findings, offer: findings[0]!.offer!, change: { kind: 'offer', held: false, mends: mendsOf(findings), before: { how, found: true, answers: statuses }, ...(may.length ? { may } : {}), offer: { changes, why, answer: 'not-asked' } } });
   };
   const testable = planned.flatMap((x, i) => ('owned' in x.plan && (!taken || taken.has(trailKey(proved[i]!))) ? [{ finding: x.finding, plan: x.plan as Plan, whole: proved[i]! }] : []));
@@ -944,6 +944,7 @@ export const startRun: Tool = {
         const r = await rebuildRunWorktree(wt, head, [], opts);
         return 'error' in r ? r.error : undefined;
       };
+      const clean = (s: string) => redact(hide(s), ctx.env);
       const taken = await askOffers(list, async (o) => {
         const lost = await putBack();
         if (lost !== undefined) return { refused: `the run's checkout could not be put back: ${lost}` };
@@ -952,8 +953,8 @@ export const startRun: Tool = {
         const patch = 'commit' in made ? await patchOfCommit(wt, made.commit, opts) : undefined;
         await putBack();
         if (patch && 'patch' in patch) return patch;
-        return { refused: 'refused' in made ? `its edits do not fit the code with the fixes: ${asData(made.refused)}` : 'unchanged' in made ? 'its edits change nothing' : `git could not show its edits: ${asData('error' in made ? made.error : (patch as { error: string }).error)}` };
-      }, ctx, (s) => redact(hide(s), ctx.env), saved);
+        return { refused: 'refused' in made ? `its edits do not fit the code with the fixes: ${asData(clean(made.refused))}` : 'unchanged' in made ? 'its edits change nothing' : `git could not show its edits: ${asData(clean('error' in made ? made.error : (patch as { error: string }).error))}` };
+      }, ctx, clean, saved);
       for (const o of taken) {
         const trial = trials.find((t) => t.list.includes(o))!;
         const not = (reason: string) => void (o.change.offer = { ...o.change.offer, reason });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
-import { MAX_SAID, offerIn, offersFirst, setApart } from './offers.js';
+import { MAX_SAID, offerIn, offersFirst, setApart, whyOf } from './offers.js';
 import { ASKS_FIRST } from './unasked.js';
 
 const edit = (replace: string): ReadyEdit => ({ file: 'api/list.js', line: 1, column: 1, length: 3, replace });
@@ -33,16 +33,19 @@ describe('an edit of a tool that changes what somebody gets back', () => {
     for (const [tool, rules] of Object.entries(ASKS_FIRST))
       for (const [rule, changes] of Object.entries(rules)) {
         const f = setApart(tool as 'erlang', found(rule, [edit('x')]));
-        expect(f.offer, rule).toEqual({ changes, why: 'm', may: [], edits: [edit('x')] });
+        expect(f.offer, rule).toEqual({ changes, may: [], edits: [edit('x')] });
         // Apart from the edits of a fix, where nothing that puts those in can reach it.
         expect(f).not.toHaveProperty('ready');
-        expect(offerIn(f.offer)).toEqual({ offer: f.offer });
       }
   });
 
-  it('gives its reason in one short line, whatever the finding says', () => {
-    const long = setApart('erlang', found('unbounded-query', [edit('x')], { message: `one\n\u202etwo ${'x'.repeat(400)}` })).offer!;
-    expect(offerIn(long)).toEqual({ offer: long });
+  it('has the message of its finding as its reason, in one short line, hidden before it is cut', () => {
+    const secret = 'hunter2hunter2hunter2';
+    const hide = (s: string) => s.replaceAll(secret, '[hidden]');
+    const why = whyOf({ rule: 'r', message: `one\n\u202etwo ${'x'.repeat(400)}` }, hide);
+    expect(offerIn({ ...OFFER, why })).toEqual({ offer: { ...OFFER, why } });
+    expect(whyOf({ rule: 'r', message: `${'x'.repeat(MAX_SAID - 10)} ${secret} on` }, hide)).not.toContain('hunter2');
+    expect(whyOf({ rule: 'r', message: ' ' }, hide)).toBe('r');
   });
 
   it('is none for another check, another tool, or where there are no edits', () => {

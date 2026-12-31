@@ -8,7 +8,7 @@ import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { commitFiles } from './commit-files.js';
 import { KEY } from './control.js';
 import { isCheck, lockedPlan, type LockPlan } from './lock.js';
-import { offerIn, offerTexts, setApart } from './offers.js';
+import { offerIn, offerTexts, setApart, whyOf } from './offers.js';
 import { readBeside } from './ready.js';
 import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './record.js';
 
@@ -132,7 +132,7 @@ export function writeHanded(home: string, id: string, found: { commit: string; r
     const routes = f.routes?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
     const found = findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}) });
     const plan = found && planText(f.plan);
-    return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}), ...(offer && offerTexts(offer).every((t) => clean(t) === t) ? { offer: { changes: offer.changes, why: offer.why, may: offer.may.map(({ route, part }) => ({ route, part })), edits: offer.edits } } : {}) }] : [];
+    return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}), ...(offer && offerTexts(offer).every((t) => clean(t) === t) ? { offer: { changes: offer.changes, why: offer.why ?? whyOf(f, clean), may: offer.may.map(({ route, part }) => ({ route, part })), edits: offer.edits } } : {}) }] : [];
   }).slice(0, MAX_FINDINGS);
   const error = writePrivate(home, id, 'handed.json', JSON.stringify({ format: FORMAT, commit: found.commit, rel: found.rel, findings }));
   return error ? { error } : { written: findings.length, dropped: problems.length - findings.length };

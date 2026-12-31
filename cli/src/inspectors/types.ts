@@ -44,7 +44,8 @@ export type Finding = {
 };
 
 // changes: what is different for a user. may: the parts of the answers it is declared to alter.
-export type Offer = { changes: string; why: string; may: Beside[]; edits: ReadyEdit[] };
+// why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.
+export type Offer = { changes: string; why?: string; may: Beside[]; edits: ReadyEdit[] };
 
 // What works but is done in a riskier way, or is not there at all, is never called a hole.
 export const SORTS = ['hole', 'crash', 'slow', 'riskier', 'missing', 'stray'] as const;

@@ -34,7 +34,7 @@ export function offerIn(v: unknown): { offer: Offer } | { refused: string } {
 }
 
 // Every word of an offer: a value hidden in any of them would make it another offer, so one that holds any is left out whole.
-export const offerTexts = (o: Offer): string[] => [o.changes, o.why, ...o.may.map((b) => b.route), ...textsOf(o.edits)];
+export const offerTexts = (o: Offer): string[] => [o.changes, ...(o.why !== undefined ? [o.why] : []), ...o.may.map((b) => b.route), ...textsOf(o.edits)];
 
 // What no copy in a VM can try: it has nobody of the real app who could lose their access.
 const UNTRIED = new Set(['firebase-rules-permissive', 'public-key-open-table', 'rls-disabled', 'rls-permissive']);
@@ -45,9 +45,11 @@ export function setApart<F extends Finding>(inspector: Inspector, f: F): F {
   const changes = ASKS_FIRST[inspector]?.[f.rule];
   if (!f.ready || !changes) return f;
   const { ready, ...rest } = f;
-  const why = asData(f.message.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim(), MAX_SAID) || f.rule;
-  return { ...rest, offer: { changes, why, may: [], edits: ready } } as unknown as F;
+  return { ...rest, offer: { changes, may: [], edits: ready } } as unknown as F;
 }
+
+// The reason of an offer that brings none. A value cut in two is no longer known for a secret, so hide goes first.
+export const whyOf = (f: { rule: string; message: string }, hide: (s: string) => string): string => asData(hide(f.message).replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim(), MAX_SAID) || f.rule;
 
 // What a user feels first is the order the sorts stand in; one of no sort comes last.
 export const offersFirst = (a: Finding, b: Finding): number => {

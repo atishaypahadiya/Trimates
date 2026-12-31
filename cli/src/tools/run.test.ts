@@ -2485,13 +2485,14 @@ describe('start_run fixing what it proves', () => {
 
   it('hides a secret beside the edits of an offer in what the person is shown', async () => {
     const value = `${'plain'}Looking${'Value'}77`;
-    const made = fixSetup(CSP_FIX, { erlang: { report: erlangReport([QUERY]), exit: 1 }, files: { ...BASE, 'api/pay.js': `fetch('https://pay.example')\nconst s = '${value}'\n` } });
+    const made = fixSetup(CSP_FIX, { erlang: { report: erlangReport([{ ...QUERY, message: `${'x'.repeat(150)} ${value} on` }]), exit: 1 }, files: { ...BASE, 'api/pay.js': `fetch('https://pay.example')\nconst s = '${value}'\n` } });
     made.ctx.env = { ...made.ctx.env, SHOP_SECRET: value };
     const offered = answering(made.ctx, []);
     await start(made.ctx, BOTH);
     expect(JSON.stringify(offered)).toContain('AbortSignal');
     expect(JSON.stringify(offered)).toContain('const s = ');
     expect(JSON.stringify(offered)).not.toContain(value);
+    expect(JSON.stringify(offered)).not.toContain(value.slice(0, 6));
   });
 
   it('leaves out an offer that does not read, with its edits, and says so', async () => {

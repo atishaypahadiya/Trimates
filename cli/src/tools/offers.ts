@@ -1,6 +1,6 @@
 import { causeKey } from '../run/change.js';
 import { type Beside, besideList } from '../run/control.js';
-import { againSaid, MAX_ASKED, offersFirst } from '../run/offers.js';
+import { againSaid, MAX_ASKED, MAX_SAID, offersFirst } from '../run/offers.js';
 import type { OfferSaid, RecordChange } from '../run/record.js';
 import type { ProvedFinding } from '../run/types.js';
 import type { Offer, ReadyEdit } from '../inspectors/types.js';
@@ -38,17 +38,18 @@ const nobody = (ctx: ToolContext): string | undefined =>
 
 function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [string, string][] {
   const { changes, why, check } = o.change.offer;
-  const files = diff.map((d) => asData(d.path));
+  // Hidden before it is cut: half a secret is no longer known for one.
+  const said = (text: string, most?: number) => asData(hide(text), most);
+  const files = diff.map((d) => said(d.path));
   const cut = diff.reduce((n, d) => n + d.hunks.reduce((m, h) => m + h.lines.length, 0), 0) >= MAX_LINES;
-  const facts: [string, string][] = [
-    ['Changes', asData(changes, changes.length)],
-    ['Why', asData(why, why.length)],
+  return [
+    ['Changes', said(changes, MAX_SAID)],
+    ['Why', said(why, MAX_SAID)],
     ['Files', names(files.length > 5 ? [...files.slice(0, 5), `${files.length - 5} more`] : files)],
-    ...(o.offer.may.length ? [['May alter', asData(besideList(o.offer.may), 300)] as [string, string]] : []),
+    ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),
     check ? ['Said by', `check ${check}`] : ['Edits by', INSPECTORS[o.findings[0]!.inspector].name],
     ...(cut ? [['Diff', `only its first ${MAX_LINES} lines are shown`] as [string, string]] : []),
   ];
-  return facts.map(([label, text]) => [label, hide(text)]);
 }
 
 // Asks about each offer, one after another, and answers with those that were taken. preview: its patch on the code as it

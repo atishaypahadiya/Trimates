@@ -232,6 +232,18 @@ describe('an offer a check hands over', () => {
     }
   });
 
+  it('is written with the message of its finding where it brings no reason, hidden before it is cut', async () => {
+    const home = temp();
+    const secret = 'hunter2hunter2hunter2';
+    const { why: _why, ...own } = OFFER;
+    write(home, [{ ...asked, message: `${'x'.repeat(150)} ${secret} on`, offer: own }], (s) => s.replaceAll(secret, '[hidden]'));
+    const file = readFileSync(handedFile(home, ID), 'utf8');
+    expect(file).not.toContain('hunter2');
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(back.findings[0]!.offer!.why).toMatch(/^x{150} /);
+  });
+
   it('is written without edits given as those of a fix beside it', () => {
     const home = temp();
     write(home, [{ ...full, offer: OFFER }, { ...full, offer: { ...OFFER, edits: [{ remove: 'gone.js' }] } }]);
