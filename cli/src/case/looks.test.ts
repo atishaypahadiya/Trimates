@@ -113,6 +113,20 @@ describe('three looks that write as they go', () => {
     expect(looksText(r)).toContain('Look 3 saw that f3');
   });
 
+  it('stops giving files to a look that reads on without noting, until it notes or says there is nothing', async () => {
+    const outs: string[] = [];
+    const brain = scripted((t) => {
+      if (t.look !== 1) return ['Done.'];
+      if (t.round) outs.push(lastOutput(t));
+      return t.round < 4 ? [read(t.round + 1)] : t.round === 4 ? [note()] : t.round === 5 ? [read(5)] : ['Done.'];
+    });
+    await run(brain);
+    expect(outs.slice(0, 3).every((o, i) => o.includes(`export const f${i + 1}`))).toBe(true);
+    expect(outs[3]).not.toContain('export const f4');
+    expect(outs[3]).toContain('note');
+    expect(outs[5]).toContain('export const f5');
+  });
+
   it('lets a look whose room is gone note what it was last shown', async () => {
     const tools: string[][] = [];
     const brain = scripted((t) => {
@@ -162,20 +176,6 @@ describe('three looks that write as they go', () => {
       return t.round === 1 ? [note(problem(1, 1))] : ['Done.'];
     });
     expect((await run(brain)).notes).toHaveLength(1);
-  });
-
-  it('shows no more files after a turn that read some until the look has noted, and lets it list and search', async () => {
-    const heard: string[] = [];
-    const brain = scripted((t) => {
-      if (t.look !== 1) return ['Done.'];
-      heard.push(lastOutput(t));
-      return [[{ tool: 'list_dir', input: { path: '.' } }, read(99)], [read(1), read(2)], [{ tool: 'search', input: { text: 'f3' } }, read(3)], [note(), read(3)]][t.round] ?? ['Done.'];
-    });
-    await run(brain);
-    expect(heard[2]).toContain('export const f1');
-    expect(heard[3]).toMatch(/src\/f3\.js:1/);
-    expect(heard[3]).toContain('Not read: call note first');
-    expect(heard[4]).toContain('export const f3');
   });
 
   it('refuses a note that does not say what is wrong or what follows, and takes the others of the same turn', async () => {
