@@ -38,7 +38,7 @@ const tried = async (routes: Route[], names: string[], part: object, more: objec
   const url = await app(routes);
   const plan = { id: 't', claim: 'c', parts: [part] };
   expect(checkPlan(plan, names)).toBeUndefined();
-  return (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), join: async () => person('C').session, ...people }, production: true, watchMs: 200, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...more })))[0].parts[0];
+  return (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), join: async () => person('C').session, ...people }, production: true, watchMs: 200, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, ...more })))[0].parts[0];
 };
 const signed = (answer: (c: Call & { me: string }) => unknown) => (c: Call) => (c.me ? answer(c as Call & { me: string }) : c.say(401));
 const NAMES = ['POST /things', 'GET /things', 'GET /things/:id', 'PATCH /things/:id', 'DELETE /things/:id', 'GET /things/:id/export', 'GET /things/:id/preview', 'POST /things/:id/messages', 'POST /login', 'POST /stop', 'GET /docs', 'GET /users'];

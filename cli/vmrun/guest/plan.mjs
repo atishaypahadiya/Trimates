@@ -356,7 +356,8 @@ export function send(base, { method, path, body, type, session, claims = undefin
     const req = request({ host, port: url.port, method, path, agent: false, ...(from ? { localAddress: from } : {}), headers: { host: url.host, 'user-agent': 'trimates', accept: browser ? 'text/html,application/xhtml+xml,*/*;q=0.8' : 'application/json, text/html;q=0.9, */*;q=0.1', ...(browser && body !== undefined ? { origin: url.origin } : {}), ...(claims ? { 'x-forwarded-for': claims, 'x-real-ip': claims } : {}), ...(body === undefined ? {} : { 'content-type': type, 'content-length': Buffer.byteLength(body) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      const end = () => finish({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+      const local = String(req.socket?.localAddress ?? '').replace(/^::ffff:/, '');
+      const end = () => finish({ local, status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
       res.on('data', (d) => { size += d.length; parts.push(d); if (size > LIMITS.answer) res.destroy(); });
       res.on('end', end);
       res.on('close', end);
@@ -465,8 +466,8 @@ export function procsOf() {
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', apart = (one, other) => one !== other, restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, apart, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
 }
 
 const FIELDS = ['email', 'user', 'phone', 'digits', 'name', 'password'];
@@ -499,7 +500,10 @@ async function runPart(part, copy, restart) {
     const session = step.signed ? entered.get(step.signed) : as === 'nobody' ? undefined : p[as].session;
     // What a step says of its own sender, it says of whoever stands in for them.
     const own = as === 'C' && p[step.by]?.is ? new Map([...words, ...FIELDS.map((f) => [`${step.by}.${f}`, fieldOf(p.C.is, f)])]) : words;
-    const r = onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    // A second address that is the first one again tells nothing of others: then there is none.
+    const same_ = from !== undefined && from === copy.second && !(copy.local && copy.apart(from, copy.local));
+    const r = same_ ? { status: 0, text: '', to: '', headers: {}, cookies: [], nowhere: true } : onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    if (from === undefined && r.local) copy.local = r.local;
     // Kept by the app from then on, it says nothing of what the app keeps of an account by itself.
     copy.typed ||= /\{[AB]\.password\}/.test(text(step)) && ok(r) && !sessionOf(r);
     if (as === 'nobody' && !onSocket(step) && signedIn(r)) entered.set(step.id, sessionOf(r));
@@ -1047,6 +1051,7 @@ const JUDGE = {
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
+      const beside = await go(still, still.by, copy.second);
       const was = [copy.socket(copy.url), copy.procs()];
       // Else it may be turned away as one that is there already, before its odd value is looked at.
       if (own) words.set('mark', newMark());
@@ -1061,7 +1066,7 @@ const JUDGE = {
       const late = answered(r) ? copy.now() - back > 250 : back - began > 1000;
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, late, worker, looked, waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
+      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
     };
     const first = await once();
     const { r, down, up } = first;
@@ -1083,7 +1088,8 @@ const JUDGE = {
       need(!others.status, 'the app turned away the one who had sent it, and went on answering others');
       await sleep(copy.downMs);
       const later = await go(still);
-      return { state: others.nowhere || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
+      // Only an address that was answered before can show that it is answered no more.
+      return { state: others.nowhere || !first.beside || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
     }
     if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
