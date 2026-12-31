@@ -29,6 +29,8 @@ export type AppRecipe = {
   installDir?: string;
   // The file store Trimates runs itself in place of the project's MinIO or S3: its port, and the setting that names it.
   store?: Store;
+  // Trimates' own catcher stands in for its mail server: the settings that say so, or were given for it.
+  mail?: { names: string[] };
   services?: ('postgres' | 'redis' | 'mysql' | 'mongodb')[];
   migrate?: string[];
   seed?: string[];

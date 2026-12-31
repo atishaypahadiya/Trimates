@@ -308,6 +308,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.installDir !== undefined ? { installDir: r.recipe.installDir } : {}),
       ...(r.recipe.services?.length ? { services: r.recipe.services } : {}),
       ...(r.recipe.store ? { store: r.recipe.store } : {}),
+      ...(r.recipe.mail ? { mail: true } : {}),
       ...(r.recipe.migrate?.length ? { migrate: r.recipe.migrate } : {}),
       ...(r.recipe.seed?.length ? { seed: r.recipe.seed } : {}),
       ...(r.recipe.devVars ? { devVars: true } : {}),

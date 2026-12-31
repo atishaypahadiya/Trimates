@@ -43,6 +43,7 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
+    and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
@@ -228,6 +229,7 @@ provision() {
 
   useradd --create-home --shell /bin/bash "$APP_USER"
   useradd --create-home --shell /bin/bash "$PROBE_USER"
+  if [[ $(jq -r '.mail == true' "$R") == true ]]; then useradd --system --no-create-home --shell /usr/sbin/nologin postbox; fi
   if [[ $(jq -r '.browser != null or ((.github // []) | length > 0)' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
 
   # Squid wants a certificate to read the name a connection asks for. It signs nothing: no connection is ever opened up.

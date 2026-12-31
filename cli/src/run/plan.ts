@@ -83,6 +83,7 @@ export async function checkedPlans(plans: unknown[], routes: string[], files?: F
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+const LINK = /^GET \{(?:me|A|B)\.link\}$/;
 const answered = (v: unknown) => (num(v) ? `answered ${num(v)}` : 'got no answer');
 
 const LIMITER = /rate[-_ ]?limit|throttl|slow-?down|brute|captcha|turnstile|too many|lockout|\b429\b/i;
@@ -183,6 +184,8 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
   }
 }
 
+const mailed = (part: PlanPart) => /\{[AB]\.(?:code|link|token)\}/.test(JSON.stringify(part.steps));
+
 export type PlanCopy = {
   plans: Plan[];
   routes: string[];
@@ -203,9 +206,10 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     if (o.format === 'trimates-plans/1' && Array.isArray(o.plans)) all = o.plans;
     if (Array.isArray(o.entered)) went = o.entered.slice(0, 20).filter((r): r is string => typeof r === 'string' && /^POST \/[\x21-\x7e]{0,200}$/.test(r));
   } catch {}
-  // One copy has one set of people, by what any of its plans says of them.
-  const how = Object.values(Object.assign({}, ...c.plans.map((p) => p.people ?? {})) as NonNullable<Plan['people']>).map((s) => s.send);
   const limiter = c.plans.some((p) => p.parts.some((x) => x.kind === 'limit')) ? limiterIn(c.files) : undefined;
+  // As the VM takes them: one way in for the whole copy, whichever plan holds it.
+  const people: NonNullable<Plan['people']> = Object.assign({}, ...c.plans.map((p) => p.people ?? {}));
+  const how = Object.values(people).map((s) => s.send);
   const known = inCode(c.files);
   return c.plans.map((plan) => {
     const got = record(all.find((x) => record(x).id === plan.id));
@@ -213,7 +217,7 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       const r = record(Array.isArray(got.parts) ? got.parts[i] : undefined);
       const name = (send: string) => {
         const e = eventOf(send);
-        return send === 'MESSAGE' ? 'a message on its socket' : e !== undefined && !known(e) ? 'an event' : asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
+        return LINK.test(send) ? 'the link in its mail' : send === 'MESSAGE' ? 'a message on its socket' : e !== undefined && !known(e) ? 'an event' : asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
       };
       const by = new Map(part.steps.map((s) => [s.id, name(s.send)]));
       const route = (id: unknown) => by.get(String(id)) ?? 'the route asked';
@@ -226,7 +230,9 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       const startsAgain = part.kind === 'starts' || part.kind === 'again';
       const state = startsAgain && r.state === 'held' ? 'seen' : r.state;
       const said = sentence(part, state, record(r.facts), route, typeof part.ask.event === 'string' && known(part.ask.event) ? `, as ${asData(part.ask.event)}` : '');
-      if (state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
+      // That a mail came is known from the copy, whatever the code reads like.
+      const standIn = mailed(part) || people.confirm ? 'a stand-in for its mail server, run by Trimates, had a part in it' : undefined;
+      if (state === 'seen') return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
       if (state === 'refuted' && part.kind === 'breaks' && num(record(r.facts).status) < 300 && putsOff(c.files)) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
@@ -234,9 +240,11 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       // Where the VM does not say it, any route may have made them.
       const unsaid = !went && part.steps.some((s) => s.by !== 'nobody' || /\{(?:A|B)\./.test(JSON.stringify(s)));
       // Code of any route may run as the app starts, so there every setting counts, but the one the copy was started without.
-      const on = startsAgain || unsaid ? [] : [...new Set([...routes, ...entered])];
+      // Nor is it known here which route a link leads to.
+      const byLink = [...part.steps, ...Object.values(people)].some((s) => LINK.test(s.send));
+      const on = startsAgain || unsaid || byLink ? [] : [...new Set([...routes, ...entered])];
       const others = c.held.names?.(rule, on, state === 'held').filter((n) => !Object.hasOwn(part.with ?? {}, n));
-      const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, state === 'held');
+      const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, state === 'held') ?? standIn;
       if (why) return state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
       return { state: state, said, routes };
     });

@@ -310,7 +310,7 @@ export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) 
   });
 }
 
-type Given = { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string } };
+type Given = { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string }; mail?: { names: string[] } };
 function kindsOf(recipe: Given) {
   const services = recipe.services ?? [];
   return {
@@ -327,7 +327,8 @@ export function givenOf(recipe: Given, from: Record<string, string>, added: stri
   const plain = (n: string, v?: string) => !fixed(n) && !secret(n, v);
   const store = recipe.store?.name;
   const services = recipe.services ?? [];
-  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
+  const mail = new Set(recipe.mail?.names);
+  const given = Object.entries(recipe.env).filter(([n, v]) => mail.has(n) || (plain(n, v) && !its(n, v))).map(([name, value]) => mail.has(name) ? { name, from: 'set for a stand-in for its mail server, run by Trimates' } : name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) ? 'made up by Trimates' : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
   // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
   return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: 'made up by Trimates' }))];
 }
