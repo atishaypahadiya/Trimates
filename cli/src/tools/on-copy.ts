@@ -11,7 +11,7 @@ import { pagesOf } from '../run/page-loads.js';
 import { readShipped, shippedRequest } from '../run/shipped.js';
 import { developed, productionOf } from '../run/production-headers.js';
 import type { ControlInput } from '../run/control.js';
-import { findApps, type FoundApp, madeUpValue, type Reach } from '../run/apps.js';
+import { findApps, type FoundApp, MADE_HERE, madeUpValue, type Reach } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
@@ -139,7 +139,7 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     ...(a.github ? { github: a.github } : {}),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.reaches ? { reaches: a.reaches } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.production ? { production: true as const } : {}), given: Object.fromEntries([...a.env, ...a.devVars].map((e) => [e.name, e.from])), ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.reaches ? { reaches: a.reaches } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.production ? { production: true as const } : {}), given: Object.fromEntries([...Object.keys(a.docker?.env ?? {}).map((name) => ({ name, from: a.chosen?.includes(name) ? MADE_HERE : a.docker!.file })), ...a.env, ...a.devVars].map((e) => [e.name, e.from])), ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
   return first!.how === 'rules' ? proving : startedWith(proving, first!);
 }

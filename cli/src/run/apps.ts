@@ -3,13 +3,14 @@ import { join, posix } from 'node:path';
 import { type CommitFiles, commitFiles } from './commit-files.js';
 import { dockerPlaces, follow, type Followed, fits } from './dockerfile.js';
 import { type Checked, checksIn, decodedIn, keyPairsIn } from './env-check.js';
-import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
+import { choiceIn, exampleShapes, SECRET, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
 import { developed } from './production-headers.js';
+import { filesNamed } from './setting-files.js';
 import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, type Store, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
-import { strongValue, weakens } from './weakens.js';
+import { mayChoose, strongValue, switchValue, trustsAnyone, undecided, weakens } from './weakens.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -102,7 +103,6 @@ const COMPOSE_FILES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const NOT_SOURCE = /\.(?:test|spec)\.[^/]+$|\.d\.[cm]?ts$/;
 const REAL_ENV = /^\.(?:env|dev\.vars)(?:\..*)?$/;
-const SECRET = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|AUTH|SESSION|SALT|DSN/i;
 const SECRET_ITSELF = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|CREDENTIALS?|SALT|DSN|KEYS|SECRETS|PASSWORDS)(?:_BASE|_?V?\d{1,3})?$/;
 const A_COUNT = /^(?:MAX|MIN|NUM|NUMBER)_/;
 const NOT_ENV = /^(?:PORT|HOST|HOSTNAME|NODE_ENV|CI|PATH|HOME|PWD|npm_.*)$/;
@@ -483,7 +483,9 @@ function dotenv(text: string | undefined): [string, string][] {
     if (!m) continue;
     const value = m[2]!.trim();
     const q = /^(['"])(.*)\1/.exec(value);
-    out.push([m[1]!, (q ? q[2]! : value.replace(/\s#.*$/, '').trim()).slice(0, 500)]);
+    const said = (q ? q[2]! : value.replace(/\s#.*$/, '').trim()).slice(0, 500);
+    // <the path of the file> says what goes there and is no value.
+    out.push([m[1]!, /^<[^<>]*>$/.test(said) ? '' : said]);
   }
   return out;
 }
@@ -498,7 +500,7 @@ function served(name: string, services: Service[]): string | undefined {
   const url = PG_URL.test(name) || /^(?:DB|MYSQL|MARIADB)_UR[LI]$/.test(name);
   const part = DB_PART.exec(name);
   const kind = /^(?:MYSQL|MARIADB)/.test(name) ? 'mysql' : /^(?:PG|POSTGRES)/.test(name) ? 'postgres' : mongo || name.startsWith('MONGO') ? 'mongodb' : (['postgres', 'mysql'] as const).find((s) => services.includes(s));
-  if (name === 'REDIS_URL' && services.includes('redis')) return 'redis://127.0.0.1:6379';
+  if (services.includes('redis') && /^REDIS_(?:URL|HOST|PORT)$/.test(name)) return name === 'REDIS_URL' ? 'redis://127.0.0.1:6379' : name === 'REDIS_HOST' ? '127.0.0.1' : '6379';
   if ((!url && !part) || !kind || !services.includes(kind)) return undefined;
   const port = kind === 'mongodb' ? '27017' : kind === 'mysql' ? '3306' : '5432';
   if (url) return kind === 'mongodb' ? `${MONGO_BARE}/app` : `${kind === 'mysql' ? 'mysql' : 'postgresql'}://app:app@127.0.0.1:${port}/app`;
@@ -507,6 +509,9 @@ function served(name: string, services: Service[]): string | undefined {
 
 // A developer's server, which sets the mode it works in itself.
 const DEVELOPS = /\b(?:dev|develop|watch|nodemon|vite|start:dev)\b/;
+
+// Where a value came from, when it is Trimates' own though the name alone does not give it.
+export const MADE_HERE = 'made up by Trimates';
 
 export function madeUpValue(name: string, services: Service[]): string {
   const n = name.toUpperCase();
@@ -518,9 +523,22 @@ export function madeUpValue(name: string, services: Service[]): string {
   if (/_ORIGINS?$/.test(n)) return 'http://127.0.0.1:9';
   if (n.endsWith('_HOST')) return '127.0.0.1';
   if (n.endsWith('_PORT')) return '9';
-  if (/^(?:IS|ENABLE|DISABLE)_|_(?:ENABLED|DISABLED)$/.test(n)) return strongValue(n) ?? 'false';
-  if (n.includes('EMAIL')) return 'trimates@example.invalid';
+  const off = switchValue(n);
+  if (off !== undefined) return off;
+  if (n === 'TZ') return 'UTC';
+  if (n.includes('EMAIL') || /^(?:SMTP|MAIL)_(?:FROM|TO)$|_FORWARD_TO$/.test(n)) return 'trimates@example.invalid';
   return `trimates-made-up-${createHash('sha256').update(name).digest('hex').slice(0, 16)}`;
+}
+
+// The app's own address or port, by a name that says so or that starts with the app's: in the VM it is where the copy
+// answers, and any other address would send its users, and its own checks, somewhere else.
+const OWN_ADDRESS = /^(?:(?:NEXT|NUXT)_PUBLIC_|VITE_)?(?:(?:PUBLIC|SITE|BASE|APP|SELF|EXTERNAL|CANONICAL|ROOT|WEBSITE|NEXTAUTH|BETTER_AUTH)_)+(?:URL|URI|ORIGIN)$/;
+const OWN_PORT = /^(?:APP|SERVER|HTTP|WEB|LISTEN)_PORT$/;
+export function ownValue(name: string, appName: string, port: number): string | undefined {
+  const mine = `${(appName.split('/').pop() ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_`;
+  const rest = mine.length > 3 && name.startsWith(mine) ? name.slice(mine.length) : undefined;
+  if (OWN_PORT.test(name) || rest === 'PORT') return String(port);
+  return OWN_ADDRESS.test(name) || /^(?:(?:PUBLIC|SITE|BASE|APP)_)?(?:URL|URI|ORIGIN)$/.test(rest ?? '') ? `http://127.0.0.1:${port}` : undefined;
 }
 
 // What a setting is, for a name that does not say it: one of a database's own values, or a plain word. The value is
@@ -581,7 +599,10 @@ function envVar(name: string, example: string | undefined, from: string, service
 // A setting its schema gives a default or calls optional: TypeBox, zod and envalid.
 const OPTIONAL_IN_SCHEMA = /\b([A-Z_][A-Z0-9_]{0,127})\s*:\s*(?:Type\.Optional\(|z\b[^,;\n]{0,200}?\.(?:optional|default|nullish)\(|(?:str|bool|num|port|url|host|email|json)\(\s*\{[^}]{0,200}?\bdefault\b)/g;
 
-type Code = { env: Map<string, string>; tested: Set<string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
+// A place in the image is no secret, though what it is the place of may be.
+const A_PLACE = /(?:_DIR|_FOLDER|_FILE|(?:KEY|KEYS|CERT|CREDENTIALS)_PATH)$/;
+
+type Code = { env: Map<string, string>; tested: Set<string>; numbers: Set<string>; asked: Set<string>; bindingReads: Map<string, string>; readsPort: boolean; listenPort?: number };
 
 // A read the code tests or gives a fallback: the app runs without the setting, and a made-up value would switch
 // on what it guards, such as reading a certificate from a path that is not there. A negated test is how an app
@@ -591,10 +612,18 @@ const TESTED_AFTER = /^\s*(?:&&|\|\|=?|\?\?=?|\?\.|\?(?!\?)|[!=]==?)/;
 const CAST = /^\s+as\s+[\w.]+(?:\s*\|\s*\w+)*\s*/;
 const TESTED_BEFORE = /\bif\s*\(\s*$/;
 const TESTED_CLOSE = /^\s*\)/;
+const IN_COMMENT = /^\s*(?:\*|\/\/|\/\*)/;
 
 function readCode(repo: Repo, files: string[]): Code {
-  const code: Code = { env: new Map(), tested: new Set(), bindingReads: new Map(), readsPort: false };
+  const code: Code = { env: new Map(), tested: new Set(), numbers: new Set(), asked: new Set(), bindingReads: new Map(), readsPort: false };
   const read = (text: string, m: RegExpMatchArray, name: string, file: string) => {
+    if (IN_COMMENT.test(text.slice(text.lastIndexOf('\n', m.index!) + 1, m.index))) return;
+    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 40);
+    // Set by the code: no read, and with a value written there none the app lacks.
+    if (/^\s*=(?![=>])/.test(after)) {
+      if (/^\s*=\s*(?:['"`][^'"`]|\d)/.test(after)) code.tested.add(name);
+      return;
+    }
     add(code.env, name, file);
     test(text, m, name);
   };
@@ -604,6 +633,8 @@ function readCode(repo: Repo, files: string[]): Code {
     const cast = CAST.exec(after)?.[0];
     // The bracket is the cast's own only when no name stands before it, as a call's does.
     if (cast) after = after.slice(cast.length).replace(/(?:^|[^\w$)\]\s])\s*\($/.test(before) ? /^\)/ : /^(?!)/, '');
+    const wide = text.slice(Math.max(0, m.index! - 40), m.index);
+    (/\b(?:Number|parseInt|parseFloat)\(\s*$/.test(wide) ? code.numbers : /(?:(?<!!)!|\bBoolean\()\s*$/.test(wide) ? new Set<string>() : code.asked).add(name);
     if (TESTED_AFTER.test(after) || (TESTED_BEFORE.test(before) && TESTED_CLOSE.test(after))) code.tested.add(name);
   };
   const add = (into: Map<string, string>, name: string, file: string) => {
@@ -1222,6 +1253,8 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const told = ENV_EXAMPLES.map((f) => exampleShapes(repo.read(at(dir, f))));
     const shapeOf = (n: string) => told.find((t) => t.shapes.has(n))?.shapes.get(n);
     // Listed only commented out in an example file, and set in none: the project says the app runs without it.
+    // Its example says in words what goes there, which is no value, and nothing here says the app stops without one.
+    const described = new Set(ENV_EXAMPLES.flatMap((f) => [...(repo.read(at(dir, f)) ?? '').matchAll(/^\s*(?:export\s+)?([A-Za-z_]\w{0,127})\s*=\s*<[^<>\n]*>\s*$/gm)].map((m) => m[1]!)));
     const optional = new Set(told.flatMap((t) => [...t.optional]).filter((n) => !envExamples.some((e) => e.name === n)));
     const devExamples = worker ? dotenv(repo.read(at(dir, DEV_VARS_EXAMPLE))).map(([n, v]) => ({ name: n, value: v, from: at(dir, DEV_VARS_EXAMPLE) })) : [];
     const exampleDb = envExamples.find((e) => e.name === 'DATABASE_URL')?.value;
@@ -1243,16 +1276,34 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
     for (const c of checked.values()) if (c.optional) code.tested.add(c.name);
     const above = examplesAbove(dir);
-
+    const read = [...sources, ...shared].flatMap((f): [string, string][] => { const t = repo.read(f); return t === undefined || t.length > MAX_SOURCE_BYTES ? [] : [[f, t]]; });
+    const known = [...new Set([...code.env.keys(), ...code.bindingReads.keys(), ...checked.keys(), ...envExamples.map((e) => e.name)])];
+    const places = filesNamed(read, known);
+    const demanded = (n: string) => checked.has(n) && !checked.get(n)!.optional;
+    for (const n of known) {
+      if (demanded(n) || servedBy(n, services)) continue;
+      // What is not a number and nothing at all read the same as one, and a number made up may end the app after it.
+      if (code.numbers.has(n) && !code.asked.has(n) && !n.endsWith('_PORT')) code.tested.add(n);
+      // Any text at all, "false" too, turns on a switch asked only whether it is there.
+      if (!code.asked.has(n) && !code.numbers.has(n) && code.env.has(n) && !mayChoose(n, 'true')) code.tested.add(n);
+      if (places.get(n) === 'unknown' && code.env.has(n) && !SECRET_ITSELF.test(n)) code.tested.add(n);
+      // The VM's Redis asks for no password, and refuses one that is given.
+      if (services.includes('redis') && /^REDIS_(?:PASS|PASSWORD|USER|USERNAME)$/.test(n)) code.tested.add(n);
+    }
     const env = new Map<string, EnvVar>();
     const devVars = new Map<string, EnvVar>();
     const chosen = new Set<string>();
     // An address the code writes a database's name after itself: with one in it already, the driver refuses the two.
     const bare = (name: string) => sources.some((f) => new RegExp(`process\\.env\\.${name}!?(?:\\}/|\\s*\\+\\s*['"\`]/)[^/]`).test(repo.read(f) ?? ''));
-    const formOf = (n: string) => pairs.get(n) ?? decoded.get(n) ?? checked.get(n)?.shape ?? shapeOf(n) ?? above.find((x) => x.shapes.has(n))?.shapes.get(n);
+    const placeOf = (n: string) => { const p = places.get(n); return p === 'unknown' ? undefined : p; };
+    const formOf = (n: string) => pairs.get(n) ?? placeOf(n) ?? decoded.get(n) ?? checked.get(n)?.shape ?? shapeOf(n) ?? above.find((x) => x.shapes.has(n))?.shapes.get(n);
     const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
-      if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES) return;
-      const said = example || above.find((x) => x.values.get(name))?.values.get(name);
+      if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES || trustsAnyone(name)) return;
+      // Even its own "false" would turn this one on, so what is closed is to leave it out.
+      if (strongValue(name) === 'false' && truths(name)) return;
+      const place = placeOf(name);
+      const said = place && noSuchPlace(example, place, dir) ? undefined : example || above.find((x) => x.values.get(name))?.values.get(name);
+      if (!said && undecided(name)) return;
       const v = envVar(name, said, from, services);
       if (v.value === `${MONGO_BARE}/app` && bare(name)) v.value = MONGO_BARE;
       const own = v.value === said || servedBy(name, services) || databaseAt(said ?? '', services) !== undefined;
@@ -1266,8 +1317,17 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       }
       into.set(name, shape ? { ...v, shape } : v);
     };
+    const truths = (n: string) => code.env.has(n) && !code.asked.has(n) && !code.numbers.has(n);
+    // Nothing on this Mac is looked at: a place the repository does not hold is not in the VM either.
+    const noSuchPlace = (value: string | undefined, place: Shape, from: string) => {
+      if (!value) return false;
+      if (value.startsWith('/')) return !/^\/(?:tmp|dev|var\/run)\//.test(value);
+      return place !== 'folder' && place !== 'file:empty' && !repo.tracked.has(within(from, value) ?? '');
+    };
     // Left blank in the example too, where the code runs without it.
-    for (const e of envExamples) if (e.value !== '' || !code.tested.has(e.name)) put(env, e.name, e.value, e.from);
+    const unset = (n: string) => services.includes('redis') && /^REDIS_(?:PASS|PASSWORD|USER|USERNAME)$/.test(n) && !demanded(n);
+    const inWords = (n: string) => described.has(n) && !code.env.has(n) && !checked.has(n) && !SECRET.test(n) && !formOf(n);
+    for (const e of envExamples) if (!unset(e.name) && !inWords(e.name) && (e.value !== '' || !code.tested.has(e.name))) put(env, e.name, e.value, e.from);
     // Prisma's own tools read the address from the environment, and know nothing of a default the code gives it.
     const schemas = [...files, ...loadedBy(dir, installDir).flatMap((d) => owned.get(d) ?? [])].filter((x) => x.endsWith('.prisma')).slice(0, 20);
     repo.load(schemas);
@@ -1293,7 +1353,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
         return t.length > MAX_SOURCE_BYTES ? '' : t;
       });
       for (const e of madeUp) {
-        const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined && !weakens(e.name, choiceIn(e.name, t)!));
+        const at = texts.findIndex((t) => t.includes(e.name) && choiceIn(e.name, t) !== undefined && mayChoose(e.name, choiceIn(e.name, t)!));
         if (at >= 0) chosen.add(e.name);
         if (at >= 0) env.set(e.name, { name: e.name, value: choiceIn(e.name, texts[at]!)!, from: sources[at]! });
       }
@@ -1306,7 +1366,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     }
     if (worker) {
       for (const e of devExamples) put(devVars, e.name, e.value, e.from);
-      for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n)) put(devVars, n, undefined, f);
+      for (const [n, f] of code.bindingReads) if (!worker.bindings.has(n) && !worker.vars.has(n) && !env.has(n) && !code.tested.has(n)) put(devVars, n, undefined, f);
     }
 
     // Only what is a secret itself: a made-up word for a mode or a file's place (AUTH_MODE, SSL_KEY_PATH) stops the app.
@@ -1332,6 +1392,29 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const port = worker
       ? (portIn(started.text) ?? worker.port ?? 8787)
       : (portIn(started.text) ?? frameworkPort(started.text, viteConfigPort) ?? (code.readsPort ? undefined : code.listenPort));
+    // Filled last, once every setting it is put together from has its value. One the VM makes anew has none here.
+    const given = new Map([...env, ...devVars]);
+    for (const into of [env, devVars])
+      for (const e of into.values()) {
+        const refs = [...e.value.matchAll(/\$\{([A-Za-z_]\w*)\}/g)].map((m) => given.get(m[1]!));
+        if (!refs.length) continue;
+        const whole = refs.every((x) => x && x !== e && !x.shape && !x.value.includes('${') && !SECRET.test(x.name));
+        chosen.add(e.name);
+        e.from = MADE_HERE;
+        const full = whole ? e.value.replace(/\$\{([A-Za-z_]\w*)\}/g, (_, n: string) => given.get(n)!.value) : '';
+        // Judged again, as what it says is only seen now.
+        e.value = !full || full.length > 500 ? madeUpValue(e.name, services) : weakens(e.name, full) ? (strongValue(e.name) ?? madeUpValue(e.name, services)) : full;
+      }
+    const ownAt = (n: string, p: number | undefined) => ownValue(n, pkg?.name ?? '', p ?? 3000);
+    for (const into of [env, devVars])
+      for (const e of into.values()) {
+        const at = e.value === madeUpValue(e.name, []) && !servedBy(e.name, services) ? ownAt(e.name, port) : undefined;
+        if (at === undefined) continue;
+        chosen.add(e.name);
+        e.from = MADE_HERE;
+        e.value = at;
+        delete e.shape;
+      }
     const store = worker ? undefined : storeFor(pkg?.all ?? new Set(), env, code.env, [port ?? 3000, 5432, 6379, 3306, 27017]);
     ports.set(dir, { ...(port !== undefined ? { port } : {}), targets });
 
@@ -1439,7 +1522,19 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     if (app.docker || taken.has(f.file)) continue;
     taken.add(f.file);
     const env = Object.entries(f.env).filter(([n, v]) => v !== '' && !/^(?:PORT|HOST|HOSTNAME)$/.test(n));
-    app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' || weakens(n, v) ? v : envVar(n, v, f.file, app.services).value])) };
+    app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' || weakens(n, v) || (A_PLACE.test(n) && /^\/[\w@./-]+$/.test(v)) ? v : envVar(n, v, f.file, app.services).value])) };
+  }
+  for (const app of found.apps) {
+    if (!app.docker?.together) continue;
+    for (const [n, { text, whole }] of Object.entries(app.docker.together)) {
+      if (NOT_ENV.test(n) || app.env.some((e) => e.name === n)) continue;
+      const database = databaseAt(text, app.services);
+      const own = ownValue(n, pkgs.get(app.dir)?.name ?? '', app.docker.port ?? app.port ?? 3000);
+      const value = database ?? own ?? (whole && !weakens(n, text) ? envVar(n, text, app.docker.file, app.services).value : undefined);
+      if (value === undefined) continue;
+      app.docker.env[n] = value;
+      if (own !== undefined && database === undefined) app.chosen = [...new Set([...(app.chosen ?? []), n])].sort();
+    }
   }
   // Findings are proved on a server, so a page alone comes after the apps that have one.
   found.apps.sort((a, b) => Number(a.page ?? false) - Number(b.page ?? false));

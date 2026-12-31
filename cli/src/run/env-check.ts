@@ -1,6 +1,6 @@
 import { SHAPE, type Shape, textShape } from './env-shape.js';
 import { type Node, type Place, programOf, walk } from './js-tree.js';
-import { strongValue, weakens } from './weakens.js';
+import { mayChoose, strongValue } from './weakens.js';
 
 // The settings an app checks before it starts, read from the check itself: zod, t3-env, envalid, joi, TypeBox and
 // class-validator. The code is parsed and never run. A default is never taken as a value: one for a secret is the
@@ -59,7 +59,8 @@ function field(given: Node | undefined, consts: Map<string, Node>, depth = 0): R
   // envalid: str({ default: '…', choices: […] }), and joi's and zod's own when they are imported by name.
   if (node.callee.type === 'Identifier') {
     const kind = node.callee.name as string;
-    if (!/^(?:str|bool|num|port|url|host|email|json)$/.test(kind)) return undefined;
+    // The project's own helper around a check: blankAsUndefined(z.string().default('a')).
+    if (!/^(?:str|bool|num|port|url|host|email|json)$/.test(kind)) return node.arguments.length === 1 && bare(node.arguments[0])?.type === 'CallExpression' ? field(node.arguments[0], consts, depth + 1) : undefined;
     const how = bare(node.arguments[0]);
     const choices = texts(property(how, 'choices'));
     return { optional: Boolean(property(how, 'default') ?? property(how, 'devDefault')), type: kind === 'num' || kind === 'port' ? 'number' : kind === 'bool' ? 'boolean' : 'string', ...(FORMATS[kind] ? { format: FORMATS[kind]! } : {}), ...(choices.length ? { choices } : {}) };
@@ -133,7 +134,7 @@ const DECORATED: Record<string, (r: Read, args: Node[]) => void> = {
 
 // Off where the list has it, as nothing says the app needs it on; never one that makes the copy weaker than the app.
 const choiceOf = (name: string, all: string[]): string | undefined => {
-  const may = all.filter((c) => PLAIN_VALUE.test(c) && !weakens(name, c));
+  const may = all.filter((c) => PLAIN_VALUE.test(c) && mayChoose(name, c));
   return may.find((c) => c === 'false') ?? may[0];
 };
 

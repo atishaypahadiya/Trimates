@@ -9,7 +9,7 @@ import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, serviceOf, VALUE_
 import type { CommitFiles } from './commit-files.js';
 import { exampleShapes } from './env-shape.js';
 import type { AppRecipe } from './recipe.js';
-import { weakens } from './weakens.js';
+import { mayChoose, undecided, weakens } from './weakens.js';
 import { commandsSaid, linesOf, type Said, type SaidKind, saidKind, scan, scriptSays, scriptsIn, settingSaid } from './recipe-said.js';
 
 // When the rules' recipe does not start an app, a model reads why and proposes the next one. It is given no tool: it
@@ -440,6 +440,7 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
       else if ('as' in s) {
         const service = serviceOf(s.as);
         if (service && !p.services.includes(service)) throw new Wrong(`${s.name} is given as ${s.as}, and the recipe does not list ${service} under services.`);
+        if (!mayChoose(s.name, valueAs(s.as)) && !weakens(s.name, valueAs(s.as))) throw new Wrong(`${s.name} as ${s.as} may open something the project does not, so only a line of the project can say it.`);
         if (weakens(s.name, valueAs(s.as))) throw new Wrong(`${s.name} as ${s.as} would make the copy weaker than the app, so it is not given.`);
         env[s.name] = valueAs(s.as);
       }
@@ -449,8 +450,11 @@ function checkWith(project: Project, rules: TryRecipe, last: TryRecipe, tried: r
         env[s.name] = value;
         cited.push({ what: 'setting', said: s.name, file: s.file, line: s.line });
       } else {
+        if (undecided(s.name)) throw new Wrong(`${s.name} may hold code in or only open a page, so only a line of the project can say it.`);
+        if (weakens(s.name, madeUpValue(s.name, p.services))) throw new Wrong(`Any value of ${s.name} would make the copy weaker than the app, so it is not given.`);
         env[s.name] = madeUpValue(s.name, p.services);
-        const shape = madeUpValue(s.name, p.services) === madeUpValue(s.name, []) ? exampleShapes(project.exampleFor(s.name)).shapes.get(s.name) : undefined;
+        const place = rules.shapes?.[s.name];
+        const shape = place && /^(?:file:|folder$)/.test(place) ? place : madeUpValue(s.name, p.services) === madeUpValue(s.name, []) ? exampleShapes(project.exampleFor(s.name)).shapes.get(s.name) : undefined;
         if (shape) shapes[s.name] = shape;
       }
     }
