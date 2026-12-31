@@ -189,3 +189,21 @@ export function centred({ code }, edge, middle, all) {
   const after = spot.tokens.find((t) => /^items-/.test(t)) ?? spot.tokens.find((t) => /^(inline-)?flex$/.test(t));
   return together([{ edit: tokenEdit(spot, after, `${after} justify-center`) }]);
 }
+
+// ------------------------------------- a card head that keeps its button beside
+const WIDE = 1024;
+export function headRow({ code }, classes, heads) {
+  if (heads.some((h) => !h.firm)) return none('the words of its button could break in two');
+  const block = (selector) => `@media (min-width: ${WIDE}px) {\n  ${selector} {\n    flex-wrap: nowrap;\n  }\n}`;
+  for (const c of classes.split(' ')) {
+    const rule = code.rule(`.${c}`, ['flex-wrap', 'flex-flow']);
+    if (!rule || !/\bwrap\b/.test(rule.decl.value)) continue;
+    const sheet = code.file(rule.file);
+    return takesRules(code, sheet) ? { edits: [added(sheet, block(`.${c}`))] } : none(`${sheet.file} does not reach the page as it is written`);
+  }
+  const at = code.classes(classes, 'flex-wrap');
+  if (!at) return none('where it is written was not found');
+  if (written(code, at) > 1) return none(manyTimes(written(code, at)));
+  if (!code.uses(/^(max-)?lg:/)) return none('the app names no width from which there is room');
+  return together([{ edit: tokenEdit(at.spot, 'flex-wrap', 'flex-wrap lg:flex-nowrap') }]);
+}

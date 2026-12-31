@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -371,7 +371,7 @@ export function judge(pages, code = null) {
     const at = code?.classes(cls);
     say('head-wrap', 64, { head: `${called(under[0].text, 'One button')} drops under its title; elsewhere it stands beside.`, count: under.length, pages: pagesOf(under), elements: elements(under), cause: at ? { kind: 'class', name: cls, ...at } : undefined, key: cls,
       message: `The same card head puts its button at the right ${plural(level.length, 'time')} and lets it fall under the text ${plural(under.length, 'time')}: ${quoted(under.map((h) => h.text), 2)} under ${quoted(under.map((h) => h.title), 2)}, ${where(under)}. A longer text pushes the button down.`,
-      change: 'Let the text wrap in the room that is left, and keep the button from wrapping.' });
+      change: 'Let the text wrap in the room that is left, and keep the button from wrapping.', fix: code && headRow(tools, cls, xs) });
   }
 
   // --- the field that narrows a list, wider on some pages

@@ -10,6 +10,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFree } from './serve.js';
 import { app } from '../inspector/app.js';
+import { headRow } from '../inspector/ready.js';
 import { apply } from '../inspector/edits.js';
 import { readArgs } from '../inspector/usage.js';
 
@@ -25,6 +26,8 @@ const FIXED = [
   ['app-ready', 'label-style', '[for=a3]', ['account.html:17'], true],
   ['app-ready', 'button-border', '.act-line', ['site.css:27', 'site.css:28'], true],
   ['app-ready', 'button-words', '[data-wide] *', ['Button.jsx:2'], false],
+  ['app-ready', 'head-wrap', '[data-head]', ['Head.jsx:2'], true],
+  ['app', 'head-wrap', '.head', ['style.css:36'], true],
 ];
 // Findings that must bring no edit, or only an offer, and what the reason must say.
 const HELD = [
@@ -77,6 +80,7 @@ export async function run({ only = [] } = {}) {
     const { server, port } = await startFree(5950, 40, dir), urls = pagesOf(dir).map((p) => `http://127.0.0.1:${port}/${p}`);
     try { return { report: await app(urls, { quiet: true, src: dir }), boxes: await boxes(urls, FIXED.filter(([n]) => n === name).map(([, , named]) => named)) }; } finally { server.close(); }
   };
+  if (!/break in two/.test(headRow({}, 'head', [{ firm: false }]).none)) fails.push('a card head is kept in one row though its button would break');
   try {
     const first = {}, was = {};
     for (const name of new Set([...FIXED, ...HELD].map(([n]) => n))) { const r = await read(join(ROOT, 'fixtures', name), name); first[name] = r.report; was[name] = r.boxes; }
