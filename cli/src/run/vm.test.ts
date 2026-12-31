@@ -270,8 +270,10 @@ esac
   it('stops the runner when the run is stopped, letting it delete the VM first', async () => {
     const stop = new AbortController();
     const cleaned = join(root, 'cleaned');
-    const running = run(`trap 'touch "${cleaned}"; exit 143' TERM; sleep 30 & wait`, { signal: stop.signal });
-    await new Promise((go) => setTimeout(go, 300));
+    // A slow machine may take longer than any fixed wait to come to the trap, and is killed without it.
+    const ready = join(root, 'ready');
+    const running = run(`trap 'touch "${cleaned}"; exit 143' TERM; touch "${ready}"; sleep 30 & wait`, { signal: stop.signal });
+    await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
     stop.abort();
     expect(await running).toEqual({ error: 'the run was stopped while the app was being proved', stage: 'stopped' });
     expect(existsSync(cleaned)).toBe(true);
