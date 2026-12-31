@@ -279,7 +279,7 @@ class Run {
     // A pattern the sender's word fits or not: what it takes out of it is their word still.
     if (on && ['exec', 'test'].includes(name) && (on.k === 'pattern' || /(?:re|regexp?|pattern)$|^[A-Z_\d]+$/i.test(chain?.at(-2) ?? '')) || on?.k === 'sent' && name === 'match') {
       const v = name === 'match' ? (args(), on) : args()[0] ?? NONE;
-      if (v.k === 'sent' || v.k === 'const' && (v.v === null || v.v === undefined)) {
+      if (v.k === 'sent' || v.k === 'const' && !v.v) {
         const fits = v.k === 'sent' && this.choose(2, true) === 0;
         return name === 'test' ? is(fits) : fits ? { k: 'sent', key: v.key } : is(null);
       }
@@ -316,6 +316,8 @@ class Run {
     if (name === 'String') return args[0] ?? NONE;
     if (/^(?:timingSafeEqual|compare(?:Sync)?|safeCompare)$/.test(name)) { this.by.add('key'); return is(false); }
     if ((HASH.test(name) || name === 'update' && (chain.length < 2 || HASH.test(chain.at(-2)))) && given.some((v) => v?.k === 'sent')) return given.find((v) => v.k === 'sent');
+    // A schema that is given nothing says no.
+    if (name === 'safeParse' && args[0]?.k === 'const' && (args[0].v === null || args[0].v === undefined)) return { k: 'obj', props: new Map([['success', is(false)], ['data', NONE]]), open: true };
     if (DECODE.test(name) && !SESSION.test(name)) return given.find((v) => v?.k === 'sent') ?? unknown();
     if (OTHER.test(all)) { this.by.add('other'); return is(false); }
     if (VERIFY.test(name)) {
