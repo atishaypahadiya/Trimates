@@ -1972,6 +1972,15 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unused: a call in a benchmark is by hand', said({ 'bench/pay.mjs': RUN }), TRIED);
   is('unused: the same words in the name of a file the app loads', said({ 'lib/smoke-pay.mjs': CALL, 'server.mjs': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }), 'error');
   is('unused: the same words in the name of the file that is started', said({ 'package.json': '{"scripts":{"start":"node smoke-pay.mjs"}}', 'smoke-pay.mjs': RUN }), 'error');
+  const OLD = "import express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => r.json(await (await fetch('https://pay.example/a')).json()));\napp.listen(4000);\n";
+  const started = (more) => said({ 'package.json': '{"type":"module","main":"index.js","scripts":{"start":"node index.js"}}', 'index.js': "import express from 'express';\nexpress().listen(3000);\n", 'store/backup.js': OLD, ...more });
+  const DEAD = /^by hand: nothing in the project was seen to start or import/;
+  is('unused: an old server that nothing starts or imports is by hand', started(), DEAD);
+  is('unused: the same file, started from a Procfile', started({ Procfile: 'web: node store/backup.js\n' }), 'error');
+  is('unused: the same file, imported by the server', started({ 'index.js': "import './store/backup.js';\n" }), 'error');
+  is('unused: the same file, loaded by a path made as it runs', started({ 'index.js': 'await import(process.env.APP);\n' }), 'error');
+  is('unused: a function that only a Vue page imports', said({ 'src/lib/pay.js': CALL, 'src/App.vue': "<script setup>import { ask } from './lib/pay';</script>\n" }), 'error');
+  is('unused: a script that people start by hand is no unused file', said({ 'scripts/pay.js': `#!/usr/bin/env node\n${RUN}` }), /^by hand: it is in a script/);
   is('unused: the same words in the address of a route', said({ 'app/api/bench/route.ts': "export async function GET() { return Response.json(await (await fetch('https://pay.example/a')).json()); }\n" }), 'error');
 }
 

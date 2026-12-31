@@ -227,6 +227,15 @@ CASES.push(['secret-in-url', 'a smoke run that nothing loads', askKey, 'by hand'
 CASES.push(['secret-in-url', 'the same words in the name of a file that the server loads', { 'lib/smoke-pay.mjs': askKey, 'server.js': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }]);
 CASES.push(['secret-in-url', 'the same words in the name of the file that is started', { 'smoke-pay.mjs': askKey, 'package.json': '{"name":"a","type":"module","scripts":{"start":"node smoke-pay.mjs"}}' }]);
 
+const OLD = "import express from 'express';\nimport got from 'got';\nconst app = express();\napp.get('/low/:video', async (req, res) => { res.send((await got(req.params.video)).body); });\napp.listen(4000);\n";
+const started = (more) => ({ 'index.js': "import express from 'express';\nconst app = express();\napp.listen(3000);\n", 'store/backup.js': OLD, 'package.json': '{"name":"a","type":"module","main":"index.js","scripts":{"start":"node index.js"}}', ...more });
+CASES.push(['ssrf', 'an old server that nothing starts or imports', started(), 'by hand']);
+CASES.push(['ssrf', 'the same file, started from a Procfile', started({ Procfile: 'web: node store/backup.js\n' })]);
+CASES.push(['ssrf', 'the same file, which the readme says to start', started({ 'README.md': 'Run `node store/backup.js`.\n' })]);
+CASES.push(['ssrf', 'the same file, imported by the server', started({ 'index.js': "import './store/backup.js';\n" })]);
+CASES.push(['ssrf', 'the same file, loaded by a path that is made as it runs', started({ 'index.js': 'await import(process.env.APP);\n' })]);
+CASES.push(['secret-in-repo', 'a key in a file that nothing starts or imports', started({ 'store/backup.js': `${OLD}const key = 'sk_live_${'4eC39HqLyjWDarjtT1zdp7dc'}';\n` })]);
+
 let failed = 0;
 CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));

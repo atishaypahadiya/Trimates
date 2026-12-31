@@ -150,7 +150,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   try {
     const read = readSources(root);
     run.scope.tests = read.tests.length;
-    const why = unused(root, read.files);
+    const why = unused(root, read.files, read.tests);
     // Where one of its places is code that serves, the whole of it stays.
     const nobodyWaits = (f) => { const at = (f.where.locations ?? []).map((l) => l.file).filter((x) => read.files.has(x)).map(why); return at.length && at.every(Boolean) ? at[0] : null; };
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
