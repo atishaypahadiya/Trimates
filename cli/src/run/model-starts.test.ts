@@ -352,12 +352,14 @@ describe('what a project says to the model', () => {
   const signal = new AbortController().signal;
   const scripted = (...replies: (object | Asked)[]) => {
     const sent: string[] = [];
-    const ask: Ask = async (_s, messages) => {
+    const told: string[] = [];
+    const ask: Ask = async (system, messages) => {
+      told.push(system);
       sent.push((messages.at(-1) as { content: string }).content);
       const r = replies.shift() ?? { none: true };
       return 'text' in r || 'error' in r || 'refused' in r ? (r as Asked) : { text: JSON.stringify(r), tokens: 1000 };
     };
-    return { ask, sent };
+    return { ask, sent, told };
   };
   const rounds = (all: Record<string, string>, ask: Ask, attempt: Parameters<typeof startRounds>[0]['attempt'], more: object = {}) =>
     startRounds({ files: treeOf(all), rules: RULES, failed: { log: 'it stopped' }, ask, attempt, hide: (s) => s, signal, ...more });
@@ -414,6 +416,11 @@ describe('what a project says to the model', () => {
     const slow = await rounds(SHOP, scripted(n(1), n(2), n(3), n(4)).ask, async (_r, _n, ms) => (limits.push(ms), (now += 13 * 60_000), fails()), { now: () => now });
     expect([slow.tries.length, slow.ended]).toEqual([2, 'It used its 25 minutes.']);
     expect(limits).toEqual([25 * 60_000, 12 * 60_000]);
+  });
+  it('is told that a script it changed in package.json will usually not count as the start', async () => {
+    const { ask, told } = scripted({ none: true });
+    await rounds(SHOP, ask, async () => ({ started: true }));
+    expect(told[0]).toContain('A script of package.json that you changed and the start runs will usually not count as started');
   });
   it('is told each round what was tried and what the program saw', async () => {
     const { ask, sent } = scripted({ recipe: answer({ start: { run: 'node answer.js' } }) }, { none: true });
