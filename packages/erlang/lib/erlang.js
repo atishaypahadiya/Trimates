@@ -32,7 +32,7 @@ import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
-import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { byHand, PRACTICE, practice, TURNED_DOWN } from '../lib/doubt.js';
 import { gathered } from './gathered.js';
 import { unused } from './unused.js';
 import { start as startLeftOut, taken, sentence } from './left-out.js';
@@ -162,7 +162,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
         continue;
       }
       const kept = only ? r.findings.filter((f) => only.includes(f.check)) : r.findings;
-      findings.push(...kept.map((f) => { const doubt = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check] ?? nobodyWaits(f)); return doubt ? byHand(f, doubt) : f; }));
+      findings.push(...kept.map((f) => { if (weigh && PRACTICE.has(f.check)) return practice(f); const doubt = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check] ?? nobodyWaits(f)); return doubt ? byHand(f, doubt) : f; }));
       run.checks[namesOf(c).join('+')] = r.run;
       incomplete.push(...(r.incomplete ?? []));
     }

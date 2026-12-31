@@ -516,5 +516,21 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
   }
 }
 
+{
+  // Good practice: said in the report, and nothing a run fails for.
+  const d = join(OUT, 'cli-practice');
+  mkdirSync(d);
+  writeFileSync(join(d, 'package.json'), '{ "name": "a", "private": true, "type": "module", "dependencies": { "express": "5.2.0" } }\n');
+  writeFileSync(join(d, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/a', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+  const at = join(d, 'out.json');
+  const r = cli(d, '--out', at);
+  const found = json(at).findings;
+  for (const check of ['stack-headers', 'lockfile-missing']) {
+    const f = found.find((x) => x.check === check);
+    ok(`good practice: ${check} is in the report file, as info`, f?.severity === 'info' && f.kerckhoffs.goodPractice === true && f.message.startsWith('Good practice, not a problem: '), f?.message);
+  }
+  ok('good practice: it fails no run and is counted as no problem', r.status === 0 && /: (\d+) finding\(s\), \1 of them info, which do not fail the run/.test(r.stdout), `exit ${r.status}: ${r.stdout.trim().split('\n').at(-1)}`);
+}
+
 console.log(failed ? `\n${failed} CLI case(s) failed` : '\nevery documented invocation behaves');
 process.exit(failed ? 1 : 0);

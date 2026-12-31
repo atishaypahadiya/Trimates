@@ -12,14 +12,16 @@ export function byHand(f, why) {
   return { ...f, severity: 'info', message: `Check by hand: ${f.message} This is not counted as a problem: ${why}.`, erlang: { ...f.erlang, byHand: { why } } };
 }
 
+// Worth doing, and nobody is harmed today where it is not done.
+export const PRACTICE = new Set(['no-load-shedding', 'dynamic-page', 'cold-start']);
+export const practice = (f) => (f.severity === 'info' ? f : { ...f, severity: 'info', message: `Good practice, not a problem: ${f.message}`, erlang: { ...f.erlang, goodPractice: true } });
+
 // Checks whose reports readers found true and yet never worth acting on: what
 // decides is not in the code. One leaves this list when a set nobody tuned on
 // shows it to be right (docs/known-limits.md).
 export const TURNED_DOWN = {
-  'no-load-shedding': 'whether a cap is needed depends on what the app runs on and how much it is asked, and the code shows neither',
   'memory-growth': 'how fast it grows depends on how many different entries there ever are, and the code does not show that',
   'per-row-writes': 'how many rows one request writes decides whether it matters, and the code does not show that',
-  'cold-start': 'only the first request after a start waits, and the code does not show for how long',
 };
 
 

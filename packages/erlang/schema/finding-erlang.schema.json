@@ -43,6 +43,10 @@
       "properties": { "why": { "type": "string", "minLength": 1, "description": "What the code does not show, in one clause." } },
       "description": "What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem."
     },
+    "goodPractice": {
+      "const": true,
+      "description": "On an info finding: worth doing, and not a problem where it is not done."
+    },
     "unresolved": {
       "const": true,
       "description": "The check could not read what decides the finding (options spread from a package, a value computed at run time), so the finding is info, not a defect."

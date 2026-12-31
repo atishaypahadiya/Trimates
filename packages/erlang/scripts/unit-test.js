@@ -1912,7 +1912,7 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
 // What is left to check by hand (lib/doubt.js).
 {
   const APP = "import express from 'express';\nimport fs from 'node:fs';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.use(express.json());\n";
-  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent'; };
+  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.erlang.goodPractice ? 'good practice' : x.severity)).join('; ') || 'silent'; };
   const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
   const notes = "app.post('/n', async (q, r) => r.json(await prisma.note.create({ data: q.body })));\n";
   is('no-timeout: a call a route waits for is a problem', said({ 'a.js': `${APP}app.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/a')).json()); });\n` }, 'no-timeout'), 'error');
@@ -1958,7 +1958,7 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: a pool of a script is by hand', said({ 'scripts/move.js': "import pg from 'pg';\nconst pool = new pg.Pool();\nawait pool.query('select 1');\n" }, 'no-timeout'), /^by hand: it is in a script/);
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
   is('pool-sizing: a client over Accelerate holds no connection', said({ 'a.js': "import { PrismaClient } from '@prisma/client/edge';\nimport { withAccelerate } from '@prisma/extension-accelerate';\nimport express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { const prisma = new PrismaClient().$extends(withAccelerate()); r.json(await prisma.note.count()); });\n" }, 'pool-sizing'), 'silent');
-  is('no-load-shedding is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), /^by hand: whether a cap is needed/);
+  is('no-load-shedding is good practice', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), 'good practice');
 }
 
 // Code that serves no request (lib/unused.js).
