@@ -295,11 +295,11 @@ describe('a claim tried on the copy', () => {
   it('is no proof where people without an account may read it', async () => {
     expect(await tried(READS, { open: true })).toMatchObject({ state: 'seen', facts: { open: true, line: false } });
   });
-  it('that an error says where it came from: a proof only where the copy runs as production does', async () => {
+  it('that an error says where it came from: shown only where the copy runs as production does, and never a proof', async () => {
     const part: Part = { ...SHOWS, ask: { step: 'me', pattern: 'stack' } };
     expect(await tried(part, { stack: true })).toMatchObject({ state: 'seen' });
-    expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'seen' });
-    expect(await tried(part, { stack: true }, { production: true, has: (f: string) => f === '/srv/app/server.js' })).toMatchObject({ state: 'held' });
+    expect(await tried(part, { stack: true }, { production: true })).not.toMatchObject({ facts: { shown: true } });
+    expect(await tried(part, { stack: true }, { production: true, has: (f: string) => f === '/srv/app/server.js' })).toMatchObject({ state: 'seen', facts: { shown: true } });
   });
   it('that doors open to a role one chose: no proof while it shows nothing of anybody else’s', async () => {
     const role = (to: string): Part => ({ kind: 'keeps', steps: [{ id: 'set', by: 'A', send: 'PATCH /me', json: { role: to } }, { id: 'me', by: 'A', send: 'GET /me' }, { id: 'door', by: 'A', send: `GET /${to}` }], ask: { read: 'me', at: '/role', want: to, opens: 'door' } });

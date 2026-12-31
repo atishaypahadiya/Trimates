@@ -18,9 +18,11 @@ export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unkn
 export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string>; press?: string }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
 
-// held: the copy did it, and the app draws a line that says it should not. seen: the copy did it, and whether it should
-// is for a person. refuted: it was tried, what must work worked, and it did not happen.
-export type PartState = 'held' | 'seen' | 'refuted' | 'none';
+// held: the copy did it, and the app draws a line that says it should not, or it gave to somebody what no app means to: a
+// password or its hash. shown: the copy did it, with what the plan had put there and not before, or twice alike on a page of
+// its own; whether that is meant is for the owner. seen: anything weaker, for a person. refuted: it was tried, what must work
+// worked, and it did not happen.
+export type PartState = 'held' | 'shown' | 'seen' | 'refuted' | 'none';
 const NONE = ['not-started', 'no-sign-in', 'control-failed', 'setting', 'not-expressible', 'stopped'] as const;
 export type NoneKind = (typeof NONE)[number];
 export type PartResult = { state: PartState; said: string; routes: string[]; kind?: NoneKind };
@@ -126,7 +128,9 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const did = f.how === 'change' ? ['changed', 'change'] : f.how === 'delete' ? ['deleted', 'delete'] : ['read', 'read'];
       const at = route(ask.other);
       if (!yes) return `${who} could not ${did[1]} what ${own} had written, on ${at} (${answered(f.status)}), and ${own} could`;
-      const why = f.mixed === true ? '; they had named a thing of their own in the address beside it' : f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.listed === true ? '; a list shows it to them, so the app may let them' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.form === true ? '; what else its page had filled in, as whether others may have it, is not known' : f.onlyThem === true ? '; whether somebody who signed up just now could do the same was not seen' : f.goesOn === true ? '; a list was read only in part, and it may show it to them further on' : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
+      const why = f.echoed === true ? '; the address it was asked for at holds the text that was looked for, which the app may only have said back' : f.mixed === true ? '; they had named a thing of their own in the address beside it' : f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.listed === true ? '; a list shows it to them, so the app may let them' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.form === true ? '; what else its page had filled in, as whether others may have it, is not known' : f.onlyThem === true ? '; whether somebody who signed up just now could do the same was not seen' : f.goesOn === true ? '; a list was read only in part, and it may show it to them further on' : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
+      // That a second text is found where the first was, does not say that the first is gone.
+      if (f.how === 'change' && state !== 'held') return `${own} then read there what ${who} had written, on ${at}${why}`;
       return `${who} ${did[0]} what ${own} had written, on ${at}${why}`;
     }
     case 'tells': return f.own === true ? `the answers for two addresses differ, but not by whether someone has an account with them, on ${route(ask.known)}` : f.time === true ? `the answer for one of two addresses took clearly longer, on ${route(ask.known)}` : f.after !== undefined ? `the answers for an account that exists and for one that does not differ from about the ${num(f.after)}th wrong try on, on ${route(ask.known)}` : yes ? `the answers for an account that exists and for one that does not differ${f.header === true ? ' in a header' : f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
@@ -150,7 +154,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const self = part.steps.some((s) => s.files) && part.steps.every((s) => !s.files || s.by === reader);
       if (ask.page === true) return `${WHO[reader]}${self ? ', who had sent it,' : ''} ${yes ? 'got the uploaded file back as a page whose script a browser would run' : 'got the uploaded file back in a way in which a browser runs no script of it'}, on ${route(ask.step)}`;
       if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
-      const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
+      const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : f.planted === true ? (/\{mark/.test(String(ask.has)) ? 'what had been written before' : `what ${/\{A\./.test(String(ask.has)) ? WHO.A : WHO.B} had signed up with`) : 'the text it was searched for';
       const has = yes !== (ask.lacks !== undefined);
       return `the answer to ${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} ${has ? 'holds' : 'does not hold'} ${what}, on ${route(ask.step)}`;
     }
@@ -161,7 +165,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (f.out === true) return `a file whose name leads out of its folder was found outside it, on ${route(ask.out)}, where one with an ordinary name was not, after ${route(ask.odd)}`;
       const file = `${FILES[o!.kind]}${o!.size ? ` of ${o!.size} bytes` : ''}`;
       const under = f.disguised === true || (yes && (o!.as !== undefined || o!.name !== undefined)) ? ' under another type or name' : '';
-      return yes ? `${file} was ${answered(f.status)}${under}, on ${route(ask.odd)}; ${f.kept === true ? 'it came back when it was read' : 'whether the app kept it is not known'}, and whether it should take it is for a person` : `${file} was ${answered(f.status)}${f.tried === true ? ', under another type and name too' : ''}, and ${FILES[p!.kind]}${o!.size ? ' of an ordinary size' : ''} was ${answered(f.plain)}, on ${route(ask.odd)}`;
+      return yes ? `${file} was ${answered(f.status)}${under}, on ${route(ask.odd)}; ${f.kept === true ? 'it came back when it was read' : 'whether the app kept it is not known, and whether it should take it is for a person'}` : `${file} was ${answered(f.status)}${f.tried === true ? ', under another type and name too' : ''}, and ${FILES[p!.kind]}${o!.size ? ' of an ordinary size' : ''} was ${answered(f.plain)}, on ${route(ask.odd)}`;
     }
     case 'starts': {
       const [name, value] = Object.entries(part.with ?? {})[0] ?? ['a setting', null];
@@ -186,7 +190,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (ask.many === true) return yes ? `${num(f.times)} messages in ${seconds(f.ms)} s, ${route(ask.does)}, each arrived at ${to}; whether more would be stopped is not known` : `${f.closed === true ? 'the app closed the socket that sent them' : 'the app stopped passing them on'} after ${num(f.got)} of ${num(f.times)} messages, ${route(ask.does)}`;
       if (ask.ends !== undefined) {
         const after = `${seconds(f.ms)} s after ${route(ask.ends)}`;
-        return yes ? `${what} still arrived at ${to}, ${after}${f.shut === true ? `; ${route(ask.door)} was shut to them by then` : '; that the app had ended their session was not seen'}${all}` : `${what} arrived at ${to} before, and not ${after}, when another socket received it${closed}`;
+        return yes ? `${what} still arrived at ${to}, ${after}${f.shut === true ? `; ${route(ask.door)} was shut to them before that` : '; that the app had ended their session was not seen'}${all}` : `${what} arrived at ${to} before, and not ${after}, when another socket received it${closed}`;
       }
       if (ask.want === 'nothing') return yes ? `${what} arrived at ${whose(ask.may)} and not at ${to}; whether it should is for a person` : `${what} arrived at ${to}`;
       return yes ? `${what} arrived at ${to}${f.renamed === true ? ', but under another name' : ''}${all}` : `${what} arrived at ${whose(ask.may)} and not at ${to}${closed}`;
@@ -244,9 +248,10 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       const said = sentence(part, state, record(r.facts), route, typeof part.ask.event === 'string' && known(part.ask.event) ? `, as ${asData(part.ask.event)}` : '');
       // That a mail came is known from the copy, whatever the code reads like.
       const standIn = mailed(part) || people.confirm ? 'a stand-in for its mail server, run by Trimates, had a part in it' : undefined;
-      if (state === 'seen') return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
+      if (state === 'seen' && record(r.facts).shown !== true) return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
       if (state === 'refuted' && part.kind === 'breaks' && putsOff(c.files, num(record(r.facts).status) < 400 ? undefined : route(part.ask.odd))) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
-      const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
+      const happened = state !== 'refuted';
+      const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : record(r.facts).twice === true ? (num(record(r.facts).status) >= 500 ? 'error-detail' : 'plan-page') : 'plan';
       // How the people came to be is on the way too.
       const entered = [...how, ...(went ?? [])].map(name);
       // Where the VM does not say it, any route may have made them.
@@ -257,10 +262,10 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       // Nor what a page's form calls.
       const byForm = [...part.steps, ...Object.values(people)].some((s) => FORM.test(s.send));
       const on = startsAgain || unsaid || byLink || byForm ? [] : [...new Set([...routes, ...entered])];
-      const others = c.held.names?.(rule, on, state === 'held').filter((n) => !Object.hasOwn(part.with ?? {}, n));
-      const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, state === 'held') ?? standIn;
-      if (why) return state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
-      return { state: state, said, routes };
+      const others = c.held.names?.(rule, on, happened).filter((n) => !Object.hasOwn(part.with ?? {}, n));
+      const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, happened) ?? standIn;
+      if (why) return happened ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
+      return state === 'seen' ? { state: 'shown', said: `${said}; whether that is meant is for the owner to say`, routes } : { state, said, routes };
     });
     const states = new Set(parts.map((p) => p.state));
     // A claim with two faults must not go because one was refuted, nor stand whole because one was held.
@@ -268,7 +273,7 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     // that one file was refused of the next one,
     // whether or not the plan says that it left them out.
     const narrow = states.has('refuted') && plan.parts.some((p) => p.kind === 'shows' || p.kind === 'takes');
-    const state = states.size === 1 && !plan.partly && !narrow ? parts[0]!.state : states.has('held') || states.has('seen') ? 'seen' : 'none';
+    const state = states.size === 1 && !plan.partly && !narrow ? parts[0]!.state : !plan.partly && [...states].every((s) => s === 'held' || s === 'shown') ? 'shown' : ['held', 'shown', 'seen'].some((s) => states.has(s as PartState)) ? 'seen' : 'none';
     return { id: plan.id, claim: asData(plan.claim ?? '', 300), state, parts, ...(plan.partly ? { partly: asData(plan.partly, 300) } : {}) };
   });
 }

@@ -416,6 +416,6 @@ describe('a plan with a socket', () => {
     const told = async (part: object, state: string, facts: object, f = code) => (await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans: [{ id: 't', parts: [{ state, facts, sent: [{ id: 'does' }, { id: '-anyone' }] }] }] }), { plans: [{ ...plan, parts: [part] } as unknown as Plan], routes: ROUTES, held: () => undefined, files: f, say: (s) => s }))[0]!.parts[0]!;
     expect(await told(HEARS, 'seen', { open: true })).toEqual({ state: 'seen', routes: ['POST /notes'], said: 'what the first account had sent, on POST /notes, arrived at the open socket of a second account, as note:new; someone with no account received it as well, so the app may mean it for all' });
     expect((await told(HEARS, 'refuted', { refused: true }, files(''))).said).toBe('what the first account had sent, on POST /notes, arrived at the open socket of the first account and not at the open socket of a second account; the app did not let its socket in');
-    expect((await told(ENDS, 'held', { shut: true, ms: 20_400 })).said).toBe("what the first account had sent, on POST /notes, still arrived at the open socket of the seed's own account, as note:new, 20 s after POST /logout; GET /notes was shut to them by then");
+    expect((await told(ENDS, 'held', { shut: true, ms: 20_400 })).said).toBe("what the first account had sent, on POST /notes, still arrived at the open socket of the seed's own account, as note:new, 20 s after POST /logout; GET /notes was shut to them before that");
   });
 });
