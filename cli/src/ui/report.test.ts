@@ -498,6 +498,7 @@ describe('a project Kerckhoffs can read little of', () => {
     expect(some).toContain('Kerckhoffs found no problems in the code it can read');
     expect(some).toContain('The code in 1 Go file');
     expect(text(reportLines({ parts: [none], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs found no problems');
+    expect(text(reportLines({ parts: [{ ...none, partial: 'one file could not be read' }], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs found no problems in the code it can read');
   });
 });
 
