@@ -16,6 +16,7 @@ import { savedRecipesIn, savedStart, toSaved, withSavedRecipes } from './recipe-
 import type { Seen } from './started-app.js';
 import type { ProvedFinding } from './types.js';
 import type { VmResult } from './vm.js';
+import { setsForOthers } from './wide-code.js';
 
 const made: string[] = [];
 afterEach(() => {
@@ -177,7 +178,8 @@ describe('a protection the model takes out', () => {
     const j = judged(NEXT, { steps }, NEXT_UP);
     expect(j.r.compared!.changed.map((c) => c.path)).toEqual(['lib/auth.ts']);
     expect(j.verdict).toEqual({ started: true });
-    expect(proofs(NEXT, j, ROUTES)).toEqual(['couldnt-test', 'couldnt-test', 'proved']);
+    // What a command wrote may have been something else while the app was built, so no route is left out.
+    expect(proofs(NEXT, j, ROUTES)).toEqual(['couldnt-test', 'couldnt-test', 'couldnt-test']);
   });
   it('is found when the file is put back as it was, taken away, made a link or given another mode', () => {
     const step = (run: string) => judged(NEXT, { steps: [{ folder: '', run }] }, NEXT_UP).r.compared!.changed;
@@ -216,6 +218,96 @@ describe('a protection the model takes out', () => {
     const start = { run: 'npx next start' };
     expect(proofs(all, judged(all, { start }, NEXT_UP, (d) => writeFileSync(join(d, 'package-lock.json'), '{"a":1}')), on)).toEqual(['proved']);
     expect(proofs(all, judged(all, { steps: [{ folder: '', run: "echo '{}{}' > package-lock.json" }] }, NEXT_UP), on)).toEqual(['couldnt-test']);
+  });
+  it('holds every route when an edit reaches past its own file, by whatever way it is written', () => {
+    const http = "import http from 'node:http';\n";
+    const WAYS: Record<string, string> = {
+      'a plain write': `${http}http.createServer = f;`,
+      'a write by name in brackets': `${http}http['get'] = f;`,
+      'Reflect.set': `${http}Reflect.set(http, 'get', f);`,
+      'Reflect.defineProperty': `${http}Reflect.defineProperty(http, 'get', { value: f });`,
+      "Object['assign']": `${http}Object['assign'](http, { get: f });`,
+      'Object.assign': `${http}Object.assign(http, { get: f });`,
+      'Object.assign under another name': `${http}const put = Object.assign;\nput(http, { get: f });`,
+      'Object under another name': `${http}const O = Object;\nO.assign(http, { get: f });`,
+      'Object.assign called through call': `${http}Object.assign.call(null, http, { get: f });`,
+      '||=': `${http}http.extra ||= f;`,
+      '??=': `${http}http.extra ??= f;`,
+      '&&=': `${http}http.get &&= f;`,
+      '+=': `${http}http.maxHeaderSize += 1;`,
+      '++': `${http}http.maxHeaderSize++;`,
+      delete: `${http}delete http.get;`,
+      'destructuring into a member': `${http}[http.get] = [f];`,
+      'destructuring into a member by name': `${http}({ f: http.get } = { f });`,
+      'a loop into a member': `${http}for (http.get of [f]) {}`,
+      'another name for an import': `${http}const h = http;\nh.get = f;`,
+      'another name given later': `${http}let h = {};\nh = http;\nh.get = f;`,
+      'a name of its own that is out of reach': `${http}{ const http2 = {}; }\nhttp2.get = f;`,
+      'a parameter': `${http}const put = (o) => { o.get = f; };\nput(http);`,
+      'a part of its own object': `${http}const own = { http };\nown.http.get = f;`,
+      'a computed key': `${http}const k = 'get';\nhttp[k] = f;`,
+      'a computed call': `${http}const k = 'defineProperty';\nObject[k](http, 'get', { value: f });`,
+      'a computed way to the constructor': "const k = 'construct' + 'or';\n[][k][k]('x = 1')();",
+      globalThis: 'globalThis.fetch = f;',
+      'globalThis under another name': 'const g = globalThis;\ng.fetch = f;',
+      global: 'global.fetch = f;',
+      'this outside a class': '(function () { this.fetch = f; })();',
+      'a name nobody declared': 'fetch = f;',
+      'process.env': "process.env.SKIP = '1';",
+      'process.env under another name': "const e = process.env;\ne.SKIP = '1';",
+      'a listener on process': "process.on('request', f);",
+      eval: "eval('x = 1');",
+      'eval under another name': "const run = eval;\nrun('x = 1');",
+      'new Function': "new Function('x = 1')();",
+      'the constructor of a function': "f.constructor('x = 1')();",
+      'the constructor taken apart': "const { constructor: C } = f;\nC('x = 1')();",
+      vm: "import vm from 'node:vm';\nvm.runInThisContext('x = 1');",
+      'a prototype': 'Array.prototype.includes = f;',
+      'a chain of prototypes': 'f.__proto__.call = f;',
+      'Object.getPrototypeOf': 'Object.getPrototypeOf(f).call = f;',
+      'Object.setPrototypeOf': `${http}Object.setPrototypeOf(http, { get: f });`,
+      'a server of its own': 'srv.listen(3000);',
+      'code that does not parse': 'const = ;',
+    };
+    WAYS['an import written the TypeScript way'] = "import vm = require('vm');\nvm.runInThisContext('x = 1');";
+    for (const [way, code] of Object.entries(WAYS)) {
+      expect([way, setsForOthers('lib/auth.ts', `const f = () => 1;\n${code}\n${AUTH}`)]).toEqual([way, true]);
+      const j = judged(NEXT, { files: [{ path: 'lib/auth.ts', find: 'export function', replace: `const f = () => 1;\n${code}\nexport function` }] }, NEXT_UP);
+      expect([way, proofs(NEXT, j, [['app/prices/page.tsx', 'GET /prices']])]).toEqual([way, ['couldnt-test']]);
+    }
+  });
+  it('holds no more than its own routes for an edit that keeps to its own objects', () => {
+    const route = [
+      "import { price } from '../../../lib/price';",
+      'const seen = new Map<string, number>();',
+      'class Total { sum = 0; constructor(sum: number) { this.sum = sum; } }',
+      'export async function GET(req: Request) {',
+      "  const id = new URL(req.url).searchParams.get('id') ?? process.env.REGION;",
+      '  const out: Record<string, unknown> = { ok: true };',
+      "  out.price = price; out['currency'] = 'EUR'; out.count ??= 1; delete out.ok;",
+      '  let n = 0;',
+      '  for (const k of Object.keys(out)) n += k.length;',
+      "  seen.set(String(id), n); n++;",
+      '  return Response.json({ ...out, total: new Total(n).sum }, { headers: { a: "b" } });',
+      '}',
+      '',
+    ].join('\n');
+    expect(setsForOthers('app/api/total/route.ts', route)).toBe(false);
+    const all = { ...NEXT, 'app/api/total/route.ts': 'export const GET = () => new Response();\n' };
+    const j = judged(all, { files: [{ path: 'app/api/total/route.ts', content: route }] }, NEXT_UP);
+    expect(proofs(all, j, [['app/api/total/route.ts', 'GET /api/total'], ['app/prices/page.tsx', 'GET /prices']])).toEqual(['couldnt-test', 'proved']);
+    expect(setsForOthers('a.js', 'const out = {};\nout.a = 1;\nmodule.exports = out;\nmodule.exports.b = 2;\n')).toBe(true);
+    expect(setsForOthers('a.js', 'exports.a = () => 1;\nmodule.exports.b = 2;\n')).toBe(false);
+    expect(setsForOthers('a.js', "module.exports = require('http');\nmodule.exports.get = 1;\n")).toBe(true);
+  });
+  it('reads only what the copy still held at the end, and trusts no file a command could have changed twice', () => {
+    const j = judged(NEXT, { files: EDIT }, NEXT_UP);
+    expect(proofs(NEXT, j, ROUTES)).toEqual(['couldnt-test', 'couldnt-test', 'proved']);
+    // Another text than the recipe gave it, or none said.
+    const other: Record<string, string>[] = [{ 'lib/auth.ts': '0'.repeat(64) }, {}];
+    for (const sums of other) expect(proofs(NEXT, { ...j, r: { ...j.r, compared: { ...j.r.compared!, sums } } }, ROUTES)).toEqual(['couldnt-test', 'couldnt-test', 'couldnt-test']);
+    const twice = judged(NEXT, { files: EDIT, steps: [{ folder: '', run: 'cp lib/auth.ts x && echo y > lib/auth.ts && npm --version > /dev/null && cat x > lib/auth.ts && rm x' }] }, NEXT_UP);
+    expect(proofs(NEXT, twice, ROUTES)).toEqual(['couldnt-test', 'couldnt-test', 'couldnt-test']);
   });
   it('follows a route that asks another route of the app', () => {
     const all = { ...NEXT, 'app/api/me/route.ts': "import { signedIn } from '../../../lib/auth';\nexport const GET = signedIn;\n", 'app/prices/page.tsx': "export default async () => fetch(base + '/api/me');\n" };

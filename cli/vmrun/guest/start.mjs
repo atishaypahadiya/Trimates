@@ -768,7 +768,8 @@ export async function main(recipePath, resultPath, secretsPath) {
   const startedAt = Date.now();
   everyProcess = recipe.model !== undefined;
   const before = recipe.model ? offIn(COPY, [...touchedIn(COMMIT), ...recipe.model.files.map((f) => f.path)]) : [];
-  const loose = recipe.model?.loose?.includes('start');
+  // What a migration or a seed left running can still change a file while the app reads it.
+  const loose = recipe.model?.loose?.some((l) => /^(?:start|migrate|seed)/.test(l));
   if (loose) keepMark(COPY, COMMIT);
   const { result, attempts, log = '' } = before.length ? { result: { state: 'off', off: before }, attempts: 0 } : await tries(recipe, added, async (given, n) => {
     if (n > 1 && recipe.devVars) devVars(dir, given);

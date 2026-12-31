@@ -716,7 +716,7 @@ stopped_at_wall() { nft -j list chain inet trimates trimates_output 2>/dev/null 
 # After the probe, so a file changed while it asked is seen, and with nothing of the app's left that could put one back.
 compare_copy() {
   pkill -KILL -u "$APP_USER" 2>/dev/null || true
-  if [[ $(recipe '.model.loose | index("start") != null') == true && -e $COMMIT.mark ]]; then /usr/local/bin/node /opt/vmrun/compare.mjs since "$WORK" "$COMMIT" || return 0; fi
+  if [[ $(recipe '.model.loose | any(test("^(start|migrate|seed)"))') == true && -e $COMMIT.mark ]]; then /usr/local/bin/node /opt/vmrun/compare.mjs since "$WORK" "$COMMIT" || return 0; fi
   /usr/local/bin/node /opt/vmrun/compare.mjs look "$WORK" "$R" "$COMMIT" > "$OUT/.compared.raw" && hidden_json "$OUT/.compared.raw" "$OUT/.compared" || true
 }
 

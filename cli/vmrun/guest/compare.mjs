@@ -96,9 +96,6 @@ export function since(work, before) {
   return [...[...now].filter(([p, s]) => before.get(p) !== s).map(([p]) => p), ...[...before.keys()].filter((p) => !now.has(p))];
 }
 
-// Code that can reach past its own importers: what it sets for the whole program or on a module others share, or a
-// server of its own.
-const WIDE = /\bglobalThis\b|\bglobal\s*[.[]|\.prototype\b|__proto__|\bprocess\.env(?:\.\w+|\[[^\]\n]{1,80}\])\s*=(?!=)|\bprocess\.(?:on|binding|mainModule)\b|\bObject\.definePropert|\beval\s*\(|\bFunction\s*\(|\brequire\.(?:cache|extensions)\b|\bModule\._|\bObject\.assign\s*\(|\.listen\s*\(|\bcreateServer\b|(?<!\bmodule)(?<!\bexports)(?<!\bthis)(?:\.\w+|\[[^\]\n]{1,80}\])\s*=(?![=>])/;
 const packageIn = (path) => {
   const at = path.lastIndexOf('node_modules/');
   if (at !== 0 && path[at - 1] !== '/') return undefined;
@@ -127,8 +124,7 @@ export function look(work, commit, touched, named) {
   const changed = commit.flatMap((c) => {
     const how = changeOf(work, c, by.has(c.path));
     if (!how) return [];
-    const text = how === 'changed' ? textOf(join(work, c.path), 1 << 20) : undefined;
-    return [{ path: c.path, how, ...(how === 'changed' && (!text || WIDE.test(text.toString('utf8'))) ? { wide: true } : {}), ...(wrote.has(c.path) ? {} : { itself: true }) }];
+    return [{ path: c.path, how, ...(wrote.has(c.path) ? {} : { itself: true }) }];
   });
   const packages = new Set();
   const made = new Set();
@@ -140,7 +136,9 @@ export function look(work, commit, touched, named) {
   }
   const plain = (p) => p.length <= MAX_PATH;
   const [madeAll, packagesAll] = [[...made].sort(), [...packages].sort()];
-  const wide = [...made].slice(0, MOST_CHANGED).filter((p) => { const t = textOf(join(work, p), 1 << 20); return !t || WIDE.test(t.toString('utf8')); });
+  // The Mac knows the text the recipe gave each file it names, and reads that when the copy still holds it. One a command
+  // changed too may have held another while the app was built or read it, so nothing is said of it.
+  const sums = Object.fromEntries(named.filter((p) => !by.has(p) && !throughLink(work, p)).flatMap((p) => { const t = textOf(join(work, p), 1 << 20); return t ? [[p, sum(t)]] : []; }));
   return {
     format: 'trimates-compared/1',
     changed: changed.filter((c) => plain(c.path)).slice(0, MOST_CHANGED),
@@ -149,7 +147,7 @@ export function look(work, commit, touched, named) {
     madeMore: madeAll.length - Math.min(madeAll.filter(plain).length, MOST_MADE),
     packages: packagesAll.slice(0, MOST_PACKAGES),
     ...(packagesAll.length > MOST_PACKAGES ? { packagesMore: true } : {}),
-    ...(wide.length || made.size > MOST_CHANGED ? { madeWide: true } : {}),
+    sums,
   };
 }
 

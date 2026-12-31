@@ -1,26 +1,29 @@
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { asData } from '../tools/paths.js';
 import { answeredBy, type Ran, ranBy } from './answered.js';
 import { aboveOf, programOf, walk } from './js-tree.js';
 import { type Held, sourcesOf } from './full-strength.js';
-import { servedByItself } from './model-changes.js';
+import { afterChange, servedByItself } from './model-changes.js';
 import type { AppRecipe } from './recipe.js';
 import type { ModelFiles } from './recipe-model.js';
 import { MAX_CHARS } from './shipped-settings.js';
 import { GUEST_ROOT, type Seen, type SeenProc } from './started-app.js';
 import type { VmResult } from './vm.js';
+import { setsForOthers } from './wide-code.js';
 
 // A copy a model helped to start is the app only as far as nothing of the app was changed. What was changed is read
 // from the copy after it ran (vmrun/guest/compare.mjs), not from what the model said it did; from that, whether what
 // answered is the project's own server, and on which routes a proof there still speaks for the app.
 
 const HOWS = ['changed', 'gone', 'link', 'mode', 'touched'] as const;
-// wide: its text sets something for the whole program. touched: changed and put back, or only its time.
+// touched: changed and put back, or only its time.
 // itself: changed by no command but the project's own.
-export type Change = { path: string; how: (typeof HOWS)[number]; wide?: true; itself?: true };
+export type Change = { path: string; how: (typeof HOWS)[number]; itself?: true };
 // made: files that are not the commit's and that the recipe or a command not the project's wrote; packages: those
-// such a command wrote into. What the project's own install and build made is in neither.
-export type Compared = { changed: Change[]; more: number; made: string[]; madeMore: number; packages: string[]; packagesMore?: true; madeWide?: true };
+// such a command wrote into. sums: the SHA-256 at the end of each file the recipe names, for those no command changed
+// too. What the project's own install and build made is in neither.
+export type Compared = { changed: Change[]; more: number; made: string[]; madeMore: number; packages: string[]; packagesMore?: true; sums?: Record<string, string> };
 export type Running = { pid: number; ppid: number; argv: string[] };
 
 const isCount = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0;
@@ -31,12 +34,13 @@ export function readCompared(x: unknown): Compared | undefined {
   if (!isObject(x) || x.format !== 'trimates-compared/1' || !isCount(x.more) || !isCount(x.madeMore)) return undefined;
   const { changed, made, packages } = x;
   if (!Array.isArray(changed) || changed.length > 500 || !Array.isArray(made) || made.length > 5000 || !made.every(isPath) || !Array.isArray(packages) || packages.length > 1000 || !packages.every(isPath)) return undefined;
+  const sums = isObject(x.sums) ? (Object.fromEntries(Object.entries(x.sums).filter(([, h]) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)).slice(0, 5)) as Record<string, string>) : {};
   const all: Change[] = [];
   for (const c of changed as unknown[]) {
     if (!isObject(c) || !isPath(c.path) || !HOWS.includes(c.how as Change['how'])) return undefined;
-    all.push({ path: c.path, how: c.how as Change['how'], ...(c.wide === true ? { wide: true as const } : {}), ...(c.itself === true ? { itself: true as const } : {}) });
+    all.push({ path: c.path, how: c.how as Change['how'], ...(c.itself === true ? { itself: true as const } : {}) });
   }
-  return { changed: all, more: x.more, made, madeMore: x.madeMore, packages, ...(x.packagesMore ? { packagesMore: true as const } : {}), ...(x.madeWide ? { madeWide: true as const } : {}) };
+  return { changed: all, more: x.more, made, madeMore: x.madeMore, packages, ...(x.packagesMore ? { packagesMore: true as const } : {}), sums };
 }
 
 export function readRunning(x: unknown): Running[] | undefined {
@@ -200,8 +204,13 @@ function reachOf(files: ModelFiles, app: string, recipe: AppRecipe, compared: Co
   const all = (path: string, why: string): Reach => ({ all: `the model changed ${asData(path)}, ${why}` });
   const paths = [...c.changed.map((x) => x.path), ...c.made];
   for (const p of paths) if (!CODE.test(p) || BY_ITSELF.test(p)) return all(p, 'which the app may read by itself');
-  const wide = c.changed.find((x) => x.wide)?.path ?? (c.madeWide ? c.made[0] : undefined);
-  if (wide) return all(wide, 'and it sets something for the whole program');
+  // Its text is known only where it is the one the recipe gave it, and the copy held that at the end.
+  const past = paths.find((p) => {
+    const f = model.files.find((x) => x.path === p);
+    const text = f && afterChange(files.read(p), f);
+    return text === undefined || c.sums?.[p] !== createHash('sha256').update(text).digest('hex') || setsForOthers(p, text);
+  });
+  if (past) return all(past, 'and it may set something for the whole program');
 
   const read = (f: string) => files.read(f);
   const within = (f: string) => !app || f.startsWith(`${app}/`);
