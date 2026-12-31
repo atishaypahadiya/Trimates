@@ -122,6 +122,16 @@ export const copyGaps = (r: CaseReport): string[] => [...untriedText(r), ...(r.c
 export const startedText = (copies: CopyRun[]): string[] =>
   copies.map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${c.plans === undefined ? `${count(c.reports.length, 'report')} of Kerckhoffs` : `${count(c.plans, 'fault')} it was asked about`} tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`);
 
+// Nothing in the app was of the kind any of its checks judge, or it could not run.
+const judgedNothing = (r: CaseReport) => r.checks.filter((c) => c.result.error || (c.result.known?.length && c.result.known.every((k) => k.judgedNothing) && !c.result.findings.length));
+
+function emptySaid(r: CaseReport): string {
+  const looked = !r.noBrain && r.items.length > r.open.length;
+  if (judgedNothing(r).length === r.checks.length && !looked) return 'Nothing was checked, so nothing can be said about this app. Why is below.';
+  if (judgedNothing(r).length || r.checks.some((c) => c.result.partial) || r.open.length || r.notListed) return 'Nothing was found in what was checked, and part of the app was not checked. What that is stands below.';
+  return 'Nothing was found. That is not a promise that nothing is there.';
+}
+
 export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
@@ -136,7 +146,10 @@ export function reportText(r: CaseReport): string {
   const lookRest = restText(rest('look'), r.board.entries);
   if (looks.length || lookRest.length) out.push(['Worth a look, not sure', ...looks.map((l) => `${l}\n`), ...lookRest].join('\n'));
   if (advice.length) out.push(`Advice, with no harm seen here: ${[...new Set(advice.map((e) => `${INSPECTORS[e.trade!].name} ${e.rule}`))].join(', ')} (${count(advice.length, 'report')}).${r.adviceFile ? ` The details are in ${r.adviceFile}.` : ''}`);
-  if (!out.length) out.push('Nothing was found. That is not a promise that nothing is there; what was not looked at is below.');
+  if (!out.length) out.push(emptySaid(r));
+  // Told first, whatever the others found: silence about it would read as good news.
+  const shut = judgedNothing(r);
+  if (shut.length) out.unshift(shut.map((c) => `${HARNESSES[c.inspector].trade} was not checked: ${INSPECTORS[c.inspector].name} judged nothing${c.result.error ? `. ${c.result.error}` : ', since it found nothing of its kind to judge.'}`).join('\n'));
 
   if (r.aside.length) {
     const one = r.aside.length === 1;

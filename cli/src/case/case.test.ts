@@ -92,6 +92,33 @@ function run(reply: (turn: Turn) => Part[] | Promise<Part[]>, extra: Partial<Cas
   return report.then((r) => ({ r, sent, at }));
 }
 
+describe('a check that found nothing', () => {
+  const told = async (kerckhoffs: InspectorResult, erlang: InspectorResult) =>
+    reportText((await run(() => [], { brain: undefined, noBrain: 'none is connected', inspect: async (i) => (i === 'kerckhoffs' ? kerckhoffs : i === 'erlang' ? erlang : { cannot: 'no address was given' }) })).r);
+  const fine = result([], [{ rules: ['csrf'], quiet: [] }]);
+  const empty = result([], [{ rules: ['csrf'], quiet: [], judgedNothing: true }]);
+  const broken = result([], [], { status: 'error', error: 'It ran out of memory.' });
+
+  it('says at the top that nothing was checked, never that nothing was found', async () => {
+    for (const none of [empty, broken]) {
+      const text = await told(none, none);
+      expect(text).toMatch(/^Security was not checked: Kerckhoffs judged nothing/);
+      expect(text).toContain('Nothing was checked, so nothing can be said about this app.');
+      expect(text).not.toContain('Nothing was found');
+    }
+    expect(await told(broken, broken)).toContain('Kerckhoffs judged nothing. It ran out of memory.');
+  });
+
+  it('names the trade that was not checked before what the other found', async () => {
+    expect(await told(broken, result([UNBOUNDED], [{ rules: ['unbounded-query'], quiet: [] }]))).toMatch(/^Security was not checked: .*\n\nLikely\n- Erlang unbounded-query/);
+    expect(await told(broken, fine)).toMatch(/^Security was not checked: .*\n\nNothing was found in what was checked, and part of the app was not checked/);
+  });
+
+  it('says so when a check could read only part', async () => {
+    expect(await told(result([], [{ rules: ['csrf'], quiet: [] }], { partial: 'one file could not be read' }), fine)).toMatch(/^Nothing was found in what was checked, and part of the app was not checked/);
+  });
+});
+
 describe('a case', () => {
   it('puts every report of the checks on the board before the model starts, whatever the model does', async () => {
     const { r, sent } = await run(() => ['Done.']);

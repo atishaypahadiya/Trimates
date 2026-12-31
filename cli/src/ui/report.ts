@@ -242,17 +242,19 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   const tint = color && !stopped ? { color } : {};
   const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
   const n = (sec: Section) => faultsIn(sections.get(sec) ?? []);
+  // Silence about what was not read is no good news.
+  const short = Boolean(part.partial) || part.findings.some((f) => f.notRun?.what === 'routes');
   if (part.unproved && !stopped) {
     const read = n('To review');
     const inTests = read - faultsIn((sections.get('To review') ?? []).filter((f) => !TEST_FILE.test(f.file)));
     const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
-    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
+    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ` found no problems by reading the code${short ? ' it can read' : ''}` }];
   }
   const read = n('Fixed, found by reading');
   const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : read ? `fixed ${s(read, 'problem')} found by reading the code` : undefined;
   const rest = [verb && read && (n('Fixed') || n('Proved')) && `${read} found by reading fixed`, n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const practice = n('Good practice') ? ` · ${n('Good practice')} good practice` : '';
-  const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' found no problems in the code it can read' : ' found no problems';
+  const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread || short ? ' found no problems in the code it can read' : ' found no problems';
   if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said + practice }];
   return [dot, { text: name, bold: true, ...tint }, { text: said + practice }];
 }
