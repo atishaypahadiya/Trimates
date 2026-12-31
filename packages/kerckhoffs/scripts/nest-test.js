@@ -27,7 +27,7 @@ function app(method, service, more = {}) {
   const dir = join(ROOT, `${++n}`);
   const files = {
     ...BASE,
-    'src/notes.controller.ts': `import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';\nimport { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';\nimport { AuthGuard } from './auth.guard';\nimport { OddGuard } from './odd.guard';\nimport { CurrentUser } from './user';\nimport { NoteDto } from './dto';\nimport { NotesService } from './notes.service';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${method}\n}\n`,
+    'src/notes.controller.ts': `import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';\nimport { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';\nimport { AuthGuard } from './auth.guard';\nimport { OddGuard } from './odd.guard';\nimport { CurrentUser } from './user';\nimport { NoteDto } from './dto';\nimport { Often } from './often';\nimport { NotesService } from './notes.service';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${method}\n}\n`,
     'src/notes.service.ts': `import { Injectable } from '@nestjs/common';\nimport { PrismaService } from './prisma.service';\n@Injectable()\nexport class NotesService {\n  constructor(private readonly prisma: PrismaService) {}\n  ${service}\n}\n`,
     ...more,
   };
@@ -69,6 +69,8 @@ const PIPE = (more) => BASE['src/main.ts'].replace('await app.listen', `${more} 
 says('a pipe that cuts bodies in a test only', 'mass-assignment', 'look', ...WHOLE, { 'src/app.spec.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));') });
 says('a pipe that is made and given to nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('const pipe = new ValidationPipe({ whitelist: true });') });
 says('a second app beside it that cuts nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));'), 'src/worker.ts': BASE['src/main.ts'] });
+says('a second app in the same file that cuts nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': `${PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));')}async function other() { const second = await NestFactory.create(AppModule); await second.listen(3001); }\nother();\n` });
+says('a pipe provided by a module that nothing imports', 'mass-assignment', 'look', ...WHOLE, { 'src/unused.module.ts': "import { Module, ValidationPipe } from '@nestjs/common';\nimport { APP_PIPE } from '@nestjs/core';\n@Module({ providers: [{ provide: APP_PIPE, useValue: new ValidationPipe({ whitelist: true }) }] })\nexport class UnusedModule {}\n" });
 
 const LOAD = 'load(url: string) { return fetch(url); }';
 says('an address from the query, fetched', 'ssrf', 'error', "@UseGuards(AuthGuard) @Get('load') load(@Query('url') url: string) { return this.notes.load(url); }", LOAD);
@@ -83,6 +85,9 @@ says('one that skips it', 'auth-rate-limit', 'look', `@SkipThrottle() @UseGuards
 says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
+
+says('one a decorator of the project sets', 'auth-rate-limit', 'look', `@Often() @UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/often.ts': "import { applyDecorators } from '@nestjs/common';\nimport { Throttle } from '@nestjs/throttler';\nexport const Often = () => applyDecorators(Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }));\n" });
+says('a throttler that lets some by', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: 10, skipIf: (context) => context.quiet') });
 
 const RAW = 'find(q: string) { return this.prisma.$queryRawUnsafe(`select * from note where title = \'${q}\'`); }';
 says('a query built from what was sent', 'sql-concat', 'look', "@UseGuards(AuthGuard) @Get('find') find(@Query('q') q: string) { return this.notes.find(q); }", RAW);

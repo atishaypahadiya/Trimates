@@ -93,6 +93,16 @@ const heldBy = (all, name) => {
 const NOTHING = (all, i) => isName(all[i], ['null', 'undefined', 'false']) && !dot(all[i + 1]);
 // token.name, where token = await this.keys.verifyApiToken(bearer): a second way
 // in beside the one that was traced, and one that verifies what it is sent.
+// request.user and request['user'] are one place: [its key, the token after it],
+// for the name or the bracket at i. The key is null where it is worked out.
+const placeAt = (all, i) => {
+  if (all[i]?.type === 'name' && dot(all[i - 1])) return [all[i].value, i + 1];
+  if (!isPunct(all[i], '[') || !(['name', 'str'].includes(all[i - 1]?.type) || isPunct(all[i - 1], ']') || isPunct(all[i - 1], ')') || isPunct(all[i - 1], '?.'))) return null;
+  const shut = closing(all, i);
+  return shut < 0 ? null : [shut === i + 2 && all[i + 1].type === 'str' ? all[i + 1].value : null, shut + 1, all.slice(i + 1, shut).map((t) => t.value).join(' ')];
+};
+// What a decorator of the project's own gives @Throttle() was not worked out.
+const UNTOLD = { args: [] };
 const VERIFIES = /^verify(?:\w*(?:Token|Key|Session))?$/;
 const vouched = (all, v) => {
   if (traced(all, v)) return true;
@@ -142,13 +152,20 @@ const mayBeOther = (all, at, end, seen = new Set()) => {
   // request.user = ..., or request[KEY] = ...: kept on the request, and read
   // again where it is asked for.
   const other = (from) => !vouched(all, all.slice(from, expressionEnd(all, from) + 1));
-  if (isPunct(all[lo - 1], ']')) {
-    let open = lo - 2;
-    while (open > 0 && !isPunct(all[open], '[')) open--;
-    const key = all.slice(open, lo).map((t) => t.value).join(' ');
-    return all.some((t, i) => i !== open && isPunct(t, '[') && all.slice(i, i + lo - open).map((x) => x.value).join(' ') === key && (sets(all[i + lo - open]) && other(i + lo - open + 1) || isPunct(all[i + lo - open], '??') || isPunct(all[i + lo - open], '||')));
+  if (isPunct(all[lo - 1], ']') || dot(all[lo - 2])) {
+    let here = lo - 1;
+    if (isPunct(all[here], ']')) while (here > 0 && closing(all, here) !== lo - 1) here--;
+    const [key, , said] = placeAt(all, here) ?? [];
+    return all.some((t, i) => {
+      const at = i !== here && placeAt(all, i);
+      if (!at) return false;
+      const [k, next, as] = at;
+      // Under a key that is worked out, it may be the same place.
+      const same = k !== null && key !== null ? k === key : k === null && key === null && as === said;
+      if (sets(all[next])) return (same || k === null || key === null) && other(next + 1) && !(k !== null && key === null && !/^(?:user|auth|session|account|principal)$/i.test(k));
+      return same && (isPunct(all[next], '??') || isPunct(all[next], '||'));
+    });
   }
-  if (dot(all[lo - 2])) return all.some((t, i) => i !== lo - 1 && t.type === 'name' && t.value === all[lo - 1].value && dot(all[i - 1]) && (sets(all[i + 1]) && other(i + 2) || isPunct(all[i + 1], '??') || isPunct(all[i + 1], '||')));
   // The name that keeps it: const user: User = ..., { user } = ..., user = ...
   let k = lo - 1;
   while (k > 0 && all[k].line >= all[lo].line - 6 && !isName(all[k], ['const', 'let', 'var']) && !isPunct(all[k], ';')) k--;
@@ -748,7 +765,7 @@ class Nest {
                 const words = [...m.marks, ...cls.marks].filter((d) => !ofNest.test(d.chain.at(-1))).flatMap((d) => (d.chain.at(-1) === 'UseGuards' ? d.args.flatMap(([x, y]) => d.ctx.tokens.slice(x, y + 1).filter((t) => t.type === 'name').map((t) => t.value)) : [d.chain.at(-1)]))
                   .filter((w) => !stands.some((g) => g.is === 'caller' && g.name === w));
                 const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
-                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(limit === 'sure' ? { throttle: [m.marks, cls.marks].map((l) => l.filter((d) => d.chain.at(-1) === 'Throttle')).find((l) => l.length) ?? null } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
+                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(limit === 'sure' ? { throttle: [[on, m.marks], [marks, cls.marks]].map(([l, own]) => { const of = l.filter((d) => d.name === 'Throttle'); return of.length > own.filter((d) => d.chain.at(-1) === 'Throttle').length ? [UNTOLD] : of; }).find((l) => l.length) ?? null } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
               }
             }
           }

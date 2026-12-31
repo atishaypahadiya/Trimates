@@ -93,6 +93,12 @@ function givenTo(follow, ctx, [a, b]) {
 // project makes: a body then has the fields of its class and no other.
 const WHITE = new WeakMap();
 const cuts = (tokens, a, b) => callsIn(tokens, a, b).some((c) => c.name === 'ValidationPipe' && tokens.slice(...c.args).some((t, k, all) => isName(t, 'whitelist') && isPunct(all[k + 1], ':') && isName(all[k + 2], 'true')));
+// The module that provides it is named by another file that is no test, or makes the app itself.
+function imported(follow, files, ctx, i) {
+  const at = ctx.tokens.findIndex((t, k) => k > i && isName(t, 'class'));
+  const name = ctx.tokens[at + 1]?.value;
+  return at > 0 && files.some((f) => !isAside(f) && f !== ctx.file && follow.at(f)?.tokens.some((t, k, l) => isName(t, name) && !isPunct(l[k - 1], '.')));
+}
 function whitelists(follow, files, file) {
   const project = projectOf(follow.root, file) ?? '.';
   if (!WHITE.has(follow)) WHITE.set(follow, new Map());
@@ -107,9 +113,11 @@ function whitelists(follow, files, file) {
     if (!ctx || !/NestFactory|APP_PIPE/.test(ctx.text)) continue;
     const { tokens } = ctx;
     const calls = callsIn(tokens, 0, tokens.length - 1);
-    if (calls.some((c) => c.chain[0] === 'NestFactory')) {
-      made++;
-      if (calls.some((c) => c.name === 'useGlobalPipes' && parts(tokens, ...c.args).some(([a, b]) => {
+    const makes = calls.filter((c) => c.chain[0] === 'NestFactory').length;
+    if (makes) {
+      made += makes;
+      // Of two apps made in one file, which is given it is not told.
+      if (makes === 1 && calls.some((c) => c.name === 'useGlobalPipes' && parts(tokens, ...c.args).some(([a, b]) => {
         if (a !== b) return cuts(tokens, a, b);
         const at = tokens.findIndex((t, i) => isName(t, tokens[a].value) && isName(tokens[i - 1], 'const') && isPunct(tokens[i + 1], '='));
         return at > 0 && cuts(tokens, at + 2, expressionEnd(tokens, at + 2));
@@ -119,7 +127,7 @@ function whitelists(follow, files, file) {
       if (!isName(tokens[i], 'APP_PIPE') || !isName(tokens[i - 2], 'provide')) continue;
       let open = i;
       while (open > 0 && !isPunct(tokens[open], '{')) open--;
-      if (cuts(tokens, open, closing(tokens, open))) provided = true;
+      if (cuts(tokens, open, closing(tokens, open)) && imported(follow, files, ctx, i)) provided = true;
     }
   }
   kept.set(project, made > 0 && (cut === made || made === 1 && provided));

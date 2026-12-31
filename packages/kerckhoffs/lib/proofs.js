@@ -565,6 +565,8 @@ function holdsBack(c) {
 const UNIT = { seconds: 1000, minutes: 60_000, hours: 3_600_000 };
 function heldTo(ctx, [open, close]) {
   const { tokens } = ctx;
+  // Each may let some by, or count what a caller chooses.
+  if (tokens.slice(open, close + 1).some((t) => isName(t, ['skipIf', 'ignoreUserAgents', 'generateKey', 'getTracker']) || isPunct(t, '...'))) return false;
   const ms = (a, b) => (UNIT[tokens[a].value] && isPunct(tokens[a + 1], '(') ? UNIT[tokens[a].value] * numberIn(ctx, a + 2, b - 1) : numberIn(ctx, a, b));
   for (let i = open; i <= close; i++) {
     if (!isPunct(tokens[i], '{')) continue;
