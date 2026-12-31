@@ -53,7 +53,8 @@ export function send(base, { method = 'GET', path, body, session }) {
 
 export function person(which) {
   const tag = `${which}${randomBytes(5).toString('hex')}`;
-  return { email: `trimates-${tag}@example.com`, user: `trimates${tag}`, password: `Aa1!${randomBytes(9).toString('hex')}` };
+  // Some apps take no more than 16 characters.
+  return { email: `trimates-${tag}@example.com`, user: `trimates${tag}`, password: `Aa1!${randomBytes(6).toString('hex')}` };
 }
 
 // What each kind of field is given, the next one where the app did not take the first. A field of any other name is not

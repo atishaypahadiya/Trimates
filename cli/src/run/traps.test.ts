@@ -42,7 +42,8 @@ async function said(file: string, name: string, trap: Trap, closed: boolean) {
   const port = await free();
   const child = spawn(process.execPath, [START, file, name, closed ? 'closed' : 'open'], { env: { PATH: process.env.PATH, PORT: String(port), NODE_ENV: 'production' }, stdio: 'ignore' });
   try {
-    await expect.poll(() => listens(port), { timeout: 15_000 }).toBe(true);
+    // Not expect.poll: it belongs to one test, and these run side by side.
+    for (const end = Date.now() + 15_000; !(await listens(port)) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
     const url = `http://127.0.0.1:${port}`;
     const people = await peopleOf(url, good[0]!.people);
     const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);

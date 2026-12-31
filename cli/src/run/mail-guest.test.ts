@@ -162,8 +162,8 @@ describe('what is read out of a mail', () => {
 });
 
 // Notes for people who confirmed their mail. how: what the mail holds. hole: anyone signed in reads any note.
-type How = { body: (code: string, token: string) => string; hole?: boolean; hash?: boolean; reuse?: boolean };
-const app = async ({ body, hole, reuse }: How) => {
+type How = { body: (code: string, token: string) => string; hole?: boolean; hash?: boolean; reuse?: boolean; byMail?: boolean };
+const app = async ({ body, hole, reuse, byMail }: How) => {
   const users = new Map<string, { password: string; code: string; token: string; ok?: boolean }>();
   const notes: { by: string; text: string }[] = [];
   const asked: string[] = [];
@@ -187,13 +187,21 @@ const app = async ({ body, hole, reuse }: How) => {
       if (u.pathname === '/verify') {
         const who = [...users.values()].find((x) => x.code === b.code || x.token === (u.searchParams.get('token') ?? b.token));
         if (who) who.ok = true;
-        return say(who ? 200 : 400);
+        const [mail] = [...users].find(([, x]) => x === who) ?? [];
+        return say(who ? 200 : 400, {}, byMail && who ? { 'set-cookie': `sid=${mail}` } : {});
       }
       if (u.pathname === '/reset') {
         const who = users.get(b.email!);
         if (!who || who.code !== b.code) return say(400);
         if (!reuse) who.code = '';
         return say(200);
+      }
+      if (u.pathname === '/login' && byMail) {
+        const who = users.get(b.email!);
+        if (!who || who.password !== b.password) return say(403);
+        who.code = code;
+        await deliver(b.email!, `Subject: Sign in\nContent-Type: text/plain\n\n${body(code, '')}`);
+        return say(202);
       }
       if (u.pathname === '/login') return users.get(b.email!)?.ok && users.get(b.email!)!.password === b.password ? say(200, {}, { 'set-cookie': `sid=${b.email}` }) : say(403);
       if (!me) return say(401);
@@ -227,6 +235,13 @@ describe('people whose sign-up ends with a mail', () => {
   ])('come in by %s, and a claim is held on the hole and refuted on its safe twin', async (_, people, body) => {
     expect((await tried({ body, hole: true }, people)).part).toMatchObject({ state: 'held' });
     expect((await tried({ body }, people)).part).toMatchObject({ state: 'refuted' });
+  });
+
+  it('come in by the mail that signing in sends, and once more later', async () => {
+    const got = await tried({ body: CODE, hole: true, byMail: true });
+    expect(got.part).toMatchObject({ state: 'held' });
+    expect(got.asked.slice(0, 4)).toEqual(['POST /register', 'POST /verify', 'POST /login', 'POST /verify']);
+    expect(await got.who.enter('A')).toEqual({ cookie: `sid=${got.who.A.is.email}` });
   });
 
   it('do not come in when the code cannot be told, and nothing is guessed', async () => {

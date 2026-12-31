@@ -283,7 +283,7 @@ const leaf = (v, want) => (v !== null && typeof v === 'object' ? Object.values(v
 
 // Whether what one person does arrives at another's open socket. Never more than seen: that it is meant for them, or stops a
 // minute later, does not show here.
-export async function hears({ part, ask, by, go, need, went, words, sockets, copy, newMark, turnedAway, shown, has, ok }) {
+export async function hears({ part, ask, by, go, need, went, words, sockets, copy, newMark, turnedAway, has, ok }) {
   const { times } = sockets;
   const [heard, does, may, ends, later, door] = ['heard', 'does', 'may', 'ends', 'later', 'door'].map((k) => by.get(ask[k]));
   const afterwards = new Set([does, ends, later, door]);

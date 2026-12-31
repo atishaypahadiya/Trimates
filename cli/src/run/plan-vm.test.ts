@@ -28,7 +28,7 @@ async function listen(answer: (q: IncomingMessage, s: ServerResponse, body: Reco
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, got, server };
 }
 
-const ROUTES = ['POST /login', 'POST /register', 'POST /notes', 'GET /notes', 'GET /notes/:id', 'PATCH /notes/:id', 'DELETE /notes/:id', 'GET /notes/:id/export', 'GET /me', 'PATCH /me', 'GET /admin', 'GET /seller'];
+const ROUTES = ['POST /login', 'POST /register', 'POST /notes', 'GET /notes', 'GET /notes/:id', 'PATCH /notes/:id', 'DELETE /notes/:id', 'GET /notes/:id/export', 'GET /me', 'PATCH /me', 'PUT /password', 'POST /leave', 'GET /admin', 'GET /seller'];
 const PEOPLE = { signUp: { send: 'POST /register', json: { email: '{me.email}', password: '{me.password}' } }, signIn: { send: 'POST /login', json: { email: '{me.email}', password: '{me.password}' } } };
 
 // Notes with accounts. Each switch turns off one thing a safe app does.
@@ -54,6 +54,8 @@ async function notes(holes: Holes = {}) {
     if (path === '/') return say(200);
     if (holes.open && q.method === 'GET' && path!.startsWith('/notes/')) return say(200, rows.find((r) => String(r.id) === path!.split('/')[2]));
     if (!me) return say(401);
+    if (path === '/password') return users.set(me, String(b.password)), say(200);
+    if (path === '/leave') return users.delete(me), say(200);
     if (path === '/me' && q.method === 'PATCH') return roles.set(me, String(b.role)), say(200);
     if (path === '/seller' || path === '/admin') return say(roles.get(me) === path.slice(1) ? 200 : 403);
     if (path === '/me' && holes.roles) return say(200, { role: roles.get(me) });
@@ -99,6 +101,23 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   const people = await peopleOf(app.url, PEOPLE);
   return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
 }
+
+describe('a claim that changes an account', () => {
+  const by = (send: string, json?: object): Part => ({ kind: 'shows', steps: [{ id: 'x', by: 'A', send, ...(json ? { json } : {}) }], ask: { step: 'x', status: 500 } });
+  it.each([
+    ['its password', by('PUT /password', { password: 'Other-123456' })],
+    ['whether it is there', by('POST /leave', { account: 'mine' })],
+  ])('%s: comes after those that do not, and those that follow get somebody new', async (_, part) => {
+    const app = await notes({ noLimit: true });
+    const p = plan(part, LIMIT, READS);
+    expect(checkPlan(p, ROUTES)).toBeUndefined();
+    const people = await peopleOf(app.url, PEOPLE);
+    const first = people.A.is.email;
+    const [{ parts }] = await runPlans([p], copyOf({ url: app.url, people, laterMs: 30, second: '127.0.0.1' }));
+    expect(parts.map((x: Seen) => x.state)).toEqual(['refuted', 'seen', 'refuted']);
+    expect(people.A.is.email).not.toBe(first);
+  });
+});
 
 describe('a plan a model wrote', () => {
   const bad = (step: Step, part: Part = SHOWS) => checkPlan(plan({ ...part, steps: [{ ...part.steps[0], ...step }, ...part.steps.slice(1)] }), ROUTES);
