@@ -222,6 +222,53 @@ export function readChanges(json: string | undefined): Changes | undefined {
   return out;
 }
 
+// What the code of before the fix and the code with it answered on one database (vmrun/guest/carry.mjs), or why both were
+// not asked there. An account made on the old code and asked for again on the new one has its place beside answers.
+export type Carried = { ready: true; answers: Record<string, { status: [number, number]; values: 'same' | 'other'; rows?: number }> } | { ready: false; needs: string };
+const NOT_CARRIED: Record<string, string> = {
+  nothing: 'the fix changes no file',
+  'no-commit': 'the code of before the fix was not in the copy',
+  settings: 'the fix changes a settings file',
+  manifest: 'the fix changes a package.json, a lock file or what else decides the install',
+  schema: 'the fix changes a schema, a migration or a seed',
+  link: 'the fix changes a link or a submodule',
+  'kept-answers': 'the app uses Redis, which could give an answer of the old code again',
+  outside: "its build can write outside the project's folder",
+  'install-builds': "its install runs a script of the project's own, which can build the code",
+  time: 'the VM had too little time left for it',
+  room: 'the VM had too little disk left for it',
+  build: 'the app did not build both with the fix and without it',
+  start: 'the code of before the fix did not start there',
+  asked: 'the route could not be asked there',
+  'not-its-code': 'the files that ran were not those of the two commits',
+  'own-code': 'the app writes to a file that the fix changes',
+  'not-carried-over': 'what the old code wrote could not be put beside the new',
+  'still-running': 'the old code did not stop',
+  port: 'the app answered on another port after the fix',
+  'other-settings': 'the app needed other settings after the fix',
+  failed: 'a step of its own failed',
+};
+export function readCarried(json: string | undefined): Carried | undefined {
+  let r: Record<string, unknown>;
+  try {
+    r = record(JSON.parse(json ?? ''));
+  } catch {
+    return undefined;
+  }
+  if (r.format !== 'trimates-control/1' || r.mode !== 'compare' || r.carried === undefined) return undefined;
+  const c = record(r.carried);
+  if (c.ready !== true) return { ready: false, needs: typeof c.needs === 'string' && Object.hasOwn(NOT_CARRIED, c.needs) ? NOT_CARRIED[c.needs]! : 'the VM did not say why in words Trimates knows' };
+  // Whose code stood there before each start. The same twice would always give the same answers.
+  if (!Array.isArray(c.code) || c.code.length !== 2 || c.code[0] !== 'old' || c.code[1] !== 'new') return { ready: false, needs: NOT_CARRIED['not-its-code']! };
+  const answers: Extract<Carried, { ready: true }>['answers'] = {};
+  for (const [key, v] of Object.entries(record(c.answers)).slice(0, 100)) {
+    const a = record(v);
+    if (!KEY.test(key) || !Array.isArray(a.status) || a.status.length !== 2 || !a.status.every(status) || !Array.isArray(a.changed) || (a.values !== 'same' && a.values !== 'other')) continue;
+    answers[key] = { status: a.status as [number, number], values: a.changed.length ? 'other' : a.values, ...(count(a.rows) ? { rows: a.rows as number } : {}) };
+  }
+  return { ready: true, answers };
+}
+
 // How many of the pages' own scripts and stylesheets one comparison checked, how many had already failed before
 // the fix, and how many it never checked. The VM writes it only once it asked every route.
 export type FileCounts = { checked: number; before: number; unchecked: number };

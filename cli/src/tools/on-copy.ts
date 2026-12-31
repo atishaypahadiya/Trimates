@@ -29,7 +29,7 @@ import type { PlansInput } from '../run/plan.js';
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
 import { type AppRecipe, guessRecipe, guessStart, readStartCommand, readStartCommands, REGISTRIES } from '../run/recipe.js';
 import type { PartResult, ProvedFinding, RunWorktree } from '../run/types.js';
-import type { VmFailure, VmMade, VmResult, VmStage } from '../run/vm.js';
+import type { VmFailure, VmMade, VmRequest, VmResult, VmStage } from '../run/vm.js';
 import { type CheckResult, CHECKS_BUDGET_S, type ProjectCheck, projectChecks } from '../run/project-checks.js';
 import { bundleRunWorktree, headOfRunWorktree } from '../run/worktree.js';
 import { failed } from './fs.js';
@@ -205,7 +205,7 @@ export function projectHider(folder: string, located: Located[], report: string)
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
 type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry']): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -246,7 +246,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(plans ? { plans } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(plans ? { plans } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,

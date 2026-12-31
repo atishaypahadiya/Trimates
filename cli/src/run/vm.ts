@@ -328,6 +328,8 @@ export type VmRequest = {
   tool: { dir: string; script: string };
   // Trimates' own ordinary requests, sent in the VM before the probe (vmrun/guest/control.mjs).
   control?: ControlInput;
+  // The commit the fixes stand on, and the routes to ask of its code too, on the same database (vmrun/guest/carry.mjs).
+  carry?: { sha: string; routes: string[] };
   // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
   plans?: PlansInput;
   // Read what the app ships from other origins: after this build, when one does not run already, from the
@@ -394,6 +396,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.log ? { log: true } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
+      ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
       ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),

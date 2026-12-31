@@ -1,8 +1,8 @@
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
 import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } from './change.js';
-import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
-import { answerOther } from './unasked.js';
+import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readCarried, readChanges, readFileCounts, routeChanges } from './control.js';
+import { answerOther, askedOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
@@ -37,7 +37,8 @@ export type FixSteps = {
   // ordinary answers, the tree it ran on, and how to clean what it wrote, when that differs from the first
   // proof's.
   // own: the project's own checks after the fix, as judgeChecks found them against the same before it.
-  reprove(): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string } | { error: string }>;
+  // onOne: routes to ask of the code before every fix too, on the same database.
+  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
@@ -380,9 +381,10 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   const reprove = async (): Promise<Seen | { error: string }> => {
     steps.tell('reprove');
     vms++;
-    const again = await steps.reprove();
+    const again = await steps.reprove(askedOnOne(targets.filter((t) => t.by && t.state !== 'open').flatMap((t) => t.findings)));
     if ('error' in again) return again;
     const changes = readChanges(again.control);
+    const carried = readCarried(again.control);
     const files = readFileCounts(again.control);
     if (files) filesOn.set(again.tree, files);
     else filesOn.delete(again.tree);
@@ -397,8 +399,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // said beside each that held, so none reads as proved beside checks that did not run.
     const own = again.own;
     const answered = (p: Reproof, i: number): Reproof => {
-      const other = p.state === 'fixed' ? answerOther(reading[i]!, changes) : undefined;
-      return other ? { state: 'broken', reason: other } : p;
+      const other = p.state === 'fixed' ? answerOther(reading[i]!, changes, carried) : undefined;
+      return other ?? p;
     };
     const altered = offer ? besidesOf(offer, changes) : [];
     const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
