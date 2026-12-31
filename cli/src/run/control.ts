@@ -495,7 +495,8 @@ export function refusedSaid(c: Checked | undefined): string {
 }
 // All that is left for the person to check of one fix that held.
 const PART_SAID = (b: Beside) => `the ${SAID[b.part]} of ${b.route}`;
-export const besideSaid = (c: Checked | undefined): string => (c?.besides?.length ? ` As it was meant to, it also changed ${c.besides.slice(0, 10).map(PART_SAID).join(', ')}: check that before you merge.` : '');
+export const besideList = (list: Beside[]) => list.slice(0, 10).map(PART_SAID).join(', ');
+export const besideSaid = (c: Checked | undefined): string => (c?.besides?.length ? ` As it was meant to, it also changed ${besideList(c.besides)}: check that before you merge.` : '');
 export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {

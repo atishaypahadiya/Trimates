@@ -743,5 +743,8 @@ describe('an offer the person took', () => {
     const w = world({});
     const r = await fixLoop([readyFor(undefined, 'fix')[1]!], BEFORE, TEXT, w.steps, undefined, [cspPlan], COMPARED, undefined, { offer: OFFER });
     expect(r).toMatchObject({ outcomes: [FIXED], vms: 1, head: 'c1' });
+    const may = [{ route: 'GET /orders', part: 'body' as const }];
+    const altered = await fixLoop([readyFor(undefined, 'fix')[1]!], BEFORE, TEXT, world({}, { altered: ['body'] }).steps, undefined, [cspPlan], COMPARED, undefined, { offer: { ...OFFER, may } });
+    expect(altered.outcomes[0]).toMatchObject({ state: 'fixed', checked: { besides: may } });
   });
 });

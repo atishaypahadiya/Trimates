@@ -6,7 +6,7 @@ export const where = (f: Finding) => (/^[A-Z]+ \//.test(f.file) ? `on ${f.file}`
 const placeOf = (f: Finding) => (f.cause ? `in ${f.cause.file}:${f.cause.line}` : where(f));
 
 const editsKey = (f: Finding) => f.ready && JSON.stringify(f.ready);
-const causeKey = (f: Finding) => JSON.stringify([f.rule, placeOf(f)]);
+export const causeKey = (f: Finding) => JSON.stringify([f.rule, placeOf(f)]);
 
 // The findings that go in one change, by their place in the list: those whose edits are the same, and those of one
 // check with one cause. What names no cause is its own, so one check on one line is one change.

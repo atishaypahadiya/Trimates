@@ -389,7 +389,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // Whatever change made it, one declared by a change on these files is one that was meant.
     const may = [...chain.flatMap(mayOf), ...(offer ? [...offer.may, ...offer.also] : [])];
     const against = { changes, may, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) };
-    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, ...against });
+    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
     const stood = offer?.standing.length ? reproveLive(offer.before ?? before, again.report, again.exit, offer.standing.map((x) => x.finding), again.text ?? text, { plans: offer.standing.map((x) => x.plan), ...against }) : [];
     if ('error' in stood) return stood;
     const lost = stood.findIndex((p) => p.state !== 'fixed');
