@@ -5,7 +5,7 @@
 //
 // Usage:
 //   node itten/inspector/inspect.js <url> [--system itten.system.json] [--out itten-report]
-//        [--fast | --full] [--widths 320:1920:40] [--key-widths 320,768,1440] [--engines webkit,firefox | --no-engines] [--fail-on error|warning]
+//        [--fast | --full] [--widths 320:1920:40] [--key-widths 320,768,1440] [--engines webkit,firefox | --no-engines] [--no-motion] [--fail-on error|warning]
 //        [--wait-for <selector>] [--settle <ms>] [--reference-index 400] [--slow-to <index>] [--watchdog <minutes>]
 //        [--baseline itten-baseline.json] [--write-baseline [itten-baseline.json]] [--page <baseline key>]
 //        [--workers N] [--shard i/n | --merge <shard dir>,<shard dir>,...] [--no-breakpoint-widths]
@@ -333,7 +333,7 @@ async function settle(page) {
 // The light pass holds animations still (freeze), so a ring that arrives by a
 // transition would never arrive: for this check only, transitions take no
 // time. The first 40 stops, as the motion pass takes.
-const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3;
+const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_SEEN = 0.5;
 // The area, in CSS px², of the pixels whose focused colour has at least 3:1
 // contrast with the same pixel unfocused (WCAG 2.2, SC 2.4.13). Pixels that
 // focus only nudges, as antialiasing, fall below it (its Note 3).
@@ -387,13 +387,14 @@ async function focusIssues(page) {
       tally.judged++;
       // Areas of a 1 and a 2 CSS px perimeter of the box, a rounded rectangle
       // of radius r: 2w + 2h - (8 - 2π)r and 4w + 4h - (16 - 4π)r (Understanding
-      // 2.4.13). 2.4.7 sets no size; Itten asks for half of what 2.4.13 does,
-      // so an indicator too thin or too faint to find fails.
+      // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
+      // still shows a reader where they are, so Itten fails an indicator under
+      // half of a 1 px ring: a line along one edge, or none.
       const area = Math.round(indicatorArea(on, off, f.clip.width)), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
-      if (area < thin) {
+      if (area < thin * FOCUS_SEEN) {
         issues.push({ check: 'focus-visible', severity: 'error', key: f.element.sel, count: 1, marks: [], crop: 'union', elements: [f.element],
-          message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
+          message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than half of a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
         continue;
       }
       // The browser's own indicator is outside 2.4.13 (its second exception).
@@ -849,6 +850,8 @@ async function inspectRun(url, o = {}) {
   // The passes a run makes (PASSES); o.passes runs only some, as the fast
   // tier does and as itten fix does to check a fix again.
   const passes = new Set(o.passes ?? (fast ? FAST_PASSES : PASSES));
+  // Motion alone presses the page's own buttons, which on a running app may delete or send something.
+  if (o.motion === false) passes.delete('motion');
   for (const p of passes) if (!PASSES.includes(p)) throw new Error(`no pass called "${p}" (${PASSES.join(', ')})`);
   // The full sweep measures every width quick mode does: its 40 px steps,
   // the default widths, and (below) the widths either side of each breakpoint.
@@ -1778,13 +1781,13 @@ async function inspectRun(url, o = {}) {
         ...(fast ? ['The fast tier, after a change: Chromium only, light, 100% text, at ' + rangeText(widths) + ' px, layout, line and structure checks only. Not run: contrast and fonts, 200% text, device pixel ratio 2, the resize pass, WebKit and Firefox, and motion. Run quick mode for those.']
           : passes.size < PASSES.length ? [`Only some passes ran (${[...passes].join(', ')}); not run: ${PASSES.filter((p) => !passes.has(p)).join(', ')}.`] : []),
         `Insides of drawn content: svg, canvas, img, video, picture, iframe, object, embed, math, audio, and role="img" (mark a diagram drawn with HTML elements role="img"). Their outer boxes are measured. A figure's tables, text and caption are measured like the rest of the page. Skipped on this page: ${coverage.graphics} graphics.`,
-        'States other than the default: hover, focus-visible, active, disabled, empty, loading and error are not measured (CRF-15). Hover, focus and clicks are used only to start motion for the motion checks.',
+        'States other than the default: hover, focus-visible, active, disabled, empty, loading and error are not measured (CRF-15).' + (passes.has('motion') ? ' Hover, focus and clicks are used only to start motion for the motion checks.' : ''),
         'Text drawn by ::before, ::after or ::marker, inside shadow DOM, or inside canvas and WebGL.',
         'Icon optical centring and stroke weight (CRF-09, CRF-10) and text-box trim (CRF-05).',
         'Moving backgrounds are sampled in two frames 400 ms apart, not at their worst frame.',
         `Fonts are judged against the fonts installed on this machine (${platform()}); another platform can fall back differently.`,
         'Layout checks run in the light scheme only; the dark scheme is checked for contrast and fonts.',
-        'Motion is recorded in Chromium at the last key width: animations running after load, and what hovering each element that declares a transition, tabbing through up to 40 focus stops, and clicking up to 15 buttons and toggles (twice, then Escape) start; frames while doing so and while scrolling the page and each scroll container by wheel, at full speed and again with the CPU slowed to a reference device (a benchmark index of 400 by default, set with --reference-index); frames are judged by the long animation frames Chromium reports, those over 50 ms. Links and submit buttons are not clicked, navigations are aborted, and motion that only scripts or timers start later is seen only if it runs while recording.',
+        ...(passes.has('motion') ? ['Motion is recorded in Chromium at the last key width: animations running after load, and what hovering each element that declares a transition, tabbing through up to 40 focus stops, and clicking up to 15 buttons and toggles (twice, then Escape) start; frames while doing so and while scrolling the page and each scroll container by wheel, at full speed and again with the CPU slowed to a reference device (a benchmark index of 400 by default, set with --reference-index); frames are judged by the long animation frames Chromium reports, those over 50 ms. Links and submit buttons are not clicked, navigations are aborted, and motion that only scripts or timers start later is seen only if it runs while recording.'] : []),
         'Typographic checks judge the lines Chromium draws; WebKit and Firefox break lines a little differently. Printed pages are not paginated, so orphans and widows across pages are not judged.',
         'Breakpoints are read on one page resized across the sweep in 16 px steps; two breakpoints less than 16 px apart can be found as one.',
       ],
@@ -3108,7 +3111,7 @@ const CLI = {
   positional: [0, 1],
   flags: {
     version: 'flag', validate: 'value', system: 'value', out: 'value', fast: 'flag', full: 'flag', widths: 'value', 'key-widths': 'value',
-    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
+    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', 'no-motion': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
     'wait-for': 'value', settle: 'value', 'reference-index': 'value', 'slow-to': 'value', watchdog: 'value',
     baseline: 'value', page: 'value', 'write-baseline': 'optional', 'fail-on': 'value',
   },
@@ -3179,6 +3182,7 @@ if (startedAsCommand()) {
     system, systemPath: args.system || null, out, full: !!args.full, fast: !!args.fast,
     widths: args.widths ? parseWidths(args.widths) : undefined,
     keyWidths: args['key-widths'] ? parseWidths(args['key-widths']) : undefined,
+    motion: args['no-motion'] ? false : undefined,
     engines: args['no-engines'] ? [] : typeof args.engines === 'string' ? args.engines.split(',').filter(Boolean) : undefined,
     waitFor: typeof args['wait-for'] === 'string' ? args['wait-for'] : undefined,
     settle: args.settle ? Number(args.settle) : undefined,

@@ -11,11 +11,12 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 // so it is linked onto PATH as itten and run with the node on PATH, by its real path: Itten runs as a command
 // only when its argv[1], resolved, is its own file.
 //   --version        "itten 0.5.3 <commit>"; runs git on its own checkout, within the 2s look.
-//   <url> --fast --out <dir>
+//   <url> --no-engines --no-motion --out <dir>
 // The URL must be http or https and already served: Itten starts no server. It renders the page in
-// Playwright's headless Chromium (--fast: Chromium alone, 320, 768 and 1440 px, layout, line and page-load
-// checks; no contrast, fonts, motion, 200% text, WebKit or Firefox), 10 to 30 seconds. Quick mode, the
-// default, adds WebKit and Firefox and took 150 s on Itten's own test print, past the 120 s limit.
+// Playwright's headless Chromium, in its ordinary mode: the key widths and those beside each breakpoint, contrast,
+// fonts and 200% text. --no-motion, because the motion checks click the page's buttons, and this is the person's own
+// running app, where one may delete or send something. --no-engines, because WebKit and Firefox took it to 150 s on
+// Itten's own test print. A small page takes 30 s, a long one minutes, so it has a limit of its own.
 // Network: Itten's own code makes none; the browser loads the page and all it asks for, third parties too.
 // The fence lets it reach the page's own port on this computer and nothing else, which it ran under.
 // Writes: report.json, report.html and crops/ in --out (default ./itten-report, so always given, in the run's
@@ -50,9 +51,10 @@ export const ITTEN: InspectorAdapter = {
   startsProcesses: true,
   programs: ({ env, home, code }) => [browsersFolder(env, home, code)],
   envFor: (scratch) => ({ ITTEN_TIMINGS: join(scratch, 'timings.json'), ITTEN_LOCK_DIR: join(scratch, 'locks') }),
-  scope: "Itten's fast tier: layout, spacing, type and line checks at 320, 768 and 1440 px in Chromium. Contrast, fonts, motion, 200% text and other browsers were not checked.",
+  timeoutMs: 300_000,
+  scope: 'Layout, spacing, type, lines, contrast, fonts and 200% text, from 320 to 1920 px in Chromium. Nothing on the page was clicked, so motion and what only shows after a click were not checked, nor were other browsers.',
   // --out is a folder, and report.json is written in it.
-  args: ({ out, folder, url }) => [url ?? '', '--fast', '--out', dirname(out), ...(existsSync(join(folder, SYSTEM_FILE)) ? ['--system', SYSTEM_FILE] : [])],
+  args: ({ out, folder, url }) => [url ?? '', '--no-engines', '--no-motion', '--out', dirname(out), ...(existsSync(join(folder, SYSTEM_FILE)) ? ['--system', SYSTEM_FILE] : [])],
   parse: parseItten,
 };
 

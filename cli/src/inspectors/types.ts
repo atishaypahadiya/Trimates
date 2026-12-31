@@ -101,6 +101,8 @@ export type InspectorAdapter = {
   programs?(input: { env: NodeJS.ProcessEnv; home: string; code: string }): string[];
   // Variables that send what it would write outside its report into scratch, the run's own folder.
   envFor?(scratch: string): Record<string, string>;
+  // How long a run may take, where the shared limit is too short for it.
+  timeoutMs?: number;
   // What a run leaves unchecked by design, for the model to pass on.
   scope?: string;
   // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
