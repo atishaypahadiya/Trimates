@@ -958,6 +958,13 @@ describe('files of Trimates’ own, put into the commits they belong to', () => 
     expect(git(wt.path, 'diff', '--name-only', commits[1]!, r.head).split('\n')).toEqual(['AGENTS.md', 'lock.json']);
   });
 
+  it('are not written over a file that is there and could not be read', async () => {
+    const { dir, wt, head, commits } = await twoFixes((d) => writeFileSync(join(d, 'lock.json'), 'x'.repeat(4 * 1024 * 1024 + 1)));
+    expect(git(dir, 'ls-tree', '--name-only', head, 'lock.json')).toBe('lock.json');
+    expect(await sealRunWorktree(wt, head, commits.map((commit) => ({ commit, add: line('x') })), undefined, { home })).toEqual({ error: 'git could not give lock.json as it stands' });
+    expect(await sealRunWorktree(wt, head, [], { message: 'Last', add: line('x') }, { home })).toEqual({ error: 'git could not give lock.json as it stands' });
+  });
+
   it('are never written through a link, and the fixes can still be put back as they were', async () => {
     const outside = join(home, `outside-${++count}`);
     writeFileSync(outside, 'mine\n');

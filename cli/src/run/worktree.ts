@@ -513,11 +513,20 @@ export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { co
     }
     return 'file';
   };
-  // From git's tree: the file system could open another file under this name.
-  const reader = async (): Promise<Reader> => {
+  // From git's tree: the file system could open another file under this name. A file that is there and cannot be read is a
+  // fault, never an empty one: what it holds would be written over.
+  const filesOf = async (add: (read: Reader) => Added): Promise<{ files: Added } | { error: string }> => {
     const at = await headOfRunWorktree(wt, options);
-    const files = 'error' in at ? undefined : commitFiles(wt.path, at.head);
-    return (path) => files?.read(path);
+    if ('error' in at) return at;
+    const tree = commitFiles(wt.path, at.head);
+    if (!tree) return { error: 'git could not give the files of the commit' };
+    const unread: string[] = [];
+    const files = add((path) => {
+      const text = tree.read(path);
+      if (text === undefined && tree.files.includes(path)) unread.push(path);
+      return text;
+    });
+    return unread.length ? { error: `git could not give ${unread[0]} as it stands` } : { files };
   };
   const put = async (files: Added): Promise<string | undefined> => {
     for (const [path, text] of Object.entries(files)) {
@@ -540,14 +549,18 @@ export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { co
       await inCheckout(wt, ['cherry-pick', '--abort'], options);
       return { error: picked.stopped ?? `${c.commit.slice(0, 7)} no longer applied` };
     }
-    const files = c.add(await reader());
+    const added = await filesOf(c.add);
+    if ('error' in added) return added;
+    const { files } = added;
     const fault = Object.keys(files).length ? await put(files) : undefined;
     if (fault) return { error: fault };
     const made = Object.keys(files).length ? await commit(['--amend', '--no-edit']) : await headOfRunWorktree(wt, options);
     if ('error' in made) return made;
     kept.push('commit' in made ? made.commit : made.head);
   }
-  const files = last?.add(await reader()) ?? {};
+  const after = last ? await filesOf(last.add) : { files: {} };
+  if ('error' in after) return after;
+  const { files } = after;
   if (last && Object.keys(files).length) {
     const fault = await put(files);
     const made = fault ? { error: fault } : await commit(['--message', last.message]);

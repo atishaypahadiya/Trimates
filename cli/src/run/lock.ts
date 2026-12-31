@@ -145,6 +145,12 @@ const readKey = (l: ReadLock) => JSON.stringify([l.file, l.by, l.check]);
 const tryKey = (l: Try) => JSON.stringify([l.app ?? '', l.by, l.check, l.plan.people ?? null, l.plan.parts]);
 const byKey = <T>(list: T[], key: (l: T) => string) => [...new Map(list.map((l) => [key(l), l])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l);
 
+// Whether every entry that was there still is.
+export function keepsAll(was: Lock | undefined, now: Lock): boolean {
+  const has = new Set([...now.read.map(readKey), ...now.tries.map(tryKey)]);
+  return !was || [...was.read.map(readKey), ...was.tries.map(tryKey)].every((k) => has.has(k));
+}
+
 // The file with more in it; what is there stays as it is.
 export function lockText(was: Lock | undefined, more: Lock): string {
   const read = byKey([...(was?.read ?? []), ...more.read], readKey).map(({ by, check, file }) => ({ by, check, file }));

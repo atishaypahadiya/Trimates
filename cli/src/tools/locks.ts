@@ -5,7 +5,7 @@ import { commitFiles } from '../run/commit-files.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import type { HandedFinding } from '../run/handed.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { isCheck, isFile, isLockPath, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, type Try } from '../run/lock.js';
+import { isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, type Try } from '../run/lock.js';
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
@@ -59,8 +59,8 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   const files = commitFiles(o.wt.path, o.head);
   const near = files?.files.find((f) => f !== path && `${foldName(f)}/`.startsWith(`${foldName(path)}/`));
   if (!files || near !== undefined) return same(`No lock was written: ${near === undefined ? 'git could not give the files of the commit' : `${asData(near)} stands where ${path} goes`}.`);
-  const there = files.files.includes(path) ? (files.read(path) ?? '') : undefined;
-  const had = there === undefined ? undefined : await readLock(there);
+  const there = files.files.includes(path) ? (files.read(path) ?? 'unread') : undefined;
+  const had = there === undefined ? undefined : there === 'unread' ? { wrong: 'git could not give it' } : await readLock(there);
   if (had && 'wrong' in had) return same(`${path} is wrong: ${had.wrong}. No lock was written, and the file was left as it is.`);
 
   const read = await readLocks(open, o);
@@ -99,8 +99,8 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     opts,
   );
   const whole = 'error' in sealed ? undefined : await readLock(commitFiles(o.wt.path, sealed.head)?.read(path) ?? '');
-  if ('error' in sealed || !whole || 'wrong' in whole) {
-    const why = 'error' in sealed ? sealed.error : `the file came out wrong: ${whole && 'wrong' in whole ? whole.wrong : 'it could not be read'}`;
+  if ('error' in sealed || !whole || 'wrong' in whole || !keepsAll(had?.lock, whole.lock)) {
+    const why = 'error' in sealed ? sealed.error : whole && 'wrong' in whole ? `the file came out wrong: ${whole.wrong}` : 'a lock that was there would have been lost';
     const lost = (l: NonNullable<RecordChange['lock']>) => ({ ...(l.read !== undefined ? { read: l.read === true ? why : l.read } : {}), ...(l.try !== undefined ? { try: l.try === true ? why : l.try } : {}) });
     return { ...same(...refused, `No lock was written: ${why}. The fixes stay as they were.${await back()}`), changes: changes.map((c) => (c.lock && open.some((x) => x.commit === c.commit) ? { ...c, lock: lost(c.lock) } : c)) };
   }

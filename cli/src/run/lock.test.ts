@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Lock, lockedPlan, lockText, readLock } from './lock.js';
+import { keepsAll, type Lock, lockedPlan, lockText, readLock } from './lock.js';
 import type { Plan } from './plan.js';
 
 const plan: Plan = {
@@ -34,6 +34,15 @@ describe('trimates.lock.json', () => {
     expect(lockText(LOCK, more)).toBe(lockText({ ...more, tries: LOCK.tries }, { read: LOCK.read, tries: [] }));
     // A lock that is there already is not written twice.
     expect(lockText(LOCK, LOCK)).toBe(text);
+  });
+
+  it('is known to have lost an entry, of either list', () => {
+    const more: Lock = { read: [...LOCK.read, { by: 'erlang', check: 'no-timeout', file: 'b.js' }], tries: LOCK.tries };
+    expect(keepsAll(LOCK, more)).toBe(true);
+    expect(keepsAll(undefined, LOCK)).toBe(true);
+    expect(keepsAll(more, LOCK)).toBe(false);
+    expect(keepsAll(LOCK, { ...LOCK, tries: [] })).toBe(false);
+    expect(keepsAll(LOCK, { ...LOCK, tries: [{ ...LOCK.tries[0]!, check: 'other' }] })).toBe(false);
   });
 
   it.each([
