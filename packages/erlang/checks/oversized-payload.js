@@ -14,7 +14,8 @@
 //     handlers with no compression. Compression is found as the
 //     `compression` middleware (Express), `@fastify/compress` registered
 //     (Fastify), or a proxy configuration in the repository that compresses
-//     (nginx `gzip on`, a Caddyfile `encode`). One finding per app.
+//     (nginx `gzip on`, a Caddyfile `encode`). One finding per app, by hand
+//     where nothing it serves was seen to be large.
 //   - DAT-09, warning: a call to the service's own API (a URL that starts
 //     with `/`) inside a loop over a list, with the loop's item in the URL:
 //     a page that makes one call per item. Loops over a literal list of ten
@@ -222,6 +223,26 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // ---- DAT-08: an app with no compression.
   const apps = [];
   let compressed = false;
+  // Pages, scripts and lists are what compression makes smaller. A short JSON
+  // answer fits in one packet either way.
+  let large = false;
+  const STATIC = new Set(['@fastify/static', 'fastify-static', 'serve-static', 'sirv', 'koa-static', '@fastify/view', '@fastify/vite', 'vite', 'next']);
+  function sendsMuch(n, o) {
+    if (o.k === 'import' && (STATIC.has(o.module) || o.module === 'express' && o.path?.at(-1) === 'static')) return true;
+    if (n.arguments.some((a) => { const p = ts.isIdentifier(unwrap(a) ?? a) ? origin(cx, a) : null; return p?.k === 'import' && STATIC.has(p.module); })) return true;
+    const c = unwrap(n.expression);
+    const name = ts.isPropertyAccessExpression(c) ? c.name.text : ts.isIdentifier(c) ? c.text : '';
+    if (/^(?:render|renderToString|renderToPipeableStream|sendFile|sendfile|download)$/.test(name)) return true;
+    if (name === 'static' && ts.isPropertyAccessExpression(c) && isLib(origin(cx, c.expression), 'express')) return true;
+    if (name === 'find' && !/\.\s*(?:limit|findOne|cursor)\s*\(/.test(chainAfter(n)) && (!n.arguments.length || ts.isObjectLiteralExpression(unwrap(n.arguments[0]) ?? n) && !unwrap(n.arguments[0]).properties.some((p) => /^(?:_?id)$/.test(p.name?.getText() ?? '')))) return H.reach(n).length > 0;
+    const d = db.dbCall(n);
+    if (d?.op !== 'read' || H.handlers.length && !H.reach(n).length) return false;
+    if (d.db === 'pg') { const text = db.sqlText(n.arguments[0]); return text === null || /^\s*(?:select|with)\b/i.test(text) && !/\blimit\b|\bfetch\s+first\b|\bwhere\b[^;]*\bid\s*=|\bselect\s+(?:count|sum|max|min|avg)\s*\(/i.test(text); }
+    if (d.method === 'findMany') return lookup(evalObject(cx, n.arguments[0]), 'take').absent;
+    return d.method === 'select' && !/\.\s*(?:limit|range|single|maybeSingle)\s*\(/.test(chainAfter(n));
+  }
+  // What is called on what a call gives back, to the end of the chain.
+  function chainAfter(n) { let e = n; while (ts.isPropertyAccessExpression(e.parent) || ts.isCallExpression(e.parent) && e.parent.expression === e) e = e.parent; return e.getText(); }
   for (const rel of rels) {
     perFile(gaps, rel, () => {
       const visit = (n) => {
@@ -230,6 +251,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
           if (isLib(o, 'express')) apps.push({ node: n, framework: 'express' });
           else if (isLib(o, 'fastify') || (o.k === 'import' && o.module === 'fastify' && o.path.length === 1 && o.path[0] === 'fastify')) apps.push({ node: n, framework: 'fastify' });
           if (isLib(o, 'compression')) compressed = true;
+          large ||= sendsMuch(n, o);
           const c = unwrap(n.expression);
           if (ts.isPropertyAccessExpression(c) && c.name.text === 'register' && n.arguments[0]) {
             const p = origin(cx, n.arguments[0]);
@@ -288,6 +310,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     }
   }
 
+  if ([...files].some(([rel, t]) => /<!doctype html|<html[\s>]/i.test(t) && H.handlers.some((h) => fileOf(h.fn) === rel))) large = true;
+  const doubts = new Map();
   const counts = new Map();
   const out = findings.map((f) => {
     const fp = fingerprint(CHECK, ...f.keyParts);
@@ -295,7 +319,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     counts.set(fp, n);
     const info = unsure && !f.page;
     const endpoints = endpointsOf(f.reach);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: info ? 'info' : 'warning',
@@ -306,6 +330,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: [locationOf(f.node)], ...(endpoints.length ? { endpoints } : {}) },
       extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
+    if (f.kind === 'uncompressed' && !large) doubts.set(made.fingerprint, 'it was not seen to serve the files of a web app, or a list that has no end, and a short answer gains little');
+    return made;
   });
-  return { findings: out, run: stats, incomplete: gaps };
+  return { findings: out, doubts, run: stats, incomplete: gaps };
 }

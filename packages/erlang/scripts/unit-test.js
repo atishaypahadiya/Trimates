@@ -1990,6 +1990,14 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
   is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
+  const plain = (body, top = '') => said({ 'a.js': `${top}${APP}${body}\n` }, 'oversized-payload');
+  is('oversized-payload: an app of short answers is by hand', plain("app.get('/a', (q, r) => r.json({ ok: true }));"), /^by hand: it was not seen to serve/);
+  is('oversized-payload: one that serves the built pages is a problem', plain("app.use(express.static('dist'));\napp.get('/a', (q, r) => r.json({ ok: true }));"), 'warning');
+  is('oversized-payload: one that sends the page itself is a problem', plain("app.get('*splat', (q, r) => r.sendFile('/srv/dist/index.html'));"), 'warning');
+  is('oversized-payload: one that writes the page itself is a problem', plain("app.get('/', (q, r) => r.send(`<!doctype html><html><body>${q.query.a}</body></html>`));"), 'warning');
+  is('oversized-payload: one that answers with a whole table is a problem', plain("app.get('/a', async (q, r) => r.json(await prisma.note.findMany()));", "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"), 'warning');
+  is('oversized-payload: a list with a page size is by hand', plain("app.get('/a', async (q, r) => r.json(await prisma.note.findMany({ take: 20 })));", "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"), /^by hand: it was not seen/);
+  is('oversized-payload: a list of documents with no end is a problem', plain("app.get('/a', async (q, r) => r.json(await Shop.find({})));", "import { Shop } from './shop.js';\n"), 'warning');
   is('pool-sizing: a client over Accelerate holds no connection', said({ 'a.js': "import { PrismaClient } from '@prisma/client/edge';\nimport { withAccelerate } from '@prisma/extension-accelerate';\nimport express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { const prisma = new PrismaClient().$extends(withAccelerate()); r.json(await prisma.note.count()); });\n" }, 'pool-sizing'), 'silent');
   is('no-load-shedding is good practice', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), 'good practice');
 }
