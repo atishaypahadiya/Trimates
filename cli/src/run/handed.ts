@@ -8,7 +8,7 @@ import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { commitFiles } from './commit-files.js';
 import { KEY } from './control.js';
 import { isCheck, lockedPlan, type LockPlan } from './lock.js';
-import { offerIn } from './offers.js';
+import { offerIn, offerTexts, setApart } from './offers.js';
 import { readBeside } from './ready.js';
 import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './record.js';
 
@@ -82,7 +82,6 @@ function planText(v: unknown): string | undefined {
   return JSON.stringify(plan);
 }
 
-const offerTexts = (o: Offer) => [o.changes, o.why, ...o.may.map((b) => b.route), ...textsOf(o.edits)];
 function offerOf(v: unknown, f: HandedFinding): { offer: Offer } | { refused: string } {
   if (f.ready) return { refused: 'it brings edits of a fix too, so which are offered cannot be told' };
   const read = offerIn(v);
@@ -172,7 +171,7 @@ export async function readHanded(home: string, id: string, commit: string, rel: 
       offersRefused.push({ rule: f.rule, file: f.file, why: said.refused });
       const { ready: _, ...left } = whole;
       findings.push(left);
-    } else findings.push(said ? { ...whole, offer: said.offer } : whole);
+    } else findings.push(said ? { ...whole, offer: said.offer } : f.inspector === 'erlang' ? setApart(whole) : whole);
   }
   return { findings, dropped: r.findings.length - findings.length, ...(plansRefused.length ? { plansRefused } : {}), ...(offersRefused.length ? { offersRefused } : {}) };
 }

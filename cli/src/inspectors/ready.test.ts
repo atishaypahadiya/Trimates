@@ -5,8 +5,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { proveLive } from '../run/live-proof.js';
 import { runTool } from '../tools/index.js';
 import type { ToolContext } from '../tools/types.js';
-import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
-import { parseErlang } from './erlang.js';
+import { type FakeInspectorPlan, fakeErlang, fakeInspector, report1 } from '../test/fake-inspectors.js';
+import { ERLANG, parseErlang } from './erlang.js';
 import { parseItten } from './itten.js';
 import { KERCKHOFFS, parseKerckhoffs } from './kerckhoffs.js';
 import { editsOf, MAX_EDIT_TEXT, MAX_EDITS } from './ready.js';
@@ -96,12 +96,25 @@ describe("a tool's own edits", () => {
     expect(JSON.stringify(r)).not.toContain(value);
   });
 
+  it('are dropped by the runner with the whole offer they are in, when a word of it holds a value it hides', async () => {
+    const value = `${'plain'}Looking${'Value'}77`;
+    const home = temp('home');
+    const target = temp('project');
+    const base = JSON.parse(reportOf('erlang', auto([edit]), 'unbounded-query')) as { findings: object[] };
+    const holding = { ...base.findings[0]!, erlang: { fix: auto([{ ...edit, replace: `x = '${value}'` }]) } };
+    const { program } = fakeErlang(temp('bin'), { report: { ...base, findings: [base.findings[0]!, holding] }, exit: 1 });
+    const r = await inspect({ adapter: ERLANG, path: program, target, env: { PATH: process.env.PATH, SHOP_SECRET: value }, home, trimatesHome: join(home, '.trimates') }).done;
+    expect(r.findings.map((f) => [f.offer?.edits, f.ready])).toEqual([[[edit], undefined], [undefined, undefined]]);
+    expect(JSON.stringify(r)).not.toContain(value);
+  });
+
   it('do not go on to the screen or a saved conversation with what a tool call tells', async () => {
     const { program } = fakeInspector(temp('bin'), { report: JSON.parse(reportOf('kerckhoffs', auto([edit]), 'nosniff')), exit: 1 });
     const target = temp('project');
     const home = temp('home');
     const ran = await inspect({ adapter: KERCKHOFFS, path: program, target, env: { PATH: process.env.PATH }, home, trimatesHome: join(home, '.trimates') }).done;
     expect(ran.findings[0]!.ready).toEqual([edit]);
+    ran.findings.push({ ...ran.findings[0]!, rule: 'unbounded-query', offer: { changes: 'c', why: 'w', may: [], edits: [edit] } });
     const ctx = {
       cwd: target,
       home,
@@ -112,7 +125,7 @@ describe("a tool's own edits", () => {
       permit: { rules: { mode: 'ask' }, ask: async () => 'yes', declined: () => {} },
     } as unknown as ToolContext;
     const { outcome } = await runTool({ id: 'c', name: 'run_inspector', input: { inspector: 'kerckhoffs' } }, ctx);
-    expect(outcome.findings?.map((f) => f.rule)).toEqual(['nosniff']);
-    expect(JSON.stringify(outcome)).not.toContain('"ready"');
+    expect(outcome.findings?.map((f) => f.rule)).toEqual(['nosniff', 'unbounded-query']);
+    expect(JSON.stringify(outcome)).not.toMatch(/"(?:ready|offer|edits)"/);
   });
 });

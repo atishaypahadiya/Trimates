@@ -30,6 +30,9 @@ export function offerIn(v: unknown): { offer: Offer } | { refused: string } {
   return { offer: { changes, why, may: o.may.map(({ route, part }) => ({ route, part })), edits } };
 }
 
+// Every word of an offer: a value hidden in any of them would make it another offer, so one that holds any is left out whole.
+export const offerTexts = (o: Offer): string[] => [o.changes, o.why, ...o.may.map((b) => b.route), ...textsOf(o.edits)];
+
 type Words = { changes: string; why: string };
 const number = (s: string) => Number(s.replaceAll('_', '')).toLocaleString('en-US');
 
@@ -61,3 +64,9 @@ export const offersFirst = (a: Finding, b: Finding): number => {
   const feels = (f: Finding) => (f.sort ? SORTS.indexOf(f.sort) : SORTS.length);
   return SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || feels(a) - feels(b);
 };
+
+// How to be asked again. What a check handed over stands only for the commit that check read.
+export function againSaid(check: string | undefined, moved: boolean): string {
+  if (!check) return 'To be asked again, ask for the fixes again.';
+  return moved ? `The last commit is no longer the one check ${check} read, so being asked again takes a new check.` : `To be asked again, ask for the fixes of check ${check} again.`;
+}

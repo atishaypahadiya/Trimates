@@ -211,6 +211,14 @@ describe('an offer a check hands over', () => {
     expect(back.offersRefused!.map((r) => r.why)).toEqual([expect.stringContaining('it does not say why'), 'it brings edits of a fix too, so which are offered cannot be told', 'what stood where its edits go is not known']);
   });
 
+  it('is made of edits handed over as a fix, for a check of Erlang whose edits change what users get', async () => {
+    const home = temp();
+    write(home, [{ ...full, rule: 'unbounded-query' }]);
+    const back = await readHanded(home, ID, commit, '');
+    if ('error' in back) throw new Error(back.error);
+    expect(['ready' in back.findings[0]!, back.findings[0]!.offer?.edits.length]).toEqual([false, full.ready!.length]);
+  });
+
   it('is not written, nor its edits, when hiding changes a word of it', async () => {
     const hide = (s: string) => s.replaceAll('hunter2hunter2', '[hidden]');
     const secret = 'hunter2hunter2';
