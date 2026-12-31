@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding } from '../inspectors/types.js';
-import { type Inspector, INSPECTORS } from '../ui/theme.js';
+import { type Inspector } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -491,7 +491,7 @@ export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check 
 // still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
 const isRefusal = (status: number) => status >= 400 && status < 500;
 // All that is known of a fix for what was only read: never that the problem was there, or that it is gone when the app runs.
-export const readSaid = (by: Inspector) => `${INSPECTORS[by].name} no longer reports it, and no inspector that reads the code reports anything new`;
+export const READ_AGAIN_SAID = 'Trimates, reading the code again, no longer finds it and finds nothing new';
 export const refusals = (c: Checked | undefined) => (c?.answers ?? []).filter((a) => !a.signIn && isRefusal(a.status));
 export function refusedSaid(c: Checked | undefined): string {
   const r = refusals(c);

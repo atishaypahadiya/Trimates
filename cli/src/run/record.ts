@@ -407,7 +407,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
     else fresh++;
   }
   const gone = [...pool.values()].reduce((n, l) => n + l.length, 0);
-  if (fresh || gone) return { why: `Kerckhoffs' findings at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
+  if (fresh || gone) return { why: `the security findings (Kerckhoffs) at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
   const live = mine.filter((f) => f.live);
   const all = [...matched, ...live];
   const missing = fixing && all.find((f) => f.proof.state === 'proved' && f.fix?.state !== 'fixed' && !f.seen);

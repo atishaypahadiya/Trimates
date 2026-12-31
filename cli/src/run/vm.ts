@@ -108,12 +108,12 @@ export function kerckhoffsTool(binary: string): { dir: string; script: string } 
   try {
     script = realpathSync.native(binary);
   } catch {
-    return { error: 'Kerckhoffs could not be found where PATH says it is' };
+    return { error: 'the security check (Kerckhoffs) could not be found where PATH says it is' };
   }
   const dir = dirname(dirname(script));
-  if (basename(dirname(script)) !== 'bin' || !existsSync(join(dir, 'package.json'))) return { error: 'Kerckhoffs is not installed as a package with bin/ and package.json, so it cannot be copied into the VM' };
+  if (basename(dirname(script)) !== 'bin' || !existsSync(join(dir, 'package.json'))) return { error: 'the security check (Kerckhoffs) is not installed as a package with bin/ and package.json, so it cannot be copied into the VM' };
   const rel = relative(dir, script);
-  if (rel.startsWith('..') || isAbsolute(rel)) return { error: 'Kerckhoffs is not inside its own package' };
+  if (rel.startsWith('..') || isAbsolute(rel)) return { error: 'the security check (Kerckhoffs) is not inside its own package' };
   return { dir, script: rel };
 }
 

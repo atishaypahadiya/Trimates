@@ -12,6 +12,7 @@ import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unch
 import { offerTexts } from '../run/offers.js';
 import { textsOf } from './ready.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
+import { capital, theCheck } from '../ui/theme.js';
 
 // How long one inspection may run unless the config says otherwise.
 export const INSPECT_TIMEOUT_MS = 120_000;
@@ -166,7 +167,7 @@ const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => (
 // it is offline, reaches no network. Its output and its findings are scrubbed as a tool's are.
 export function inspect(request: InspectRequest): Inspection {
   const { adapter, target, home } = request;
-  const notRun = (why: string): Inspection => ({ pid: undefined, done: Promise.resolve(failed(`${adapter.name} was not run: ${why}.`)), stop: () => {} });
+  const notRun = (why: string): Inspection => ({ pid: undefined, done: Promise.resolve(failed(`${capital(theCheck(adapter))} was not run: ${why}.`)), stop: () => {} });
   const refused = refusedFolder(target, home);
   if (refused) return notRun(refused);
   const git = request.worktree ? worktreeGit(target, request.worktree, home) : undefined;
@@ -240,14 +241,14 @@ export function inspect(request: InspectRequest): Inspection {
       return r.dropped ? [`[the first ${r.dropped} lines were dropped]`, ...lines] : lines;
     };
     const raw = shown([], hideValues);
-    if (r.error) return failed(`${adapter.name} could not be run: ${r.error}`, r.ms, raw);
-    if (r.stopped) return { ...failed(`${adapter.name} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
-    if (r.timedOut) return { ...failed(`${adapter.name} did not finish within ${Math.round(limit / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
+    if (r.error) return failed(`${capital(theCheck(adapter))} could not be run: ${r.error}`, r.ms, raw);
+    if (r.stopped) return { ...failed(`${capital(theCheck(adapter))} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
+    if (r.timedOut) return { ...failed(`${capital(theCheck(adapter))} did not finish within ${Math.round(limit / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
     let parsed: Parsed;
     try {
       parsed = adapter.parse({ code: r.code, lines: r.lines, ...report });
     } catch (error) {
-      parsed = { status: 'error', counts: noCounts(), findings: [], error: `${adapter.name}'s output could not be read (${(error as Error).message})` };
+      parsed = { status: 'error', counts: noCounts(), findings: [], error: `${capital(theCheck(adapter))} gave an output that could not be read (${(error as Error).message})` };
     }
     const { located, ...judged } = parsed;
     const hideAll = hold && located?.length ? withShapes(hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length))) : hideValues;
@@ -269,7 +270,7 @@ export function inspect(request: InspectRequest): Inspection {
     ? result
     : result.then((r): InspectorResult => {
         // A file changed or added while it ran can hold a value Trimates never saw, so none of it is kept.
-        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while ${adapter.name} ran, so a value in it might not have been hidden; nothing ${adapter.name} said is kept.`, r.ms) : r;
+        const kept = examples && 'files' in examples && examples.files.length && !unchanged(target, examples.files) ? failed(`An example env file changed while Trimates read the project, so a value in it might not have been hidden; nothing this check said is kept.`, r.ms) : r;
         for (const line of kept.raw) request.onLine?.(line);
         return kept;
       });

@@ -146,10 +146,9 @@ type ReadSaid = { said: true | string; locks: ReadLock[] };
 async function readLocks(open: RecordChange[], o: Asked): Promise<Map<RecordChange, ReadSaid>> {
   const isReader = (m: Mend): m is Mend & { inspector: Reader } => m.inspector === 'kerckhoffs' || m.inspector === 'erlang';
   const cannot = (m: Mend): string | undefined => {
-    const tool = INSPECTORS[m.inspector].name;
-    if (!isReader(m)) return `${tool} reads no code`;
+    if (!isReader(m)) return 'it was found on the page, not in the code';
     if (SECRET_CHECKS.has(m.rule)) return 'the secret is still in the history of the repository';
-    if (!isCheck(m.rule) || !isFile(m.file) || !o.first.found.has(tallyKey(m))) return `${tool} did not report it in a file by reading the code before the fix`;
+    if (!isCheck(m.rule) || !isFile(m.file) || !o.first.found.has(tallyKey(m))) return `Trimates did not find it in a file by reading the code before the fix`;
     return undefined;
   };
   const by = [...new Set(open.flatMap((c) => c.mends.filter((m) => !cannot(m)).map((m) => m.inspector as Reader)))];
@@ -159,14 +158,13 @@ async function readLocks(open: RecordChange[], o: Asked): Promise<Map<RecordChan
   const judge = (m: Mend): string | undefined => {
     const why = cannot(m);
     if (why) return why;
-    const tool = INSPECTORS[m.inspector].name;
     if (!again || 'error' in again) return `the code could not be read again: ${again?.error ?? 'nothing read it'}`;
     if (again.partial !== undefined) return `only part of the code was read again: ${again.partial}`;
     const report = again.reports.get(m.inspector);
     const held = report === undefined ? undefined : heldIn(report, { check: m.rule, file: m.file });
-    if (held?.state === 'broken') return `${tool} still reports this check in that file after the fix`;
+    if (held?.state === 'broken') return 'Trimates still reports this check in that file after the fix';
     // A check that did not run finds nothing, which is no sign of a fix.
-    if (held?.state !== 'holds' || [...after!.silent].some(([k, n]) => k.startsWith(`${m.inspector}\u0000`) && n > (o.first.silent.get(k) ?? 0))) return `${tool} did not judge all of the code after the fix`;
+    if (held?.state !== 'holds' || [...after!.silent].some(([k, n]) => k.startsWith(`${m.inspector}\u0000`) && n > (o.first.silent.get(k) ?? 0))) return 'Trimates did not judge all of the code after the fix';
     return undefined;
   };
   return new Map(

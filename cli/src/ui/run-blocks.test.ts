@@ -123,7 +123,7 @@ describe("a run's result", () => {
     it(`lists each proved finding under Proved and nowhere else, at ${columns} columns`, () => {
       const part: PartResult = { ...unproved, findings: [...unproved.findings, finding({ rule: 'weak-hash', severity: 'critical', message: 'Passwords are hashed with MD5', proof: { state: 'proved' } })] };
       const shown = text(entryLines(result([part]), width));
-      expect(shown[0]).toBe('● Kerckhoffs proved 1 problem · 2 to review · 1 ruled out');
+      expect(flat(entryLines(result([part]), width)).startsWith('● Kerckhoffs · 1 problem proved · 2 to review · 1 ruled out ')).toBe(true);
       expect(shown.join('\n').match(/proved/gi)).toHaveLength(2);
       expect(shown[shown.indexOf('  Proved') + 1]).toMatch(/^ {4}critical {2}Weak hash/);
       for (const line of entryLines(result([part]), width, true)) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
@@ -151,7 +151,7 @@ describe("a run's result", () => {
       const part: PartResult = { inspector: 'itten', findings: [finding({ inspector: 'itten', rule: 'contrast', message: 'Grey on grey', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
       for (const expanded of [false, true]) {
         const lines = entryLines(result([part]), width, expanded);
-        expect(unwrapped(lines, 2)).toBe('✗ Itten couldn’t test: the dev server at localhost:3000 never answered');
+        expect(unwrapped(lines, 2)).toBe('✗ Itten · couldn’t test: the dev server at localhost:3000 never answered');
         expect(lines[0]![0]!.text).toBe('✗ ');
       }
       expect(collapsible(result([part]))).toBe(false);
@@ -160,7 +160,7 @@ describe("a run's result", () => {
     it(`says what a partial part left out, as not checked, at ${columns} columns`, () => {
       const part: PartResult = { inspector: 'erlang', findings: [], partial: 'the admin routes, which need a signed-in user' };
       const shown = text(entryLines(result([part]), width));
-      expect(shown[0]).toBe('● Erlang found no problems');
+      expect(shown[0]).toBe('● Erlang · no problems found');
       expect(shown).toContain('  Not checked');
       expect(flat(entryLines(result([part]), width))).toContain('the admin routes, which need a signed-in user');
     });
@@ -169,7 +169,7 @@ describe("a run's result", () => {
       const parts: PartResult[] = [unproved, { inspector: 'erlang', findings: [finding({ inspector: 'erlang', rule: 'slow-orders', severity: 'medium', message: 'p95 410 ms at 400 users', proof: { state: 'proved' } })] }];
       const shown = text(entryLines(result(parts), width));
       for (const line of entryLines(result(parts), width)) expect([...lineText(line)].length).toBeLessThanOrEqual(width);
-      const order = [/^● Kerckhoffs · 2 to review · 1 ruled out$/, /^ {2}To review$/, /high +Sql injection/, /low +No rate limit/, /^ {2}Ruled out$/, /medium +Session in url/, /^● Erlang proved 1 problem$/, /^ {2}Proved$/, /medium +Slow orders/];
+      const order = [/^● Kerckhoffs · 2 to review · 1 ruled out$/, /^ {2}To review$/, /high +Sql injection/, /low +No rate limit/, /^ {2}Ruled out$/, /medium +Session in url/, /^● Erlang · 1 problem proved$/, /^ {2}Proved$/, /medium +Slow orders/];
       let from = 0;
       for (const mark of order) {
         const i = shown.findIndex((l, j) => j >= from && mark.test(l));
@@ -275,7 +275,7 @@ describe('a fix run', () => {
         ],
       };
       const shown = text(entryLines(result([part]), width));
-      expect(shown[0]).toBe('● Kerckhoffs fixed 1 problem · 1 still open · 1 to review');
+      expect(flat(entryLines(result([part]), width)).startsWith('● Kerckhoffs · 1 problem fixed · 1 still open · 1 to review ')).toBe(true);
       expect(shown.indexOf('  Fixed')).toBeLessThan(shown.indexOf('  Still open'));
       expect(flat(entryLines(result([part]), width))).toContain('3 attempts: the live probe still sees it on GET /');
       expect(shown[shown.indexOf('  To review') + 1]).toMatch(/Row-level security off/);

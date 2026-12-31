@@ -46,7 +46,7 @@ describe('partResult', () => {
     for (const error of [undefined, '', '   ']) {
       const part = partResult('itten', result({ status: 'error', error }));
       expect(part.couldntTest).toMatch(/\S/);
-      expect(part.couldntTest).toContain('Itten');
+      expect(part.couldntTest).toContain('The design check');
     }
   });
 

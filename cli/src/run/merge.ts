@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, readSaid, USE_LINE } from './control.js';
+import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, READ_AGAIN_SAID, USE_LINE } from './control.js';
 import { isLockPath } from './lock.js';
 import { MAX_SAID } from './offers.js';
 import { asData } from '../tools/paths.js';
@@ -209,11 +209,11 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     if (proved.length) lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of proved) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
+      lines.push(`- ${f.rule} at ${f.where}: Trimates ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
     }
     const read = state.checked.filter((f) => f.checked.read);
-    if (read.length) lines.push('These problems were found by reading the code, and nobody has seen them on a running app. What was checked after the change:');
-    for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${readSaid(f.checked.read!)}.${stillToCheck(f.checked)}`);
+    if (read.length) lines.push('Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:');
+    for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${READ_AGAIN_SAID}.${stillToCheck(f.checked)}`);
     const offers = state.checked.filter((f) => f.offer !== undefined);
     if (offers.length) lines.push("These change what the app's users get, and each was offered and taken on its own:");
     for (const f of offers) lines.push(`- ${f.rule} at ${f.where}: "${asData(f.offer!, MAX_SAID)}"`);

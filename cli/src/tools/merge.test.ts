@@ -112,7 +112,7 @@ const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: 
 const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true, files: { checked: 4, before: 0, unchecked: 0 } };
 const SAID = [
   'Each fix was checked in a fresh copy of the app after the change:',
-  '- csp-missing at server.js:2: Kerckhoffs ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
+  '- csp-missing at server.js:2: Trimates ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
   "After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 3 routes were not compared: 2 have a parameter in their path, 1 was past the most a VM compares.",
   "Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.",
   'Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.',
@@ -298,10 +298,10 @@ describe('merge_run', () => {
     const read = { rule: 'no-timeout', where: 'api/pay.js:1', checked: { routes: [], answers: [], read: 'erlang' as const, own: { passed: 1, unchecked: [] } } };
     const proved = { ...CHECKED, checked: { ...CHECKED.checked, own: { passed: 1, unchecked: [] } } };
     const said = checkedText({ proof: 'part-read', checked: [proved, read], compared: COMPARED }).split('\n');
-    expect(said[1]).toMatch(/^- csp-missing at server\.js:2: Kerckhoffs ran the same check/);
-    expect(said.slice(2, 4)).toEqual(['These problems were found by reading the code, and nobody has seen them on a running app. What was checked after the change:', "- no-timeout at api/pay.js:1: Erlang no longer reports it, and no inspector that reads the code reports anything new. The project's own check passes after it."]);
+    expect(said[1]).toMatch(/^- csp-missing at server\.js:2: Trimates ran the same check/);
+    expect(said.slice(2, 4)).toEqual(['Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:', "- no-timeout at api/pay.js:1: Trimates, reading the code again, no longer finds it and finds nothing new. The project's own check passes after it."]);
     expect(said).toContain('The fixes for what was found by reading are not proved.');
-    expect(checkedText({ proof: 'part-read', checked: [read], compared: COMPARED })).not.toMatch(/Kerckhoffs|Each fix was checked/);
+    expect(checkedText({ proof: 'part-read', checked: [read], compared: COMPARED })).not.toMatch(/Kerckhoffs|ran the same check|Each fix was checked/);
     const s = setup({ record: false });
     const stateOf = async (made: object) => {
       const dir = join(s.ctx.agents!.trimatesHome, 'runs', 'abc123');
@@ -330,7 +330,7 @@ describe('merge_run', () => {
     const said = checkedText({ proof: 'proved', checked: [{ rule: 'auth-rate-limit', where: 'server.js:9', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } }], compared: { compared: 1, left: [], signIn: true, pages: false } });
     expect(said).toBe([
       'Each fix was checked in a fresh copy of the app after the change:',
-      '- auth-rate-limit at server.js:9: Kerckhoffs ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
+      '- auth-rate-limit at server.js:9: Trimates ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
       'After the fixes, 1 route was sent an ordinary request and answered as before.',
       'The sign-in was tried only with a wrong password, so this does not show that a correct password still works.',
       'Only these requests were checked.',

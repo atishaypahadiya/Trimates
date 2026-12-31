@@ -5,7 +5,7 @@ import type { OfferSaid, RecordChange } from '../run/record.js';
 import { holdsCredentials } from '../run/ready.js';
 import type { ProvedFinding } from '../run/types.js';
 import type { Offer, ReadyEdit } from '../inspectors/types.js';
-import { INSPECTORS } from '../ui/theme.js';
+import { INSPECTORS, tradeNamed } from '../ui/theme.js';
 import { names } from './on-copy.js';
 import { asData } from './paths.js';
 import { type DiffFile, filesOfPatch, MAX_LINES } from './runs.js';
@@ -48,7 +48,7 @@ function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [st
     ['Why', said(why, MAX_SAID)],
     ['Files', names(files.length > 5 ? [...files.slice(0, 5), `${files.length - 5} more`] : files)],
     ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),
-    check ? ['Said by', `check ${check}`] : ['Edits by', INSPECTORS[o.findings[0]!.inspector].name],
+    check ? ['Said by', `check ${check}`] : ['Edits by', `Trimates, for ${tradeNamed(o.findings[0]!.inspector)}`],
     // What was only found by reading has nothing a copy could show gone.
     ['Tried', o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
     ...(cut ? [['Diff', `only its first ${MAX_LINES} lines are shown`] as [string, string]] : []),
@@ -98,7 +98,7 @@ const SHIPPED = new Set(['secret-in-bundle', 'secret-public-prefix']);
 export function keySeenSaid(f: ProvedFinding, inCommit: boolean): string | undefined {
   if (f.inspector !== 'kerckhoffs' || !SHIPPED.has(f.rule) || f.look || f.notRun) return undefined;
   const file = asData(f.file);
-  const why = !holdsCredentials(f.file) ? 'Kerckhoffs brings no edits for it' : inCommit ? `Trimates changes no file named as one that holds credentials, such as ${file}` : `${file} is not in the commit, so a change to it cannot go on a branch`;
+  const why = !holdsCredentials(f.file) ? 'Trimates has no edits for it' : inCommit ? `Trimates changes no file named as one that holds credentials, such as ${file}` : `${file} is not in the commit, so a change to it cannot go on a branch`;
   return `nothing was offered for it, since ${why}. If its value is a key, that key has been seen: have its provider replace it. No change to the code does that`;
 }
 
