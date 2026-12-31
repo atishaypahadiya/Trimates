@@ -125,12 +125,17 @@ describe('a plan a model wrote', () => {
     ['no route of the app', { send: 'POST /admin/reset' }],
     ['a hash of its own', { json: { text: '{mark}', more: `$2b$10$${'a'.repeat(53)}` } }],
     ['a hash of its own, encoded', { send: `POST /notes?q=%242b%2410%24${'a'.repeat(53)}` }],
-    ['a value over the limit', { json: { text: '{mark}', more: '{big:9999999}' } }],
+    ['no route of the app, by a method it has not', { send: 'DELETE /notes' }],
   ])('is refused with %s', (_, step) => expect(bad(step, READS)).toEqual(expect.any(String)));
+  it('is refused with a value over the limit', () => expect(bad({ json: { text: '{mark}', more: '{big:9999999}' } }, READS)).toMatch(/asks for more/));
 
   it('is refused with a list that is not the one the thing comes from', () => {
     expect(checkPlan(plan({ ...READS, steps: [...READS.steps.slice(0, 3), { id: 'list', by: 'B', send: 'GET /me' }] }), ROUTES)).toMatch(/\/notes/);
     expect(checkPlan(plan({ ...READS, steps: READS.steps.map((s) => ({ ...s, by: s.by === 'A' ? 'B' : 'A' })) }), ROUTES)).toMatch(/B or nobody/);
+  });
+
+  it('may hold a text too long to write out', () => {
+    expect(bad({ json: { text: '{mark}', more: '{big:90000}' } }, READS)).toBeUndefined();
   });
 
   it('is refused when it asks nothing that could be answered', () => {

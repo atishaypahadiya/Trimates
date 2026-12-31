@@ -86,7 +86,7 @@ function checkStep(s, kept, routes, where) {
   if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined)) no(`${where} is a GET with a body`);
   if (s.json !== undefined) checkValue(s.json, kept, where);
   if (s.form !== undefined) { if (!plain(s.form) || Object.values(s.form).some((v) => typeof v !== 'string')) no(`${where} has a form of plain texts`); checkValue(s.form, kept, where); }
-  checkText(JSON.stringify([s.json, s.form]), kept, where);
+  checkText(JSON.stringify([s.json, s.form]).replace(/"\{big:\d{1,7}\}"/g, '""'), kept, where);
   if (s.keep !== undefined) {
     if (!plain(s.keep) || Object.keys(s.keep).length > 5) no(`${where} keeps at most five values, each by where it is in the answer`);
     for (const [k, at] of Object.entries(s.keep)) {
