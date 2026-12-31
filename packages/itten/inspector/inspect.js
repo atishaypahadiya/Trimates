@@ -333,7 +333,7 @@ async function settle(page) {
 // The light pass holds animations still (freeze), so a ring that arrives by a
 // transition would never arrive: for this check only, transitions take no
 // time. The first 40 stops, as the motion pass takes.
-const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3;
+const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_SEEN = 0.5;
 // The area, in CSS px², of the pixels whose focused colour has at least 3:1
 // contrast with the same pixel unfocused (WCAG 2.2, SC 2.4.13). Pixels that
 // focus only nudges, as antialiasing, fall below it (its Note 3).
@@ -387,13 +387,14 @@ async function focusIssues(page) {
       tally.judged++;
       // Areas of a 1 and a 2 CSS px perimeter of the box, a rounded rectangle
       // of radius r: 2w + 2h - (8 - 2π)r and 4w + 4h - (16 - 4π)r (Understanding
-      // 2.4.13). 2.4.7 sets no size; Itten asks for half of what 2.4.13 does,
-      // so an indicator too thin or too faint to find fails.
+      // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
+      // still shows a reader where they are, so Itten fails an indicator under
+      // half of a 1 px ring: a line along one edge, or none.
       const area = Math.round(indicatorArea(on, off, f.clip.width)), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
-      if (area < thin) {
+      if (area < thin * FOCUS_SEEN) {
         issues.push({ check: 'focus-visible', severity: 'error', key: f.element.sel, count: 1, marks: [], crop: 'union', elements: [f.element],
-          message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
+          message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than half of a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
         continue;
       }
       // The browser's own indicator is outside 2.4.13 (its second exception).

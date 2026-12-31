@@ -38,8 +38,10 @@ const PLANTED = [
   { check: 'image-broken', severity: 'error', sel: /img:nth-of-type\(1\)$/, why: 'the file that is not an image' },
   { check: 'image-scale', severity: 'warning', sel: /img:nth-of-type\(2\)$/, why: 'the 40 × 30 image drawn at 160 × 120' },
   { check: 'image-aspect', severity: 'warning', sel: /img:nth-of-type\(3\)$/, why: 'the 4:3 image drawn at 2:1' },
+  { check: 'image-aspect', severity: 'warning', sel: /img:nth-of-type\(4\)$/, why: 'the 4:3 image drawn at 2:1 and turned', message: /stretched wide by 50%/ },
   { check: 'focus-visible', severity: 'error', sel: /p:nth-of-type\(1\) > button$/, why: 'the button whose focus outline is styled away', message: /^Focus not visible/ },
   { check: 'focus-visible', severity: 'info', sel: /p:nth-of-type\(2\) > button$/, why: 'the 1 px ring, visible but under WCAG 2.4.13', message: /under the 2 px perimeter/ },
+  { check: 'focus-visible', severity: 'info', sel: /p:nth-of-type\(3\) > button$/, why: 'the 1 px ring open on one side, which still shows', message: /is visible/ },
 ];
 
 // Each pattern's examples (must match) and near misses (must not).
