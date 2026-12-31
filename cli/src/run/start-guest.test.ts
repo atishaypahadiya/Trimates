@@ -322,6 +322,11 @@ describe('what the app needed, from its log', () => {
     expect(shapesFrom('port must be a number')).toEqual([]);
     expect(shapesFrom('\x1b[31mJWT_KEY\x1b[39m must be a valid UUID')).toEqual([['JWT_KEY', 'uuid']]);
     expect(missingNames('\x1b[31mMissing required environment variable: \x1b[1mAPNS_KEY\x1b[22m\x1b[39m')).toEqual(['APNS_KEY']);
+    // safe-client-gateway's words: ids and secrets it says to set, never a file, and never a way round a check.
+    expect(missingNames('AWS credentials are required for SES email: set AWS_WEB_IDENTITY_TOKEN_FILE, or SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY')).toEqual(['SES_AWS_ACCESS_KEY_ID', 'SES_AWS_SECRET_ACCESS_KEY']);
+    expect(missingNames('A login is required: set SKIP_AUTH_TOKEN, or ALLOW_ANONYMOUS_KEY')).toEqual([]);
+    expect(missingNames('A login is required: set DISABLE_LOGIN to go on')).toEqual([]);
+    expect(missingNames('Loaded 3 keys, set OTHER_KEY to use more')).toEqual([]);
   });
 
   it('sends each need whole, a value across where the screen cuts included, and leaves out whole one too long to send', () => {

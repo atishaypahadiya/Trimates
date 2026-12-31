@@ -90,6 +90,9 @@ export function missingNames(log) {
     for (const m of line.matchAll(/["'`]?\b([A-Z][A-Z0-9_]{1,63})\b["'`]? (?:env(?:ironment)? var(?:iable)? )?(?:is|must be) (?:not set|required|missing|undefined|not defined|empty)/g)) take(m[1]);
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63}):\s*\[\s*['"](?:Required|Invalid)/g)) take(m[1]);
     for (const m of line.matchAll(/(?:env(?:ironment)? variable|process\.env\.)\s*["'`]?([A-Z][A-Z0-9_]{1,63})["'`]?\s*(?:is )?(?:not set|missing|undefined|required)/gi)) take(m[1]);
+    // Only an id or a secret: a switch a message says to set may be the one that turns a check off, and a file is not there.
+    const told = /\b(?:required|missing|not set)\b.{0,120}?\b[Ss]et ((?:["'`]?[A-Z][A-Z0-9_]{1,63}["'`]?(?:, or |, and |, | or | and )?){1,8})/.exec(line)?.[1];
+    for (const n of told?.match(/[A-Z][A-Z0-9_]{1,63}/g) ?? []) if (/(?:_ID|KEY|SECRET|TOKEN|PASSWORD)$/.test(n) && !OFF.test(n)) take(n);
   }
   return [...found];
 }
