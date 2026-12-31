@@ -86,6 +86,45 @@ const heldBy = (all, name) => {
   }
   return known.get(name);
 };
+// Whether something else may stand where the value of tokens at..end was: an
+// ?? or || after it, the other side of a ?:, what a catch or a then gives
+// back, or the same for the name that keeps it.
+const NOTHING = (all, i) => isName(all[i], ['null', 'undefined', 'false']) && !dot(all[i + 1]);
+const mayBeOther = (all, at, end, depth = 0) => {
+  let lo = at;
+  while (dot(all[lo - 1])) lo -= 2;
+  lo--;
+  let q = end + 1;
+  for (;;) {
+    if (isName(all[lo], 'await')) { lo--; continue; }
+    if (dot(all[q]) && all[q + 1]?.type === 'name') {
+      if (isPunct(all[q + 2], '(')) {
+        const shut = closing(all, q + 2);
+        if (shut < 0) return true;
+        if (!isName(all[q + 1], ['catch', 'then'])) return true;
+        const ways = parts(all, q + 2, shut).slice(isName(all[q + 1], 'then') ? 1 : 0);
+        // .catch(() => null) and .catch(() => { throw ... }) let nobody by.
+        if (ways.some(([a, b]) => { const k = all.findIndex((t, i) => i >= a && i <= b && isPunct(t, '=>')); return k < 0 || !NOTHING(all, k + 1) && !(isPunct(all[k + 1], '{') && !all.slice(k + 2, b).some((t, i, w) => isName(t, 'return') && !NOTHING(w, i + 1))); })) return true;
+        if (isName(all[q + 1], 'then')) return true;
+        q = shut + 1;
+      } else q += 2;
+      continue;
+    }
+    if (isPunct(all[q], '[') || isPunct(all[q], '?.') && isPunct(all[q + 1], '[')) { q = closing(all, isPunct(all[q], '[') ? q : q + 1) + 1; if (!q) return true; continue; }
+    if (isPunct(all[q], '!') && !isPunct(all[q + 1], '=')) { q++; continue; }
+    // !verify(token) || ... is a condition, and puts nothing in its place.
+    if (isPunct(all[lo], '!')) return false;
+    if (isPunct(all[lo], '(') && isPunct(all[q], ')') && (all[lo - 1]?.type !== 'name' || isName(all[lo - 1], ['await', 'return']))) { lo--; q++; continue; }
+    break;
+  }
+  if (['??', '||'].some((p) => isPunct(all[q], p))) return !NOTHING(all, q + 1);
+  if (isPunct(all[q], ':') && isPunct(all[lo], '?') && !NOTHING(all, q + 1)) return true;
+  if (isPunct(all[lo], ':') && !isPunct(all[q], ',') && !isPunct(all[q], '}')) { let k = lo; while (k > 0 && !isPunct(all[k], '?') && !isPunct(all[k], ';')) k--; if (isPunct(all[k], '?') && !NOTHING(all, k + 1)) return true; }
+  if (depth || !isPunct(all[lo], '=')) return false;
+  const names = isPunct(all[lo - 1], '}') ? all.slice(all.findLastIndex((t, k) => k < lo && isPunct(t, '{')) + 1, lo - 1).filter((t) => t.type === 'name').map((t) => t.value) : [all[lo - 1]?.value];
+  return names.some((name) => valuesOf(all, name).length > 1 && valuesOf(all, name).some((v) => v.some((t) => isName(t, CLAIMED))) || all.some((t, k) => k !== lo - 1 && isName(t, name) && !dot(all[k - 1]) && !isPunct(all[k + 1], '=') && mayBeOther(all, k, k, 1)));
+};
+const CLAIMED = ['headers', 'header', 'query', 'body', 'params', 'cookies'];
 const isRequest = (all, name) => { const values = valuesOf(all, name); return values.length ? values.every((v) => v.length === 1 && REQUEST.test(v[0].value) || isPunct(v.at(-1), ')') && isPunct(v.at(-2), '(') && isName(v.at(-3), 'getRequest')) : REQUEST.test(name); };
 export const isUser = (all, chain) => {
   const at = chain.findIndex((w) => /^(?:user|currentUser)$/i.test(w));
@@ -94,7 +133,7 @@ export const isUser = (all, chain) => {
   if (at > 1) return false;
   // const { user } = req, or of context.switchToHttp().getRequest().
   const values = valuesOf(all, chain[0]);
-  const taken = all.some((t, k) => isName(t, ['const', 'let', 'var']) && isPunct(all[k + 1], '{') && parts(all, k + 1, closing(all, k + 1)).some(([a]) => isName(all[a], chain[0]) && !isPunct(all[a + 1], ':')));
+  const taken = all.some((t, k) => isName(t, ['const', 'let', 'var']) && isPunct(all[k + 1], '{') && parts(all, k + 1, closing(all, k + 1)).some(([a, b]) => a === b && isName(all[a], chain[0])));
   if (taken && values.length === 1 && (values[0].length === 1 && isRequest(all, values[0][0].value) || isPunct(values[0].at(-1), ')') && isPunct(values[0].at(-2), '(') && isName(values[0].at(-3), 'getRequest'))) return true;
   return heldBy(all, chain[0]);
 };
@@ -301,17 +340,7 @@ class Nest {
     const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
     const key = said.some((w) => /secret|api_?-?key|shared_?key|_token$|token$|timingSafeEqual/i.test(w));
     const limits = said.some((w) => /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(w));
-    // (await verify(token)) ?? req.headers: something else may take its place.
-    const replaced = pieces.some((all) => all.some((t, k) => {
-      if (t.type !== 'name' || !(READS.test(t.value) || t.value === 'verify') || !isPunct(all[k + 1], '(')) return false;
-      let from = k;
-      while (dot(all[from - 1])) from -= 2;
-      // !verify(token) || ... is a condition, and puts nothing in its place.
-      if (isPunct(all[from - 1], '!') || isName(all[from - 1], 'await') && isPunct(all[from - 2], '(') && isPunct(all[from - 3], '!')) return false;
-      let q = closing(all, k + 1) + 1;
-      while (isPunct(all[q], ')')) q++;
-      return ['??', '||'].some((p) => isPunct(all[q], p)) && !isName(all[q + 1], ['null', 'undefined', 'false']);
-    }));
+    const replaced = pieces.some((all) => all.some((t, k) => t.type === 'name' && (READS.test(t.value) || t.value === 'verify') && isPunct(all[k + 1], '(') && mayBeOther(all, k, closing(all, k + 1))));
     const by = replaced ? null : this.letsNobodyBy(ctx, can.body);
     const is = onSuper && base ? base.is : !refuses || by === true ? 'other' : by === null ? 'unknown' : shared && !session ? 'key' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
     return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked };
