@@ -40,6 +40,37 @@ describe('running a copy in the VM', () => {
     expect(stages).toEqual(['vm', 'install', 'start', 'probe', 'checks']);
   });
 
+  // Synthetic logs in the forms bun, pnpm and tsc print.
+  const failing = (lines: string[], recipe: object = {}) => run(`cat > "$out/launch.log" <<'LOG'\nlaunch: install\n${lines.join('\n')}\nLOG\necho 'launch: install' >&2; exit 1`, { recipe: { start: 'npm start', egress: [], env: {}, ...recipe } });
+  it('says a dependency downloads a file as it installs, when the VM\'s proxy refused it', async () => {
+    const r = await failing(['guest: install', 'binary: Downloading https://github.com/x/y/releases/a.tar.gz', 'binary: tunneling socket could not be established, statusCode=407', 'error: install script from "picture" exited with 1']);
+    expect(r).toMatchObject({ error: expect.stringContaining('a dependency downloads a file from github.com as it installs, which the install in the VM does not reach'), printed: 'error: install script from "picture" exited with 1' });
+  });
+
+  it('reads the step that failed and not one before it, and shows its last lines when it says nothing Trimates knows', async () => {
+    expect(await failing(['guest: install', 'npm error code ERESOLVE', 'guest: build', 'packing', 'a strange end'], { build: 'npm run build' })).toMatchObject({ error: expect.stringContaining('npm run build failed for a reason Trimates could not read'), printed: 'packing / a strange end' });
+    expect(await failing(['guest: install', 'guest: step 0', ' Error: ERR_PNPM_UNEXPECTED_STORE  Unexpected store location'])).toMatchObject({ error: expect.stringContaining('a later step asks for them from another (ERR_PNPM_UNEXPECTED_STORE)') });
+  });
+
+  it('says a build misses a file, not that its types are wrong, when what it imports is not in the copy', async () => {
+    const r = (await failing(['guest: install', 'guest: build', "src/a.ts(1,2): error TS2307: Cannot find module '../kit' or its corresponding type declarations.", 'src/a.ts(9,2): error TS7006: implicitly any'], { build: 'npm run build' })) as { error: string; printed?: string };
+    expect(r.error).toContain('imports a file or package that is not in the copy');
+    expect(r.error).not.toContain('type-check');
+    expect(r.printed).toContain('TS2307');
+  });
+
+  it('says first that something the app uses did not build, when the app then failed', async () => {
+    const r = (await failing(['guest: siblings', 'Error: no compiler', 'guest: packages/kit did not build', 'guest: build', 'it broke'], { build: 'npm run build', siblings: [{ dir: 'packages/kit', run: 'x' }] })) as { error: string };
+    expect(r.error).toMatch(/packages\/kit, which it uses, did not build for a reason Trimates could not read; after that, npm run build failed/);
+  });
+
+  it('hands back the status and address that answered, and neither in any other form', async () => {
+    const start = (s: string) => run(`echo '${RUN(`,"start":${s}`)}' > "$out/run.json"`);
+    expect(await start('{"port":3000,"status":404,"path":"/health","url":"http://127.0.0.1:3000"}')).toMatchObject({ start: { port: 3000, status: 404, path: '/health', address: 'http://127.0.0.1:3000' } });
+    const bad = (await start('{"port":3000,"status":"up","path":"no path","url":"http://elsewhere.test:80"}')) as { start: object };
+    expect(bad.start).toEqual({ port: 3000 });
+  });
+
   it('never takes the probe stage for why a run failed', async () => {
     expect(await run(`echo 'launch: run' >&2; echo 'launch: probe' >&2; echo 'launch: checks' >&2; exit 4`)).toEqual({ error: 'the VM run failed during run (exit 4)', stage: 'run' });
   });
@@ -174,7 +205,7 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo "launch: install" >&2; echo ' YN0000:  Resolution step' >&2; exit 124`)).toMatchObject({ error: 'the VM run failed during install (exit 124): the install did not finish in 15 minutes; Yarn was at its resolution step' });
     // In a real run the install's output is only in the launcher's log, never in what it says (twenty, relay 006).
     const logged = await run(`echo "launch: install" >&2; printf 'launch: install\\n YN0001:  Error: Node version v22.24.0 does not match\\n' >> "$out/launch.log"; exit 1`);
-    expect(logged).toEqual({ error: 'the VM run failed during install (exit 1): it stopped with YN0001; install the project in a fresh clone to see why', stage: 'install', log: ' YN0001:  Error: Node version v22.24.0 does not match' });
+    expect(logged).toEqual({ error: 'the VM run failed during install (exit 1): it stopped with YN0001; install the project in a fresh clone to see why', stage: 'install', printed: 'YN0001: Error: Node version [hidden] does not match', log: ' YN0001:  Error: Node version v22.24.0 does not match' });
     const node = await run(`echo "launch: install" >&2; cat >> "$out/launch.log" <<'EOF'\nlaunch: install\n YN0001:  Error: Node version v22.24.0 doesn't match the required version, please use ^26.5.1\nEOF\nexit 1`);
     expect(node).toEqual({ error: 'the VM run failed during install (exit 1): it needs Node ^26.5.1, and the VM ran Node 22', stage: 'install', log: " YN0001:  Error: Node version v22.24.0 doesn't match the required version, please use ^26.5.1" });
     // The 40 unseen repositories: which step failed, a registry that hands packages on, and Puppeteer's own Chrome.

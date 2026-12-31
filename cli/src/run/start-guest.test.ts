@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { createECDH, createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, stoppedSaid, namingMadeUp, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+// @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
+import { errorLine, lastLines, logLines } from '../../vmrun/guest/reasons.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
 
@@ -173,6 +175,7 @@ describe('the keys web push takes, and a secret the code may go without', () => 
   });
 });
 
+const last = (log: string) => lastLines(logLines(log), plainWords);
 describe('what the app needed, from its log', () => {
   it('reads the names of missing settings in the shapes common checks print, and nothing that is not a name', () => {
     const log = [
@@ -298,8 +301,8 @@ describe('what the app needed, from its log', () => {
     const line = JSON.stringify({ severity: 'ERROR', level: 50, time: 1, hostname: 'vm', err: { type: 'Error', message: "'allowedTokens' options must be a string[]", stack: 'Error: x\n at y' }, msg: 'other' });
     expect(needFrom(line, [], (s: string) => plainWords(s, new Set(['allowedTokens'])))).toBe("Error: 'allowedTokens' options must be a string[]");
     expect(needFrom(JSON.stringify({ level: 30, msg: 'Server listening' }), [])).toBeUndefined();
-    expect(lastFrom(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
-    expect(lastFrom('{not json')).toBe('{not json');
+    expect(last(JSON.stringify({ level: 30, msg: 'closing the server' }))).toBe('closing the server');
+    expect(last('{not json')).toBe('{not json');
   });
 
   it('makes a throwaway value of the form a setting needs, a fresh one each time, and reads that form from the log', () => {
@@ -358,11 +361,35 @@ describe('what the app needed, from its log', () => {
     expect(sendable([need, 'y'.repeat(2401), 'short'])).toEqual([need, 'something it needs could not be set up, and what the VM read of it is too long to send', 'short']);
   });
 
-  it("quotes the app's own last line when its log says nothing plain, and never systemd's or the package manager's", () => {
-    expect(lastFrom('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe('listening soon "maybe"');
-    expect(lastFrom('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
+  it('reads past the fields of a printed error and the lines of what ran it to the line that says why', () => {
+    const why = (log: string) => errorLine(logLines(log));
+    expect(why("AbsentTableError: relation \"notes\" does not exist\n    at run (/srv/app/a.js:1:2) {\n  code: '42P01',\n  severity: 'ERROR',\n  detail: undefined\n}\n[ELIFECYCLE] Command failed with exit code 1.")).toBe('AbsentTableError: relation "notes" does not exist');
+    expect(why("could not start: Error: Migration 2 failed: no such function\n  at x (/srv/a.js:1:1) {\n  [cause]: error: no such function\n      at y (/srv/b.js:2:2) {\n    severity: 'ERROR'\n  }\n}")).toBe('could not start: Error: Migration 2 failed: no such function');
+    expect(why('[ERROR] a token must be set\nerror: script "dev" exited with code 1')).toBe('[ERROR] a token must be set');
+    expect(why('web:build: Error: no such file x\nweb:build: ERROR: command finished with error: command (/srv) npm run build exited (1)\nFailed:    web#build')).toBe('web:build: Error: no such file x');
+    expect(why('[0] Error: bad port\n[0] npm start exited with code 1')).toBe('[0] Error: bad port');
+    expect(why('src/a.cc:3:1: fatal error: missing.h: No such file\nmake: *** [a.o] Error 1\ngyp ERR! build error\ngyp ERR! stack Error: `make` failed with exit code: 2')).toBe('src/a.cc:3:1: fatal error: missing.h: No such file');
+    expect(why('Failed to start the gate: Error: no key')).toBe('Failed to start the gate: Error: no key');
+    expect(why('12:00 - Found 0 errors. Watching for file changes.')).toBeUndefined();
+  });
+
+  it('says of a program that never listened what it printed last, and that it only watches files', () => {
+    const said = stoppedSaid({ state: 'not-listening' }, 'Found 0 errors. Watching for file changes.', []);
+    expect(said).toBe('it ran for 120 s without listening on any port, and only waits for files to change; the last it printed was "Found 0 errors. Watching for file changes."');
+    expect(stoppedSaid({ state: 'exited' }, 'loading\n', [])).toBe('it stopped before it listened on any port; the last it printed was "loading", and Trimates does not know more');
+    expect(stoppedSaid({ state: 'exited' }, '', [])).toBe('it stopped before it listened on any port and printed nothing, so Trimates does not know why');
+  });
+
+  it('names a value Trimates made up as its own, not as something hidden', () => {
+    const made = 'trimates-made-up-abcdef012345';
+    expect(namingMadeUp({ PLAN_FILE: made }, (l: string) => l)(`Error: ENOENT: no such file, open '${made}'`)).toBe("Error: ENOENT: no such file, open 'the value Trimates made up for PLAN_FILE'");
+  });
+
+  it("quotes the app's own last lines when its log says nothing plain, and never systemd's or the package manager's", () => {
+    expect(last('Started trimates-app.service - x.\nloading config\nlistening soon "maybe"\n ELIFECYCLE  Command failed with exit code 1.\ntrimates-app.service: Failed with result \'exit-code\'.')).toBe('loading config / listening soon "maybe"');
+    expect(last('Started trimates-app.service - x.\ntrimates-app.service: Main process exited')).toBeUndefined();
     // Whole, so the Mac can hide a value in it before anything cuts it.
-    expect(lastFrom(`${'a'.repeat(300)}\n`)).toHaveLength(300);
+    expect(last(`${'a'.repeat(300)}\n`)).toHaveLength(300);
     expect(needFrom('npm error code 1\nnpm error path /srv/app\nnpm error command failed', [])).toBeUndefined();
   });
 

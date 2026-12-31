@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sy
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ownGitDir, probeRepo } from './repo.js';
+import { ownGitDir, probeRepo, emptySubmodules, submoduleNamed } from './repo.js';
 
 // The setup and the proofs that a hostile setting really runs its program use git as a person would, with
 // none of the overrides Trimates adds, and none of the GIT_* variables of whatever started the tests.
@@ -292,5 +292,17 @@ describe('probeRepo', () => {
       git(dir, 'status');
       expect(existsSync(mark)).toBe(true);
     });
+  });
+});
+
+describe('submodules in a copy', () => {
+  const files = { files: ['.gitmodules', 'source/api/key/make.ts', 'full/a.ts'], read: (f: string) => (f === '.gitmodules' ? '[submodule "a"]\n\tpath = source/common\n\turl = https://x.test/a\n[submodule "b"]\n\tpath = full\n[submodule "c"]\n\tpath = ../out\n' : undefined) };
+  it('names those that are empty there, and none outside the repository', () => {
+    expect(emptySubmodules(files)).toEqual(['source/common']);
+  });
+  it('knows when what failed leads into one, and when it does not', () => {
+    expect(submoduleNamed(['source/common'], "source/api/key/make.ts(6,27): error TS2307: Cannot find module '../../common' or its", '')).toBe('source/common');
+    expect(submoduleNamed(['source/common'], "source/api/key/make.ts(6,27): error TS2307: Cannot find module '../common' or its", '')).toBeUndefined();
+    expect(submoduleNamed(['source/common'], 'ENOENT: source/commonplace/x', '')).toBeUndefined();
   });
 });

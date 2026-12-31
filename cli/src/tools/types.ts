@@ -1,3 +1,4 @@
+import type { Answered } from '../run/answered.js';
 import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
 import type { AgentId } from '../agents/agents.js';
@@ -70,7 +71,9 @@ export type Prover = {
 // Ctrl+O opens. blocked: a credential was asked for; failed: anything else that did not work. An
 // inspector's outcome names it, and Ctrl+O opens its findings in place of detail. A run's outcome shows as its
 // plan and its result in place of the row. diff is shown below the row, file by file, and never sent to the model.
-export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop }; diff?: { path: string; hunks: Hunk[] }[] };
+// started: a server of the project's own answered in a VM; answered: all that did, whatever they are. Neither is there
+// when no copy was tried.
+export type ToolOutcome = { output: string; isError?: boolean; blocked?: boolean; failed?: boolean; verb: string; target: string; summary: string; detail: string[]; inspector?: string; findings?: Finding[]; run?: { plan: RunPlan; parts: PartResult[]; notes?: string[]; compared?: ComparedSummary; savedStart?: boolean; stopped?: RunStop; started?: boolean; answered?: Answered[] }; diff?: { path: string; hunks: Hunk[] }[] };
 
 // label: the line shown while the tool runs, as "verb target".
 // asksFirst: the tool asks the person before it does anything, every time, whatever the mode.
