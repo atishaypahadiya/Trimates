@@ -190,7 +190,7 @@ function aboutText(s: State, tokens: number): string {
   return [
     ...(left.length ? ['Not looked at', ...left, ''] : []),
     'How it was checked',
-    `Read: ${r.base}.`,
+    `Read: ${r.base}.${r.copy?.copies.length || s.copies.length ? '' : ' Nothing was run, so nothing is proved.'}`,
     ...startedText([...(r.copy?.copies ?? []), ...s.copies]),
     ...(r.copy?.said ?? []),
     ...(counts.length ? [`Checks: ${counts.join('; ')}`] : []),

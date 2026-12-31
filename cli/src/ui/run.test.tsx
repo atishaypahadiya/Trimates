@@ -104,9 +104,9 @@ describe('a report-only run as it goes', { timeout: 30_000 }, () => {
 
 describe('/run', { timeout: 30_000 }, () => {
   it('checks the app after one question, shows the report, and leaves it for the next message', async () => {
-    const told = { title: 'Anyone can read payouts', harm: 'exposed', wrong: [{ text: 'The table is open.', entries: [1] }], means: { text: 'Strangers see payouts.', entries: [1] }, fix: { text: 'Turn row-level security on.', entries: [1] } };
-    const looked = [{ tool: 'read_file', input: { path: 'supabase/migrations/001.sql' } }];
-    const { r, s, fake } = app(100, 0, { replies: [looked, looked, ['Done.'], ['Done.'], [{ tool: 'tell_stories', input: { stories: [told] } }], ['One table is open.']] });
+    const note = (problems: object[]) => [{ tool: 'note', input: { problems, done: true } }];
+    const told = { title: 'Anyone can read payouts', wrong: 'The table is open.', follows: 'Strangers see payouts.', fix: 'Turn row-level security on.', sure: true, where: [{ file: 'supabase/migrations/001.sql', from: 1 }] };
+    const { r, s, fake } = app(100, 0, { replies: [note([told]), note([]), note([]), ['One table is open.']] });
     await at(r, READY, '/run');
     await at(r, '> /run', '\r');
     const asking = body(await shows(r, 'Check /'));
@@ -116,14 +116,15 @@ describe('/run', { timeout: 30_000 }, () => {
     await answer(r, 'Check /', ANSWER_GUARD_MS);
     const done = body(await shows(r, 'Nothing was run, so nothing is proved.'));
     expect(done).toMatch(/Likely: Anyone can read payouts/);
-    expect(done).toMatch(/Kerckhoffs rls-disabled/);
+    expect(done).toMatch(/What the checks report beside that, read in the code and not seen running: 1/);
+    expect(done).not.toContain('rls-disabled');
     const before = s.brains.flatMap((b) => b.sent).length;
     await at(r, 'Nothing was run', 'what is it');
     await at(r, 'what is it', '\r');
     await shows(r, 'One table is open.');
     const { messages } = s.brains.flatMap((b) => b.sent)[before]!;
     expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'user']);
-    expect(JSON.stringify(messages[2])).toContain('rls-disabled');
+    expect(JSON.stringify(messages[2])).toContain('Anyone can read payouts');
   });
 
   it('is named by Trimates when the model declines the run the person asked for in words', async () => {

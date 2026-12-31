@@ -87,6 +87,7 @@ describe('check_app', { timeout: 30_000 }, () => {
     expect(outcome.output).toMatch(/What the checks report beside that, read in the code and not seen running: 1, in full in [^\n]*report\.txt\n- fetch has no timeout\. \(api\/pay\.js:1\)/);
     expect(outcome.output).not.toContain('no-timeout');
     expect(brain.heard[0]).toContain("Check this app's load.");
+    expect(outcome.output).toContain('Nothing was run, so nothing is proved.');
     expect(outcome.output).toContain('1 credential file that git does not track, there and not read: .env');
     expect(s.asked).toHaveLength(1);
     expect(s.asked[0]!.facts!.find(([l]) => l === 'Sends')![1]).toBe('code from the folder to Model M, the model you are talking with');
