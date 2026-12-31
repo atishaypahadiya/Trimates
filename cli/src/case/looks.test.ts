@@ -1,0 +1,197 @@
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { Brain, ChatMessage, StreamPart } from '../brain/brain.js';
+import { makeReader } from './reader.js';
+import { grouped, looksText, notesIn, runLooks } from './looks.js';
+
+const dirs: string[] = [];
+afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+const folder = (files: Record<string, string> = {}) => {
+  const at = realpathSync(mkdtempSync(join(tmpdir(), 'looks-')));
+  dirs.push(at);
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(at, f)), { recursive: true });
+    writeFileSync(join(at, f), text);
+  }
+  return at;
+};
+
+const FILES = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`src/f${n}.js`, `export const f${n} = ${n};\n`]));
+type Part = { tool: string; input: Record<string, unknown> } | string;
+type Turn = { system: string; messages: readonly ChatMessage[]; round: number; look: number; tools: string[] };
+function scripted(reply: (t: Turn) => Part[] | Promise<Part[]>): Brain {
+  let id = 0;
+  const looks = new Map<readonly ChatMessage[], number>();
+  const brain: Brain = {
+    provider: 'fake',
+    model: 'fake',
+    listModels: async () => [],
+    withModel: () => brain,
+    async *stream(system, messages, _signal, tools): AsyncIterable<StreamPart> {
+      if (!looks.has(messages)) looks.set(messages, looks.size + 1);
+      for (const p of await reply({ system, messages, round: messages.filter((m) => m.role === 'assistant').length, look: looks.get(messages)!, tools: (tools ?? []).map((t) => t.name) }))
+        yield typeof p === 'string' ? { type: 'text', text: p } : { type: 'tool_call', call: { id: `c${++id}`, name: p.tool, input: p.input } };
+    },
+  };
+  return brain;
+}
+const problem = (look: number, n: number, more: object = {}) => ({ title: `Problem ${n}`, wrong: `Look ${look} saw that f${n} is open to everyone.`, follows: `Look ${look}: anyone may read what f${n} holds.`, fix: 'Ask who calls.', sure: true, where: [{ file: `src/f${n}.js`, from: 1, to: 1 }], ...more });
+const read = (n: number): Part => ({ tool: 'read_file', input: { path: `src/f${n}.js` } });
+const note = (...problems: object[]): Part => ({ tool: 'note', input: { problems } });
+const run = (brain: Brain, more: Partial<Parameters<typeof runLooks>[0]> = {}) => runLooks({ at: folder(FILES), dir: folder(), brain, hide: (t) => t, signal: new AbortController().signal, ...more });
+const lastOutput = (t: Turn) => {
+  const last = t.messages.at(-1)!;
+  return last.role === 'tool' ? last.results.map((r) => r.output).join('\n') : '';
+};
+
+describe('three looks that write as they go', () => {
+  it('has in the report what a look noted, whatever moment it was stopped at', async () => {
+    for (let k = 0; k < 10; k++) {
+      const stop = new AbortController();
+      const noted = new Set<string>();
+      let turns = 0;
+      const at = 1 + Math.floor(Math.random() * 30);
+      const dir = folder();
+      const brain = scripted((t) => {
+        if (++turns === at) {
+          stop.abort();
+          return new Promise(() => {});
+        }
+        // Heard by the model as noted.
+        for (const m of t.messages) if (m.role === 'assistant') for (const c of m.toolCalls ?? []) if (c.name === 'note') for (const p of c.input.problems as { wrong: string; follows: string }[]) noted.add(p.wrong).add(p.follows);
+        const n = (t.round >> 1) + 1;
+        if (n > 6) return ['Done.'];
+        if (t.round % 2 === 0) return [read(n)];
+        return [note(problem(t.look, n))];
+      });
+      const r = await run(brain, { dir, signal: stop.signal });
+      const text = looksText(r);
+      for (const s of noted) expect(text, `stopped at turn ${at}`).toContain(s);
+      expect(looksText({ ...r, notes: notesIn(dir) })).toBe(text);
+    }
+  });
+
+  it('keeps the notes of a look whose model breaks, and lets the others go on', async () => {
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.round === 0) return [note(problem(t.look, t.look))];
+      if (t.look === 1) throw new Error('the line went dead');
+      return ['Done.'];
+    });
+    const r = await run(brain);
+    expect(r.looks.map((l) => l.ended.why)).toEqual(['error', 'done', 'done']);
+    for (const n of [1, 2, 3]) expect(looksText(r)).toContain(`Look ${n} saw that f${n} is open to everyone.`);
+    expect(looksText(r)).toContain('Look 1 stopped early');
+  });
+
+  it('keeps a note that had come when the turn was cut', async () => {
+    for (const how of ['stopped', 'error'] as const) {
+      const stop = new AbortController();
+      const brain: Brain = { provider: 'fake', model: 'fake', listModels: async () => [], withModel: () => brain, async *stream(): AsyncIterable<StreamPart> {
+        yield { type: 'tool_call', call: { id: 'c', name: 'note', input: { problems: [problem(1, 1)] } } };
+        if (how === 'error') throw new Error('the line went dead');
+        stop.abort();
+        await new Promise(() => {});
+      } };
+      const r = await run(brain, { signal: stop.signal });
+      expect(r.looks[0]!.ended.why).toBe(how);
+      expect(r.notes[0]?.title).toBe('Problem 1');
+    }
+  });
+
+  it('gives each look room of its own, so that one cannot use up what another needs', async () => {
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.look === 1) return [note(problem(1, 1)), 'x'.repeat(40_000)];
+      return t.round < 2 ? [read(t.round + 1)] : t.round === 2 ? [note(problem(t.look, t.look))] : ['Done.'];
+    });
+    const r = await run(brain, { limits: { tokens: 60_000, ms: 60_000, rounds: 40 } });
+    expect(r.looks.map((l) => l.ended.why)).toEqual(['tokens', 'done', 'done']);
+    expect(looksText(r)).toContain('Look 1 saw that f1');
+    expect(looksText(r)).toContain('Look 3 saw that f3');
+  });
+
+  it('stops giving files to a look that reads on without noting, until it notes or says there is nothing', async () => {
+    const outs: string[] = [];
+    const brain = scripted((t) => {
+      if (t.look !== 1) return ['Done.'];
+      if (t.round) outs.push(lastOutput(t));
+      return t.round < 4 ? [read(t.round + 1)] : t.round === 4 ? [note()] : t.round === 5 ? [read(5)] : ['Done.'];
+    });
+    await run(brain);
+    expect(outs.slice(0, 3).every((o, i) => o.includes(`export const f${i + 1}`))).toBe(true);
+    expect(outs[3]).not.toContain('export const f4');
+    expect(outs[3]).toContain('note');
+    expect(outs[5]).toContain('export const f5');
+  });
+
+  it('asks once for what was said and not noted', async () => {
+    const brain = scripted((t) => {
+      if (t.look !== 1) return ['Done.'];
+      if (t.round === 0) return [`Problem 1: f1 is open to everyone. ${'It holds what customers wrote. '.repeat(10)}`];
+      return t.round === 1 ? [note(problem(1, 1))] : ['Done.'];
+    });
+    expect((await run(brain)).notes).toHaveLength(1);
+  });
+
+  it('refuses a note that does not say what is wrong or what follows, and takes the others of the same turn', async () => {
+    let said = '';
+    const brain = scripted((t) => {
+      if (t.look !== 1) return ['Done.'];
+      if (t.round === 1) said = lastOutput(t);
+      return t.round === 0 ? [note(problem(1, 1), problem(1, 2, { follows: ' ' }))] : ['Done.'];
+    });
+    const r = await run(brain);
+    expect(r.notes.map((n) => n.title)).toEqual(['Problem 1']);
+    expect(said).toContain('follows');
+  });
+
+  it('reads the notes of a run that was killed while it wrote one', () => {
+    const dir = folder();
+    appendFileSync(join(dir, 'look-1.jsonl'), `${JSON.stringify(problem(1, 1))}\n${JSON.stringify(problem(1, 2)).slice(0, 60)}`);
+    expect(notesIn(dir).map((n) => [n.n, n.look, n.title])).toEqual([[1, 1, 'Problem 1']]);
+  });
+});
+
+describe('the writer, who can only group', () => {
+  const notes = [1, 2, 3].flatMap((look) => [1, 2].map((n) => ({ ...problem(look, n, look === 2 ? { sure: false } : {}), look, n: (look - 1) * 2 + n })));
+
+  it('prints every sentence of every look, whatever numbers come back', () => {
+    for (const same of [[], [[1, 3, 5]], [[1, 2, 3, 4, 5, 6]], [[1, 3], [3, 5]], [[1, 99], ['x', 2]], 'nonsense', [[1, 1]], null]) {
+      const text = looksText({ notes, groups: grouped(same, notes), looks: [] });
+      for (const n of notes) for (const s of [n.wrong, n.follows]) expect(text, JSON.stringify(same)).toContain(s);
+    }
+  });
+
+  it('tells a problem as sure when one look was sure of it, and once when two said the same words', () => {
+    const twice = [notes[0]!, { ...notes[0]!, n: 2, look: 2, sure: false }];
+    const text = looksText({ notes: twice, groups: grouped([[1, 2]], twice), looks: [] });
+    expect(text.split(notes[0]!.wrong)).toHaveLength(2);
+    expect(text).toContain('Likely: Problem 1');
+    expect(text).not.toContain('Worth a look');
+  });
+
+  it('is told apart from the looks when it fails: every note stands by itself then', async () => {
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) throw new Error('gone');
+      return t.round ? ['Done.'] : [note(problem(t.look, 1))];
+    });
+    const r = await run(brain);
+    expect(r.groups).toHaveLength(3);
+    expect(looksText(r)).toContain('were not put together');
+  });
+});
+
+describe('a file too large to show in full', () => {
+  it('is never said to end where the loaded part ends', () => {
+    const reader = makeReader(folder({ 'big.txt': `${'x'.repeat(99)}\n`.repeat(20_000) }), (t) => t);
+    const first = reader.read('big.txt');
+    const loaded = reader.length('big.txt');
+    expect(loaded).toBeLessThan(20_000);
+    expect(first).toMatch(new RegExp(`lines \\d+ to ${loaded} not shown`));
+    expect(first).toContain('goes on after that');
+    expect(() => reader.read('big.txt', 19_000)).toThrow('too large');
+  });
+});

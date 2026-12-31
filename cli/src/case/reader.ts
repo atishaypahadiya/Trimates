@@ -39,7 +39,7 @@ export function makeReader(at: string, hide: (text: string) => string) {
       const f = lines(path);
       const start = whole(from, 1);
       const last = Math.min(whole(to, f.lines.length), f.lines.length, start + MAX_LINES - 1);
-      if (start > f.lines.length) throw new Refused(`${f.file} has ${f.lines.length} lines`);
+      if (start > f.lines.length) throw new Refused(f.whole ? `${f.file} has ${f.lines.length} lines` : `${f.file} goes on after line ${f.lines.length}, and the rest is too large to show`);
       const out: string[] = [];
       let chars = 0;
       let n = start;
@@ -51,7 +51,8 @@ export function makeReader(at: string, hide: (text: string) => string) {
       const seen = shown.get(f.file) ?? new Set<number>();
       shown.set(f.file, seen);
       for (let i = start; i < n; i++) seen.add(i);
-      const rest = n <= f.lines.length ? `\n(lines ${n} to ${f.lines.length} not shown; ask with from)` : f.whole ? '' : '\n(the file goes on, and the rest is too large to show)';
+      const on = f.whole ? '' : `the file goes on after ${n <= f.lines.length ? 'that' : 'this'}, and the rest is too large to show`;
+      const rest = n <= f.lines.length ? `\n(lines ${n} to ${f.lines.length} not shown; ask with from${on && `; ${on}`})` : on && `\n(${on})`;
       return `${f.file}\n${out.join('\n')}${rest}`;
     },
     sawLines(file: string, from: number, to: number): boolean {
