@@ -12,7 +12,7 @@ function serve(trap, closed) {
       const url = new URL(req.url, 'http://x');
       let text = '';
       for await (const chunk of req) text += chunk;
-      if (process.env.SLOW) await sleep(Math.random() * Number(process.env.SLOW));
+      if (process.env.SLOW || process.env.STEADY) await sleep(Number(process.env.STEADY ?? 0) + Math.random() * Number(process.env.SLOW ?? 0));
       const route = find(req.method, url.pathname);
       const [id, sub] = route.re.exec(url.pathname).slice(1).map(decodeURIComponent);
       // Whoever takes me from it has asked for somebody signed in.

@@ -102,3 +102,16 @@ describe.concurrent('on a slow machine, what the ordinary request set going', ()
     expect(got.state, got.parts.map((p) => p.said).join()).not.toBe('held');
   });
 });
+
+// GitHub's slower machine once drowned an 18 ms hash in its own answers, and the two were called the same.
+describe.concurrent('a hash made only for an account that exists, on a slow machine', () => {
+  const file = fileURLToPath(new URL('./traps/signin.mjs', import.meta.url));
+  const key = 'a quick hash is made only for an account that exists';
+  const slow = [0, 6, 12, 20, 35, 80, 150].flatMap((steady) => [0, 10, 25, 60, 120].map((late) => [steady, late] as const));
+  it.each(slow)('is not said to be no difference when an answer takes %i ms and up to %i more', { timeout: 60_000 }, async (steady, late) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const got = await said(file, key, traps[key]!, false, { STEADY: String(steady), SLOW: String(late) });
+    if ('refused' in got) throw new Error(got.refused);
+    expect(['seen', 'none'], got.parts.map((p) => p.said).join()).toContain(got.state);
+  });
+});
