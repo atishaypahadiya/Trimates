@@ -17,7 +17,8 @@ import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
-import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf } from '../run/full-strength.js';
+import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
 import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved.js';
@@ -434,7 +435,7 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   // Another app of the repository answers nothing here, whatever its code reads.
   const others = (proving.app?.beside ?? []).filter((d) => d && d !== dir && !dir.startsWith(`${d}/`));
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
-  return { ours, production, given, doubts: doubtsOf(ours, dir, given) };
+  return { ours, production, given, doubts: [...doubtsOf(ours, dir, given), ...(proving.recipe ? maybeUnset(ours, dir, secretsOf(proving.recipe, added)) : [])] };
 }
 function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
   const files = commitFiles(wt.path, copy.head);
