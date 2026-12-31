@@ -475,6 +475,7 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
 
 const BRANCH_SAID: Record<BranchProof, string> = {
   proved: 'A fresh VM reproved the branch as it stands.',
+  'part-read': 'A fresh VM ran the branch as it stands: what it had proved it no longer saw, and the app answered as before. The fixes for what was only read in the code are not proved; say so.',
   'to-check': 'A fresh VM ran the branch as it stands and no longer saw what was fixed, but the branch is not proved until the user has checked what is named below; say so.',
   'not-reproved': 'The branch as it stands was not reproved as a whole; say so.',
 };
