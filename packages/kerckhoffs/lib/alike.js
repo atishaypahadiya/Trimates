@@ -9,6 +9,9 @@ const NAMES_CALLER = /^(?:(?:created|updated|added|sent|posted|owned|submitted|r
 const kind = (v) => (v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v);
 const FORMS = [/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/, /^\d{4}-\d\d-\d\d$/, /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i, /^\d+$/];
 const form = (s) => FORMS.findIndex((f) => f.test(s));
+const DAY = 86_400_000;
+// A clock moves whoever asks, and may stand still between two quick answers.
+const time = (v) => (typeof v === 'string' ? [0, 1].includes(form(v)) : typeof v === 'number' && [v, v * 1000].some((ms) => Math.abs(ms - Date.now()) < DAY));
 const bare = (s) => s.replace(/\d+/g, '0');
 
 export function alike(stranger, first, second) {
@@ -36,6 +39,7 @@ export function alike(stranger, first, second) {
       const n = Math.min(a.length, b.length);
       return (a.length === b.length ? s.length === n : s.length >= n) && Array.from({ length: n }, (_, i) => i).every((i) => same(s[i], a[i], b[i], null, deep + 1));
     }
+    if ([s, a, b].every(time)) return form(String(s)) === form(String(a));
     if (kind(a) !== 'object') return a === b ? s === a : moved(s, a, b);
     const names = new Set([s, a, b].flatMap(Object.keys));
     return [...names].every((k) => same(...[s, a, b].map((o) => (Object.hasOwn(o, k) ? o[k] : undefined)), k, deep + 1));

@@ -15,6 +15,7 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `DEEPEST` | `40` | An answer nested past this is not compared, so none can run the stack out. |
+| `DAY` | `86400000` (`86_400_000`) |  |
 
 ## lib/callers.js
 
