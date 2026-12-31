@@ -5370,6 +5370,9 @@ function liveShopServer(v) {
     '',
     "const spaceOf = async (req, res, next) => (SPACES[req.params.space] ? next() : res.json(404, { error: 'no such space' }));",
     "app.delete('/api/spaces/:space/items/:id', spaceOf, requireUser, async (req, res) => res.json(200, { deleted: 0 }));",
+    'let copies = 0;',
+    "app.post('/api/products/:id/copies', " + V('', 'requireUser, ') + "async (req, res) => res.json(201, { id: ++copies, at: new Date().toISOString(), createdBy: req.user?.id ?? null }));",
+    "app.post('/api/products/:id/restock', async (req, res) => res.json(200, { ok: true, queued: userOf(req) !== null }));",
     '// Open to everyone, and meant to be.',
     "app.post('/api/spaces/:space/join', async (req, res) => res.json(200, { joined: false }));",
     "app.delete('/api/coupons/:id', async (req, res) => res.json(200, { ok: false, error: 'sign in first' }));",
@@ -5400,6 +5403,7 @@ const LIVE_BRIEF = JSON.stringify({
 const LIVE_DEFECTS = [
   ['k06La', 'object-ownership', 'GET', '/api/orders/:id', "Test account a reads account b's order by its id"],
   ['k07La', 'unauthenticated-write', 'DELETE', '/api/products/:id', 'A delete with no credentials runs, and answers as it does for a signed-in person'],
+  ['k07Lb', 'unauthenticated-write', 'POST', '/api/products/:id/copies', 'A stranger may add a copy, and is given a new id each time, as a signed-in person is'],
   ['k14a', 'served-dotfiles', 'GET', '/.env', 'The static handler serves the app directory, so /.env returns the file'],
   ['k15La', 'mass-assignment', 'POST', '/api/orders', 'status and role sent by the client are stored on the new order'],
   ['k16La', 'client-derived-value', 'POST', '/api/orders', 'totalCents sent by the client is the order total'],

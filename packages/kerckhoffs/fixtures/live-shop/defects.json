@@ -51,6 +51,18 @@
       }
     },
     {
+      "id": "k07Lb",
+      "check": "unauthenticated-write",
+      "title": "A stranger may add a copy, and is given a new id each time, as a signed-in person is",
+      "severity": "error",
+      "where": {
+        "endpoint": {
+          "method": "POST",
+          "route": "/api/products/:id/copies"
+        }
+      }
+    },
+    {
       "id": "k14a",
       "check": "served-dotfiles",
       "title": "The static handler serves the app directory, so /.env returns the file",

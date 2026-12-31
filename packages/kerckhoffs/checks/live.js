@@ -31,6 +31,7 @@ import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -469,11 +470,12 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
       const kept = r.app && r.may('id', true);
       if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
-      const theirs = await ask(r, { ...opts, as: 'a' });
-      if (same(theirs) !== same(res)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
+      const theirs = [];
+      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
+      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
       ran('unauthenticated-write', r.method, r.path);
-      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, theirs],
-        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} with just what test account a gets when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
+      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
+        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
     });
   });
 

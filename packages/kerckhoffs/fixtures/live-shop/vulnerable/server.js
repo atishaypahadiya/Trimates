@@ -127,6 +127,9 @@ app.delete('/api/service/users/:id', onlyOurServices, async (req, res) => res.js
 
 const spaceOf = async (req, res, next) => (SPACES[req.params.space] ? next() : res.json(404, { error: 'no such space' }));
 app.delete('/api/spaces/:space/items/:id', spaceOf, requireUser, async (req, res) => res.json(200, { deleted: 0 }));
+let copies = 0;
+app.post('/api/products/:id/copies', async (req, res) => res.json(201, { id: ++copies, at: new Date().toISOString(), createdBy: req.user?.id ?? null }));
+app.post('/api/products/:id/restock', async (req, res) => res.json(200, { ok: true, queued: userOf(req) !== null }));
 // Open to everyone, and meant to be.
 app.post('/api/spaces/:space/join', async (req, res) => res.json(200, { joined: false }));
 app.delete('/api/coupons/:id', async (req, res) => res.json(200, { ok: false, error: 'sign in first' }));
