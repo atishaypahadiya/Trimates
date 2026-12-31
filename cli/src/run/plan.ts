@@ -40,6 +40,7 @@ export async function checkedPlans(plans: unknown[], routes: string[]): Promise<
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+const LINK = /^GET \{(?:me|A|B)\.link\}$/;
 const answered = (v: unknown) => (num(v) ? `answered ${num(v)}` : 'got no answer');
 
 const LIMITER = /rate[-_ ]?limit|throttl|slow-?down|brute|captcha|turnstile|too many|lockout|\b429\b/i;
@@ -91,6 +92,8 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
   }
 }
 
+const mailed = (part: PlanPart) => /\{[AB]\.(?:code|link|token)\}/.test(JSON.stringify(part.steps));
+
 export type PlanCopy = {
   plans: Plan[];
   routes: string[];
@@ -110,11 +113,13 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     if (o.format === 'trimates-plans/1' && Array.isArray(o.plans)) all = o.plans;
   } catch {}
   const limiter = c.plans.some((p) => p.parts.some((x) => x.kind === 'limit')) ? limiterIn(c.files) : undefined;
+  // As the VM takes them: one way in for the whole copy, whichever plan holds it.
+  const people: NonNullable<Plan['people']> = Object.assign({}, ...c.plans.map((p) => p.people ?? {}));
   return c.plans.map((plan) => {
     const got = record(all.find((x) => record(x).id === plan.id));
     const parts = plan.parts.map((part, i): PartResult => {
       const r = record(Array.isArray(got.parts) ? got.parts[i] : undefined);
-      const name = (send: string) => asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
+      const name = (send: string) => LINK.test(send) ? 'the link in its mail' : asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
       const by = new Map(part.steps.map((s) => [s.id, name(s.send)]));
       const route = (id: unknown) => by.get(String(id)) ?? 'the route asked';
       const sent = Array.isArray(r.sent) ? r.sent.slice(0, 200).map((x) => String(record(x).id)) : [];
@@ -124,11 +129,15 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (r.state === 'none') return none(NONE.find((k) => k === r.kind) ?? 'stopped', asData(c.say(String(r.why ?? 'no reason was given')), 240));
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
       const said = sentence(part, r.state, record(r.facts), route);
-      if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
+      // That a mail came is known from the copy, whatever the code reads like.
+      const standIn = mailed(part) || people.confirm ? 'a stand-in for its mail server, run by Trimates, had a part in it' : undefined;
+      if (r.state === 'seen') return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
-      const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
-      const why = c.held(rule, [...new Set([...routes, ...entered])], r.state === 'held');
+      const entered = Object.values(people).map((s) => name(s.send));
+      // Which route a link leads to is not known here, and with none named every setting counts.
+      const on = [...part.steps, ...Object.values(people)].some((s) => LINK.test(s.send)) ? [] : [...new Set([...routes, ...entered])];
+      const why = c.held(rule, on, r.state === 'held') ?? standIn;
       if (why) return r.state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
       return { state: r.state, said, routes };
     });

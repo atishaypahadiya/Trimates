@@ -65,7 +65,10 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/hidden_json \/srv\/probe\/plans\.json "\$OUT\/plans\.json"/);
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('.plans == null or (.control == null and ((.checks // []) | length) == 0');
-    for (const f of ['accounts', 'count', 'plan']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
+    // The catcher of the app's mail runs as a user of its own, and only in a copy whose recipe asks for it.
+    expect(guest).toContain(`if [[ $(jq -r '.mail == true' "$R") == true ]]; then useradd --system --no-create-home --shell /usr/sbin/nologin postbox; fi`);
+    expect(check).toContain('(.mail == null or .mail == true)');
+    for (const f of ['accounts', 'count', 'plan', 'mail']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {

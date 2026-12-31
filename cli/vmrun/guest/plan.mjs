@@ -11,6 +11,7 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { accounts, person, tokenIn } from './accounts.mjs';
+import { checkConfirm, checkMail, LINK, mailbox, mailKept, mailWords, withMail } from './mail.mjs';
 
 export const LIMITS = { plans: 12, parts: 4, steps: 8, requests: 80, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, allMs: 8 * 60_000 };
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -78,7 +79,7 @@ function checkStep(s, kept, routes, where) {
   if (!WHO.has(s.by)) no(`${where} is sent by nobody, A, B or owner`);
   const m = SEND.exec(s.send ?? '');
   if (!m || !METHODS.has(m[1])) no(`${where} sends one of ${[...METHODS].join(', ')} and a path`);
-  checkPath(m[2].replace(WORD, 'x'));
+  checkPath(m[2].replace(LINK, '/x').replace(WORD, 'x'));
   checkText(m[2], kept, where);
   // A page or a file is asked for by a plain GET, whether or not a route of the code's says so.
   if (m[1] !== 'GET' && !routeOf(s.send, routes)) no(`${where} is sent to ${m[1]} ${m[2].slice(0, 80)}, which is none of the app's routes`);
@@ -87,6 +88,7 @@ function checkStep(s, kept, routes, where) {
   if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined || s.broken)) no(`${where} is a GET with a body`);
   if (s.json !== undefined) checkValue(s.json, kept, where);
   if (s.form !== undefined) { if (!plain(s.form) || Object.values(s.form).some((v) => typeof v !== 'string')) no(`${where} has a form of plain texts`); checkValue(s.form, kept, where); }
+  checkMail(s, no, where);
   checkText(JSON.stringify([s.json, s.form]).replace(/"\{big:\d{1,7}\}"/g, '""'), kept, where);
   if (s.keep !== undefined) {
     if (!plain(s.keep) || Object.keys(s.keep).length > 5) no(`${where} keeps at most five values, each by where it is in the answer`);
@@ -124,7 +126,7 @@ function checkPart(part, routes, kept0, where) {
   only(part, ['kind', 'steps', 'ask'], where);
   const kind = Object.hasOwn(KINDS, part.kind) ? KINDS[part.kind] : no(`${where} is one of ${Object.keys(KINDS).join(', ')}`);
   if (!Array.isArray(part.steps) || !part.steps.length || part.steps.length > LIMITS.steps) no(`${where} has 1 to ${LIMITS.steps} steps`);
-  const kept = new Set(kept0);
+  const kept = new Set([...kept0, ...mailKept(part.kind)]);
   part.steps.forEach((s, i) => checkStep(s, kept, routes, `${where}, step ${i + 1}`));
   const by = new Map(part.steps.map((s) => [s.id, s]));
   if (by.size !== part.steps.length) no(`${where} names two steps alike`);
@@ -188,18 +190,20 @@ const TWO = /\{two:([\w .@+-]{1,60})\|([\w .@+-]{1,60})(?:\|([\w .@+-]{1,60}))?\
 function checkPeople(p, routes) {
   if (p === undefined) return;
   if (!plain(p)) no('people is no object');
-  only(p, ['signUp', 'signIn', 'owner'], 'people');
-  for (const k of ['signUp', 'signIn', 'owner']) if (p[k] !== undefined) {
+  only(p, ['signUp', 'signIn', 'confirm', 'owner'], 'people');
+  for (const k of ['signUp', 'signIn', 'confirm', 'owner']) if (p[k] !== undefined) {
     const s = p[k];
     if (!plain(s)) no(`people.${k} is no request`);
     only(s, ['send', 'json', 'form'], `people.${k}`);
     const cut = JSON.parse(JSON.stringify(s).replace(ME, 'me').replace(TWO, '$1 $2 $3'));
     // The seed's own sign-in, in the project's words or as a setting the copy was given: it is an account of this copy.
-    const settings = k === 'owner' ? new Set([...JSON.stringify(s).matchAll(/\{setting:([A-Z][A-Z0-9_]{0,62})\}/g)].map((m) => `setting:${m[1]}`)) : new Set();
+    const settings = k === 'confirm' ? new Set(['me.code', 'me.link', 'me.token']) : k === 'owner' ? new Set([...JSON.stringify(s).matchAll(/\{setting:([A-Z][A-Z0-9_]{0,62})\}/g)].map((m) => `setting:${m[1]}`)) : new Set();
     checkStep({ id: 'x', by: 'nobody', ...cut }, settings, routes, `people.${k}`);
-    if (!s.send.startsWith('POST ')) no(`people.${k} is a POST`);
+    if (k === 'confirm') checkConfirm(s, no);
+    else if (!s.send.startsWith('POST ')) no(`people.${k} is a POST`);
   }
-  if (p.signUp && !p.signIn) no('people says how to sign up and not how to sign in');
+  if (p.signUp && !p.signIn && !p.confirm) no('people says how to sign up and not how to sign in');
+  if (p.confirm && !p.signUp) no('people.confirm comes after a sign-up, and there is none');
 }
 
 // The reason a plan is refused, or undefined. routes: the app's own, as METHOD /path.
@@ -236,7 +240,7 @@ const fillValue = (v, words) => {
 // One request, whole: the only place where one is made from what a plan says.
 export function build(step, words, session) {
   const [, method, path] = SEND.exec(step.send);
-  const filled = fillText(path, words, encodeURIComponent);
+  const filled = LINK.test(path) && words.has(path.slice(1, -1)) ? words.get(path.slice(1, -1)) : fillText(path, words, encodeURIComponent);
   checkPath(filled);
   // Cut short, as a line that broke off: the one body here that is no JSON.
   const body = step.broken ? '{"a":' : step.json !== undefined ? JSON.stringify(fillValue(step.json, words)) : step.form !== undefined ? new URLSearchParams(fillValue(step.form, words)).toString() : undefined;
@@ -320,8 +324,8 @@ export function socketOf(url, read = (f) => readFileSync(f, 'utf8')) {
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, second = '127.0.0.2' }) {
-  return { url, people, production, now, watchMs, downMs, socket, second, began: now(), sent: 0 };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, second = '127.0.0.2', mail }) {
+  return { url, people, production, now, watchMs, downMs, socket, second, mail, began: now(), sent: 0 };
 }
 
 async function runPart(part, copy) {
@@ -335,11 +339,19 @@ async function runPart(part, copy) {
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
   let left = LIMITS.requests;
+  const mailed = part.steps.some((s) => mailWords(s).length);
+  const since = mailed ? await copy.mail?.last() : 0;
+  let took = false;
   const go = async (step, as = step.by, from = undefined) => {
     if (copy.now() > until || copy.now() - copy.began > LIMITS.allMs || left-- <= 0) none('stopped', 'its time or its requests were used up');
     if (as !== 'nobody' && !p[as]?.session) none('no-sign-in', p.why ?? 'nobody could sign in');
+    for (const w of mailWords(step)) {
+      const why = !copy.mail ? 'nothing in this copy catches its mail' : !p[w.who] ? (p.why ?? 'nobody could sign in') : await copy.mail.fill(step, w.who, p[w.who].is.email, since, words);
+      if (why) none('control-failed', why);
+    }
     const r = await send(copy.url, build(step, words, as === 'nobody' ? undefined : p[as].session), LIMITS.requestMs, from);
     copy.sent++;
+    took ||= ok(r) && mailWords(step).length > 0;
     wrote.push({ id: step.id, as, send: step.send, status: r.status });
     for (const [k, where] of Object.entries(step.keep ?? {})) { const v = at(json(r), where); if (typeof v === 'string' ? v.length > 0 && v.length <= 200 : Number.isFinite(v)) words.set(k, v); }
     return r;
@@ -353,7 +365,7 @@ async function runPart(part, copy) {
   const step = (k) => by.get(ask[k]);
   try {
     const got = await JUDGE[part.kind]({ part, ask, step, by, go, has, need, prepare, words, copy, people: p, nobody });
-    return { ...got, sent: wrote };
+    return { ...(mailed ? withMail(got, took) : got), sent: wrote };
   } catch (error) {
     if (error instanceof NoAnswer) return { state: 'none', kind: error.kind, why: error.message, sent: wrote };
     if (error instanceof Refused) return { state: 'none', kind: 'control-failed', why: error.message, sent: wrote };
@@ -593,21 +605,41 @@ export async function runPlans(plans, copy) {
 const withMe = (s, me, i) => JSON.parse(JSON.stringify(s).replace(ME, (_, f) => (f === 'digits' ? me.phone.replace(/\D/g, '').slice(-10) : me[f])).replace(TWO, (all, ...of) => of[i] ?? all));
 const isOf = (p) => ({ email: p.email, user: p.user ?? p.email, phone: p.phone ?? '+15555550123', name: p.name ?? 'Pat Tester', password: p.password });
 // The people of this copy: by the way the plan says, else by the names of the routes.
-export async function peopleOf(url, how, input, env = {}) {
-  const enter = async (s, words = new Map()) => {
-    const r = await send(url, build({ id: 'x', by: 'nobody', ...s }, words));
+export async function peopleOf(url, how, input, env = {}, mail = undefined) {
+  const sessionOf = (s, r) => {
     const token = tokenIn(json(r));
     if (!signedIn(r)) return { why: `${s.send} was answered ${r.status || 'nothing'}` };
     return r.cookies.length || token ? { session: { ...(r.cookies.length ? { cookie: r.cookies.join('; ') } : {}), ...(token ? { bearer: token.value } : {}) } } : { why: `${s.send} gave nothing that signs in` };
   };
+  const enter = async (s, words = new Map()) => sessionOf(s, await send(url, build({ id: 'x', by: 'nobody', ...s }, words)));
   const out = {};
   if (how?.signUp) {
+    // From the mail that signing up sent: what the app asks for before it lets them in.
+    const confirm = async (is, i, after) => {
+      const words = new Map();
+      const why = mail ? await mail.fill(how.confirm, 'me', is.email, after, words) : 'nothing in this copy catches its mail';
+      if (why) return { shut: why };
+      try {
+        const r = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.confirm, is, i) }, words));
+        return ok(r) || (r.status >= 300 && r.status < 400) ? { r } : { shut: `${how.confirm.send} was answered ${r.status || 'nothing'}` };
+      } catch (error) {
+        if (error instanceof Refused) return { shut: `the link in the app's mail: ${error.message}` };
+        throw error;
+      }
+    };
+    const last = async () => (how.confirm && mail ? mail.last() : 0);
     // One more, later: what is said of an address before and after somebody signs up with it.
-    out.join = async (is) => { try { return ok(await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map()))); } catch (error) { if (error instanceof Refused) return false; throw error; } };
+    out.join = async (is) => { try { const after = await last(); return ok(await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map()))) && (!how.confirm || !(await confirm(is, 2, after)).shut); } catch (error) { if (error instanceof Refused) return false; throw error; } };
     for (const [i, w] of ['A', 'B'].entries()) {
       const is = { ...isOf(person(w.toLowerCase())), phone: phoneOf(i) };
+      const after = await last();
       const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, i) }, new Map()));
-      const e = await enter(withMe(how.signIn, is, i));
+      const c = how.confirm && ok(up) ? await confirm(is, i, after) : undefined;
+      if (c?.shut) {
+        out.why ??= c.shut;
+        break;
+      }
+      const e = how.signIn ? await enter(withMe(how.signIn, is, i)) : c ? sessionOf(how.confirm, c.r) : {};
       if (e.session) out[w] = { is, session: e.session };
       else out.why ??= ok(up) ? e.why : `${how.signUp.send} was answered ${up.status || 'nothing'}`;
     }
@@ -638,8 +670,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     // Checked on the Mac before the VM was made, and here again, where the requests are sent.
     const good = plans.slice(0, LIMITS.plans).filter((p) => checkPlan(p, routes) === undefined);
     const how = Object.assign({}, ...good.map((p) => p.people ?? {}));
-    const people = await peopleOf(r.url, how, input, r.env);
-    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production' })) };
+    const mail = r.mail ? mailbox() : undefined;
+    const people = await peopleOf(r.url, how, input, r.env, mail);
+    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production', mail })) };
   } catch (error) {
     process.stderr.write(`plan: ${error.message}\n`);
   }

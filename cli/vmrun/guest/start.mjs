@@ -11,6 +11,7 @@ import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hider, plainWords, valuesIn } from './hide.mjs';
+import { MAIL_ENV, startMail } from './mail.mjs';
 
 const APP_USER = 'app';
 const UNIT = 'trimates-app';
@@ -324,7 +325,7 @@ export function readMade(path) {
 let made;
 function appEnv(recipe, added) {
   made ??= madeFor(recipe);
-  return { ...(recipe.env ?? {}), ...made, ...added };
+  return { ...(recipe.mail ? MAIL_ENV : {}), ...(recipe.env ?? {}), ...made, ...added };
 }
 
 // Last, so nothing the project installed by name stands in for a program of the VM's.
@@ -357,6 +358,8 @@ function services(recipe, needs) {
     sh('systemd-run', ['--quiet', '--unit', 'trimates-store', '-p', 'User=nobody', '-p', 'MemoryMax=512M', '/usr/local/bin/node', '/opt/vmrun/store.mjs', port]);
     if (sh('curl', ['-s', '-o', '/dev/null', '--retry', '20', '--retry-delay', '1', '--retry-connrefused', `http://127.0.0.1:${port}/`]).status !== 0) needs.push("the stand-in for its file store could not be started in the VM");
   }
+  const mail = recipe.mail ? startMail(sh) : undefined;
+  if (mail) needs.push(mail);
 }
 
 // Written by the app's user, never by root: the folder is the repository's, and a .dev.vars or a folder on the
