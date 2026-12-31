@@ -115,6 +115,14 @@ function sourceTest() {
     two.see('/z', ['only here'], []);
     is('the place on a page that was read', at(two.classes('h-7 border', 'h-7', '/z')), ['src/z.html', 1, 1]);
     is('a shorter list on a page that was read, before a longer one elsewhere', at(two.classes('only here h-9', 'only', '/z')), ['src/z.html', 1, 1]);
+    put('src/sizes.tsx', "const S = { sm: 'h-6 px-2', md: 'h-7 px-3' }\nconst parts = { save: 'h-10 px-1', cancel: 'h-11 px-1' }\nconst b = <i><a className=\"h-14 px-1\"/><a className=\"h-16 px-1\"/></i>\nconst c = cx(a && 'h-1 px-1', !a && 'h-2 px-1')\n");
+    const three = openSource(dir), alike = (...xs) => three.option(...xs.map((x) => ({ classes: x, token: x.split(' ')[0] })));
+    is('two sizes of one component, by a question', alike('h-9 px-4 text-sm', 'h-12 px-6'), true);
+    is('two sizes of one component, by name', alike('h-6 px-2', 'h-7 px-3'), true);
+    is('two sizes of one component, by two conditions', alike('h-1 px-1', 'h-2 px-1'), true);
+    is('two parts in one list', alike('h-10 px-1', 'h-11 px-1'), false);
+    is('two buttons in one file', alike('h-14 px-1', 'h-16 px-1'), false);
+    is('a size in another file', alike('h-8 border text-sm', 'h-12 px-6'), false);
     is('a rule only the build has', code.rule('.h-8', ['height']), null);
     is('a nested rule', at(code.rule('.card .btn', ['height'])), ['src/site.scss', 5]);
     is('its reason', code.rule('.card .btn', ['height'])?.reason, true);

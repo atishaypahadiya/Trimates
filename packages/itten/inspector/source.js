@@ -86,7 +86,7 @@ export function openSource(root) {
         if (m[1].length > 2000) continue;
         const tokens = [...new Set(m[1].replace(/\$\{[^}]*\}|<%[\s\S]*?%>|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g, ' ').split(/\s+/).filter(Boolean))];
         if (!tokens.length || tokens.length > 80 || !tokens.every((t) => /^[^"'`{}<>;=?]+$/.test(t))) continue;
-        const l = { file, text, at: m.index, tokens };
+        const l = { file, text, at: m.index, end: m.index + m[0].length, tokens };
         const whole = [...tokens].sort().join(' ');
         if (!filesWith.has(whole)) filesWith.set(whole, new Set());
         filesWith.get(whole).add(file);
@@ -98,6 +98,18 @@ export function openSource(root) {
   // Which files a page was made from, told by the class lists and ids that only one file holds.
   const shownBy = new Map();
   const made = (page) => { const all = page === undefined ? [...shownBy.values()] : [shownBy.get(page) ?? new Map()]; return (file) => all.reduce((n, m) => n + (m.get(file) ?? 0), 0); };
+
+  // Whether two class lists are two answers to one question, as the sizes of a component are: `small ? 'h-9' : 'h-12'`.
+  const NAMED = /(?:^|[\s{,('"])(xs|sm|md|lg|xl|\dxl|small|medium|large|default|base|normal|regular|compact|dense|mini|tiny|big)['"]?\s*:\s*$/i;
+  const either = (a, b) => {
+    if (a.file !== b.file || a.at === b.at) return false;
+    if (a.at > b.at) [a, b] = [b, a];
+    const between = a.text.slice(a.end, b.at).replace(/"[^"\n]*"|'[^'\n]*'|`[^`]*`/g, '""');
+    if (!/^[\s\w$.,:?!=&|()[\]"-]*$/.test(between)) return false;
+    if (/^\s*:/.test(between) || /^\s+if\b.*\belse\s*$/.test(between)) return true;
+    const [first, second] = [a, b].map((l) => l.text.slice(Math.max(0, l.at - 60), l.at));
+    return /^\s*[,\]]/.test(between) && ((NAMED.test(first) && /:\s*$/.test(second)) || (NAMED.test(second) && /:\s*$/.test(first)) || (/&&\s*$/.test(first) && /&&\s*$/.test(second)));
+  };
 
   const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
   return {
@@ -131,6 +143,11 @@ export function openSource(root) {
       }
       return at;
     },
+    // Whether the first's class was chosen in the same component that gives the second its own.
+    option(a, b) {
+      const one = a.token && b.token ? this.classes(a.classes, a.token, a.page)?.spot : null, has = new Set(b.classes.split(' '));
+      return !!one && (holding.get(b.token) ?? []).some((l) => l.tokens.every((t) => has.has(t)) && either(one, l));
+    },
     // The text in the code that holds a class of an element and nothing the element does not have. places: how many
     // hold as much of it, so more than one means the class list is written out again and again. Of those, the ones in
     // the files the page was made from; else in the files of any page read; else all.
@@ -142,7 +159,7 @@ export function openSource(root) {
       const longest = (ls) => { const most = Math.max(...ls.map((l) => l.tokens.length)); return ls.filter((l) => l.tokens.length === most); };
       const shown = [made(page), made()].map((of) => longest(fit.filter((l) => of(l.file) && l.tokens.length > 1)).sort((a, b) => of(b.file) - of(a.file))).find((ls) => ls.length) ?? longest(fit);
       const sites = shown.map((l) => { const { file, line } = placed(l); return { file, line }; });
-      return { ...placed(shown[0]), places: sites.length, sites };
+      return { ...placed(shown[0]), places: sites.length, sites, spot: shown[0] };
     },
   };
 }

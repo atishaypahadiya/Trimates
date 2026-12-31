@@ -284,9 +284,13 @@ export function judge(pages, code = null) {
       change: 'Give the buttons without an outline a transparent one of the same width.' });
   }
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));
+  // A size that is an option of the component the main size comes from was chosen: a system, and no stray.
+  const chosen = (c, mains, why) => !!code && mains.some((m) => code.option(...[c, m].map((x) => ({ classes: x.classes, token: classIn(why(x)?.selector), page: x.page }))));
+  const height = (c) => c.why?.height;
   const reasoned = (c, prop, why) => !!causeOf(code, why, prop, c.classes).reason;
-  const strayed = measured.filter((g) => g.stray).map((g) => ({ ...g, items: g.items.map((i) => i.c).filter((c) => !reasoned(c, 'height', c.why?.height)) })).filter((g) => g.items.length);
-  const strayHeights = new Set(strayed.map((g) => g.value));
+  const strayed = measured.filter((g) => g.stray).map((g) => ({ ...g, items: g.items.map((i) => i.c).filter((c) => !reasoned(c, 'height', height(c)) && !chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height)) })).filter((g) => g.items.length);
+  const options = new Set(measured.filter((g) => g.stray && g.items.every(({ c }) => chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height))).flatMap((g) => g.items.map((i) => i.c.h)));
+  const strayHeights = new Set([...strayed.map((g) => g.value), ...[...options].map(same)]);
   if (strayed.length) {
     const xs = strayed.flatMap((g) => g.items), m = mainCause(xs, 'height', (c) => c.why?.height), raw = sizes(buttons.map((c) => ({ size: c.h }))), top = measured[0];
     say('button-height', 61, { head: `Your buttons come in ${plural(raw.length, 'height')}, mostly ${top.value} px.`, count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
@@ -382,7 +386,7 @@ export function judge(pages, code = null) {
   const labels = uniq(all('labels', DESK).filter((l) => /field|select|text area/.test(l.kind ?? '')), (l) => l.page + l.text);
   const styles = [...by(labels, (l) => `${l.size}|${l.family}|${l.caps}`).values()].sort((a, b) => b.length - a.length);
   if (styles.length > 1 && styles[0].length >= 4) {
-    const own = styles[0][0], off = styles.slice(1).flat().filter((l) => !causeOf(code, l.why, 'font-size', l.classes).reason);
+    const own = styles[0][0], off = styles.slice(1).flat().filter((l) => !causeOf(code, l.why, 'font-size', l.classes).reason && !chosen(l, styles[0], (x) => x.why));
     if (off.length && off.length * 4 <= styles[0].length) {
       const m = mainCause(off, 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
       say('label-style', 46, { head: `The label ${called(off[0].text)} does not look like your others.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
@@ -409,7 +413,7 @@ export function judge(pages, code = null) {
   return {
     found,
     measures: {
-      buttonHeights: table(buttons.map((c) => ({ size: c.h }))),
+      buttonHeights: table(buttons.map((c) => ({ size: c.h }))).map(({ near, ...x }) => (options.has(x.value) ? { ...x, option: true } : { ...x, ...(near ? { near } : {}) })),
       fieldHeights: table(uniq(all('controls', DESK).filter((c) => /^(field|select)$/.test(c.kind) && c.boxed), (c) => c.page + one(c) + c.name).map((c) => ({ size: c.h }))),
       fieldText: tally(fields, (c) => c.font),
       textSizes: tally(uniq(all('texts', DESK), (t) => t.page + t.classes + t.text), (t) => t.size),
