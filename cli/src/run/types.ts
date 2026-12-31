@@ -35,7 +35,7 @@ export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: rea
 // couldntTest is set when nothing the inspector said can be relied on, and says why; partial, when it judged
 // only some of the folder, and says what it left out; unproved, when its findings stand but the copy of the app
 // they were to be tried on could not be, and why.
-export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; nothing?: true; partial?: string; unproved?: string };
+export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; nothing?: true; partial?: string; unproved?: string; routesSeen?: number };
 
 // A part of a run while it goes: waiting its turn, reading, or done with what it found.
 export type LivePart = { inspector: Inspector; state: 'waiting' | 'reading' } | { inspector: Inspector; state: 'done'; result: PartResult };

@@ -260,6 +260,11 @@ describe("a run's report", () => {
       '  Measured the page at http://localhost:5173/ on phone, tablet and desktop widths. No other page was opened.',
     ]);
     expect(second([{ inspector: 'kerckhoffs', findings: [k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2 })] }])).toEqual(['  Read the code at 1a2b3c4.']);
+    expect(second([{ inspector: 'kerckhoffs', findings: [], routesSeen: 71 }, { inspector: 'kerckhoffs', findings: [], routesSeen: 1 }, { inspector: 'kerckhoffs', findings: [], routesSeen: 0 }])).toEqual([
+      '  Read the code at 1a2b3c4. It saw 71 routes in the code, and there may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 1 route in the code, and there may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw no routes in the code, so if this app answers requests, none of them was checked.',
+    ]);
     expect(text(reportLines({ parts: [{ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true }], plan }, 120))[0]).toBe('● Itten · this project has no page to look at');
   });
 

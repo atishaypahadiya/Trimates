@@ -45,6 +45,17 @@ describe('what Kerckhoffs read only in part', () => {
   });
 });
 
+describe('how many routes Kerckhoffs saw', () => {
+  const seen = (kerckhoffs: Record<string, unknown>) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs })) }).routesSeen;
+  it('is each method and path once, past what a fix run compares, 0 for none, and unknown where the report does not say', () => {
+    const many = Array.from({ length: 620 }, (_, i) => ({ method: 'GET', path: `/a/${i}` }));
+    expect(seen({ routes: [...many, many[0]!] })).toBe(620);
+    expect(seen({ routes: many.slice(0, 500), routesTotal: 620 })).toBe(620);
+    expect(seen({ routes: [] })).toBe(0);
+    expect(seen({})).toBeUndefined();
+  });
+});
+
 describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
   it('says where, what kind and a masked fingerprint, from fields that hold no part of the value, and none of its own words', () => {
     const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });

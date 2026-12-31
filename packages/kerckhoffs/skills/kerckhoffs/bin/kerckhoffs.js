@@ -166,6 +166,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
     // Written in the code, and at no address a caller could ask.
     const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
     if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);

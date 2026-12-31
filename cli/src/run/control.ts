@@ -114,6 +114,21 @@ export function routesOf(report: string | undefined): string[] {
   return [...new Set(listed.slice(0, 500).map((x) => `${record(x).method} ${record(x).path}`).filter((k) => KEY.test(k)))];
 }
 
+// How many routes the report lists, or undefined for one that does not say.
+export function routeCount(report: string | undefined): number | undefined {
+  try {
+    const { routes: listed, routesTotal } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    if (Number.isSafeInteger(routesTotal) && (routesTotal as number) > 0) return routesTotal as number;
+    return Array.isArray(listed) ? new Set(listed.map((x) => `${record(x).method} ${record(x).path}`)).size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The top of a report says how much of the app was looked at: no problem on no routes is not a good result.
+export const routesSaid = (n: number): string =>
+  n ? `It saw ${n} route${n === 1 ? '' : 's'} in the code, and there may be more that it can’t see.` : 'It saw no routes in the code, so if this app answers requests, none of them was checked.';
+
 // A served-dotfiles fix is meant to change its own routes' answers (to 404 or 403), so they are never compared.
 export const ownAnswers = (findings: Finding[]) => new Set(findings.filter((f) => OWN_ANSWER_CHANGES.has(f.rule)).flatMap((f) => f.routes ?? (KEY.test(f.file) ? [f.file] : [])));
 

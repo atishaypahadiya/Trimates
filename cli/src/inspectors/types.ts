@@ -53,6 +53,8 @@ export type InspectorResult = {
   located?: Located[];
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
+  // How many it lists, 0 included: routes is cut at what a fix run can compare.
+  routesSeen?: number;
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
