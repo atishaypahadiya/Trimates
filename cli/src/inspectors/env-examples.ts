@@ -36,7 +36,7 @@ const PLAIN = /^(?:development|production|staging|testing|preview|test|local|loc
 const GIVEN = /(?<![\w.-])([A-Za-z_][\w.-]*)["'`]?\s{0,8}[=:]\s{0,8}(?=(?:(["'`])((?:(?!\2).){4,4096})\2|([^\s"'`,;]{4,4096})))/g;
 
 // What a line gives to such a name, wherever on the line it is: in code, in JSON, beside others.
-function givenToSecrets(line: string): string[] {
+export function givenToSecrets(line: string): string[] {
   const out: string[] = [];
   const comment = /^\s*(?:#|\/\/)/.test(line);
   for (const m of line.matchAll(GIVEN)) {
@@ -55,7 +55,7 @@ const ordinary = (s: string) => s.length < 8 || /^[a-z]+$/.test(s) || PLAIN.test
 
 // The value whole, and the parts of a URL that can carry what is private: its password (from 4 characters),
 // user, host and query values.
-function partsOf(value: string, least = 8): string[] {
+export function partsOf(value: string, least = 8): string[] {
   const parts = value.length >= least ? [value] : [];
   let u: URL;
   try {

@@ -35,6 +35,7 @@ export const ERLANG: InspectorAdapter = {
   offline: true,
   readsSecrets: false,
   readsEnvExamples: true,
+  readsSecretSources: true,
   startsProcesses: false,
   scope: "Erlang's static checks only: it read the service's source and ran nothing, so no load was sent and no number was measured. A clean result is not a load test.",
   args: ({ target, out }) => [target, '--out', out],

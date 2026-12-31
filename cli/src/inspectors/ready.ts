@@ -32,6 +32,8 @@ function editOf(v: unknown): ReadyEdit | undefined {
   return isPath(e.file) && int(e.line, 1) && int(e.column, 1) && int(e.length, 0, MAX_EDIT_TEXT) && text(e.replace) ? { file: e.file, line: e.line, column: e.column, length: e.length, replace: e.replace, ...(was ? { was } : {}) } : undefined;
 }
 
+export const placeOf = (e: ReadyEdit): string => ('create' in e ? e.create : 'remove' in e ? e.remove : e.file);
+
 // All the words an edit holds, for whoever must see that none is a secret.
 export const textsOf = (edits: ReadyEdit[]): string[] => edits.flatMap((e) => ('create' in e ? [e.create, e.content] : 'remove' in e ? [e.remove] : [e.file, e.replace, e.was?.lines ?? '']));
 

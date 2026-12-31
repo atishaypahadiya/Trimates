@@ -306,3 +306,51 @@ describe("the fence's one exception to the env block, for Erlang alone", () => {
     for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
   });
 });
+
+describe('a source file closed only for the word secret in its path', () => {
+  const PROGRAM = "import { db } from './db';\nexport const rotate = (id) => db.query('select 1', [id]);\nexport const API_TOKEN = 'zq81mfk20slw93hf7';\n";
+  function project() {
+    const s = service();
+    mkdirSync(join(s.project, 'src', 'secrets'));
+    writeFileSync(join(s.project, 'src', 'secrets', 'rotate.js'), PROGRAM);
+    writeFileSync(join(s.project, 'src', 'secret-values.ts'), "export const SECRETS = { house: 'blue-Door-7' };\n");
+    writeFileSync(join(s.project, 'src', 'dressed-secret.ts'), `${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASC\n`);
+    writeFileSync(join(s.project, 'secrets.json'), '{"house":"red-Door-8"}\n');
+    return s;
+  }
+  const OPEN = ['src/secrets/rotate.js', 'src/secret-values.ts'];
+  const SHUT = ['src/dressed-secret.ts', 'secrets.json', '.env'];
+
+  it('is read by Erlang, and a key under its ending, a list of values in JSON and .env are not', async () => {
+    const s = project();
+    const fake = fakeErlang(temp('e'), { readFrom: [...OPEN, ...SHUT], report: erlangReport([]) });
+    const out = (await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
+    for (const f of OPEN) expect(out).toContain(`read ${f}: done`);
+    for (const f of SHUT) expect(out).toContain(`read ${f}: EPERM`);
+    const without = fakeErlang(temp('e'), { readFrom: OPEN, report: erlangReport([]) });
+    const shut = (await inspect({ adapter: { ...ERLANG, readsSecretSources: undefined }, path: without.program, target: s.project, env: { PATH: without.path }, home: s.home, trimatesHome: s.trimatesHome }).done).raw.join('\n');
+    for (const f of OPEN) expect(shut).toContain(`read ${f}: EPERM`);
+  });
+
+  it('gives no value back in what is printed, in a finding or beside one, and no line of its own', async () => {
+    const s = project();
+    const finding = (file: string) => ({ check: 'no-timeout', severity: 'warning' as const, file, line: 2, message: `a call with blue-Door-7 and zq81mfk20slw93hf7 in ${file}` });
+    const fake = fakeErlang(temp('e'), { printFrom: OPEN, report: erlangReport([finding(OPEN[0]!), finding('src/payments.js')]), exit: 1 });
+    const streamed: string[] = [];
+    const r = await inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: (l) => streamed.push(l) }).done;
+    expect(r.findings).toHaveLength(2);
+    for (const v of ['blue-Door-7', 'zq81mfk20slw93hf7']) expect(JSON.stringify(r) + streamed.join('\n')).not.toContain(v);
+    expect(r.findings[0]!.snippet).toBeUndefined();
+    expect(r.findings[0]!.file).toBe(OPEN[0]);
+  });
+
+  it('that changed while it ran leaves nothing of the run', async () => {
+    const s = project();
+    const fake = fakeErlang(temp('e'), { delayMs: 400, printFrom: OPEN, report: erlangReport([]) });
+    const inspection = inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome });
+    writeFileSync(join(s.project, OPEN[1]!), "export const SECRETS = { house: 'green-Door-9' };\n");
+    const r = await inspection.done;
+    expect(r).toMatchObject({ status: 'error', findings: [], raw: [] });
+    expect(JSON.stringify(r)).not.toContain('green-Door-9');
+  });
+});

@@ -56,6 +56,9 @@ export type Fence = {
   // Example env files it may read though every other env file stays refused, each by its own path: Erlang's
   // alone, chosen by suffix in src/inspectors/env-examples.ts, never a link. Its report names no value in them.
   envExamples?: string[];
+  // Source files closed only for the word "secret" in their path, and the folders of that name on the way to them, each by
+  // its own path (src/inspectors/secret-sources.ts).
+  sources?: string[];
   // No network at all, and no way round it through another app: no Apple events, no pasteboard.
   offline?: boolean;
   // As offline, but for connections out to this one port on this computer: the page an inspector of pages
@@ -164,7 +167,7 @@ export function fenceProfile(fence: Fence): string {
   const roots = [home, ...protect.filter((p) => p !== home && !p.startsWith(`${home}/`))];
   const names = roots.flatMap((root) => SECRET_PARTS.map((part) => ` (regex #"^${literal(root)}/(.*/)?${part}(/.*)?$")`)).join('');
   // Each file as named, not resolved: resolving would turn a link to .env into a rule that allows .env.
-  const examples = (fence.envExamples ?? []).map((p) => ` (literal ${quote(p)})`).join('');
+  const examples = [...(fence.envExamples ?? []), ...(fence.sources ?? [])].map((p) => ` (literal ${quote(p)})`).join('');
   // A hidden folder is not written in either: a file moved out of it could be read where it lands.
   const hidden = real(fence.hide ?? []);
   const guarded = [...new Set([...protect, ...hidden, ...asThemselves(fence.links ?? []).filter((l) => !protect.some((p) => l === p || l.startsWith(`${p}/`)))])];
