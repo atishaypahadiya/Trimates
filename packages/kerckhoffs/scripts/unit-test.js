@@ -853,7 +853,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     express.close();
     const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
     ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
-    ok("live: and a 404 that is the handler's own still does", p.findings.some((f) => f.check === 'unauthenticated-write' && f.where.endpoints.some((e) => e.route === '/orders/:id')) && on('unauthenticated-write', '/orders/:id')?.outcome === 'seen', JSON.stringify(p.probed));
+    ok("live: nor does a 404 of the handler's own: a guard that hides the route answers the same", !p.findings.some((f) => f.check === 'unauthenticated-write') && on('unauthenticated-write', '/orders/:id')?.outcome === 'unclear' && /a guard that hides the route/.test(on('unauthenticated-write', '/orders/:id')?.reason ?? ''), JSON.stringify(p.probed));
   }
   {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.

@@ -8,6 +8,8 @@ import { createApp } from './server/router.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const app = createApp();
 const USERS = [{ id: 'u-alice', email: 'alice@example.test', password: 'fixture-password-a' }, { id: 'u-bob', email: 'bob@example.test', password: 'fixture-password-b' }];
+const SERVICE_KEY = randomBytes(16).toString('hex');
+const SPACES = { garden: { name: 'Garden' } };
 const PRODUCTS = { mug: { id: 'mug', name: 'Mug', priceCents: 1200 }, tee: { id: 'tee', name: 'Tee', priceCents: 2400 } };
 const ORDERS = [{ id: 'o-alice-1', userId: 'u-alice', productId: 'mug', quantity: 1, totalCents: 1200, status: 'paid' }, { id: 'o-bob-1', userId: 'u-bob', productId: 'tee', quantity: 2, totalCents: 4800, status: 'paid' }];
 const SESSIONS = new Map();
@@ -113,12 +115,11 @@ app.post('/api/orders', requireUser, async (req, res) => {
 
 app.patch('/api/orders/:id', requireUser, async (req, res) => {
   const order = ORDERS.find((o) => o.id === req.params.id && o.userId === req.user.id);
-  if (!order) return res.json(404, { error: 'no such order' });
-  if (typeof req.body.note === 'string') order.note = req.body.note.slice(0, 200);
-  res.json(200, order);
+  if (order && typeof req.body.note === 'string') order.note = req.body.note.slice(0, 200);
+  res.json(200, { updated: order ? 1 : 0 });
 });
 
-app.delete('/api/addresses/:id', requireUser, async (req, res) => res.json(404, { error: 'no such address' }));
+app.delete('/api/addresses/:id', requireUser, async (req, res) => res.json(200, { deleted: 0 }));
 
 app.get('/api/products/:id', async (req, res) => {
   const product = PRODUCTS[req.params.id];
@@ -127,11 +128,20 @@ app.get('/api/products/:id', async (req, res) => {
 });
 
 app.delete('/api/products/:id', requireUser, async (req, res) => {
-  const product = PRODUCTS[req.params.id];
-  if (!product) return res.json(404, { error: 'no such product' });
+  const deleted = PRODUCTS[req.params.id] ? 1 : 0;
   delete PRODUCTS[req.params.id];
-  res.json(204, {});
+  res.json(200, { deleted });
 });
+
+// Told nothing but 404, a stranger does not learn that the route is there.
+const onlyOurServices = async (req, res, next) => (req.headers['x-service-key'] === SERVICE_KEY ? next() : res.json(404, { error: 'not found' }));
+app.delete('/api/service/users/:id', onlyOurServices, async (req, res) => res.json(200, { deleted: 0 }));
+
+const spaceOf = async (req, res, next) => (SPACES[req.params.space] ? next() : res.json(404, { error: 'no such space' }));
+app.delete('/api/spaces/:space/items/:id', spaceOf, requireUser, async (req, res) => res.json(200, { deleted: 0 }));
+// Open to everyone, and meant to be.
+app.post('/api/spaces/:space/join', async (req, res) => res.json(200, { joined: false }));
+app.delete('/api/coupons/:id', async (req, res) => res.json(200, { ok: false, error: 'sign in first' }));
 
 app.post('/api/preview', requireUser, async (req, res) => {
   let url;
