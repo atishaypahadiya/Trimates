@@ -37,6 +37,7 @@ import { heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
+import { atStake } from '../lib/stake.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
 import { gather } from '../lib/app/notes.js';
@@ -208,10 +209,13 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
 // What the project as a whole says of a report that its check could not know.
 function lower(root, findings) {
   const nobody = unused(root);
+  const stake = atStake(root);
   for (const f of findings) {
     if (f.severity === 'info' || f.detection.includes('live')) continue;
     const why = nobody(f);
     if (why) aside(f, why);
+    // csp-missing|<project>|...
+    else if (f.check === 'csp-missing' && !stake(f.fingerprint.split('|')[1])) aside(f, 'nobody was seen to sign in there, and nothing that its pages change or drive, so a script that got in would find little to take');
   }
   return together(findings);
 }

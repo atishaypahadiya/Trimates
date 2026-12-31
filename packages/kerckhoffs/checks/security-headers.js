@@ -68,6 +68,7 @@ function onPages(root, p) {
 function maybeSent(p, name, anchor) {
   const at = p.partly.find((h) => h.name === name);
   if (at && !p.off.has(name)) return `${at.file}:${at.line} sets one, and whether every answer gets it was not seen`;
+  if (name === 'content-security-policy' && anchor.sends && !p.anchors.some((a) => a.via === 'server' && !a.sends)) return `the server at ${anchor.file}:${anchor.line} ${anchor.sends}, and was seen to send no page`;
   if (anchor.local) return `the server at ${anchor.file}:${anchor.line} listens on this machine alone, so it is a tool of the project's own, or something stands in front of it that may set the header`;
   return null;
 }
@@ -101,6 +102,15 @@ export function run(root) {
 const partly = (h, p) => !!h.one || h.via === 'meta' && (p.documents ?? []).some((file) => !valuesOf(p, h.name).some((x) => x.via === 'meta' && x.file === file)) || h.via !== 'meta' && !!h.scope && !CATCH_ALL.test(h.scope) && !/\(\?!/.test(h.scope);
 const UNREAD = 'its value is put together as the server runs';
 
+// What another folder's server sends, for pages whose own folder has no server.
+function setBeside(projects, p) {
+  for (const q of projects) {
+    const h = q !== p && [...valuesOf(q, 'content-security-policy').filter((x) => x.via !== 'meta'), ...q.partly.filter((x) => x.name === 'content-security-policy')][0];
+    if (h) return `${h.file}:${h.line} sets one, and whether the server there sends these pages was not followed`;
+  }
+  return null;
+}
+
 function judge(root, projects, notes, tell) {
   // Fingerprints name the file and the rule's scope (its source pattern),
   // never a line, with an ordinal for repeats: stable while the file is edited.
@@ -131,7 +141,7 @@ function judge(root, projects, notes, tell) {
       if (off) push('csp-missing', p, 'none', off, `${name} serves HTML, and ${off.file}:${off.line} tells helmet() to send no Content-Security-Policy, which nothing else that was read sets for every page. With none, an injected script runs with the page's full power. Give helmet() a policy with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note);
       // The only server that was read is a test's: the page is what is left to
       // say it of, as it could carry a policy itself.
-      else if (p.tested && p.page) push('csp-missing', p, 'none', p.page, `${p.page.file} is a page with no Content-Security-Policy: it has none of its own, and nothing in ${name === 'The project' ? 'the project' : name} that was read sets one for it. With none, an injected script runs with the page's full power. Add a policy where the page is served, with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note, maybeSent(p, 'content-security-policy', p.page));
+      else if (p.tested && p.page) push('csp-missing', p, 'none', p.page, `${p.page.file} is a page with no Content-Security-Policy: it has none of its own, and nothing in ${name === 'The project' ? 'the project' : name} that was read sets one for it. With none, an injected script runs with the page's full power. Add a policy where the page is served, with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note, maybeSent(p, 'content-security-policy', p.page) ?? setBeside(projects, p));
     }
     if (!anchor) { if (p.html) notes.push(`${p.project}: no header configuration Kerckhoffs reads (vercel.json, netlify.toml, _headers, firebase.json hosting, next.config headers(), a server); headers not judged`); continue; }
     const where = `${anchor.file}:${anchor.line} (${anchor.via})`;
@@ -147,6 +157,8 @@ function judge(root, projects, notes, tell) {
       for (const h of header) {
         if (h.value === null) { unread('csp-missing', p, h, 'the Content-Security-Policy'); continue; }
         const d = csp(h.value);
+        // A sandbox in a meta tag is not heeded.
+        if (d.sandbox && !d.sandbox.some((v) => /^allow-scripts$/i.test(v)) && h.via !== 'meta' && proved({ check: 'csp-missing', file: h.file, line: h.line }, 'its sandbox lets no script run', { file: h.file, line: h.line })) continue;
         const objectNone = (d['object-src'] ?? (d['default-src'] ?? [])).includes("'none'");
         const base = d['base-uri'];
         const baseNone = !!base && base.every((v) => ["'none'", "'self'"].includes(v.toLowerCase()));
