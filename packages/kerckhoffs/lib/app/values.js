@@ -38,11 +38,24 @@ const placeOf = (list, n, wide) => {
   return -1;
 };
 const kept = (list, n) => { const i = placeOf(list, n, 2); return i < 0 ? undefined : list[i + 1]; };
-const keep = (list, n, v) => { const i = placeOf(list, n, 2); if (i < 0) list.push(n, v); else list[i + 1] = v; };
+// What a value holds or reaches can be asked again and is told the same, so past
+// this many values with such answers all of them go: on a large project they
+// took more room than what they are about. What was said of a value or a fact
+// stays, since it may have been written to since it was asked.
+const BOOKS = 200_000;
+let books = [];
+const booked = (a) => {
+  if (a.sought || a.found || a.near) return;
+  if (books.length >= BOOKS) { for (const b of books) { b.sought = null; b.found = null; b.near = null; } books = []; }
+  books.push(a);
+};
+// A list is made anew when it grows: push() leaves room for sixteen more, and
+// a large project has millions of these that hold one or two.
+const keep = (a, name, n, v) => { const list = a[name]; const i = placeOf(list, n, 2); if (i >= 0) list[i + 1] = v; else { if (name !== 'known') booked(a); a[name] = list ? [...list, n, v] : [n, v]; } };
 // What was found stands until something is written, so what it held goes when it
 // is found again.
 const foundIn = (a, n) => { const i = placeOf(a.found, n, 3); return i >= 0 && a.found[i + 1] === moves ? i : -1; };
-const find = (a, n, held) => { const list = a.found ??= []; const i = placeOf(list, n, 3); if (i < 0) list.push(n, moves, held); else { list[i + 1] = moves; list[i + 2] = held; } };
+const find = (a, n, held) => { const list = a.found; const i = placeOf(list, n, 3); if (i < 0) { booked(a); a.found = list ? [...list, n, moves, held] : [n, moves, held]; } else { list[i + 1] = moves; list[i + 2] = held; } };
 
 // A question of a value or a fact, answered once: the same facts stand at every
 // event of a trace, and a large project asks each of them millions of times.
@@ -50,12 +63,12 @@ let answers = 0;
 export function once(ask) {
   const n = answers++;
   return (v) => {
-    const known = about(v).known ??= [];
-    const i = placeOf(known, n, 2);
-    if (i >= 0) return known[i + 1];
+    const a = about(v);
+    const i = placeOf(a.known, n, 2);
+    if (i >= 0) return a.known[i + 1];
     const said = ask(v);
     // Asking may have asked this of the same value, and more besides.
-    keep(known, n, said);
+    keep(a, 'known', n, said);
     return said;
   };
 }
@@ -134,11 +147,14 @@ class Facts {
   constructor(up, f) { this.n = ++chains; this.up = up; this.f = f; this.length = up ? up.length + 1 : 0; this.keys = null; this.next = null; }
   *[Symbol.iterator]() { const all = []; for (let at = this; at.up; at = at.up) all.push(at.f); for (let i = all.length - 1; i >= 0; i--) yield all[i]; }
   has(key) {
+    // Gathered from the last place that was passed, and not from the one that
+    // is come to: a list that grows would otherwise have a set at every fact.
     let far = 0;
+    let from = this;
     for (let at = this; at.up;) {
-      if (at.keys) { if (at.keys.has(key)) return true; at = at.next; far = 0; continue; }
+      if (at.keys) { if (at.keys.has(key)) return true; at = at.next; from = at; far = 0; continue; }
       if (at.f.key === key) return true;
-      if (++far > 40) { at.gather(); continue; }
+      if (++far > 40) { from.gather(); at = from; continue; }
       at = at.up;
     }
     return false;
@@ -179,21 +195,34 @@ export const setUpAs = (on, t, name = null) => fact({ is: 'setup', key: `${on}:$
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();
+const UNASKED = Symbol('unasked');
 // voids: that neither way had anything to show is itself kept.
 export const keepEither = (kind, shows, voids = false) => {
   const at = kinds.size;
-  const answered = (all, f) => (at in all ? all[at] : (all[at] = shows(f)));
+  const answered = (all, start, f) => (all[start + at] === UNASKED ? (all[start + at] = shows(f)) : all[start + at]);
   kinds.set(kind, Object.assign((f) => {
     const of = f.eq?.find((v) => v.k !== 'c') ?? f.v ?? f.inst ?? f.eq?.[0];
-    if (f.is || !of) return answered(about(f).said ??= [], f);
-    // The same thing said of the same value, by a fact made anew. Most values
-    // have one fact said of them, and a Map for each would fill the memory.
-    const a = about(of);
-    if (a.said instanceof Map) { if (!a.said.has(f.key)) a.said.set(f.key, []); return answered(a.said.get(f.key), f); }
-    a.said ??= { key: f.key, all: [] };
-    if (a.said.key === f.key) return answered(a.said.all, f);
-    a.said = new Map([[a.said.key, a.said.all], [f.key, []]]);
-    return answered(a.said.get(f.key), f);
+    const a = about(f.is || !of ? f : of);
+    // The same thing said of the same value, by a fact made anew: the key, then
+    // an answer for each kind. Most values have few facts said of them, and a
+    // Map for each, or a list with room to grow, would fill the memory.
+    const wide = kinds.size + 1;
+    const unasked = () => new Array(wide - 1).fill(UNASKED);
+    if (a.said instanceof Map) { if (!a.said.has(f.key)) a.said.set(f.key, unasked()); return answered(a.said.get(f.key), 0, f); }
+    let i = placeOf(a.said, f.key, wide);
+    if (i < 0 && a.said?.length >= wide * 12) {
+      const many = new Map();
+      for (let q = 0; q < a.said.length; q += wide) many.set(a.said[q], a.said.slice(q + 1, q + wide));
+      a.said = many.set(f.key, unasked());
+      return answered(a.said.get(f.key), 0, f);
+    }
+    if (i < 0) { i = a.said?.length ?? 0; a.said = [...a.said ?? [], f.key, ...unasked()]; }
+    const list = a.said;
+    const said = answered(list, i + 1, f);
+    // Asking may have asked this value of more, and made the list anew.
+    if (a.said !== list && Array.isArray(a.said)) a.said[i + 1 + at] = said;
+    else if (a.said !== list) a.said.get(f.key)[at] = said;
+    return said;
   }, { voids }));
 };
 
@@ -444,8 +473,8 @@ export function reaches(f, stop = null) {
   let again = 0;
   let mine = 0;
   const none = (v) => (mine ? kept(about(v).sought, n) === mine : !!(answersOf(v, since)[no] & bit));
-  const setNone = (v) => { if (mine) keep(about(v).sought ??= [], n, mine); else answersOf(v, since)[no] |= bit; };
-  const unset = (v) => { if (mine) keep(about(v).sought ??= [], n, 0); else answersOf(v, since)[no] &= ~bit; };
+  const setNone = (v) => { if (mine) keep(about(v), 'sought', n, mine); else answersOf(v, since)[no] |= bit; };
+  const unset = (v) => { if (mine) keep(about(v), 'sought', n, 0); else answersOf(v, since)[no] &= ~bit; };
   const renew = () => { if (mine || ++again > OFTEN) mine++; else since = ++clean; };
   const look = (v) => {
     if (none(v)) return false;
@@ -597,19 +626,19 @@ export function walked(stop) {
     first(v, (w) => { all.push(w); w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
     const over = cut.times > before;
     cut.times = before;
-    if (held > ROOM) { for (const a of walks) keep(a.near, n, undefined); walks = []; held = 0; }
+    if (held > ROOM) { for (const a of walks) keep(a, 'near', n, undefined); walks = []; held = 0; }
     held += all.length;
     const a = about(v);
     walks.push(a);
     const had = { at: moves, n: 3, all, over };
-    keep(a.near ??= [], n, had);
+    keep(a, 'near', n, had);
     return had;
   };
   return (v, f) => {
     if (!v) return null;
     const a = about(v);
     let had = kept(a.near, n);
-    if (!had || had.at !== moves) { had = { at: moves, n: 0, all: null, over: false }; keep(a.near ??= [], n, had); }
+    if (!had || had.at !== moves) { had = { at: moves, n: 0, all: null, over: false }; keep(a, 'near', n, had); }
     if (!had.all) { if (++had.n < 3) return first(v, f, stop); had = walk(v); }
     for (const w of had.all) if (f(w)) return w;
     if (had.over) cut.times++;
@@ -656,7 +685,7 @@ export function seeks(f, stop = () => false, whether = false) {
     }
     if (hit) {
       for (; whether && way; way = way.up) stands(way.at, n, hit);
-    } else if (asked === mine) for (const w of seen) { keep(w.about.sought ??= [], n, mine); w.looked = era; if (w.props) w.props.looked = era; }
+    } else if (asked === mine) for (const w of seen) { keep(w.about, 'sought', n, mine); w.looked = era; if (w.props) w.props.looked = era; }
     return hit;
   };
   // first() gives up in a value too large, and so does this: a hit is only that
@@ -670,7 +699,7 @@ export function seeks(f, stop = () => false, whether = false) {
     const over = cut.times > before;
     // Given up on, it may be come to once what stands before it is less.
     if (whether && !hit) first(v, (w) => { w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
-    if (whether) keep(a.near ??= [], n, { at: moves, hit, over });
+    if (whether) keep(a, 'near', n, { at: moves, hit, over });
     return hit;
   };
   return (v) => {
