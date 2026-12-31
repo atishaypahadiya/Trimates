@@ -388,8 +388,18 @@
         "name": { "type": "string" },
         "file": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
-        "places": { "type": "integer", "minimum": 1 }
+        "places": { "type": "integer", "minimum": 1 },
+        "share": { "type": "integer", "minimum": 1, "description": "How many of the finding's cases this cause covers, when there are others." },
+        "others": { "type": "integer", "minimum": 1, "description": "How many other causes there are." }
       }
+    },
+    "head": {
+      "type": "string",
+      "description": "On a finding about a whole app: the finding in one sentence of at most twelve words, which its message begins with."
+    },
+    "below": {
+      "enum": [true],
+      "description": "On a finding about a whole app: it stands below the ten that are told."
     },
     "change": {
       "type": "string",

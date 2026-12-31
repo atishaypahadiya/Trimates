@@ -78,7 +78,7 @@ export function openSource(root) {
   const placed = (d) => { const line = lineOf(d.text, d.at); return { file: d.file, line, reason: reasonAt(d.text, line) }; };
 
   // Every quoted text that may hold a class list, by the classes in it. What a template works out is left out of it.
-  const holding = new Map();
+  const holding = new Map(), filesWith = new Map();
   for (const { file, text, style } of files) {
     if (style) continue;
     for (const q of [/"((?:[^"\\]|\\.)*)"/g, /'((?:[^'\\\n]|\\.)*)'/g, /`((?:[^`\\]|\\.)*)`/g]) {
@@ -87,14 +87,29 @@ export function openSource(root) {
         const tokens = [...new Set(m[1].replace(/\$\{[^}]*\}|<%[\s\S]*?%>|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g, ' ').split(/\s+/).filter(Boolean))];
         if (!tokens.length || tokens.length > 80 || !tokens.every((t) => /^[^"'`{}<>;=?]+$/.test(t))) continue;
         const l = { file, text, at: m.index, tokens };
+        const whole = [...tokens].sort().join(' ');
+        if (!filesWith.has(whole)) filesWith.set(whole, new Set());
+        filesWith.get(whole).add(file);
         for (const t of tokens) { if (!holding.has(t)) holding.set(t, []); holding.get(t).push(l); }
       }
     }
   }
 
+  // Which files a page was made from, told by the class lists and ids that only one file holds.
+  const shownBy = new Map();
+  const made = (page) => { const all = page === undefined ? [...shownBy.values()] : [shownBy.get(page) ?? new Map()]; return (file) => all.reduce((n, m) => n + (m.get(file) ?? 0), 0); };
+
   const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
   return {
     files: files.length,
+    see(page, lists, ids = []) {
+      const on = shownBy.get(page) ?? new Map();
+      shownBy.set(page, on);
+      for (const whole of new Set([...lists.map((l) => [...new Set(l.split(' '))].sort().join(' ')), ...ids])) {
+        const held = filesWith.get(whole);
+        if (held?.size === 1) { const [file] = held; on.set(file, (on.get(file) ?? 0) + 1); }
+      }
+    },
     // The rule with this selector that sets the property, or that brings it in with @apply.
     rule(selector, props) {
       const want = clean(selector).split(/\s*,\s*/);
@@ -117,14 +132,17 @@ export function openSource(root) {
       return at;
     },
     // The text in the code that holds a class of an element and nothing the element does not have. places: how many
-    // hold as much of it, so more than one means the class list is written out again and again.
-    classes(list, token = null) {
+    // hold as much of it, so more than one means the class list is written out again and again. Of those, the ones in
+    // the files the page was made from; else in the files of any page read; else all.
+    classes(list, token = null, page = undefined) {
       const has = new Set(list.split(' ').filter(Boolean));
       const near = token ? holding.get(token) ?? [] : [...new Set([...has].flatMap((t) => holding.get(t) ?? []))];
       const fit = near.filter((l) => l.tokens.every((t) => has.has(t)) && (l.tokens.length > 1 || has.size === 1 || token));
       if (!fit.length) return null;
-      const most = Math.max(...fit.map((l) => l.tokens.length)), best = fit.filter((l) => l.tokens.length === most);
-      return { ...placed(best[0]), places: best.length };
+      const longest = (ls) => { const most = Math.max(...ls.map((l) => l.tokens.length)); return ls.filter((l) => l.tokens.length === most); };
+      const shown = [made(page), made()].map((of) => longest(fit.filter((l) => of(l.file) && l.tokens.length > 1)).sort((a, b) => of(b.file) - of(a.file))).find((ls) => ls.length) ?? longest(fit);
+      const sites = shown.map((l) => { const { file, line } = placed(l); return { file, line }; });
+      return { ...placed(shown[0]), places: sites.length, sites };
     },
   };
 }

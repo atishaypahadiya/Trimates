@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Groups</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="built.css">
 </head>
 <body>
 <nav><a href="index.html">People</a> <a href="groups.html">Groups</a> <a href="settings.html">Settings</a> <a href="apps.json">Export</a></nav>
 <header><button class="btn btn-small">Add person</button></header>
+<header class="row"><select class="lang" aria-label="Language"><option>English</option></select><button class="btn">Alerts</button></header>
 <main>
 <h1>Groups</h1>
 <div class="find"><input class="field" type="search" aria-label="Find" placeholder="Name"></div>
+<div class="days"><button class="day">1</button><button class="day">2</button><button class="day">3</button><button class="day">4</button><button class="day">5</button><button class="day">6</button><button class="day">7</button><button class="day">8</button><button class="day">9</button><button class="day">10</button><button class="day">11</button><button class="day">12</button><button class="day">13</button><button class="day">14</button></div>
 <form class="stack">
 <div class="pair">
 <div><label class="label" for="g1">Group name</label><input class="field" id="g1" name="group"><p class="soft">Members see it.</p></div>
@@ -23,5 +26,6 @@
 <div class="row"><button class="btn btn-map">Centre map</button></div>
 <div class="row"><button class="btn">Merge</button><button class="btn">Archive</button><button class="btn btn-line">Rename</button></div>
 </main>
+<footer class="faint row"><a href="index.html">About</a><a href="index.html">Terms of use</a></footer>
 </body>
 </html>

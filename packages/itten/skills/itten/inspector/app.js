@@ -31,7 +31,10 @@ const upper = (s) => s[0].toUpperCase() + s.slice(1);
 const by = (xs, key) => { const m = new Map(); for (const x of xs) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
 const uniq = (xs, key) => [...new Map(xs.map((x) => [key(x), x])).values()];
 const most = (xs, key) => [...by(xs, key)].sort((a, b) => b[1].length - a[1].length)[0]?.[0];
-const pagesOf = (xs) => [...new Set(xs.map((x) => x.page))].sort();
+const pagesOf = (xs) => [...new Set(xs.flatMap((x) => x.on ?? [x.page]))].sort();
+// An id says nothing to a reader, so it is left out of a sentence. The report's fields keep it.
+export const short = (text) => text.replace(/([/=])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{7,}|(?=\w*\d)(?=\w*[a-z])\w{18,})(?![\w-])/gi, '$1…');
+const shortly = (paths) => and([...new Set(paths.map(short))]);
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
 // ------------------------------------------------------- what sets a value
@@ -53,7 +56,7 @@ function winner(rules, inline, props) {
 }
 
 // The declaration that gives an element a value: { selector, value, inherited }, or null for the browser's own.
-async function whyOf(src, sel, prop, cache) {
+async function whyOf(src, sel, prop, cache, classesUp) {
   const { root } = await src.cdp.send('DOM.getDocument', { depth: 0 });
   const { nodeId } = await src.cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel }).catch(() => ({ nodeId: 0 }));
   if (!nodeId) return null;
@@ -61,10 +64,13 @@ async function whyOf(src, sel, prop, cache) {
   const m = cache.get(sel);
   if (!m) return null;
   const own = winner(m.matchedCSSRules ?? [], m.inlineStyle, setters(prop));
-  if (own || !INHERITED.has(prop)) return own && { ...own, prop };
-  for (const up of m.inherited ?? []) {
+  const passes = (w) => /^(inherit|unset|revert|revert-layer|currentcolor|1em|100%)$/i.test(w.value.trim());
+  if (own && !(INHERITED.has(prop) && passes(own))) return { ...own, prop };
+  // The browser's own rule, as it has for a field's font or a link's colour, comes before what the parents have.
+  if (!INHERITED.has(prop) || (!own && (m.matchedCSSRules ?? []).some((r) => r.rule.origin === 'user-agent' && r.rule.style.cssProperties.some((p) => setters(prop).includes(p.name))))) return null;
+  for (const [i, up] of (m.inherited ?? []).entries()) {
     const w = winner(up.matchedCSSRules ?? [], up.inlineStyle, setters(prop));
-    if (w) return { ...w, prop, inherited: true };
+    if (w && !passes(w)) return { ...w, prop, inherited: true, classes: await classesUp(i + 1) };
   }
   return null;
 }
@@ -76,9 +82,9 @@ const classIn = (selector) => {
 };
 
 // The cause of a value: the token, the rule or the class list to change, and where it is written.
-export function causeOf(code, why, prop, classes = '') {
+export function causeOf(code, why, prop, classes = '', page = undefined) {
   prop = why?.prop ?? prop;
-  if (!why) { const at = classes ? code?.classes(classes) : null; return { kind: 'none', name: `the browser's own ${prop}`, ...at }; }
+  if (!why) { const at = classes ? code?.classes(classes, null, page) : null; return { kind: 'none', name: `the browser's own ${prop}`, ...at }; }
   if (why.selector === null) return { kind: 'style', name: 'a style attribute' };
   const token = prop === 'color' ? /var\(\s*(--[\w-]+)/.exec(why.value)?.[1] : null;
   if (token && !/^--tw-/.test(token)) {
@@ -88,21 +94,12 @@ export function causeOf(code, why, prop, classes = '') {
   const at = code?.rule(why.selector, setters(prop));
   if (at) return { kind: 'rule', name: why.selector, ...at };
   const cls = classIn(why.selector);
-  const held = cls && code ? code.classes(why.inherited ? '' : classes, cls) : null;
+  const held = cls && code ? code.classes(why.inherited ? why.classes ?? '' : classes, cls, page) : null;
   return cls ? { kind: 'class', name: cls, ...held } : { kind: 'rule', name: why.selector };
 }
 const placeText = (c) => (c?.file ? `${c.file}:${c.line}` : '');
-export function causeText(c) {
-  if (!c) return '';
-  const at = placeText(c);
-  if (c.kind === 'token') return `The colour is ${c.name}${at ? `, set in ${at}` : ''}.`;
-  if (c.kind === 'rule') return `The rule ${c.name}${at ? ` in ${at}` : ''} sets it.`;
-  if (c.kind === 'style') return 'A style attribute on the element sets it.';
-  if (c.kind === 'none') return at ? `No rule of the app sets it; the element is written in ${at}.` : 'No rule of the app sets it, so it is the browser\'s own.';
-  if (!at) return `The class ${c.name} sets it.`;
-  return c.places > 1 ? `The class ${c.name} sets it, written out at ${c.places} places with no shared source, ${at} first.` : `The class ${c.name} sets it, in ${at}.`;
-}
-const causeKey = (c) => (c ? `${c.kind}|${c.file ? placeText(c) : c.name}` : '');
+// Where to change it, for a reader. What sets it, and how often it is written out, is the report's to keep.
+const placeSaid = (c) => (!c?.file ? '' : `${c.kind === 'none' ? 'Written' : 'Set'} in ${placeText(c)}${c.others ? (c.share * 2 > c.total ? ', most of them' : ', the largest part') : ''}.`);
 
 // ------------------------------------------------------------- one page
 const CHROMA = 40;
@@ -152,7 +149,8 @@ async function readPage(browser, url, width) {
     if (/[/+]json\b/.test(got.type)) return { ...got, raw: true };
     const facts = await within(TIMEOUTS.check * 1000, `measuring ${url}`, () => page.evaluate(measures));
     const src = await attach(page), cache = new Map();
-    const why = (sel, prop) => whyOf(src, sel, prop, cache);
+    const above = (sel) => (n) => page.evaluate(([s, k]) => { let e = document.querySelector(s); while (e && k-- > 0) e = e.parentElement; return (e?.getAttribute('class') || '').replace(/\s+/g, ' ').trim(); }, [sel, n]);
+    const why = (sel, prop) => whyOf(src, sel, prop, cache, above(sel));
     await within(TIMEOUTS.check * 1000, `reading the rules of ${url}`, async () => {
       for (const c of facts.controls) {
         if (c.kind === 'checkbox') { if (!c.own && !c.accent) c.why = { color: await why(c.sel, 'color') }; continue; }
@@ -191,18 +189,26 @@ export function sizes(list) {
 const listed = (got) => and([...got].sort((a, b) => a.value - b.value).map((g) => `${g.value} (${g.count})`));
 
 export function judge(pages, code = null) {
+  // By what a person using the app feels first: what stops them, what they cannot read, what looks missed.
   const found = [];
-  const say = (check, rank, f) => found.push({ check, rank, severity: 'warning', ...f });
+  const say = (check, rank, f) => found.push({ check, rank, severity: 'warning', ...f, message: [f.head, f.message.trim(), placeSaid(f.cause)].filter(Boolean).join(' ') });
   const all = (key, width = null) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts[key].map((x) => ({ ...x, page: p.path, width: p.width, facts: p.facts })));
-  const where = (xs) => { const n = pagesOf(xs).length; return n === 1 ? `on ${pagesOf(xs)[0]}` : `on ${n} pages`; };
+  const where = (xs) => { const n = pagesOf(xs).length; return n === 1 ? `on ${short(pagesOf(xs)[0])}` : `on ${n} pages`; };
+  if (code) for (const p of pages) if (p.facts) code.see(p.path, p.facts.lists, p.facts.ids);
   // The same button in every row of a list, or in the header of every page, is one button.
   const one = (c) => [c.kind, c.region, c.classes, c.text.replace(/\d+/g, '#') || c.name].join('|');
+  // What is in the header, the footer or the menu is there once for the app; in the page itself, once a page.
+  const place = (x) => (/^(header|footer|nav|aside)$/.test(x.region) ? x.region : x.page);
+  // Each once, by its key, with every page it is on.
+  const once = (xs, key) => [...by(xs, (x) => `${place(x)}|${key(x)}`).values()].map((same) => ({ ...same[0], on: pagesOf(same) }));
+  // The cause that covers most of them. One class is one cause, however many places write it out.
   const mainCause = (xs, prop, why) => {
-    const each = xs.map((x) => causeOf(code, why(x), prop, x.classes));
-    const groups = [...by(each, causeKey).values()].sort((a, b) => b.length - a.length);
-    return { cause: groups[0]?.[0], share: groups[0]?.length ?? 0, kinds: groups.length };
+    const groups = [...by(xs.map((x) => causeOf(code, why(x), prop, x.classes, x.page)), (c) => `${c.kind}|${c.name}`).values()].sort((a, b) => b.length - a.length);
+    const main = groups[0] ?? [], sites = [...by(main.flatMap((c) => c.sites ?? []), placeText)].sort((a, b) => b[1].length - a[1].length);
+    return { cause: main[0] && { ...main[0], ...(groups.length > 1 ? { share: main.length, total: xs.length, others: groups.length - 1 } : {}), ...(sites.length ? { ...sites[0][1][0], places: sites.length } : {}) } };
   };
-  const causes = ({ cause, kinds }) => `${causeText(cause)}${kinds > 1 ? ` ${plural(kinds - 1, 'other place')} set${kinds === 2 ? 's' : ''} the rest.` : ''}`;
+  // A few of the words on it, so a head stays one short sentence. Without words, what it is.
+  const called = (text, or, n = 2) => { const w = (text || '').replace(/["…]/g, '').trim().split(/\s+/).filter(Boolean); return w.length ? `"${w.slice(0, n).join(' ').slice(0, 28)}${w.length > n || w.join(' ').length > 28 ? '…' : ''}"` : or; };
   const elements = (xs) => uniq(xs, (x) => x.page + x.sel).slice(0, 8).map((x) => ({ sel: x.sel, label: `${x.tag ?? 'element'}${x.classes ? '.' + x.classes.split(' ')[0] : ''}`, ...(x.text ? { text: x.text } : {}) }));
 
   // --- a link of the app that answers data
@@ -210,54 +216,59 @@ export function judge(pages, code = null) {
   for (const p of uniq(pages.filter((x) => x.raw), (x) => x.path)) {
     const from = links.filter((l) => l.to === p.path && !l.download && !/\.json($|\?)/.test(l.to));
     if (!from.length) continue;
-    say('raw-answer', 100, { severity: 'error', count: 1, pages: pagesOf(from), key: p.path, elements: [], at: p.path,
-      message: `The link ${quoted(from.map((l) => l.text), 1) || p.path} opens ${p.path}, which answers with raw JSON${p.status >= 400 ? ` and status ${p.status}` : ''}. A person who follows it, or reloads that page, sees code on a white page.`,
-      change: `Let ${p.path} answer with the page.` });
+    say('raw-answer', 100, { head: `The link ${called(from[0].text, 'in your menu')} opens raw data, not a page.`, severity: 'error', count: 1, pages: pagesOf(from), key: p.path, elements: [], at: p.path,
+      message: `The address ${short(p.path)} answers with raw JSON${p.status >= 400 ? ` and status ${p.status}` : ''}. A person who follows it, or reloads that page, sees code on a white page.`,
+      change: `Let ${short(p.path)} answer with the page.` });
   }
 
   // --- fields the phone zooms into
-  const fields = uniq(all('controls', PHONE).filter((c) => /field|select|text area/.test(c.kind) && !c.disabled), (c) => c.page + one(c) + c.name);
+  const fields = once(all('controls', PHONE).filter((c) => /field|select|text area/.test(c.kind) && !c.disabled), (c) => one(c) + c.name);
   const small = fields.filter((c) => c.font < IOS_ZOOMS_UNDER && !c.facts.zoomHeld);
   if (small.length) {
     const m = mainCause(small, 'font-size', (c) => c.why?.font), got = [...by(small, (c) => c.font)].sort((a, b) => b[1].length - a[1].length);
-    say('field-text-phone', 90, { count: small.length, pages: pagesOf(small), elements: elements(small), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: got[0][0], scale: [IOS_ZOOMS_UNDER] },
-      message: `${small.length === fields.length ? `All ${plural(fields.length, 'field')}` : `${small.length} of ${plural(fields.length, 'field')}`} on the phone ${small.length === 1 ? 'has' : 'have'} text of ${and(got.map(([v]) => `${v}`))} px, ${where(small)}. An iPhone zooms the page in at every tap on a field under 16 px. ${causes(m)}`,
+    say('field-text-phone', 90, { head: `Tapping ${small.length === fields.length ? 'any field' : `a field like ${called(small[0].name, 'the first')}`} on an iPhone zooms the page in.`, count: small.length, pages: pagesOf(small), elements: elements(small), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: got[0][0], scale: [IOS_ZOOMS_UNDER] },
+      message: `${small.length === fields.length ? `All ${plural(fields.length, 'field')}` : `${small.length} of ${plural(fields.length, 'field')}`} on the phone ${small.length === 1 ? 'has' : 'have'} text of ${and(got.map(([v]) => `${v}`))} px, ${where(small)}. An iPhone does it for every field under 16 px.`,
       change: 'Set the text of fields to 16 px on touch screens.' });
   }
 
   // --- labels joined to nothing
-  const loose = uniq(all('labels').filter((l) => !l.joined && l.field !== null), (l) => l.page + l.text);
+  const loose = once(all('labels').filter((l) => !l.joined && l.field !== null), (l) => l.text);
   if (loose.length) {
-    say('label-loose', 85, { count: loose.length, pages: pagesOf(loose), elements: elements(loose),
-      message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A tap on the label does nothing, and a screen reader gives the field no name.`,
+    say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, pages: pagesOf(loose), elements: elements(loose),
+      message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
       change: 'Give each field an id and its label a for with the same id.' });
   }
 
   // --- a control inside a control
-  const nested = uniq(all('nested'), (n) => n.page + n.outer + n.text);
+  const nested = once(all('nested'), (n) => n.outer + n.text);
   if (nested.length) {
     const kinds = by(nested, (n) => `a ${n.inner === 'a' ? 'link' : n.inner} inside a ${n.outer === 'a' ? 'link' : n.outer}`), [kind] = [...kinds].sort((a, b) => b[1].length - a[1].length)[0];
-    say('nested-control', 80, { count: nested.length, pages: pagesOf(nested), elements: elements(nested),
+    say('nested-control', 60, { head: `${called(nested[0].text, 'One control')} is one control inside another.`, count: nested.length, pages: pagesOf(nested), elements: elements(nested),
       message: `${upper(kind)}, ${plural(nested.length, 'time')} ${where(nested)}: ${quoted(nested.map((n) => n.text))}. The Tab key stops twice for one action, and a screen reader reads two controls.`,
       change: 'Keep the outer one and give it the look of the inner one.' });
   }
 
-  // --- faint text, one colour at a time
-  const texts = uniq(all('texts').filter((t) => t.contrast), (t) => t.page + t.classes + t.text + t.colour);
+  // --- faint text: every gray in one line, the most used first; words on a colour, or in one, in another
+  const texts = once(all('texts').filter((t) => t.contrast), (t) => t.classes + t.text + t.colour);
   const passing = [...by(texts.filter((t) => t.contrast >= 4.5), (t) => t.colour.join()).values()].filter((xs) => xs.length > 1);
-  for (const xs of by(texts.filter((t) => t.why !== undefined && t.contrast < (t.large ? 3 : 4.45)), (t) => t.colour.join()).values()) {
-    const words = new Set(xs.map((t) => t.text)).size, worst = Math.min(...xs.map((t) => t.contrast)), under = xs[0].under;
+  const named = (c) => `${hex(c)}${c[3] < 1 ? ` at ${Math.round(c[3] * 100)}%` : ''}`;
+  const faint = texts.filter((t) => t.why !== undefined && t.contrast < (t.large ? 3 : 4.45));
+  const tinted = (t) => chroma(t.colour) > CHROMA || chroma(t.under) > CHROMA;
+  for (const [check, lot] of [['faint-text', faint.filter((t) => !tinted(t))], ['faint-colour', faint.filter(tinted)]]) {
+    if (!lot.length) continue;
+    const told = [...by(lot, (t) => t.colour.join() + (check === 'faint-colour' ? t.under.join() : '')).values()].map((xs) => ({ xs, worst: Math.min(...xs.map((t) => t.contrast)), ground: most(xs, (t) => t.under.join()).split(',').map(Number), main: mainCause(xs, 'color', (t) => t.why), widget: xs.every((t) => t.widget) })).sort((a, b) => a.widget - b.widget || b.xs.length - a.xs.length || a.worst - b.worst);
+    const [first, ...rest] = told, { xs, worst, ground, main } = first, colour = xs[0].colour;
     const sizesOf = [...new Set(xs.map((t) => t.size))].sort((a, b) => a - b);
-    const m = mainCause(xs, 'color', (t) => t.why), colour = hex(xs[0].colour), alpha = xs[0].colour[3];
-    const next = passing.map((ys) => ({ c: ys[0].colour, n: ys.length, r: ratio(blend(ys[0].colour, ys[0].colour[3], under), under) })).filter((y) => y.r >= 4.5 && chroma(y.c) <= CHROMA + 20).sort((a, b) => a.r - b.r)[0];
-    const name = (c) => `${hex(c)}${c[3] < 1 ? ` at ${Math.round(c[3] * 100)}%` : ''}`;
-    say('faint-text', 60 + Math.min(18, 4 * Math.log2(words)), { count: xs.length, pages: pagesOf(xs), elements: elements(xs), cause: m.cause, key: `${colour}|${alpha}`, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
-      message: `One ${chroma(xs[0].colour) > CHROMA ? 'colour' : 'gray'}, ${name(xs[0].colour)}, is too faint to read ${plural(xs.length, 'time')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1 on ${hex(most(xs, (t) => t.under.join()).split(',').map(Number))}, where text needs 4.5:1. ${causes(m)}`,
-      change: next ? `Your ${name(next.c)}, used ${plural(next.n, 'time')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.' });
+    const next = passing.map((ys) => ({ c: ys[0].colour, n: ys.length, r: ratio(blend(ys[0].colour, ys[0].colour[3], ground), ground) })).filter((y) => y.r >= 4.5 && chroma(y.c) <= CHROMA + 20).sort((a, b) => a.r - b.r)[0];
+    const pair = (t) => (check === 'faint-colour' ? `${named(t.xs[0].colour)} on ${hex(t.ground)}` : named(t.xs[0].colour));
+    const others = rest.slice(0, 4).map((t) => `${pair(t)} (${t.xs.length}, ${where(t.xs)}, ${t.worst}:1)`);
+    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
+      message: `${check === 'faint-text' ? `The gray ${named(colour)}` : `${pair(first)}`} is in ${plural(xs.length, 'text')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1${check === 'faint-text' ? ` on ${hex(ground)}` : ''}, where text needs 4.5:1.${others.length ? ` Also too faint: ${and(others)}${rest.length > 4 ? `, and ${rest.length - 4} more` : ''}.` : ''}`,
+      change: next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.' });
   }
 
   // --- button heights
-  const plain = all('controls', DESK).filter((c) => c.kind === 'button' && c.boxed && !c.listed && !c.card && !c.icon && c.lines === 1 && c.h <= 64);
+  const plain = all('controls', DESK).filter((c) => c.kind === 'button' && c.boxed && !c.listed && !c.card && !c.icon && !c.cell && c.lines === 1 && c.h <= 64);
   const buttons = uniq(plain, one);
   const edges = (c) => c.border[0] + c.border[2], bare = (c) => Math.round((c.h - edges(c)) * 10) / 10;
   // The same button with and without a line round it: the line's width is the whole difference.
@@ -267,8 +278,9 @@ export function judge(pages, code = null) {
   if (pairs.length) {
     const ordered = pairs.sort((a, b) => a.bare - b.bare), high = ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).flatMap(([, xs]) => xs)), low = ordered.flatMap((p) => p.hs.filter(([h]) => h === p.bare).flatMap(([, xs]) => xs));
     const m = mainCause(low.length ? low : high, 'height', (c) => c.why?.height);
-    say('button-border', 74, { count: high.length, pages: pagesOf(plain.filter((c) => high.some((h) => one(h) === one(c)))), elements: elements(high), cause: m.cause?.places > 1 ? undefined : m.cause, shown: { kind: 'page', what: 'height', value: ordered[0].hs.at(-1)[0], scale: [ordered[0].hs[0][0]] },
-      message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}. ${causes(m)}`,
+    const gaps = [...new Set(ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).map(([h]) => Math.round((h - p.bare) * 10) / 10)))];
+    say('button-border', 62, { head: `Your outlined buttons stand ${gaps.length === 1 ? `${gaps[0]} px` : 'a little'} taller than the rest.`, count: high.length, pages: pagesOf(plain.filter((c) => high.some((h) => one(h) === one(c)))), elements: elements(high), cause: m.cause, shown: { kind: 'page', what: 'height', value: ordered[0].hs.at(-1)[0], scale: [ordered[0].hs[0][0]] },
+      message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}.`,
       change: 'Give the buttons without an outline a transparent one of the same width.' });
   }
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));
@@ -277,8 +289,8 @@ export function judge(pages, code = null) {
   const strayHeights = new Set(strayed.map((g) => g.value));
   if (strayed.length) {
     const xs = strayed.flatMap((g) => g.items), m = mainCause(xs, 'height', (c) => c.why?.height), raw = sizes(buttons.map((c) => ({ size: c.h }))), top = measured[0];
-    say('button-height', 72, { count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
-      message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(strayed.length, 'stray'))}: ${and(strayed.map((g) => `${g.value} ${quoted(g.items.map((c) => c.text || c.name), 2)}, next to your ${g.stray}`))}. ${causes(m)}`,
+    say('button-height', 61, { head: `Your buttons come in ${plural(raw.length, 'height')}, mostly ${top.value} px.`, count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
+      message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(strayed.length, 'stray'))}: ${and(strayed.map((g) => `${g.value} ${quoted(g.items.map((c) => c.text || c.name), 2)}, next to your ${g.stray}`))}.`,
       change: `Bring ${strayed.length === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.` });
   }
 
@@ -291,8 +303,8 @@ export function judge(pages, code = null) {
   }
   if (twins.length) {
     const xs = twins.flatMap((t) => t.hs.slice(1).flatMap(([, ps]) => ps.map((p) => p.c)));
-    say('button-twins', 50, { count: twins.length, pages: pagesOf(twins.flatMap((t) => t.hs.flatMap(([, ps]) => ps))), elements: elements(xs), cause: mainCause(xs, 'height', (c) => c.why?.height).cause, shown: { kind: 'page', what: 'height', value: twins[0].hs[1][0], scale: [twins[0].hs[0][0]] },
-      message: `The same button has another size on another page: ${and(twins.slice(0, 3).map((t) => `"${t.text}" is ${and(t.hs.map(([h, ps]) => `${h} px on ${ps[0].page}`))}`))}.`,
+    say('button-twins', 50, { head: `${called(twins[0].text)} is not the same size on every page.`, count: twins.length, pages: pagesOf(twins.flatMap((t) => t.hs.flatMap(([, ps]) => ps))), elements: elements(xs), cause: mainCause(xs, 'height', (c) => c.why?.height).cause, shown: { kind: 'page', what: 'height', value: twins[0].hs[1][0], scale: [twins[0].hs[0][0]] },
+      message: `The same button has another size on another page: ${and(twins.slice(0, 3).map((t) => `"${t.text}" is ${and(t.hs.map(([h, ps]) => `${h} px on ${short(ps[0].page)}`))}`))}.`,
       change: 'Use one size for one action.' });
   }
 
@@ -302,31 +314,33 @@ export function judge(pages, code = null) {
     .filter((r) => r.a.kind !== 'button' || r.b.kind !== 'button' || !(bordered(r.a.h, r.b.h) || strayHeights.has(same(r.a.h)) || strayHeights.has(same(r.b.h))));
   const used = by(uniq(all('controls').filter((c) => c.boxed && c.kind !== 'checkbox'), one), (c) => `${c.kind}|${c.h}`);
   const uses = (c) => used.get(`${c.kind}|${c.h}`)?.length ?? 0;
-  const misses = uniq(beside, (r) => [r.page, r.a.kind, r.a.classes, r.a.text, r.b.kind, r.b.classes, r.b.text].join('|')).map((r) => { const [off, kept] = uses(r.a) < uses(r.b) ? [r.a, r.b] : [r.b, r.a]; return { ...r, off, kept, cause: causeOf(code, off.why?.height, 'height', off.classes) }; })
+  const pairOf = (r) => [r.a.kind, r.a.classes, r.a.text || r.a.name, r.b.kind, r.b.classes, r.b.text || r.b.name].join('|');
+  const misses = once(beside.map((r) => ({ ...r, region: r.a.region })), pairOf).map((r) => { const [off, kept] = uses(r.a) < uses(r.b) ? [r.a, r.b] : [r.b, r.a]; return { ...r, off, kept, cause: causeOf(code, off.why?.height, 'height', off.classes, r.page) }; })
     .filter((r) => !r.cause.reason);
-  for (const xs of by(misses, (r) => `${r.off.kind}|${causeKey(r.cause)}`).values()) {
-    const kinds = [...by(xs, (r) => `a ${r.off.kind} of ${r.off.h} px beside a ${r.kept.kind} of ${r.kept.h}`).keys()];
-    say('row-height', 66 + Math.min(5, xs.length), { count: xs.length, pages: pagesOf(xs), elements: elements(xs.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: xs[0].cause, key: causeKey(xs[0].cause), shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
-      message: `${upper(and(kinds.slice(0, 3)))}, in ${plural(xs.length, 'row')} ${where(xs)}. Side by side, their edges miss each other. ${causeText(xs[0].cause)}`,
-      change: `Make both ${xs[0].kept.h} px.` });
+  if (misses.length) {
+    const kinds = [...by(misses, (r) => `${r.off.kind}|${r.off.h}|${r.kept.kind}|${r.kept.h}`).values()].map((xs) => ({ xs })).sort((a, b) => pagesOf(b.xs).length - pagesOf(a.xs).length || b.xs.length - a.xs.length);
+    const [{ xs }] = kinds, main = mainCause(xs.map((r) => ({ ...r.off, page: r.page })), 'height', (c) => c.why?.height);
+    say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
+      message: `${upper(and(kinds.slice(0, 4).map((k) => `a ${k.xs[0].off.kind} of ${k.xs[0].off.h} px beside a ${k.xs[0].kept.kind} of ${k.xs[0].kept.h}, ${where(k.xs)}${k.xs.length > 1 ? ` in ${k.xs.length} rows` : ''}`)))}${kinds.length > 4 ? `, and ${kinds.length - 4} more pairs` : ''}. Side by side, their edges miss each other.`,
+      change: 'Give both of a pair one height.' });
   }
 
   // --- two fields in one row, one lower than the other
   const steps = uniq(pages.filter((p) => p.facts).flatMap((p) => p.facts.offsets.map((o) => ({ ...o, page: p.path, width: p.width, names: [o.a, o.b].map((i) => p.facts.controls[i].name) }))).filter((o) => o.by > NEAR), (o) => o.page + o.names.join('|'));
   if (steps.length) {
     const m = mainCause(steps, 'align-items', (o) => o.why);
-    say('row-offset', 65, { count: steps.length, pages: pagesOf(steps), elements: elements(steps), cause: m.cause,
-      message: `Two fields side by side stand ${and([...new Set(steps.map((o) => o.by))].slice(0, 3).map(String))} px apart in height, in ${plural(steps.length, 'row')} ${where(steps)}: ${quoted(steps[0].names, 2)}. What stands above or under one of them pushes it off the line. ${/end|center/.test(steps[0].align) ? causeText(m.cause) : ''}`.trim(),
+    say('row-offset', 70, { head: `${called(steps[0].names[0], 'One field')} and ${called(steps[0].names[1], 'the next')} share a row but not a line.`, count: steps.length, pages: pagesOf(steps), elements: elements(steps), cause: m.cause,
+      message: `Two fields side by side stand ${and([...new Set(steps.map((o) => o.by))].slice(0, 3).map(String))} px apart in height, in ${plural(steps.length, 'row')} ${where(steps)}: ${quoted(steps[0].names, 2)}. What stands above or under one of them pushes it off the line.`,
       change: /end|center/.test(steps[0].align) ? 'Line the row up at the top, and let the hint hang under its field.' : 'Give both the same number of lines above the field.' });
   }
 
   // --- wide buttons: words at the edge here, in the middle there
-  const wide = uniq(all('controls').filter((c) => c.kind === 'button' && c.boxed && c.room && !c.listed && !c.card && !c.icon && !c.opens && !c.spread && c.room.left + c.room.right > 24), (c) => c.page + one(c));
+  const wide = uniq(all('controls').filter((c) => c.kind === 'button' && c.boxed && !c.cell && c.room && !c.listed && !c.card && !c.icon && !c.opens && !c.spread && c.room.left + c.room.right > 24), (c) => c.page + one(c));
   const middle = wide.filter((c) => Math.abs(c.room.left - c.room.right) <= 4), edge = wide.filter((c) => c.room.left <= 4 && c.room.right > 24);
   if (middle.length && edge.length) {
     const m = mainCause(edge, 'justify-content', () => null);
-    say('button-words', 64, { count: edge.length, pages: pagesOf(edge), elements: elements(edge), cause: m.cause?.file ? m.cause : undefined,
-      message: `${plural(edge.length, 'wide button')} ${edge.length === 1 ? 'has its' : 'have their'} words at the left edge, ${where(edge)}: ${quoted(edge.map((c) => c.text))}. ${plural(middle.length, 'other')} ${middle.length === 1 ? 'centres its' : 'centre theirs'}, as ${quoted(middle.map((c) => c.text), 1)} on ${middle[0].page}.${m.cause?.file ? ` The button is written in ${placeText(m.cause)}${m.cause.places > 1 ? ` and ${plural(m.cause.places - 1, 'other place')}` : ''}.` : ''}`,
+    say('button-words', 66, { head: edge.length === 1 ? `The wide button ${called(edge[0].text)} does not centre its words.` : `Some wide buttons, like ${called(edge[0].text)}, do not centre their words.`, count: edge.length, pages: pagesOf(edge), elements: elements(edge), cause: m.cause?.file ? m.cause : undefined,
+      message: `${plural(edge.length, 'wide button')} ${edge.length === 1 ? 'has its' : 'have their'} words at the left edge, ${where(edge)}: ${quoted(edge.map((c) => c.text))}. ${plural(middle.length, 'other')} ${middle.length === 1 ? 'centres its' : 'centre theirs'}, as ${quoted(middle.map((c) => c.text), 1)} on ${short(middle[0].page)}.`,
       change: 'Centre the words where the button itself is made, so every page has it.' });
   }
 
@@ -339,8 +353,8 @@ export function judge(pages, code = null) {
   if (blue.length && accent && Math.abs(hue(accent) - BROWSER_BLUE) > 15) {
     const dead = blue.map((c) => c.why?.color).find((w) => w?.selector && !w.inherited && classIn(w.selector));
     const cause = causeOf(code, dead, dead ? 'accent-color' : 'accent colour', blue[0].classes);
-    say('checkbox-blue', 58, { count: blue.length, pages: pagesOf(blue), elements: elements(blue), cause: cause.file ? cause : undefined,
-      message: `${blue.length === checks.length ? (checks.length === 1 ? 'The one checkbox' : `All ${checks.length} checkboxes`) : `${blue.length} of ${checks.length} checkboxes`} turn${blue.length === 1 ? 's' : ''} the browser's blue when checked, ${where(blue)}, while the app's colour is ${hex(accent)}.${dead ? ` The class ${classIn(dead.selector)} on them sets a text colour, which a checkbox does not use.` : ''}`,
+    say('checkbox-blue', 58, { head: 'Your checkboxes turn browser blue, not your own colour.', count: blue.length, pages: pagesOf(blue), elements: elements(blue), cause: cause.file ? cause : undefined,
+      message: `${blue.length === checks.length ? (checks.length === 1 ? 'The one checkbox' : `All ${checks.length} checkboxes`) : `${blue.length} of ${checks.length} checkboxes`} turn${blue.length === 1 ? 's' : ''} the browser's blue when checked, ${where(blue)}, while the app's colour is ${hex(accent)}.`,
       change: `Set accent-color to ${hex(accent)} once, on the page's root.` });
   }
 
@@ -349,8 +363,8 @@ export function judge(pages, code = null) {
     const under = xs.filter((h) => h.under), level = xs.filter((h) => !h.under);
     if (!under.length || !level.length) continue;
     const at = code?.classes(cls);
-    say('head-wrap', 56, { count: under.length, pages: pagesOf(under), elements: elements(under), cause: at ? { kind: 'class', name: cls, ...at } : undefined, key: cls,
-      message: `The same card head puts its button at the right ${plural(level.length, 'time')} and lets it fall under the text ${plural(under.length, 'time')}: ${quoted(under.map((h) => h.text), 2)} under ${quoted(under.map((h) => h.title), 2)}, ${where(under)}. A longer text pushes the button down.${at ? ` The head is written in ${placeText(at)}.` : ''}`,
+    say('head-wrap', 64, { head: `${called(under[0].text, 'One button')} drops under its title; elsewhere it stands beside.`, count: under.length, pages: pagesOf(under), elements: elements(under), cause: at ? { kind: 'class', name: cls, ...at } : undefined, key: cls,
+      message: `The same card head puts its button at the right ${plural(level.length, 'time')} and lets it fall under the text ${plural(under.length, 'time')}: ${quoted(under.map((h) => h.text), 2)} under ${quoted(under.map((h) => h.title), 2)}, ${where(under)}. A longer text pushes the button down.`,
       change: 'Let the text wrap in the room that is left, and keep the button from wrapping.' });
   }
 
@@ -359,8 +373,8 @@ export function judge(pages, code = null) {
   const widths = [...by(caps, (c) => c.cap.w)].sort((a, b) => b[1].length - a[1].length);
   if (caps.length >= 3 && widths.length > 1 && widths[0][1].length > widths[1][1].length) {
     const off = widths.slice(1).flatMap(([, xs]) => xs), cause = causeOf(code, off[0].cap.why, 'max-width', off[0].cap.classes);
-    say('filter-width', 48, { count: off.length, pages: pagesOf(off), elements: elements(off), cause, shown: { kind: 'page', what: 'width', value: off[0].cap.w, scale: [widths[0][0]] },
-      message: `The search field over a list is ${widths[0][0]} px wide on ${plural(widths[0][1].length, 'page')} and ${and(widths.slice(1).map(([w, xs]) => `${w} px on ${and(pagesOf(xs))}`))}. ${causeText(cause)}`,
+    say('filter-width', 48, { head: `Your search field is ${off[0].cap.w > widths[0][0] ? 'wider' : 'narrower'} on ${short(off[0].page)} than elsewhere.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause, shown: { kind: 'page', what: 'width', value: off[0].cap.w, scale: [widths[0][0]] },
+      message: `The search field over a list is ${widths[0][0]} px wide on ${plural(widths[0][1].length, 'page')} and ${and(widths.slice(1).map(([w, xs]) => `${w} px on ${shortly(pagesOf(xs))}`))}.`,
       change: `Make it ${widths[0][0]} px there too.` });
   }
 
@@ -371,21 +385,21 @@ export function judge(pages, code = null) {
     const own = styles[0][0], off = styles.slice(1).flat().filter((l) => !causeOf(code, l.why, 'font-size', l.classes).reason);
     if (off.length && off.length * 4 <= styles[0].length) {
       const m = mainCause(off, 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
-      say('label-style', 46, { count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
-        message: `${plural(off.length, 'field label')} ${off.length === 1 ? 'is' : 'are'} out of your style, ${where(off)}: ${quoted(off.map((l) => l.text))} in ${told(off[0])}, while ${styles[0].length} others are ${told(own)}. ${causeText(m.cause)}`,
+      say('label-style', 46, { head: `The label ${called(off[0].text)} does not look like your others.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
+        message: `${plural(off.length, 'field label')} ${off.length === 1 ? 'is' : 'are'} out of your style, ${where(off)}: ${quoted(off.map((l) => l.text))} in ${told(off[0])}, while ${styles[0].length} others are ${told(own)}.`,
         change: 'Use the label the other fields use.' });
     }
   }
 
   // --- a table that starts further in than its heading, with no box to explain it
   const inset = uniq(all('tables', DESK).filter((t) => !t.box && t.by > NEAR && t.by <= 32), (t) => t.page + t.heading);
-  if (inset.length) say('table-inset', 42, { count: inset.length, pages: pagesOf(inset), elements: elements(inset),
+  if (inset.length) say('table-inset', 42, { head: `The table under ${called(inset[0].heading)} starts ${inset[0].by} px off its heading.`, count: inset.length, pages: pagesOf(inset), elements: elements(inset),
     message: `The words of a table begin ${and([...new Set(inset.map((t) => t.by))].map(String))} px further in than the heading over it, ${where(inset)}: ${quoted(inset.map((t) => t.heading))}. No box is drawn round the table, so the edge looks missed.`,
     change: 'Take the left padding off the first column.' });
 
   // --- fields nobody can see the edge of
   const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < 1.5);
-  if (dim.length) say('field-outline', 38, { severity: 'info', count: dim.length, pages: pagesOf(dim), elements: elements(dim),
+  if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, pages: pagesOf(dim), elements: elements(dim),
     message: `The edge of ${plural(dim.length, 'field')} has ${Math.min(...dim.map((c) => c.edge))}:1 against the page, ${where(dim)}, where 3:1 is asked for. An empty field is hard to find.`,
     change: 'Darken the outline of fields.' });
 
@@ -407,30 +421,32 @@ export function judge(pages, code = null) {
 
 export const TITLES = {
   'raw-answer': 'A link that answers raw data', 'field-text-phone': 'Fields the phone zooms into', 'label-loose': 'Labels joined to no field', 'nested-control': 'A control inside a control',
-  'faint-text': 'Text too faint to read', 'button-border': 'Outlined buttons are higher', 'button-height': 'Button heights that stray', 'button-twins': 'One button, two sizes', 'row-height': 'Neighbours that miss in height',
+  'faint-text': 'Text too faint to read', 'faint-colour': 'Words too close to their colour', 'button-border': 'Outlined buttons are higher', 'button-height': 'Button heights that stray', 'button-twins': 'One button, two sizes', 'row-height': 'Neighbours that miss in height',
   'row-offset': 'Fields in one row, not on one line', 'button-words': 'Words at the edge of wide buttons', 'checkbox-blue': 'Checkboxes in the browser\'s blue', 'head-wrap': 'Card heads that differ',
   'filter-width': 'Search fields that differ', 'label-style': 'Labels out of your style', 'table-inset': 'Tables off their heading', 'field-outline': 'Fields with a faint edge',
 };
 
 function written(f, n) {
-  const { check, severity, key, message, count, pages, elements, cause, change, shown, at } = f;
+  const { check, severity, key, head, message, count, pages, elements, cause, change, shown, at } = f;
   const out = toFinding({
     id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${check}|app${key ? `|${key}` : ''}`, check, severity, message, elements, count,
-    seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], pages, change,
-    ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
-    ...(shown ? { shown } : {}),
+    seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
+    ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
+    ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;
 }
 
+const told = (report) => report.findings.filter((f) => !f.itten.below);
 function page(report) {
+  const smaller = report.findings.filter((f) => f.itten.below);
   const m = report.measures, line = (name, xs, unit = ' px') => (xs?.length ? [`- ${name}: ${xs.slice(0, 10).map((x) => `${x.value}${unit} (${x.count})`).join(', ')}`] : []);
   return [
     '# The app\'s own measures', '',
-    `${plural(report.read.length, 'page')} read at ${PHONE} and ${DESK} px.${report.reason ? ` ${upper(report.reason)}.` : ''}`, '',
-    ...(report.findings.length ? report.findings.flatMap((f, i) => [`${i + 1}. **${f.itten.title}** (${f.itten.count}). ${f.message} ${f.itten.change}`]) : ['Nothing strays.']), '',
-    ...(report.more ? [`${plural(report.more, 'smaller thing')} left out.`, ''] : []),
+    `${plural(report.read.length, 'page')} read at ${PHONE} and ${DESK} px.${report.reason ? ` ${upper(short(report.reason))}.` : ''}`, '',
+    ...(report.findings.length ? told(report).flatMap((f, i) => [`${i + 1}. **${f.itten.head}**${f.message.slice(f.itten.head.length)} ${f.itten.change}`]) : ['Nothing strays.']), '',
+    ...(smaller.length ? ['## Smaller things, in full in app.json', '', ...smaller.map((f) => `- ${f.itten.head}`), ''] : []),
     '## What it uses', '',
     ...line('Button heights', m.buttonHeights), ...line('Field heights', m.fieldHeights), ...line('Text in fields on the phone', m.fieldText), ...line('Text sizes', m.textSizes), ...line('Button corners', m.corners), ...line('Text colours', m.textColours, ''), '',
   ].join('\n');
@@ -462,10 +478,9 @@ export async function app(urls, o = {}) {
   if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true };
   else {
     const { found, measures: own } = judge(pages, o.src ? openSource(resolve(o.src)) : null);
-    const kept = found.slice(0, o.most ?? MOST);
     report = {
       schema: REPORT, specialist: 'itten', version: VERSION, status: missed.length ? 'partial' : 'complete', ...(missed.length ? { reason: missed.join('; ') } : {}),
-      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: kept.map(written), more: found.length - kept.length, measures: own,
+      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map(written), measures: own,
     };
   }
   if (out) {
@@ -490,8 +505,8 @@ if (startedAsCommand(import.meta.url)) {
   if (args.src) inputFolder(CLI, '--src', args.src);
   const report = await app(args._, { out: dir, src: args.src }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
   if (report.status === 'refused') { console.error(`Nothing was judged: ${report.reason}.`); process.exit(EXIT.blocked); }
-  for (const f of report.findings) console.log(`${f.itten.title} (${f.itten.count}): ${f.message}`);
-  if (report.reason) console.log(`Partial run: ${report.reason}.`);
-  console.log(`${plural(report.findings.length, 'finding')}. Report: ${join(dir, 'app.md')}`);
+  for (const f of told(report)) console.log(f.message);
+  if (report.reason) console.log(`Partial run: ${short(report.reason)}.`);
+  console.log(`${plural(told(report).length, 'finding')} of ${report.findings.length}. Report: ${join(dir, 'app.md')}`);
   process.exit(exitCode(report.status, report.findings.filter((f) => f.severity !== 'info').length));
 }

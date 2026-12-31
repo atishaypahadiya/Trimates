@@ -5,23 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Groups</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="built.css">
 </head>
 <body>
 <nav><a href="index.html">People</a> <a href="groups.html">Groups</a> <a href="settings.html">Settings</a> <a href="apps.map">Export</a></nav>
+<header class="row"><select class="lang" aria-label="Language"><option>English</option></select><button class="btn">Alerts</button></header>
 <main>
 <h1>Groups</h1>
 <div class="find"><input class="field" type="search" aria-label="Find" placeholder="Name"></div>
+<div class="days"><button class="day">1</button><button class="day">2</button><button class="day">3</button><button class="day">4</button><button class="day">5</button><button class="day">6</button><button class="day out">7</button><button class="day out">8</button><button class="day out">9</button><button class="day out">10</button><button class="day out">11</button><button class="day out">12</button><button class="day out">13</button><button class="day out">14</button></div>
 <form class="stack">
 <div class="pair">
 <div><label class="label" for="g1">Group name</label><input class="field" id="g1" name="group"><p class="soft">Shown to its members.</p></div>
 <div><label class="label" for="g2">Note</label><input class="field" id="g2" name="note"></div>
 </div>
-<div class="row"><input class="field" name="tag" aria-label="Tag"><select class="field" aria-label="Kind"><option>Open</option></select></div>
 <button class="btn full">Create group</button>
 </form>
 <div class="row"><button class="btn btn-small">Edit</button><button class="btn btn-small">Copy</button><button class="btn btn-small">Move</button></div>
 <p class="faint">Changed 2 hours ago</p>
 <div class="row"><button class="btn">Merge</button><button class="btn">Archive</button><button class="btn btn-line">Rename</button></div>
 </main>
+<footer class="faint row"><a href="index.html">About</a><a href="index.html">Terms of use</a><a href="index.html"><button class="btn">Help</button></a></footer>
 </body>
 </html>

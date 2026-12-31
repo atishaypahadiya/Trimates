@@ -132,6 +132,10 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `cause.file` | string |  |  |  |
 | `cause.line` | integer |  | minimum 1 |  |
 | `cause.places` | integer |  | minimum 1 |  |
+| `cause.share` | integer |  | minimum 1 | How many of the finding's cases this cause covers, when there are others. |
+| `cause.others` | integer |  | minimum 1 | How many other causes there are. |
+| `head` | string |  |  | On a finding about a whole app: the finding in one sentence of at most twelve words, which its message begins with. |
+| `below` | true |  |  | On a finding about a whole app: it stands below the ten that are told. |
 | `change` | string |  |  | The one change that settles a finding about a whole app, in words. |
 | `shown` | object |  |  | The value that strays and the app's own values it is held to. |
 | `shown.kind` | "page" | yes |  |  |

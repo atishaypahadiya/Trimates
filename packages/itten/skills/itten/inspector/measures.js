@@ -69,7 +69,8 @@ export function measures() {
   const BUTTON = 'button, [role=button], input[type=button], input[type=submit], input[type=reset], a[href]';
   const LISTED = 'nav, [role=menu], [role=menubar], [role=listbox], [role=tablist], [role=tree], [role=grid], [role=radiogroup], [role=navigation]';
   const kindOf = (el) => (el.matches('textarea') ? 'text area' : el.matches('select') ? 'select' : el.matches(FIELD) ? 'field' : el.matches('input[type=checkbox], input[type=radio]') ? 'checkbox' : 'button');
-  const regionOf = (el) => el.closest('dialog, [role=dialog], header, footer, nav, aside, main, [role=banner], [role=main]')?.localName ?? 'body';
+  // The part of the page an element is in. A header inside the main part heads a card, not the app.
+  const regionOf = (el) => el.closest('dialog, [role=dialog], main, article, section, [role=main]')?.localName ?? el.closest('header, footer, nav, aside, [role=banner]')?.localName ?? 'body';
 
   const range = document.createRange();
   // The lines of text in a control, and the box its text and icons fill together.
@@ -87,6 +88,24 @@ export function measures() {
     return { lines: tops.length, text, left, right };
   };
 
+  // Equal boxes in rows of three or more, as the days of a calendar or the keys of a pad are.
+  const grids = new Map();
+  const cell = (el) => {
+    const p = el.closest('td') && el.closest('table') || el.parentElement;
+    if (!grids.has(p)) {
+      const own = [...p.querySelectorAll(BUTTON)].filter((b) => seen(b)).map((b) => ({ b, r: b.getBoundingClientRect() }));
+      const alike = new Map();
+      for (const x of own) { const k = `${Math.round(x.r.width)}|${Math.round(x.r.height)}`; if (!alike.has(k)) alike.set(k, []); alike.get(k).push(x); }
+      const cells = new Set();
+      for (const xs of alike.values()) {
+        const tops = new Map();
+        for (const x of xs) { const t = Math.round(x.r.top); tops.set(t, (tops.get(t) ?? 0) + 1); }
+        if ([...tops.values()].filter((n) => n >= 3).length >= 2) for (const x of xs) cells.add(x.b);
+      }
+      grids.set(p, cells);
+    }
+    return grids.get(p).has(el);
+  };
   const near = (el, depth) => { const out = []; for (let a = el.parentElement; a && a !== document.body && out.length < depth; a = a.parentElement) out.push(a); return out; };
   const items = [];
   const index = new Map();
@@ -112,6 +131,7 @@ export function measures() {
         const l = q.left - r.left - c.padding[3] - c.border[3], e = r.right - q.right - c.padding[1] - c.border[1];
         c.room = { left: r1(l), right: r1(e) };
       }
+      c.cell = cell(el);
       c.opens = el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded') || el.localName === 'summary';
       c.spread = /space-|stretch/.test(s.justifyContent) && el.children.length > 1;
     } else if (kind === 'button') Object.assign(c, { lines: 1, card: false, icon: false });
@@ -128,7 +148,7 @@ export function measures() {
 
   // The two that stand side by side with nothing between, in one short container.
   const rows = [];
-  const inRow = [...index].filter(([, i]) => items[i].boxed && /button|field|select/.test(items[i].kind) && !items[i].listed && !items[i].card);
+  const inRow = [...index].filter(([, i]) => items[i].boxed && /button|field|select/.test(items[i].kind) && !items[i].listed && !items[i].card && !items[i].cell);
   for (const [el, i] of inRow) {
     const a = items[i];
     let best = null;
@@ -179,13 +199,13 @@ export function measures() {
       }
     }
     const field = control ? index.get(control) : loose;
-    labels.push({ sel: sel(el), words: sel(words), text: say(words.textContent, 40), classes: classes(words), points: el.getAttribute('for'), joined: !!control, field: field ?? null, kind: field == null ? null : items[field].kind, ...labelStyle(words) });
+    labels.push({ sel: sel(el), region: regionOf(el), words: sel(words), text: say(words.textContent, 40), classes: classes(words), points: el.getAttribute('for'), joined: !!control, field: field ?? null, kind: field == null ? null : items[field].kind, ...labelStyle(words) });
   }
 
   const ACTS = 'a[href], button, input:not([type=hidden]), select, textarea';
   const nested = [...document.querySelectorAll('a[href] *, button *')].filter((el) => el.matches(ACTS) && el.tabIndex >= 0 && seen(el)).map((el) => {
     const out = el.parentElement.closest('a[href], button');
-    return out.tabIndex >= 0 ? { sel: sel(el), inner: el.localName, outer: out.localName, text: say(out.innerText, 40), classes: classes(el) } : null;
+    return out.tabIndex >= 0 ? { sel: sel(el), region: regionOf(el), inner: el.localName, outer: out.localName, text: say(out.innerText, 40), classes: classes(el) } : null;
   }).filter(Boolean);
 
   // A heading and one control in a row that may wrap: beside it, or fallen under it.
@@ -225,6 +245,19 @@ export function measures() {
     tables.push({ sel: sel(cell), by, box: [cell, cell.parentElement, cell.parentElement.parentElement, ...inBox].some(own), heading: say(head.textContent, 40) });
   }
 
+  // One of seven or more equal boxes with a word or a number each: a mark in a widget, as the days and hours of a
+  // calendar are, and not a text that the page is read for.
+  const runs = new Map();
+  const mark = (el) => [el, ...near(el, 4)].some((e) => {
+    const p = e.parentElement;
+    if (!p || p === document.body) return false;
+    if (!runs.has(p)) {
+      const alike = new Map();
+      for (const k of p.children) if (k.textContent.trim().length <= 12) { const r = k.getBoundingClientRect(), d = `${k.localName}|${Math.round(r.width)}|${Math.round(r.height)}`; if (r.width > 1) alike.set(d, [...(alike.get(d) ?? []), k]); }
+      runs.set(p, new Set([...alike.values()].filter((ks) => ks.length >= 7).flat()));
+    }
+    return runs.get(p).has(e);
+  });
   const LARGE = (size, weight) => size >= 24 || (size >= 18.66 && weight >= 700);
   const texts = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -239,12 +272,13 @@ export function measures() {
     if (!q) continue;
     const size = r1(px(s.fontSize)), weight = px(s.fontWeight), moving = el.getAnimations({ subtree: false }).some((a) => a.playState === 'running');
     const [r, g, b, a] = col(s.webkitTextFillColor);
-    texts.push({ sel: sel(el), classes: classes(el), text: say(n.data, 40), size, weight, large: LARGE(size, weight), colour: [r, g, b, Math.round(a * opacity(el) * 100) / 100], at: moving ? null : shows(el, q) });
+    texts.push({ sel: sel(el), region: regionOf(el), widget: mark(el), classes: classes(el), text: say(n.data, 40), size, weight, large: LARGE(size, weight), colour: [r, g, b, Math.round(a * opacity(el) * 100) / 100], at: moving ? null : shows(el, q) });
   }
 
   return {
     url: location.href, title: say(document.title, 80), width: vw,
     zoomHeld: /maximum-scale\s*=\s*1(\.0+)?\s*(,|$)|user-scalable\s*=\s*(no|0)/.test(document.querySelector('meta[name=viewport]')?.content || ''),
+    lists: [...new Set([...document.querySelectorAll('[class]')].slice(0, 6000).map(classes).filter(Boolean))], ids: [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean),
     controls: items, rows, offsets, labels, nested, heads, tables, texts,
     links: [...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).map((a) => ({ to: a.pathname + a.search, text: say(a.innerText || a.getAttribute('aria-label'), 40), download: a.hasAttribute('download') })),
   };
