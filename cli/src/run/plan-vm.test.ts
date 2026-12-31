@@ -58,7 +58,7 @@ async function notes(holes: Holes = {}) {
     if (path === '/seller' || path === '/admin') return say(roles.get(me) === path.slice(1) ? 200 : 403);
     if (path === '/me' && holes.roles) return say(200, { role: roles.get(me) });
     if (path === '/me' && holes.stack) return say(500, { error: 'Error: x\n    at run (/srv/app/server.js:3:9)' });
-    if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: `$2b$10$${'a'.repeat(53)}` } : {}) });
+    if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: `$2b$10$${String(me).replace(/\W/g, '').repeat(53).slice(0, 53)}` } : {}) });
     if (path === '/notes' && q.method === 'POST') {
       if (typeof b.text !== 'string') return holes.crash ? (app.server.close(), app.server.closeAllConnections()) : say(400);
       rows.push({ id: rows.length + 1, by: me, text: holes.field ? '' : b.text });
@@ -214,7 +214,7 @@ describe('a claim tried on the copy', () => {
   });
   it('that an answer holds the password', async () => {
     expect(await tried(SHOWS, { hash: true })).toMatchObject({ state: 'held' });
-    expect(await tried({ ...SHOWS, ask: { step: 'me', pattern: 'hash' } }, { hash: true })).toMatchObject({ state: 'seen' });
+    expect(await tried({ ...SHOWS, ask: { step: 'me', pattern: 'hash' } }, { hash: true })).toMatchObject({ state: 'held' });
     expect(await tried(SHOWS)).toMatchObject({ state: 'refuted' });
   });
   it('that an answer has a status, or a header', async () => {
@@ -234,7 +234,8 @@ describe('a claim tried on the copy', () => {
   it('that an error says where it came from: a proof only where the copy runs as production does', async () => {
     const part: Part = { ...SHOWS, ask: { step: 'me', pattern: 'stack' } };
     expect(await tried(part, { stack: true })).toMatchObject({ state: 'seen' });
-    expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'held' });
+    expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'seen' });
+    expect(await tried(part, { stack: true }, { production: true, has: (f: string) => f === '/srv/app/server.js' })).toMatchObject({ state: 'held' });
   });
   it('that doors open to a role one chose: no proof while it shows nothing of anybody else’s', async () => {
     const role = (to: string): Part => ({ kind: 'keeps', steps: [{ id: 'set', by: 'A', send: 'PATCH /me', json: { role: to } }, { id: 'me', by: 'A', send: 'GET /me' }, { id: 'door', by: 'A', send: `GET /${to}` }], ask: { read: 'me', at: '/role', want: to, opens: 'door' } });
@@ -242,8 +243,10 @@ describe('a claim tried on the copy', () => {
     expect(await tried(role('seller'), { roles: true })).toMatchObject({ state: 'seen', facts: { opened: true } });
   });
   it('that one request ends an app something starts again', async () => {
-    let n = 1;
-    const fast = { socket: () => String(n++ >> 1) };
+    // Asked for its processes before and after the ordinary request, and once more just before the odd one.
+    let asked = 0;
+    let n = 0;
+    const fast = { procs: () => void asked++, socket: () => String(asked < 3 ? 0 : ++n) };
     expect(await tried(BREAKS, {}, fast)).toMatchObject({ state: 'seen', facts: { status: 400, down: true, up: true } });
     const table = '  sl  local_address rem_address st tx rx tr tm->when retrnsmt uid timeout inode\n 0: 0100007F:0BB8 00000000:0000 0A 0:0 0:0 0 1000 0 4242 1\n 1: 0100007F:0BB8 0100007F:9999 01 0:0 0:0 0 1000 0 77 1\n';
     expect(socketOf('http://127.0.0.1:3000', () => table)).toBe('4242,4242');

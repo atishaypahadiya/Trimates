@@ -6,7 +6,7 @@
 // send alone: to the address the app was found at, on this machine, following no redirect, with no header of the plan's.
 // The marks, accounts and passwords are made here, and the plan names them only by a word in braces.
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
@@ -109,10 +109,14 @@ const KINDS = {
 };
 const HASHES = /\$(?:2[aby]|argon2(?:id|i|d)|scrypt)\$[^\s"'<>\\]{20,200}|pbkdf2[_:$-]sha\d[^\s"'<>\\]{20,200}/g;
 export const PATTERNS = {
-  hash: /\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}|\$argon2(?:id|i|d)\$|\$scrypt\$|pbkdf2[_:$-]sha\d/,
+  hash: /\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}|\$argon2(?:id|i|d)\$(?:v=\d+\$)?[^$\s]{3,60}\$[A-Za-z0-9+/=]{8,}\$[A-Za-z0-9+/=]{20,}|\$scrypt\$[^$\s]{3,60}\$[A-Za-z0-9+/=]{8,}\$[A-Za-z0-9+/=]{20,}|pbkdf2[_:$-]sha\d+[^\s"'<>\\]{20,}/,
   stack: /\bat [^\n]{0,200}\(?(?:\/|file:\/\/|node:)[^\s)]{1,300}:\d+:\d+\)?/,
-  sql: /\b(?:relation|column) "[^"\n]{1,80}" (?:of relation "[^"\n]{1,80}" )?does not exist|\bviolates (?:unique|foreign key|not-null|check) constraint\b|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/,
+  sql: /\b(?:relation|column) "[^"\n]{1,80}" (?:of relation "[^"\n]{1,80}" )?does not exist|\bviolates (?:unique|foreign key|not-null|check) constraint\b|\binvalid input syntax for type \w+|\b(?:UNIQUE|NOT NULL|FOREIGN KEY|CHECK) constraint failed\b|You have an error in your SQL syntax|near "[^"\n]{0,80}": syntax error|Invalid `[\w.]*prisma\.|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/,
 };
+// Words an app would hardly choose for itself. That a column is missing, an importer says of a person's file too.
+const SURE_SQL = /\bviolates (?:unique|foreign key|not-null|check) constraint\b|\b(?:UNIQUE|NOT NULL|FOREIGN KEY) constraint failed: \w+\.\w+|You have an error in your SQL syntax|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/;
+// Something kept in a form the patterns do not know: then that none was found says little.
+const HASHLIKE = /\b[0-9a-f]{40,}\b|"(?:pass\w*|pwd|hash\w*|salt|digest)"\s*:/i;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const pathOf = (s) => s.send.split(' ')[1].split('?')[0].replace(/(.)\/+$/, '$1');
@@ -174,7 +178,7 @@ function checkPart(part, routes, kept0, where) {
     if (ask.header !== undefined && (!/^[a-z][a-z0-9-]{1,50}$/.test(ask.header) || (ask.has === undefined && ask.lacks === undefined))) no(`${where}: header is the name of one, in small letters, with has or lacks`);
     if (ask.field !== undefined && !POINTER.test(ask.field)) no(`${where}: field is a place such as /user/password`);
     if (ask.pattern !== undefined && !Object.hasOwn(PATTERNS, ask.pattern)) no(`${where}: pattern is one of ${Object.keys(PATTERNS).join(', ')}`);
-    for (const k of ['has', 'lacks']) if (ask[k] !== undefined && (typeof ask[k] !== 'string' || ask[k].length < 2 || ask[k].length > 200)) no(`${where}: ${k} is a text of 2 to 200 characters`);
+    for (const k of ['has', 'lacks']) if (ask[k] !== undefined && (typeof ask[k] !== 'string' || ask[k].length < 2 || ask[k].length > 200)) no(`${where}: ${k} is a text of 2 to 200 characters`); else if (ask[k] !== undefined) checkText(ask[k], kept, where);
   }
   if (part.kind === 'keeps') {
     if (!POINTER.test(ask.at ?? '')) no(`${where}: at is a place in the answer, such as /note/title`);
@@ -264,7 +268,7 @@ export function send(base, { method, path, body, type, session, claims = undefin
     const req = request({ host, port: url.port, method, path, agent: false, ...(from ? { localAddress: from } : {}), headers: { host: url.host, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...(claims ? { 'x-forwarded-for': claims, 'x-real-ip': claims } : {}), ...(body === undefined ? {} : { 'content-type': type, 'content-length': Buffer.byteLength(body) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      const end = () => finish({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+      const end = () => finish({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
       res.on('data', (d) => { size += d.length; parts.push(d); if (size > LIMITS.answer) res.destroy(); });
       res.on('end', end);
       res.on('close', end);
@@ -328,9 +332,18 @@ export function socketOf(url, read = (f) => readFileSync(f, 'utf8')) {
   return found.length ? found.sort().join() : undefined;
 }
 
+// The programs that run, each by its number and when it began: a worker that ends leaves the port open behind it.
+export function procsOf() {
+  try {
+    return readdirSync('/proc').filter((d) => /^\d+$/.test(d)).flatMap((d) => { try { const t = readFileSync(`/proc/${d}/stat`, 'utf8'); return /\((?:node|bun|deno|next-server)/.test(t) ? [`${d}:${t.slice(t.lastIndexOf(')') + 2).split(' ')[19]}`] : []; } catch { return []; } });
+  } catch {
+    return undefined;
+  }
+}
+
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, second = '127.0.0.2' }) {
-  return { url, people, production, now, watchMs, downMs, socket, second, began: now(), sent: 0, ins: new Map() };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2' }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, began: now(), sent: 0, ins: new Map() };
 }
 
 async function runPart(part, copy) {
@@ -591,22 +604,35 @@ const JUDGE = {
   async breaks({ step, go, need, prepare, copy }) {
     const [plainOne, odd, still] = [step('plain'), step('odd'), step('still')];
     await prepare();
+    const watch = async (was, procs) => {
+      let down = false;
+      for (const end = copy.now() + copy.watchMs; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
+      const now = copy.procs();
+      return { down, worker: Boolean(procs && now && procs.some((x) => !now.includes(x))) };
+    };
+    const began = [copy.socket(copy.url), copy.procs()];
     need(ok(await go(plainOne)), 'the ordinary request did not work');
+    // An ordinary one may end it as well, a moment later, as with a mail that finds no server here.
+    const calm = await watch(...began);
+    need(!calm.down && !calm.worker, 'the ordinary request ended it too');
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
-      const was = copy.socket(copy.url);
-      const r = await go(odd);
-      let down = false;
-      for (const end = copy.now() + copy.watchMs; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
+      const was = [copy.socket(copy.url), copy.procs()];
+      const asked = go(odd);
+      // While it is at work on the odd one, others may have to wait.
+      const meanwhile = (await Promise.race([asked.then(() => false), sleep(250).then(() => true)])) ? await go(still, still.by, copy.second).then((x) => (x.nowhere ? go(still) : x)) : undefined;
+      const r = await asked;
+      const { down, worker } = await watch(...was);
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up };
+      return { r, down, up, worker, waited: meanwhile ? meanwhile.ms - before.ms : 0 };
     };
     const first = await once();
     const { r, down, up } = first;
     const facts = { status: r.status, ...(down ? { down, up } : {}) };
-    if (down && !up) return { state: 'held', facts };
+    // An app may say yes and stop, to be started again with what it was told.
+    if (down && !up) return { state: ok(r) ? 'seen' : 'held', facts };
     if (down) {
       // Something starts it again. Twice in a row, with no answer to either, it was the request.
       const second = await once();
@@ -621,49 +647,80 @@ const JUDGE = {
       const later = await go(still);
       return { state: others.nowhere || later.status ? 'seen' : 'held', facts: { ...facts, silent: true } };
     }
+    if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
+    if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
+    if (first.waited > 2000) return { state: 'seen', facts: { ...facts, waited: first.waited } };
     if (r.status >= 500 || !r.status) return { state: 'seen', facts };
     need(!stopped(r) && !turnedAway(r), `the odd request was answered ${r.status}`);
     return { state: 'refuted', facts };
   },
 
-  async shows({ ask, step, go, need, prepare, words, copy, people: p, nobody }) {
+  async shows({ part, ask, step, go, need, prepare, words, copy, people: p, nobody }) {
     await prepare();
     const s = step('step');
     const asksNothing = /^GET [^?]*$/.test(s.send);
+    // What the plan put there itself, or had made, says nothing of what the app keeps of an account.
+    const only = asksNothing && part.steps.every((x) => x.send.startsWith('GET '));
     const r = await go(s);
     need(r.status && !stopped(r), `it was answered ${r.status || 'nothing'}`);
     // The first to sign up is the administrator of many an app, and may see more.
     const forAll = async (has) => { if (s.by === 'nobody' || s.by === 'B') return true; const other = p.B ? await go(s, 'B') : undefined; return Boolean(other && other.status && has(other)); };
     const facts = { status: r.status, by: s.by, ...(ask.pattern ? { pattern: ask.pattern } : {}) };
-    if (ask.status) return { state: r.status === ask.status ? 'seen' : 'refuted', facts };
+    // As it was sent, and as it reads once the quotes of JSON are taken off.
+    const texts = (x) => { const all = [x.text]; const walk = (v) => { if (typeof v === 'string') all.push(v); else if (v !== null && typeof v === 'object') for (const y of Object.values(v)) walk(y); }; walk(json(x)); return all; };
+    const finds = (re, x) => texts(x).some((t) => re.test(t));
+    const absent = () => { need(!r.cut, 'the answer was too long to be read to its end'); return { state: 'refuted', facts }; };
+    if (ask.status) {
+      if (r.status === ask.status) return { state: 'seen', facts };
+      need(!turnedAway(r), `it was turned away with ${r.status} before that`);
+      return { state: 'refuted', facts };
+    }
+    // One in a page that explains them is nobody's. One that is there because somebody signed up is theirs.
+    const account = async () => {
+      const of = (x) => [...x.text.matchAll(HASHES)].map((m) => m[0]).sort().join();
+      if (!only) return false;
+      const theirs = ['A', 'B'].includes(s.by) && p[s.by === 'A' ? 'B' : 'A'] ? await go(s, s.by === 'A' ? 'B' : 'A') : undefined;
+      if (theirs && ok(theirs) && of(theirs) && of(theirs) !== of(r) && of(await go(s)) === of(r)) return true;
+      return of(await go(s)) === of(r) && Boolean(p.join && (await p.join(nobody))) && of(await go(s)) !== of(r);
+    };
     if (ask.pattern) {
-      if (ask.pattern === 'hash' && PATTERNS.hash.test(r.text)) {
-        // One in a page that explains them is nobody's. One that is there because somebody signed up is theirs.
-        const of = (x) => [...x.text.matchAll(HASHES)].map((m) => m[0]).sort().join();
-        const theirs = asksNothing && ['A', 'B'].includes(s.by) && p[s.by === 'A' ? 'B' : 'A'] ? await go(s, s.by === 'A' ? 'B' : 'A') : undefined;
-        let account = Boolean(theirs && ok(theirs) && of(theirs) && of(theirs) !== of(r) && of(await go(s)) === of(r));
-        if (!account && asksNothing && of(await go(s)) === of(r) && p.join && (await p.join(nobody))) account = of(await go(s)) !== of(r);
-        return { state: account && (await forAll((x) => PATTERNS.hash.test(x.text))) ? 'held' : 'seen', facts };
+      const re = PATTERNS[ask.pattern];
+      if (ask.pattern === 'hash' && finds(re, r)) return { state: (await account()) && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
+      if (finds(re, r)) {
+        // A place in a snippet somebody sent is no place in the app: the file has to be there.
+        const sure = ask.pattern === 'sql' ? finds(SURE_SQL, r) : texts(r).some((t) => [...t.matchAll(/(?:file:\/\/)?(\/[^\s():]{1,300}):\d+:\d+/g)].some((m) => copy.has(m[1])));
+        // Frameworks show where an error came from in development, and this copy may not run as production does.
+        return { state: sure && copy.production && r.status >= 400 && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
       }
-      // Frameworks show where an error came from in development, and this copy may not run as production does.
-      if (PATTERNS[ask.pattern].test(r.text)) return { state: copy.production && r.status >= 400 && (await forAll((x) => PATTERNS[ask.pattern].test(x.text))) ? 'held' : 'seen', facts };
       need(ask.pattern === 'hash' || copy.production || r.status >= 400, 'the copy does not run as production does');
       need(ask.pattern === 'hash' ? ok(r) : r.status >= 400 && !turnedAway(r), `it was answered ${r.status}, which is not the answer asked about`);
-      return { state: 'refuted', facts };
+      need(ask.pattern !== 'hash' || !HASHLIKE.test(r.text), 'the answer holds something that may be one in another form');
+      return absent();
     }
     // A header is asked of any answer; what one holds, of one that worked.
     if (ask.header === undefined) need(ok(r), `it was answered ${r.status}`);
     if (ask.field) {
       const v = at(json(r), ask.field);
       const there = v !== undefined && v !== null && v !== '';
+      if (!there) {
+        const above = ask.field.replace(/\/[^/]+$/, '');
+        const over = above ? at(json(r), above) : json(r);
+        need(over !== null && typeof over === 'object' && (!Array.isArray(over) || over.length > 0), 'the answer had nothing in the place that would hold it');
+        return absent();
+      }
       // A password, or its hash, belongs in no answer but to the one who had just typed it; whether anything else does, a
       // person knows.
-      const secret = typeof v === 'string' && (PATTERNS.hash.test(v) || ['A', 'B'].some((w) => v === words.get(`${w}.password`))) && asksNothing;
-      return { state: !there ? 'refuted' : secret && (await forAll((x) => at(json(x), ask.field))) ? 'held' : 'seen', facts };
+      const secret = only && typeof v === 'string' && (['A', 'B'].some((w) => v === words.get(`${w}.password`)) || (PATTERNS.hash.test(v) && (await account())));
+      return { state: secret && (await forAll((x) => at(json(x), ask.field))) ? 'held' : 'seen', facts };
     }
-    const said = ask.header === undefined ? r.text : [r.headers[ask.header] ?? []].flat().join(', ');
-    const there = said.toLowerCase().includes((ask.has ?? ask.lacks).toLowerCase());
-    return { state: there === (ask.has !== undefined) ? 'seen' : 'refuted', facts };
+    const wanted = fillText(ask.has ?? ask.lacks, words, String).toLowerCase();
+    const tight = (t) => t.toLowerCase().replace(/\s+/g, '');
+    const inIt = (t) => t.toLowerCase().includes(wanted) || tight(t).includes(tight(wanted));
+    // Each cookie is a line of its own, and what one has the next may lack.
+    const lines = ask.header === undefined ? undefined : [r.headers[ask.header] ?? ''].flat();
+    const yes = ask.has !== undefined ? (lines ?? texts(r)).some(inIt) : lines ? lines.some((l) => !inIt(l)) : !texts(r).some(inIt);
+    if (yes) { need(ask.has !== undefined || lines || !r.cut, 'the answer was too long to be read to its end'); return { state: 'seen', facts }; }
+    return ask.has !== undefined && !lines ? absent() : { state: 'refuted', facts };
   },
 
   async keeps({ part, ask, step, by, go, has, need, prepare, words, people: p }) {
@@ -728,7 +785,7 @@ export async function peopleOf(url, how, input, env = {}) {
   const out = {};
   if (how?.signUp) {
     // One more, later: what is said of an address before and after somebody signs up with it.
-    out.join = async (is) => { try { return ok(await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map()))) && Boolean(how.signIn && (await enter(withMe(how.signIn, is, 2))).session); } catch (error) { if (error instanceof Refused) return false; throw error; } };
+    out.join = async (is) => { try { const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map())); return (ok(up) || signedIn(up) || (up.status >= 300 && up.status < 400)) && Boolean(how.signIn && (await enter(withMe(how.signIn, is, 2))).session); } catch (error) { if (error instanceof Refused) return false; throw error; } };
     out.enter = async (w) => (how.signIn && ['A', 'B'].includes(w) && out[w] ? (await enter(withMe(how.signIn, out[w].is, 'AB'.indexOf(w)))).session : undefined);
     for (const [i, w] of ['A', 'B'].entries()) {
       const is = { ...isOf(person(w.toLowerCase())), phone: phoneOf(i) };

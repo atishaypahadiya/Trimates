@@ -55,6 +55,14 @@ export function limiterIn(files: Files): string | undefined {
   return undefined;
 }
 
+const LATER = /\bsetInterval\(|\bcron\b|schedule\w*\(|\bnew (?:Queue|Worker|Agenda)\(|pg-boss/;
+// Work the code puts off: what it does with an odd value may come after the few seconds that were watched.
+function putsOff(files: Files): boolean {
+  const code = sourcesOf(files);
+  files.load?.(code);
+  return code.some((f) => LATER.test(files.read(f) ?? ''));
+}
+
 const WHO: Record<string, string> = { A: 'the first account', B: 'a second account', nobody: 'someone with no account', owner: "the seed's own account" };
 const seconds = (ms: unknown) => Math.max(1, Math.round(num(ms) / 1000));
 
@@ -70,7 +78,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const did = f.how === 'change' ? ['changed', 'change'] : f.how === 'delete' ? ['deleted', 'delete'] : ['read', 'read'];
       const at = route(ask.other);
       if (!yes) return `${who} could not ${did[1]} what ${own} had written, on ${at} (${answered(f.status)}), and ${own} could`;
-      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else' : ''} says that they should not` : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
+      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
       return `${who} ${did[0]} what ${own} had written, on ${at}${why}`;
     }
     case 'tells': return f.own === true ? `the answers for two addresses differ, but not by whether someone has an account with them, on ${route(ask.known)}` : f.time === true ? `the answer for one of two addresses took clearly longer, on ${route(ask.known)}` : f.after !== undefined ? `the answers for an account that exists and for one that does not differ from about the ${num(f.after)}th wrong try on, on ${route(ask.known)}` : yes ? `the answers for an account that exists and for one that does not differ${f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
@@ -81,7 +89,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (f.through === true) return `the app stopped wrong sign-ins at number ${num(f.at)}, and the right one then got in all the same, on ${route(ask.wrong)}`;
       return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}${f.slower === true ? '; each took longer than the one before' : ''}; whether more would be stopped is not known` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
     }
-    case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
+    case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : f.spoilt !== undefined ? `after one odd request to ${route(ask.odd)}, ${route(ask.still)} was ${answered(f.spoilt)}, which had worked before` : f.worker === true ? `one odd request to ${route(ask.odd)} ended one of the app's processes, and another took its place` : f.waited !== undefined ? `while one odd request to ${route(ask.odd)} was at work, ${route(ask.still)} took ${seconds(f.waited)} s longer` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
     case 'shows': {
       if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
       const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
@@ -126,6 +134,7 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
       const said = sentence(part, r.state, record(r.facts), route);
       if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
+      if (r.state === 'refuted' && part.kind === 'breaks' && num(record(r.facts).status) < 300 && putsOff(c.files)) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
       const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
