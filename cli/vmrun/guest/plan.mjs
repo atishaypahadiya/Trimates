@@ -615,6 +615,7 @@ export async function peopleOf(url, how, input, env = {}) {
   if (!out.A && input) {
     const got = await accounts({ url, dir: '/srv/app', ...input });
     out.way = got.said.way;
+    out.entered = got.entered;
     for (const [i, f] of (got.two ?? []).entries()) out['AB'[i]] = { is: isOf(f.p), session: f.session };
     if (!got.two?.length) out.why ??= got.said.why;
   }
@@ -639,7 +640,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const good = plans.slice(0, LIMITS.plans).filter((p) => checkPlan(p, routes) === undefined);
     const how = Object.assign({}, ...good.map((p) => p.people ?? {}));
     const people = await peopleOf(r.url, how, input, r.env);
-    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production' })) };
+    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production' })), entered: people.entered ?? [] };
   } catch (error) {
     process.stderr.write(`plan: ${error.message}\n`);
   }

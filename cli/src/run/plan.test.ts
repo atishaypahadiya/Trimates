@@ -41,6 +41,21 @@ describe('what the copy showed of a claim', () => {
     expect((await read(READS, { state: 'refuted', facts: { status: 404 } }, { held })).parts[0]).toMatchObject({ state: 'none', kind: 'setting' });
   });
 
+  it('asks of the settings on the way of how its people came to be too', async () => {
+    const held: Held = (_, routes) => (!routes.length || routes.includes('POST /register') ? 'its ROLE is made up' : undefined);
+    const by = async (entered: unknown, plans: Plan[] = [READS]) => {
+      const text = JSON.stringify({ ...JSON.parse(vm('c7', HELD)), ...(entered === undefined ? {} : { entered }) });
+      return (await readPlans(text, { plans, routes: [...ROUTES, 'POST /register', 'POST /api/auth/*'], held, files: files({}), say: (s) => s }))[0]!.state;
+    };
+    expect(await by(['POST /register', 'POST /login'])).toBe('seen');
+    expect(await by(['POST /login'])).toBe('held');
+    // A VM that does not say it leaves every route open.
+    expect(await by(undefined)).toBe('seen');
+    expect(await by('x')).toBe('seen');
+    const other: Plan = { ...READS, id: 'c9', people: { signUp: { send: 'POST /register' }, signIn: { send: 'POST /login' } } };
+    expect(await by([], [{ ...READS, people: { owner: { send: 'POST /login' } } }, other])).toBe('seen');
+  });
+
   it('does not say nothing stops guessing where the code speaks of a limit', async () => {
     const part = { state: 'seen', facts: { times: 40, ms: 4000, status: 401 } };
     expect((await read(LIMIT, part)).parts[0]).toMatchObject({ state: 'seen', said: '40 wrong sign-ins in 4 s were each answered 401, and the right one then worked, on POST /login; whether more would be stopped is not known' });

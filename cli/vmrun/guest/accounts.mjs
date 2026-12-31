@@ -178,9 +178,10 @@ async function opens(base, shut, session) {
   return false;
 }
 
-async function enter(base, paths, p, names, shut) {
+async function enter(base, paths, p, names, shut, went) {
   let why = 'the app has no route that signs in, as far as Trimates read';
   for (const path of paths) {
+    went.add(`POST ${path}`);
     const pass = names.find((f) => isWho(f) === 1) ?? 'password';
     for (const who of new Set([...names.filter((f) => [0, 2].includes(isWho(f))), 'email', 'username'])) {
       const got = await fits(base, path, [who, pass], p);
@@ -238,6 +239,8 @@ export function give(db, who) {
 export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], rest = REST_MS, database, env, mark, psql }) {
   const out = { format: 'trimates-accounts/1', shut: 0, people: 0, given: [] };
   const shut = [];
+  // Every route that had a part in who the two are, those that turned them away as well.
+  const went = new Set();
   for (const path of asks.slice(0, MAX_ASKS)) {
     if (refusal(await send(url, { path }))?.signIn) shut.push(path);
   }
@@ -252,7 +255,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     const got = [];
     let why;
     for (const p of people) {
-      const e = await enter(url, signIn, p, names, doors);
+      const e = await enter(url, signIn, p, names, doors, went);
       if (e.session) got.push({ p, ...e });
       else why ??= e.why;
       if (got.length === 2 || (!got.length && names.length && why)) break;
@@ -263,6 +266,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   let found = [];
   let way;
   for (const path of signUp) {
+    went.add(`POST ${path}`);
     const [a, b] = [person('a'), person('b')];
     const first = await fits(url, path, SIGN_UP, a);
     const off = first.r?.json?.code === 'EMAIL_PASSWORD_SIGN_UP_DISABLED';
@@ -291,7 +295,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     const each = t.got.filter((g, i) => t.got.findIndex((o) => o.p.email === g.p.email) === i);
     if (each.length > found.length) [found, way] = [each, 'seed'];
   }
-  if (!found.length) return { said: { ...out, why } };
+  if (!found.length) return { said: { ...out, why }, entered: [...went] };
   if (at !== undefined) await sleep(rest);
   const last = found.at(-1);
   if (database && mark && found.length === 2) {
@@ -305,6 +309,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   return {
     said: { ...out, way, people: found.length, probe: Boolean(live) },
     session: last.session,
+    entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
     ...(live ? {
       live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },

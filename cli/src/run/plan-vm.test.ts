@@ -257,6 +257,16 @@ describe('a claim tried on the copy', () => {
     expect(people.A.session.cookie).not.toBe(people.B.session.cookie);
     expect(app.got.filter((g) => g.url === '/register').map((g) => JSON.parse(g.body).ine)).toEqual(['1234', '5678']);
   });
+  it('says by which routes its people came to be when it found them itself', async () => {
+    const app = await listen((q, s, b) => {
+      if (q.url === '/register') return s.writeHead(b.email ? 201 : 400).end();
+      if (q.url === '/login') return s.writeHead(200, { 'set-cookie': 'sid=1' }).end();
+      return s.writeHead(q.headers.cookie ? 200 : 401).end();
+    });
+    const people = await peopleOf(app.url, undefined, { signUp: ['/register'], signIn: ['/login'], asks: ['/me'], seeds: [] });
+    expect(people.B.session).toBeDefined();
+    expect(people.entered).toEqual(['POST /register', 'POST /login']);
+  });
   it('is no answer with nobody signed in', async () => {
     const app = await notes();
     const got = await runPlans([plan(READS)], copyOf({ url: app.url }));

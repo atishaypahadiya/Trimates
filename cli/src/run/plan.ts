@@ -105,10 +105,14 @@ export type PlanCopy = {
 export async function readPlans(text: string | undefined, c: PlanCopy): Promise<PlanResult[]> {
   const { routeOf } = await guest();
   let all: unknown[] = [];
+  let went: string[] | undefined;
   try {
     const o = record(JSON.parse(text ?? 'null'));
     if (o.format === 'trimates-plans/1' && Array.isArray(o.plans)) all = o.plans;
+    if (Array.isArray(o.entered)) went = o.entered.slice(0, 20).filter((r): r is string => typeof r === 'string' && /^POST \/[\x21-\x7e]{0,200}$/.test(r));
   } catch {}
+  // One copy has one set of people, by what any of its plans says of them.
+  const how = Object.values(Object.assign({}, ...c.plans.map((p) => p.people ?? {})) as NonNullable<Plan['people']>).map((s) => s.send);
   const limiter = c.plans.some((p) => p.parts.some((x) => x.kind === 'limit')) ? limiterIn(c.files) : undefined;
   return c.plans.map((plan) => {
     const got = record(all.find((x) => record(x).id === plan.id));
@@ -127,8 +131,10 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
-      const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
-      const why = c.held(rule, [...new Set([...routes, ...entered])], r.state === 'held');
+      const entered = [...how, ...(went ?? [])].map(name);
+      // Where the VM does not say it, any route may have made them.
+      const unsaid = !went && part.steps.some((s) => s.by !== 'nobody' || /\{(?:A|B)\./.test(JSON.stringify(s)));
+      const why = c.held(rule, unsaid ? [] : [...new Set([...routes, ...entered])], r.state === 'held');
       if (why) return r.state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
       return { state: r.state, said, routes };
     });
