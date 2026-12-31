@@ -200,6 +200,13 @@ describe('a claim tried on the copy', () => {
     expect(await tried(SHOWS, { hash: true })).toMatchObject({ state: 'held' });
     expect(await tried(SHOWS)).toMatchObject({ state: 'refuted' });
   });
+  it('that an answer has a status, or a header', async () => {
+    const step = { id: 'x', by: 'A', send: 'POST /notes', broken: true };
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', status: 400 } })).toMatchObject({ state: 'seen', facts: { status: 400 } });
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', status: 500 } })).toMatchObject({ state: 'refuted' });
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'content-type', has: 'JSON' } })).toMatchObject({ state: 'seen' });
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'x-powered-by', has: 'express' } })).toMatchObject({ state: 'refuted' });
+  });
   it('that a field is thrown away: seen, for a person', async () => {
     expect(await tried(KEEPS, { field: true })).toMatchObject({ state: 'seen' });
     expect(await tried(KEEPS)).toMatchObject({ state: 'refuted' });

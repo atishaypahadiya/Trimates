@@ -73,7 +73,7 @@ export const routeOf = (send, routes) => routes.find((r) => { const [m, p] = r.s
 
 function checkStep(s, kept, routes, where) {
   if (!plain(s)) no(`${where} is no step`);
-  only(s, ['id', 'by', 'send', 'json', 'form', 'keep'], where);
+  only(s, ['id', 'by', 'send', 'json', 'form', 'broken', 'keep'], where);
   if (!ID.test(s.id ?? '')) no(`${where} has no short name`);
   if (!WHO.has(s.by)) no(`${where} is sent by nobody, A, B or owner`);
   const m = SEND.exec(s.send ?? '');
@@ -82,8 +82,9 @@ function checkStep(s, kept, routes, where) {
   checkText(m[2], kept, where);
   // A page or a file is asked for by a plain GET, whether or not a route of the code's says so.
   if (m[1] !== 'GET' && !routeOf(s.send, routes)) no(`${where} is sent to ${m[1]} ${m[2].slice(0, 80)}, which is none of the app's routes`);
-  if (s.json !== undefined && s.form !== undefined) no(`${where} has two bodies`);
-  if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined)) no(`${where} is a GET with a body`);
+  if ([s.json, s.form, s.broken].filter((b) => b !== undefined).length > 1) no(`${where} has two bodies`);
+  if (s.broken !== undefined && s.broken !== true) no(`${where}: broken is true or left out`);
+  if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined || s.broken)) no(`${where} is a GET with a body`);
   if (s.json !== undefined) checkValue(s.json, kept, where);
   if (s.form !== undefined) { if (!plain(s.form) || Object.values(s.form).some((v) => typeof v !== 'string')) no(`${where} has a form of plain texts`); checkValue(s.form, kept, where); }
   checkText(JSON.stringify([s.json, s.form]).replace(/"\{big:\d{1,7}\}"/g, '""'), kept, where);
@@ -102,7 +103,7 @@ const KINDS = {
   tells: { steps: ['known', 'unknown', 'right'], may: [] },
   limit: { steps: ['wrong', 'right'], may: ['times', 'want', 'round', 'other'] },
   breaks: { steps: ['plain', 'odd', 'still'], may: [] },
-  shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern'] },
+  shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern', 'status', 'header'] },
   keeps: { steps: ['read'], may: ['at', 'want', 'opens'] },
 };
 export const PATTERNS = {
@@ -158,8 +159,10 @@ function checkPart(part, routes, kept0, where) {
     if (same([step('wrong').send, step('wrong').json, step('wrong').form], [step('right').send, step('right').json, step('right').form])) no(`${where}: wrong and right are two requests`);
   }
   if (part.kind === 'shows') {
-    const asks = ['has', 'lacks', 'field', 'pattern'].filter((k) => ask[k] !== undefined);
+    const asks = ['has', 'lacks', 'field', 'pattern', 'status'].filter((k) => ask[k] !== undefined);
     if (asks.length !== 1) no(`${where} asks one thing of the answer`);
+    if (ask.status !== undefined && !(Number.isInteger(ask.status) && ask.status >= 200 && ask.status < 600)) no(`${where}: status is a number such as 500`);
+    if (ask.header !== undefined && (!/^[a-z][a-z0-9-]{1,50}$/.test(ask.header) || (ask.has === undefined && ask.lacks === undefined))) no(`${where}: header is the name of one, in small letters, with has or lacks`);
     if (ask.field !== undefined && !POINTER.test(ask.field)) no(`${where}: field is a place such as /user/password`);
     if (ask.pattern !== undefined && !Object.hasOwn(PATTERNS, ask.pattern)) no(`${where}: pattern is one of ${Object.keys(PATTERNS).join(', ')}`);
     for (const k of ['has', 'lacks']) if (ask[k] !== undefined && (typeof ask[k] !== 'string' || ask[k].length < 2 || ask[k].length > 200)) no(`${where}: ${k} is a short text`);
@@ -229,7 +232,8 @@ export function build(step, words, session) {
   const [, method, path] = SEND.exec(step.send);
   const filled = fillText(path, words, encodeURIComponent);
   checkPath(filled);
-  const body = step.json !== undefined ? JSON.stringify(fillValue(step.json, words)) : step.form !== undefined ? new URLSearchParams(fillValue(step.form, words)).toString() : undefined;
+  // Cut short, as a line that broke off: the one body here that is no JSON.
+  const body = step.broken ? '{"a":' : step.json !== undefined ? JSON.stringify(fillValue(step.json, words)) : step.form !== undefined ? new URLSearchParams(fillValue(step.form, words)).toString() : undefined;
   if (body !== undefined && Buffer.byteLength(body) > LIMITS.body) no('the body is too large');
   return { method, path: filled, body, type: step.form !== undefined ? 'application/x-www-form-urlencoded' : 'application/json', session };
 }
@@ -469,6 +473,7 @@ const JUDGE = {
     const r = await go(s);
     need(r.status && !stopped(r), `it was answered ${r.status || 'nothing'}`);
     const facts = { status: r.status, by: s.by, ...(ask.pattern ? { pattern: ask.pattern } : {}) };
+    if (ask.status) return { state: r.status === ask.status ? 'seen' : 'refuted', facts };
     if (ask.pattern) {
       // Frameworks show where an error came from in development, and this copy may not run as production does.
       if (PATTERNS[ask.pattern].test(r.text)) return { state: ask.pattern === 'hash' || copy.production ? 'held' : 'seen', facts };
@@ -476,7 +481,8 @@ const JUDGE = {
       need(ask.pattern === 'hash' ? ok(r) : r.status >= 400 && !turnedAway(r), `it was answered ${r.status}, which is not the answer asked about`);
       return { state: 'refuted', facts };
     }
-    need(ok(r), `it was answered ${r.status}`);
+    // A header is asked of any answer; what one holds, of one that worked.
+    if (ask.header === undefined) need(ok(r), `it was answered ${r.status}`);
     if (ask.field) {
       const v = at(json(r), ask.field);
       const there = v !== undefined && v !== null && v !== '';
@@ -484,7 +490,8 @@ const JUDGE = {
       const secret = typeof v === 'string' && (PATTERNS.hash.test(v) || ['A', 'B'].some((w) => v === words.get(`${w}.password`)));
       return { state: !there ? 'refuted' : secret ? 'held' : 'seen', facts };
     }
-    const there = r.text.includes(ask.has ?? ask.lacks);
+    const said = ask.header === undefined ? r.text : [r.headers[ask.header] ?? []].flat().join(', ');
+    const there = said.toLowerCase().includes((ask.has ?? ask.lacks).toLowerCase());
     return { state: there === (ask.has !== undefined) ? 'seen' : 'refuted', facts };
   },
 

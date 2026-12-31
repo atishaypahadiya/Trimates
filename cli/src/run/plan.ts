@@ -7,7 +7,7 @@ import type { Files } from './shipped-settings.js';
 // made, and says afterwards what was seen in sentences of Trimates' own. The model's claim stands beside them and is
 // never what is said to be proved.
 
-export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; keep?: Record<string, string> };
+export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string> };
 export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps';
 export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown> };
 export type Plan = { id: string; claim: string; at?: string[]; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
@@ -82,7 +82,8 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
     }
     case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
     case 'shows': {
-      const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : 'the text it was searched for';
+      if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
+      const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
       const has = yes !== (ask.lacks !== undefined);
       return `the answer to ${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} ${has ? 'holds' : 'does not hold'} ${what}, on ${route(ask.step)}`;
     }
