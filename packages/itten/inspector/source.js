@@ -41,8 +41,8 @@ export function declarations(css) {
     else if (c === ';' || c === '}') {
       const said = text.slice(from, i), m = /^\s*(--[\w-]+|[a-z-]+)\s*:\s*([\s\S]*\S)/.exec(said);
       const at = from + said.search(/\S/);
-      if (m) out.push({ selector: selector(), prop: m[1], value: m[2], at });
-      else if (/^\s*@apply\s/.test(said)) out.push({ selector: selector(), prop: '@apply', value: said.trim().slice(7), at });
+      if (m) out.push({ selector: selector(), prop: m[1], value: m[2], at, to: at + said.trim().length });
+      else if (/^\s*@apply\s/.test(said)) out.push({ selector: selector(), prop: '@apply', value: said.trim().slice(7), at, to: at + said.trim().length });
       if (c === '}') stack.pop();
       from = i + 1;
     }
@@ -138,7 +138,7 @@ export function openSource(root) {
       const want = clean(selector).split(/\s*,\s*/);
       const own = styles.filter((d) => clean(d.selector).split(/\s*,\s*/).some((s) => want.includes(s)));
       const d = own.findLast((x) => props.includes(x.prop)) ?? own.findLast((x) => x.prop === '@apply');
-      return d ? placed(d) : null;
+      return d ? { ...placed(d), decl: d } : null;
     },
     // Where a custom property gets its value, through the ones it is made of. Null when themes give it several.
     token(name) {
@@ -154,6 +154,8 @@ export function openSource(root) {
       }
       return at;
     },
+    // How often a class list is written out just so, wherever it is.
+    copies: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))).length,
     // Whether the first's class was chosen in the same component that gives the second its own.
     option(a, b) {
       const one = a.token && b.token ? this.classes(a.classes, a.token, a.page)?.spot : null, has = new Set(b.classes.split(' '));

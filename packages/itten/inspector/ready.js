@@ -63,3 +63,97 @@ export function fieldText(code, small, size, classIn) {
   if (!takesRules(code, sheet)) return none(`${sheet.file} does not reach the page as it is written`);
   return { edits: [added(sheet, `/* An iPhone zooms the page in on a field whose text is under ${size} px. */\n@media (pointer: coarse) {\n  ${[...selectors].join(',\n  ')} {\n    font-size: ${size}px;\n  }\n}`)] };
 }
+
+// ------------------------------------------ one stray set to what the app uses
+const near = (a, b) => Math.abs(a - b) < 0.06;
+// The property a utility class is for: `py` of `py-1.5`, `max-w` of `max-w-md`.
+const family = (cls) => /^(-?[a-z]+(?:-[a-z]+)*?)-(?:\[[^\]\s]+\]|\d[\w./]*|[a-z0-9]+)$/.exec(cls ?? '')?.[1] ?? null;
+
+// The value of a declaration, when nothing but the value stands there.
+function valueEdit(decl, value) {
+  const said = decl.text.slice(decl.at, decl.to), at = decl.at + said.length - decl.value.length;
+  return said.endsWith(decl.value) ? replaceAt(decl, at, decl.value.length, value) : null;
+}
+function tokenEdit(spot, token, value) {
+  const at = ` ${spot.text.slice(spot.at + 1, spot.end - 1).replace(/\s/g, ' ')} `.indexOf(` ${token} `);
+  return at < 0 ? null : replaceAt(spot, spot.at + 1 + at, token.length, value);
+}
+const written = (code, at) => Math.max(at.places, code.copies(at.spot));
+const manyTimes = (n) => `it is written out ${n} times and shared nowhere`;
+
+// Sets what gives an element a size to what a kept one of the same kind has. `rest` are the elements that are fine.
+function setOne({ code, classIn, setters }, { el, why, to }, kept, rest) {
+  if (!why) return none('no line of yours sets the size');
+  if (why.selector === null) return none('the size stands in a style attribute');
+  if (why.important) return none('the size is forced with !important');
+  const props = setters(why.prop), rule = code.rule(why.selector, props);
+  if (rule) {
+    const { decl } = rule;
+    if (rest.some((r) => r.why?.selector === why.selector)) return none('the same rule sets a size that is fine');
+    const parts = decl.value.split(/\s+/), padding = /^padding(-block)?$/.test(decl.prop);
+    if (decl.prop === '@apply' || /\(/.test(decl.value) || (why.prop === 'padding-top' && !padding)) return none('the size is put together from several');
+    const from = kept.find((k) => k.why?.selector && !/\(/.test(k.why.value));
+    // The height is one the app uses, though the control that has it gets it another way.
+    const plain = /^([\d.]+)(px|rem)$/.exec(decl.value);
+    if (!from && plain && to && !padding) return { edit: valueEdit(decl, `${Math.round((plain[1] * to / el.h) * 1e4) / 1e4}${plain[2]}`) };
+    if (!from) return none('no other of yours has the size it needs');
+    if (!padding) return { edit: valueEdit(decl, from.why.value) };
+    const v = from.why.value.trim().split(/\s+/)[0], [t, r = t, b = t, l = r] = parts;
+    if (b !== t) return none('it is not the same above and below');
+    return { edit: valueEdit(decl, decl.prop === 'padding-block' ? v : l === r ? (r === v ? v : `${v} ${r}`) : `${v} ${r} ${v} ${l}`) };
+  }
+  const token = classIn(why.selector);
+  if (!token || !family(token)) return none('no line of yours sets the size');
+  const at = code.classes(el.classes, token, el.page);
+  if (!at) return none('where it is written was not found');
+  if (written(code, at) > 1) return none(manyTimes(written(code, at)));
+  if (rest.some((r) => classIn(r.why?.selector) === token && code.classes(r.el.classes, token, r.el.page)?.spot === at.spot)) return none('the same line sets a size that is fine');
+  if (family(token) === 'p') return none('the same value sets its width');
+  const kin = kept.map((k) => classIn(k.why?.selector)).find((t) => t && family(t) === family(token) && !code.rule(`.${t}`, props));
+  return kin ? { edit: tokenEdit(at.spot, token, kin) } : none('no other of yours has the size it needs');
+}
+
+function together(results) {
+  const edits = new Map();
+  for (const r of results) {
+    if (!r.edit) return r.none ? r : none('the line could not be read');
+    const key = `${r.edit.file}:${r.edit.line}:${r.edit.column}`;
+    if ((edits.get(key)?.replace ?? r.edit.replace) !== r.edit.replace) return none('one line would need two sizes');
+    edits.set(key, r.edit);
+  }
+  return edits.size ? { edits: [...edits.values()] } : none('no line of yours sets the size');
+}
+
+// cases: the controls that stray, each with the height it should have.
+export function heights(tools, cases, all) {
+  const wrap = (el) => ({ el, why: el.why?.height });
+  // The same control on another page, or alone in its row there, is the stray again and not one that is fine.
+  const same = (x) => `${x.kind}|${x.classes}|${x.h}`, strays = new Set(cases.map((c) => same(c.el)));
+  const rest = all.filter((x) => x.boxed && !strays.has(same(x))).map(wrap);
+  return together(cases.map(({ el, to }) => {
+    const why = el.why?.height, pads = why?.prop === 'padding-top';
+    if (pads && !near(el.padding[0], el.padding[2])) return none('it is not the same above and below');
+    const kept = rest.filter((r) => r.why?.prop === why?.prop && (pads ? near(r.el.padding[0], el.padding[0] + (to - el.h) / 2) : near(r.el.h, to)));
+    return setOne(tools, { el, why, to }, kept, rest);
+  }));
+}
+
+export const widths = (tools, off, kept) => together(off.map((c) => setOne(tools, { el: { classes: c.cap.classes, page: c.page }, why: c.cap.why }, kept.map((k) => ({ why: k.cap.why })), kept.map((k) => ({ el: { classes: k.cap.classes, page: k.page }, why: k.cap.why })))));
+
+// ------------------------------------------------- a label in the others' style
+const OF_TEXT = /^((text|font|tracking|leading)-.+|uppercase|lowercase|capitalize|italic)$/;
+export function labels({ code, classIn }, off, kept) {
+  const own = kept.find((k) => k.why?.selector && !k.why.inherited && /^\.[\w-]+$/.test(k.why.selector) && code.rule(k.why.selector, ['font-size', 'font']));
+  if (!own) return none('your labels have no one style to give it');
+  const style = classIn(own.why.selector);
+  return together(off.map((l) => {
+    const token = l.why?.selector && !l.why.inherited ? classIn(l.why.selector) : null;
+    if (!token || !OF_TEXT.test(token) || code.rule(l.why.selector, ['font-size', 'font'])) return none('its style is not a class of its own');
+    const at = code.classes(l.classes, token, l.page);
+    if (!at) return none('where it is written was not found');
+    if (written(code, at) > 1) return none(manyTimes(written(code, at)));
+    const { spot } = at, said = spot.text.slice(spot.at + 1, spot.end - 1), left = spot.tokens.filter((t) => !OF_TEXT.test(t) && t !== style);
+    if (said.trim().split(/\s+/).join(' ') !== spot.tokens.join(' ')) return none('its classes are put together from several');
+    return { edit: replaceAt(spot, spot.at + 1, said.length, [style, ...left].join(' ')) };
+  }));
+}

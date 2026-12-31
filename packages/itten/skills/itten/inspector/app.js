@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -196,6 +196,7 @@ export function judge(pages, code = null) {
   const all = (key, width = null) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts[key].map((x) => ({ ...x, page: p.path, width: p.width, facts: p.facts })));
   const where = (xs) => { const n = pagesOf(xs).length; return n === 1 ? `on ${short(pagesOf(xs)[0])}` : `on ${n} pages`; };
   if (code) for (const p of pages) if (p.facts) code.see(p.path, p.facts.lists, p.facts.ids);
+  const tools = { code, classIn, setters };
   // The same button in every row of a list, or in the header of every page, is one button.
   const one = (c) => [c.kind, c.region, c.classes, c.text.replace(/\d+/g, '#') || c.name].join('|');
   // What is in the header, the footer or the menu is there once for the app; in the page itself, once a page.
@@ -296,7 +297,7 @@ export function judge(pages, code = null) {
     const xs = strayed.flatMap((g) => g.items), m = mainCause(xs, 'height', (c) => c.why?.height), raw = sizes(buttons.map((c) => ({ size: c.h }))), top = measured[0];
     say('button-height', 61, { head: `Your buttons come in ${plural(raw.length, 'height')}, mostly ${top.value} px.`, count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
       message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(strayed.length, 'stray'))}: ${and(strayed.map((g) => `${g.value} ${quoted(g.items.map((c) => c.text || c.name), 2)}, next to your ${g.stray}`))}.`,
-      change: `Bring ${strayed.length === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.` });
+      change: `Bring ${strayed.length === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.`, fix: code && heights(tools, strayed.flatMap((g) => g.items.map((el) => ({ el, to: Math.round((el.h + g.stray - g.value) * 10) / 10 }))), all('controls', DESK)) });
   }
 
   // --- the same words, another size on another page
@@ -327,7 +328,7 @@ export function judge(pages, code = null) {
     const [{ xs }] = kinds, main = mainCause(xs.map((r) => ({ ...r.off, page: r.page })), 'height', (c) => c.why?.height);
     say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
       message: `${upper(and(kinds.slice(0, 4).map((k) => `a ${k.xs[0].off.kind} of ${k.xs[0].off.h} px beside a ${k.xs[0].kept.kind} of ${k.xs[0].kept.h}, ${where(k.xs)}${k.xs.length > 1 ? ` in ${k.xs.length} rows` : ''}`)))}${kinds.length > 4 ? `, and ${kinds.length - 4} more pairs` : ''}. Side by side, their edges miss each other.`,
-      change: 'Give both of a pair one height.' });
+      change: 'Give both of a pair one height.', fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls')) });
   }
 
   // --- two fields in one row, one lower than the other
@@ -380,7 +381,7 @@ export function judge(pages, code = null) {
     const off = widths.slice(1).flatMap(([, xs]) => xs), cause = causeOf(code, off[0].cap.why, 'max-width', off[0].cap.classes);
     say('filter-width', 48, { head: `Your search field is ${off[0].cap.w > widths[0][0] ? 'wider' : 'narrower'} on ${short(off[0].page)} than elsewhere.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause, shown: { kind: 'page', what: 'width', value: off[0].cap.w, scale: [widths[0][0]] },
       message: `The search field over a list is ${widths[0][0]} px wide on ${plural(widths[0][1].length, 'page')} and ${and(widths.slice(1).map(([w, xs]) => `${w} px on ${shortly(pagesOf(xs))}`))}.`,
-      change: `Make it ${widths[0][0]} px there too.` });
+      change: `Make it ${widths[0][0]} px there too.`, fix: code && widthEdits(tools, off, widths[0][1]) });
   }
 
   // --- one label in another style
@@ -392,7 +393,7 @@ export function judge(pages, code = null) {
       const m = mainCause(off, 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
       say('label-style', 46, { head: `The label ${called(off[0].text)} does not look like your others.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
         message: `${plural(off.length, 'field label')} ${off.length === 1 ? 'is' : 'are'} out of your style, ${where(off)}: ${quoted(off.map((l) => l.text))} in ${told(off[0])}, while ${styles[0].length} others are ${told(own)}.`,
-        change: 'Use the label the other fields use.' });
+        change: 'Use the label the other fields use.', fix: code && labelEdits(tools, off, styles[0]) });
     }
   }
 

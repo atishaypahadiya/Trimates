@@ -18,9 +18,17 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXED = [
   ['app', 'field-text-phone', '.field', ['style.css:36'], false],
   ['app-ready', 'field-text-phone', '.border-line', ['site.css:38'], false],
+  ['app', 'button-height', '.btn-odd', ['style.css:21'], true],
+  ['app-ready', 'button-height', '.h-\\[43px\\]', ['team.html:20'], true],
+  ['app', 'row-height', '.lang, select.field', ['style.css:30', 'style.css:16'], true],
+  ['app-ready', 'filter-width', '.max-w-md, .max-w-sm', ['account.html:13'], false],
+  ['app-ready', 'label-style', '[for=a3]', ['account.html:17'], true],
 ];
 // Findings that must bring no edit, or only an offer, and what the reason must say.
-const HELD = [];
+const HELD = [
+  ['app', 'filter-width', 'reason', /style attribute/],
+  ['app', 'label-style', 'reason', /written out 2 times/],
+];
 
 const pagesOf = (dir) => ['', 'lists/'].flatMap((d) => { try { return readdirSync(join(dir, d)).filter((f) => f.endsWith('.html') && f !== 'admin.html').map((f) => d + f); } catch { return []; } });
 
