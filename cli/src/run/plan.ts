@@ -7,8 +7,9 @@ import type { Files } from './shipped-settings.js';
 // made, and says afterwards what was seen in sentences of Trimates' own. The model's claim stands beside them and is
 // never what is said to be proved.
 
-export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string> };
-export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps';
+type FileKind = keyof typeof FILES;
+export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; files?: Record<string, FileKind | { kind: FileKind; as?: FileKind; name?: string; holds?: string; size?: number }>; broken?: true; keep?: Record<string, string> };
+export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps' | 'takes';
 export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown> };
 export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
@@ -56,6 +57,7 @@ export function limiterIn(files: Files): string | undefined {
 }
 
 const WHO: Record<string, string> = { A: 'the first account', B: 'a second account', nobody: 'someone with no account', owner: "the seed's own account" };
+const FILES = { png: 'a PNG', jpeg: 'a JPEG', pdf: 'a PDF', text: 'a text file', svg: 'an SVG with a script', html: 'an HTML page with a script', thin: 'a PNG one pixel wide and 20,000 high', cut: 'a PNG that is cut short', empty: 'an empty file' };
 const seconds = (ms: unknown) => Math.max(1, Math.round(num(ms) / 1000));
 
 // What was seen, from the kind, the facts read field by field and the app's own routes: no word of the model's or the app's.
@@ -82,10 +84,23 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
     }
     case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
     case 'shows': {
+      const reader = part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody';
+      // A page only its sender gets harms nobody else.
+      const self = part.steps.some((s) => s.files) && part.steps.every((s) => !s.files || s.by === reader);
+      if (ask.page === true) return `${WHO[reader]}${self ? ', who had sent it,' : ''} ${yes ? 'got the uploaded file back as a page whose script a browser would run' : 'got the uploaded file back in a way in which a browser runs no script of it'}, on ${route(ask.step)}`;
       if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
       const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
       const has = yes !== (ask.lacks !== undefined);
       return `the answer to ${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} ${has ? 'holds' : 'does not hold'} ${what}, on ${route(ask.step)}`;
+    }
+    case 'takes': {
+      const [one, odd] = [ask.plain, ask.odd].map((id) => part.steps.find((s) => s.id === id)?.files ?? {});
+      const field = Object.keys(odd!).find((k) => JSON.stringify(odd![k]) !== JSON.stringify(one![k])) ?? '';
+      const [p, o] = [one![field], odd![field]].map((x) => (typeof x === 'object' ? x : { kind: x ?? 'text', size: undefined, as: undefined, name: undefined }));
+      if (f.out === true) return `a file whose name leads out of its folder was found outside it, on ${route(ask.out)}, where one with an ordinary name was not, after ${route(ask.odd)}`;
+      const file = `${FILES[o!.kind]}${o!.size ? ` of ${o!.size} bytes` : ''}`;
+      const under = f.disguised === true || (yes && (o!.as !== undefined || o!.name !== undefined)) ? ' under another type or name' : '';
+      return yes ? `${file} was ${answered(f.status)}${under}, on ${route(ask.odd)}; ${f.kept === true ? 'it came back when it was read' : 'whether the app kept it is not known'}, and whether it should take it is for a person` : `${file} was ${answered(f.status)}${o!.kind === p!.kind ? '' : ', under another type and name too'}, and ${FILES[p!.kind]}${o!.size ? ' of an ordinary size' : ''} was ${answered(f.plain)}, on ${route(ask.odd)}`;
     }
     case 'keeps': return `${yes ? 'what was read back is' : 'what was read back is not'} what the claim says, at ${asData(String(ask.at))} on ${route(ask.read)}${f.opened === true ? `, and ${route(ask.opens)} opened, which was shut before` : ''}`;
   }
