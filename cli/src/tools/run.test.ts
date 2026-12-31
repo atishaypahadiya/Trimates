@@ -2186,12 +2186,12 @@ describe('start_run fixing what it proves', () => {
   // Erlang's own edit mends the call; it reports it no more once the edit's words are there.
   const MENDS = { report: erlangReport([{ check: 'pool-exhaustion', severity: 'warning', file: 'api/pay.js', line: 1, message: 'fetch has no timeout.' }]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
 
-  it('only tells of a finding whose edits change what somebody gets back, and asks no model for it', async () => {
+  it('puts in nothing of a finding whose edits change what somebody gets back while nobody takes them, and asks no model for it', async () => {
     for (const check of ['unbounded-query', 'no-timeout']) {
       const report = erlangReport([{ check, severity: 'error', file: 'api/pay.js', line: 1, message: 'It reads without a bound.' }]);
       const { ctx, project, head, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: { ...MENDS, report } });
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
-      expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings.map((f) => [f.rule, f.fix])).toEqual([[check, undefined]]);
+      expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings.map((f) => [f.rule, f.fix])).toEqual([[check, { state: 'open', attempts: 0, reason: 'its fix changes what the users of the app get, and was not asked about: nobody was here to ask' }]]);
       const branch = outcome.run!.plan.parts[0]!.branch!;
       expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')[0]).toBe('Fix csp-missing in server.js:2');
       expect(git(project, 'diff', '--name-only', head, branch, '--', 'api')).toBe('');
@@ -2309,7 +2309,7 @@ describe('start_run fixing what it proves', () => {
     expect(vms).toHaveLength(3);
     expect(fakes.calls()).toHaveLength(1);
     expect(offered).toHaveLength(1);
-    expect(offered[0]).toMatchObject({ at: 1, of: 1, unasked: 0, facts: [['Changes', expect.stringContaining('A list shows')], ['Why', expect.any(String)], ['Files', 'api/pay.js'], ['Edits by', 'Erlang']] });
+    expect(offered[0]).toMatchObject({ at: 1, of: 1, unasked: 0, facts: [['Changes', 'a list ends at a number of rows'], ['Why', 'The client chooses how many rows.'], ['Files', 'api/pay.js'], ['Edits by', 'Erlang']] });
     expect(JSON.stringify(offered[0]!.diff)).toContain('AbortSignal');
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Take the offer for unbounded-query in api/pay.js:1', 'Say how to check the locks']);
@@ -2321,7 +2321,7 @@ describe('start_run fixing what it proves', () => {
     expect(forModel).toContain('1 offer you took is on the branch: unbounded-query at api/pay.js:1.');
     // The edits are for the run and the person's question alone.
     for (const told of [JSON.stringify(outcome), ...updates, forModel, JSON.stringify(rec), JSON.stringify(fakes.calls())]) expect(told).not.toMatch(/AbortSignal|"edits"/);
-    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read', fixes: [{ rule: 'csp-missing' }, { rule: 'unbounded-query', offer: expect.stringContaining('A list shows') }] });
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read', fixes: [{ rule: 'csp-missing' }, { rule: 'unbounded-query', offer: 'a list ends at a number of rows' }] });
   });
 
   const OUT: [string, (made: ReturnType<typeof fixSetup>) => void, string][] = [
@@ -2460,6 +2460,27 @@ describe('start_run fixing what it proves', () => {
       } else expect([offer!.reason, fix]).toEqual([undefined, expect.objectContaining({ checked: expect.objectContaining({ besides: TITLE_MAY }) })]);
       expect(made.fakes.calls()).toEqual([]);
     }
+  });
+
+  it('puts in no edits a check handed over for a check nobody has judged, though the VM proves it', async () => {
+    const made = fixSetup({ fixes: { nosniff: [null, null, null] } }, { kerckhoffs: { report: report1([{ ...CSP, check: 'nosniff' }]), exit: 1 } });
+    const run = made.ctx.inspectors!.prover!.run;
+    made.ctx.inspectors!.prover!.run = async (r) => ((out) => ('report' in out ? { ...out, report: out.report!.replaceAll('csp-missing', 'nosniff') } : out))(await run(r));
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'kerckhoffs', rule: 'nosniff', severity: 'medium', file: 'server.js', line: 2, message: 'm', ready: EDITS }] as never }, (s) => s, {});
+    const { outcome } = await start(made.ctx, HANDED);
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.proof.state, f.fix?.state])).toEqual([['nosniff', 'proved', 'open']]);
+    expect(made.fakes.calls().length).toBeGreaterThan(0);
+    expect(git(made.project, 'branch', '--list', 'trimates/*')).toBe('');
+  });
+
+  it('does not offer what no copy can try, and says so beside the finding', async () => {
+    const statics = report1([{ ...CSP, kerckhoffs: undefined }, { check: 'rls-disabled', severity: 'error', file: 'server.js', line: 1, message: 'Row-level security is off.', kerckhoffs: { fix: { kind: 'auto', edits: EDITS } } }] as never);
+    const made = fixSetup(CSP_FIX, { kerckhoffs: { report: statics, exit: 1 } });
+    const offered = answering(made.ctx, ['take']);
+    const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(offered).toEqual([]);
+    expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'rls-disabled')!.fix).toEqual({ state: 'open', attempts: 0, reason: 'its fix changes what the users of the app get, and is not offered: Trimates could not try it, since a copy in a VM cannot show who would lose access' });
+    expect(recordIn(made.home, outcome.run!.plan.id).changes!.map((c) => c.kind)).toEqual(['fix']);
   });
 
   it('hides a secret beside the edits of an offer in what the person is shown', async () => {

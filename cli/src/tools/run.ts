@@ -12,7 +12,7 @@ import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js'
 import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
-import { MAX_ASKED } from '../run/offers.js';
+import { MAX_ASKED, untriedSaid } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, readSaid, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
@@ -443,9 +443,10 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const mendsOf = (list: ProvedFinding[]) => list.map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) }));
   if (!trying) {
     for (const group of offeredIn(proved)) {
-      const no = group.flatMap((f) => ((p) => ('owned' in p ? [] : [p.why]))(planned[proved.indexOf(f)]!.plan))[0];
+      const no = group.flatMap((f) => untriedSaid(f.rule) ?? ((p) => ('owned' in p ? [] : [p.why]))(planned[proved.indexOf(f)]!.plan))[0];
       holdBack(group, 'probe', no);
     }
+    for (const f of part.findings) if (f.offer && f.proof.state === 'couldnt-test') holdBack([f], 'probe', untriedSaid(f.rule) ?? f.proof.reason);
     for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? (compared.targets.length ? undefined : 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one'));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
@@ -465,8 +466,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     };
     const findings = part.findings.map((f) => {
       const i = proved.indexOf(f);
-      if (i < 0 || (taken && !taken.has(trailKey(f)))) return f;
       if (heldBack.has(f)) return waitingFix(f);
+      if (i < 0 || (taken && !taken.has(trailKey(f)))) return f;
       const p = planned[i]!.plan;
       if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
       return after(f, own[i]!, result.outcomes[testable.findIndex((x) => x.finding === own[i])]!);
@@ -874,7 +875,7 @@ export const startRun: Tool = {
     const guided = (f: ProvedFinding): ProvedFinding => {
       const { ready, offer: own, ...rest } = guidedBy(f);
       const offer = handed?.findings.find((x) => alike(x, f))?.offer ?? own;
-      return { ...rest, ...(offer ? { offer } : ready ? { ready } : {}) };
+      return withoutAsked(f.inspector, { ...rest, ...(offer ? { offer } : ready ? { ready } : {}) });
     };
     // What Erlang found with edits of its own, which this run may fix though nothing proves it.
     let toRead: ProvedFinding[] = [];
@@ -883,7 +884,7 @@ export const startRun: Tool = {
       if (!files) return;
       for (const inspector of ['kerckhoffs', 'erlang'] as const) {
         const p = results.get(inspector);
-        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map((f) => withoutAsked(inspector, guided(f))) });
+        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map(guided) });
       }
       const erlang = results.get('erlang');
       toRead = erlang && !erlang.couldntTest ? erlang.findings.filter((f) => (f.ready || f.offer) && !f.look && !f.notRun) : [];

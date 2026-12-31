@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { MAX_SAID, offerIn, offersFirst, setApart } from './offers.js';
+import { ASKS_FIRST } from './unasked.js';
 
 const edit = (replace: string): ReadyEdit => ({ file: 'api/list.js', line: 1, column: 1, length: 3, replace });
 const found = (rule: string, ready?: ReadyEdit[], over: Partial<Finding> = {}): Finding => ({ rule, severity: 'medium' as const, file: 'api/list.js', line: 1, message: 'm', ...(ready ? { ready } : {}), ...over });
 const OFFER = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', may: [{ route: 'GET /list', part: 'body' as const }], edits: [edit('x')] };
-const offerOf = (f: ReturnType<typeof found>) => setApart(f).offer;
 
 describe('an offer a check hands over', () => {
   it('is read whole, or refused with why', () => {
@@ -28,38 +28,25 @@ describe('an offer a check hands over', () => {
   });
 });
 
-describe('an edit of a tool that changes what users get', () => {
-  it('is an offer, in words with the numbers of the edit itself', () => {
-    expect(offerOf(found('unbounded-query', [edit('Math.min(Math.max(Number(req.query.n) || 50, 1), 200)')]))).toEqual({
-      changes: 'A list shows at most 200 rows, and 50 when no number is asked for.',
-      why: 'One request can ask for the whole table, which is slow for everyone.',
-      may: [],
-      edits: [edit('Math.min(Math.max(Number(req.query.n) || 50, 1), 200)')],
-    });
-    expect(offerOf(found('memory-growth', [edit('\n  if (seen.size > 10_000) seen.delete(seen.keys().next().value);')]))!.changes).toContain('10,000 entries');
-    expect(offerOf(found('retry-policy', [edit('2')]))!.changes).toContain('after 3 attempts');
-    expect(offerOf(found('per-row-writes', [edit('await db.row.updateMany({ where: { id: { in: ids } } });')]))!.changes).toContain('no longer gives an error');
+describe('an edit of a tool that changes what somebody gets back', () => {
+  it('is an offer for every check on the list, in the words of the list and of the finding', () => {
+    for (const [tool, rules] of Object.entries(ASKS_FIRST))
+      for (const [rule, changes] of Object.entries(rules)) {
+        const f = setApart(tool as 'erlang', found(rule, [edit('x')]));
+        expect(f.offer, rule).toEqual({ changes, why: 'm', may: [], edits: [edit('x')] });
+        // Apart from the edits of a fix, where nothing that puts those in can reach it.
+        expect(f).not.toHaveProperty('ready');
+        expect(offerIn(f.offer)).toEqual({ offer: f.offer });
+      }
   });
 
-  it('is still one when its edit reads in a way Trimates does not know, never a fix unasked', () => {
-    for (const rule of ['unbounded-query', 'memory-growth']) expect(offerOf(found(rule, [edit('other(1)')])), rule).toBeDefined();
+  it('gives its reason in one short line, whatever the finding says', () => {
+    const long = setApart('erlang', found('unbounded-query', [edit('x')], { message: `one\n\u202etwo ${'x'.repeat(400)}` })).offer!;
+    expect(offerIn(long)).toEqual({ offer: long });
   });
 
-  it('is none where users get the same, or where there are no edits', () => {
-    expect(offerOf(found('per-row-writes', [edit('await db.row.createMany({ data: rows });')]))).toBeUndefined();
-    expect(offerOf(found('retry-policy', [edit('exponentialDelay')]))).toBeUndefined();
-    expect(offerOf(found('blocking-work', [edit('await x')]))).toBeUndefined();
-    expect(offerOf(found('unbounded-query'))).toBeUndefined();
-    const fix = found('blocking-work', [edit('await x')]);
-    expect(setApart(fix)).toEqual(fix);
-  });
-
-  it('stands apart from the edits of a fix, where nothing that puts those in can reach it', () => {
-    expect(setApart(found('unbounded-query', [edit('x')]))).not.toHaveProperty('ready');
-  });
-
-  it('is said in one short line each', () => {
-    for (const f of [found('unbounded-query', [edit('x')]), found('unbounded-query', [edit('Math.min(Math.max(Number(q) || 50, 1), 200)')]), found('memory-growth', [edit('x > 10_000')]), found('retry-policy', [edit('2')]), found('per-row-writes', [edit('a.deleteMany(x)')])]) expect(offerIn(offerOf(f))).toEqual({ offer: offerOf(f) });
+  it('is none for another check, another tool, or where there are no edits', () => {
+    for (const [tool, f] of [['erlang', found('blocking-work', [edit('x')])], ['kerckhoffs', found('unbounded-query', [edit('x')])], ['erlang', found('unbounded-query')]] as const) expect(setApart(tool, f)).toEqual(f);
   });
 });
 

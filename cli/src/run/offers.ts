@@ -1,9 +1,12 @@
 import { editsOf, only, textsOf } from '../inspectors/ready.js';
 import { type Finding, type Offer, SEVERITIES, SORTS } from '../inspectors/types.js';
+import { asData } from '../tools/paths.js';
+import type { Inspector } from '../ui/theme.js';
 import { isBeside } from './control.js';
+import { ASKS_FIRST } from './unasked.js';
 
 // An offer is a change to what the app's users see or can do, so it goes in only on the person's word, one by one. It
-// comes from a check that says so of its own edits, or from the list below.
+// comes from a check that says so of its own edits, or from the list in unasked.ts.
 
 export const MAX_SAID = 160;
 // More than this in one run would be pressed away unread, and each one taken costs a VM.
@@ -33,30 +36,17 @@ export function offerIn(v: unknown): { offer: Offer } | { refused: string } {
 // Every word of an offer: a value hidden in any of them would make it another offer, so one that holds any is left out whole.
 export const offerTexts = (o: Offer): string[] => [o.changes, o.why, ...o.may.map((b) => b.route), ...textsOf(o.edits)];
 
-type Words = { changes: string; why: string };
-const number = (s: string) => Number(s.replaceAll('_', '')).toLocaleString('en-US');
+// What no copy in a VM can try: it has nobody of the real app who could lose their access.
+const UNTRIED = new Set(['firebase-rules-permissive', 'public-key-open-table', 'rls-disabled', 'rls-permissive']);
+export const untriedSaid = (rule: string): string | undefined => (UNTRIED.has(rule) ? 'a copy in a VM cannot show who would lose access' : undefined);
 
-// Erlang's checks whose edits alter what users get. text: all its edits write. One that reads in a way not known here is
-// still an offer where any edit of the check would be.
-const LISTED: Record<string, (text: string) => Words | undefined> = {
-  'unbounded-query': (text) => {
-    const m = /\|\| (\d+), 1\), (\d+)\)$/.exec(text);
-    return { changes: m ? `A list shows at most ${number(m[2]!)} rows, and ${number(m[1]!)} when no number is asked for.` : 'A list shows fewer rows than were asked for, past a limit.', why: 'One request can ask for the whole table, which is slow for everyone.' };
-  },
-  'memory-growth': (text) => {
-    const m = /> ([\d_]+)\b/.exec(text);
-    return { changes: `The app forgets the oldest of what it keeps in memory${m ? ` past ${number(m[1]!)} entries` : ', past a limit'}, so whoever that belongs to loses it.`, why: 'It grows with use until the app runs out of memory and stops.' };
-  },
-  'retry-policy': (text) => (/^\d$/.test(text) ? { changes: `When a service the app calls fails, users get an error after ${Number(text) + 1} attempts instead of waiting on.`, why: 'It is called again without end, which keeps people waiting and the app busy.' } : undefined),
-  'per-row-writes': (text) => (/\.(?:updateMany|deleteMany)\(/.test(text) ? { changes: 'Changing or deleting something that is already gone no longer gives an error.', why: 'One statement takes the place of one for every row, so it stays fast as the rows grow.' } : undefined),
-};
-
-// Done as Erlang's report is read, so that what is on the list is never seen among the edits of a fix.
-export function setApart<F extends Finding>(f: F): F {
-  if (!f.ready || !Object.hasOwn(LISTED, f.rule)) return f;
+// Done as a report is read, so that edits which change what somebody gets back are never seen among those of a fix.
+export function setApart<F extends Finding>(inspector: Inspector, f: F): F {
+  const changes = ASKS_FIRST[inspector]?.[f.rule];
+  if (!f.ready || !changes) return f;
   const { ready, ...rest } = f;
-  const words = LISTED[f.rule]!(ready.map((e) => ('file' in e ? e.replace : textsOf([e]).join('\n'))).join('\n'));
-  return words ? ({ ...rest, offer: { ...words, may: [], edits: ready } } as unknown as F) : f;
+  const why = asData(f.message.replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim(), MAX_SAID) || f.rule;
+  return { ...rest, offer: { changes, why, may: [], edits: ready } } as unknown as F;
 }
 
 // What a user feels first is the order the sorts stand in; one of no sort comes last.

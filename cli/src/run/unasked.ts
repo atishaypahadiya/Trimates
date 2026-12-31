@@ -9,7 +9,7 @@ const UNASKED: Partial<Record<Inspector, readonly string[]>> = {
   kerckhoffs: ['csp-missing'],
 };
 
-// The edits that change what somebody gets back, and what. Each is the owner's to decide.
+// The edits that change what somebody gets back, and what. Each is the owner's to decide, so a run offers it with these words.
 export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {
   erlang: {
     'memory-growth': 'the oldest entries are dropped once there are many',

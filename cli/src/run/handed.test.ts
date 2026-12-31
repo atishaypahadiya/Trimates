@@ -29,7 +29,7 @@ git(repo, 'commit', '-q', '-m', 'x');
 const commit = git(repo, 'rev-parse', 'HEAD');
 
 const shown: Shown = { kind: 'answer', who: 'B', route: 'GET /api/orders/:id', came: 200, must: { is: 'turned-away' } };
-const full: HandedFinding = { inspector: 'erlang', rule: 'no-timeout', severity: 'high', file: 'a.js', line: 2, message: 'It waits for ever.', routes: ['GET /slow'], sort: 'slow', shown, cause: { file: 'a.js', line: 1 }, ready: [{ file: 'a.js', line: 2, column: 8, length: 0, replace: ', { signal }' }] };
+const full: HandedFinding = { inspector: 'erlang', rule: 'pool-exhaustion', severity: 'high', file: 'a.js', line: 2, message: 'It waits for ever.', routes: ['GET /slow'], sort: 'slow', shown, cause: { file: 'a.js', line: 1 }, ready: [{ file: 'a.js', line: 2, column: 8, length: 0, replace: ', { signal }' }] };
 const plain: HandedFinding = { inspector: 'kerckhoffs', rule: 'nosniff', severity: 'low', file: 'GET /', message: 'x' };
 const write = (home: string, findings: HandedFinding[], hide = (s: string) => s, e: NodeJS.ProcessEnv = {}) => writeHanded(home, ID, { commit, repo, rel: '', findings }, hide, e);
 const readBack = async (findings: unknown[], more: Record<string, unknown> = {}) => {
@@ -207,7 +207,7 @@ describe('an offer a check hands over', () => {
     const back = await readBack([{ ...good, offer: { ...offer, why: '' } }, { ...good, ready: offer.edits }, { ...good, offer: { ...offer, edits: [{ file: 'a.js', line: 2, column: 1, length: 0, replace: 'x' }] } }]);
     if ('error' in back) throw new Error(back.error);
     expect(back.dropped).toBe(0);
-    expect(back.findings.map((f) => [f.rule, 'offer' in f, 'ready' in f])).toEqual([0, 1, 2].map(() => ['no-timeout', false, false]));
+    expect(back.findings.map((f) => [f.rule, 'offer' in f, 'ready' in f])).toEqual([0, 1, 2].map(() => ['pool-exhaustion', false, false]));
     expect(back.offersRefused!.map((r) => r.why)).toEqual([expect.stringContaining('it does not say why'), 'it brings edits of a fix too, so which are offered cannot be told', 'what stood where its edits go is not known']);
   });
 
@@ -226,7 +226,7 @@ describe('an offer a check hands over', () => {
       const home = temp();
       expect(write(home, [{ ...asked, offer }], hide)).toEqual({ written: 1, dropped: 0 });
       const [f] = (JSON.parse(readFileSync(handedFile(home, ID), 'utf8')) as { findings: object[] }).findings;
-      expect(f).toMatchObject({ rule: 'no-timeout' });
+      expect(f).toMatchObject({ rule: 'pool-exhaustion' });
       expect(f).not.toHaveProperty('offer');
       expect(f).not.toHaveProperty('ready');
     }

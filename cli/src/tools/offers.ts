@@ -91,7 +91,7 @@ export async function askOffers(offered: Offered[], preview: (o: Offered) => Pro
 // Why the finding of an offer that is not in the code is still open.
 export function openSaid({ answer, reason }: OfferSaid): string {
   if (answer === 'left') return 'its fix changes what the users of the app get, and it was left out';
-  return answer === 'taken' ? `its fix was taken and is not kept: ${reason ?? 'it was not tried'}` : `its fix changes what the users of the app get, and was not asked about: ${reason ?? 'the run ended before'}`;
+  return answer === 'taken' ? `the offer to fix it was taken, and ${reason ?? 'it was not tried'}` : `its fix changes what the users of the app get, and was not asked about: ${reason ?? 'the run ended before'}`;
 }
 
 // What became of the offers of a run, each kind in a line.

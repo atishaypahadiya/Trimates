@@ -54,7 +54,7 @@ const lastSaid = (lines: string[]) =>
 const shaped: Shape = (written, read) => {
   const ext = (written.erlang ?? {}) as Record<string, unknown>;
   const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
-  return setApart(takeReady('erlang')(written, look ? { ...read, look } : read));
+  return setApart('erlang', takeReady('erlang')(written, look ? { ...read, look } : read));
 };
 
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

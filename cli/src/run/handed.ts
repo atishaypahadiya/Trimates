@@ -171,7 +171,7 @@ export async function readHanded(home: string, id: string, commit: string, rel: 
       offersRefused.push({ rule: f.rule, file: f.file, why: said.refused });
       const { ready: _, ...left } = whole;
       findings.push(left);
-    } else findings.push(said ? { ...whole, offer: said.offer } : f.inspector === 'erlang' ? setApart(whole) : whole);
+    } else findings.push(said ? { ...whole, offer: said.offer } : setApart(whole.inspector, whole));
   }
   return { findings, dropped: r.findings.length - findings.length, ...(plansRefused.length ? { plansRefused } : {}), ...(offersRefused.length ? { offersRefused } : {}) };
 }
