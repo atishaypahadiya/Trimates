@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { AgentRuns } from '../agents/runs.js';
 import type { Brain } from '../brain/brain.js';
 import { type CaseReport, LIMITS, runCase } from '../case/case.js';
@@ -36,7 +36,7 @@ function looker(ctx: ToolContext) {
 }
 
 // How the app in this folder starts, as it stands, uncommitted work included; or why no copy of it can be.
-async function startsIn(target: string, scope: string, given: string | undefined, givenStarts: Record<string, string>, ctx: ToolContext): Promise<(Pick<Starts, 'provings' | 'noProof'> & { rel?: string }) | { error: string }> {
+async function startsIn(target: string, scope: string, given: string | undefined, givenStarts: Record<string, string>, ctx: ToolContext): Promise<(Pick<Starts, 'provings' | 'noProof'> & Partial<Pick<Starts, 'skipped'>> & { rel?: string }) | { error: string }> {
   const adapter = inspectorOf('kerckhoffs')!;
   const found = await ctx.inspectors!.found(adapter.id);
   if (found?.status !== 'found') return { provings: [], noProof: notReady(adapter, found) };
@@ -168,7 +168,7 @@ export const checkApp: Tool = {
     const tell = () => show([reading, copying && `on the copy: ${copying}`].filter(Boolean).join('; '));
     let copies: Promise<unknown> = Promise.resolve();
     try {
-      const inspect = async (inspector: Inspector): Promise<InspectorResult | { cannot: string }> => {
+      const inspect = async (inspector: Inspector, folder = snapshot.at): Promise<InspectorResult | { cannot: string }> => {
         const adapter = inspectorOf(inspector)!;
         const found = await inspectors.found(adapter.id);
         if (found?.status !== 'found') return { cannot: notReady(adapter, found) };
@@ -178,7 +178,7 @@ export const checkApp: Tool = {
           {
             adapter,
             path: found.path!,
-            target: snapshot.at,
+            target: folder,
             ...(adapter.input === 'page' ? { url: page!.url } : wt ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),
             env: ctx.env,
             home: ctx.home,
@@ -217,13 +217,17 @@ export const checkApp: Tool = {
         const r = await until(tryPlans(plans, routes, checks.flatMap((c) => c.result.located ?? []), proving, at.wt, join(at.wt.path, at.rel), at.rel, name, ctx));
         return { ...r, ...(r.ask ? { ask: `What command starts ${proving.app?.label ?? 'your app'}?` } : {}) };
       };
+      const routesIn: Copies['routesIn'] = async (dir) => {
+        const r = await inspect('kerckhoffs', join(snapshot.at, relative(starts.rel ?? '', dir)));
+        return 'cannot' in r ? undefined : r.routes;
+      };
       const request = str(input.request);
       const dir = join(inspectors.trimatesHome, 'runs', id);
       const said = (step: string) => {
         reading = step;
         tell();
       };
-      const how = (brain: Brain): Copies => ({ prove, brain, name: name!, signal: ctx.signal, said, at: snapshot.at, provings, rel: starts.rel ?? '', send });
+      const how = (brain: Brain): Copies => ({ prove, brain, name: name!, signal: ctx.signal, said, at: snapshot.at, provings, rel: starts.rel ?? '', skipped: (starts.skipped ?? []).map((s) => s.dir), routesIn, send });
       const common = { snapshot, inspect, rows, leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, said };
       const done: { looks: LooksCase; name: string } | { report: CaseReport } = before
         ? 'looks' in before

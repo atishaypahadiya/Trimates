@@ -34,6 +34,9 @@ export type Copies = {
   provings: Proving[];
   // The folder that is checked, from the top of the repository.
   rel: string;
+  // The folders of the apps that cannot be started, and the routes of the app in one folder: a copy runs one app.
+  skipped: string[];
+  routesIn: (dir: string) => Promise<string[] | undefined>;
   send: (plans: Plan[], routes: string[], proving: Proving, name: string, checks: CaseReport['checks']) => Promise<Sent>;
 };
 export type LooksCaseInput = Omit<CaseInput, 'prove' | 'brain' | 'noBrain' | 'way' | 'limits' | 'ready' | 'boardFile'> & {
@@ -96,7 +99,7 @@ const toCount = (r: CaseReport): Finding[] => r.board.entries.flatMap((e) => (e.
 const shownBy = (r: CaseReport, after: number, hide: (t: string) => string): Note[] =>
   r.copy ? seenNotes(r.copy, after, toCount(r)).map((x) => ({ ...x, title: hide(x.title), wrong: hide(x.wrong) })) : [];
 
-async function tryThem(s: State, { at, brain, name, signal, said, provings, rel, send }: Copies): Promise<void> {
+async function tryThem(s: State, { at, brain, name, signal, said, provings, rel, skipped, routesIn, send }: Copies): Promise<void> {
   const { o, hide, report } = s;
   const routes = s.checks.checks.find((c) => c.inspector === 'kerckhoffs')?.result.routes ?? [];
   const down = provings.map((p) => p.notUp).filter(Boolean);
@@ -122,6 +125,9 @@ async function tryThem(s: State, { at, brain, name, signal, said, provings, rel,
     groups: report.groups,
     provings,
     rel,
+    skipped,
+    routes,
+    routesIn,
     signal,
     send: async (plans, proving, copy) => {
       said?.('trying what was noted on a running copy');

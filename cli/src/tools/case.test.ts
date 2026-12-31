@@ -336,6 +336,9 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
       };
       const { output } = (await s.check(only)).outcome;
       expect([asks, started]).toEqual([asks, asks ? ['apps/api'] : []]);
+      // Which app has a route is asked of Kerckhoffs, one app at a time.
+      const read = JSON.stringify(s.k.calls());
+      expect([/\/apps\/web"/.test(read), /\/apps\/api"/.test(read)]).toEqual([asks, asks]);
       expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once Kerckhoffs reports something, or later, when Model M has written requests that try what it noted, which go to at most 2 more VMs like it; with neither, none starts');
       expect(output.includes('Tried on a running copy of the app: ')).toBe(asks);
       expect(output.includes('1 fault it was asked about tried there')).toBe(asks);
