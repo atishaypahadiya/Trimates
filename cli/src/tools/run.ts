@@ -827,7 +827,7 @@ export const startRun: Tool = {
     // Each finding with what a check handed over of it; the run's own edits come before a check's.
     const guided = (f: ProvedFinding): ProvedFinding => {
       const h = handed?.findings.find((x) => alike(x, f));
-      return h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f;
+      return withoutAsked(f.inspector, h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f);
     };
     // What Erlang found with edits of its own, which this run may fix though nothing proves it.
     let toRead: ProvedFinding[] = [];
@@ -836,7 +836,7 @@ export const startRun: Tool = {
       if (!files) return;
       for (const inspector of ['kerckhoffs', 'erlang'] as const) {
         const p = results.get(inspector);
-        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map((f) => withoutAsked(inspector, guided(f))) });
+        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map(guided) });
       }
       const erlang = results.get('erlang');
       toRead = erlang && !erlang.couldntTest ? erlang.findings.filter((f) => f.ready && !f.look && !f.notRun) : [];
