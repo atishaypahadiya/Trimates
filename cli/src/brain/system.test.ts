@@ -23,7 +23,7 @@ describe('the system prompt', () => {
   it('sends a request to check and fix the whole repository to a run with kerckhoffs, never to a dev server on this computer', () => {
     const prompt = systemPrompt('/w', '/h');
     expect(prompt).toContain(
-      '- When the user asks for their repository or app as a whole to be checked, proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, whose findings are the ones a VM proves, and set fix to true when the same request asks for fixes. Add itten or erlang only when they ask about design or load. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
+      '- When the user asks for their repository or app as a whole to be checked, proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, erlang and itten, and set fix to true when the same request asks for fixes. Leave one out only when they ask for less, such as security alone. Only what Kerckhoffs finds is proved in a VM. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
     );
   });
 

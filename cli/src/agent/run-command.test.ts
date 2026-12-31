@@ -15,9 +15,12 @@ describe('a run the model declined to start', () => {
 
 describe('/run', () => {
   it('is a check, or with fix a check that fixes what it proves, and nothing else', () => {
-    expect(runCommand('/run')).toEqual({ inspectors: ['kerckhoffs'] });
-    expect(runCommand('/run  fix ')).toEqual({ inspectors: ['kerckhoffs'], fix: true });
-    for (const t of ['/running', '/run all', '/run fix it', 'please /run', 'run fix']) expect(runCommand(t)).toBeUndefined();
+    const inspectors = ['kerckhoffs', 'erlang', 'itten'];
+    expect(runCommand('/run')).toEqual({ inspectors });
+    expect(runCommand('/run  fix ')).toEqual({ inspectors, fix: true });
+    expect(runCommand('/run http://localhost:3000')).toEqual({ inspectors, url: 'http://localhost:3000' });
+    expect(runCommand('/run fix http://localhost:3000/a')).toEqual({ inspectors, fix: true, url: 'http://localhost:3000/a' });
+    for (const t of ['/run localhost', '/running', '/run all', '/run fix it', 'please /run', 'run fix']) expect(runCommand(t)).toBeUndefined();
   });
 
   it('makes one call and then says who was asked, never asking the model', async () => {

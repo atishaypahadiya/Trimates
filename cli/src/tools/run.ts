@@ -15,6 +15,7 @@ import { commitMessage, fixLoop, type FixResult, type FixSteps, MAX_VMS, type Po
 import { type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
+import { pageFor } from '../run/dev-server.js';
 import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
 import { routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
@@ -69,20 +70,36 @@ const short = (head: string) => head.slice(0, 7);
 type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 
 // One inspector the run asked for: what it runs and on what, or why it cannot.
-type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; cannot?: string };
+// nothing: there is nothing of its kind in this project, which is no failure.
+type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; cannot?: string; nothing?: true };
 
-async function partsFor(requested: Inspector[], url: string | undefined, ctx: ToolContext): Promise<Part[]> {
+async function partsFor(requested: Inspector[], given: string | undefined, target: string, ctx: ToolContext): Promise<Part[]> {
   return Promise.all(
     requested.map(async (inspector): Promise<Part> => {
       const adapter = inspectorOf(inspector)!;
       const found = await ctx.inspectors!.found(adapter.id);
       if (found?.status !== 'found') return { inspector, adapter, cannot: notReady(adapter, found) };
       if (adapter.input !== 'page') return { inspector, adapter, path: found.path };
+      let url = given;
+      if (!url) {
+        const at = await pageFor(target, filesIn(target, ctx.home), ctx.signal, ctx.inspectors!.lsof);
+        if ('nothing' in at) return { inspector, adapter, cannot: at.nothing, nothing: true };
+        if ('cannot' in at) return { inspector, adapter, cannot: at.cannot };
+        url = at.url;
+      }
       const page = pageAddress(url);
-      if ('error' in page) return { inspector, adapter, cannot: url ? `${adapter.name} cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` : `${adapter.name} checks a page your dev server is serving on this computer, and no address was given` };
+      if ('error' in page) return { inspector, adapter, cannot: `${adapter.name} cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` };
       return { inspector, adapter, path: found.path, page };
     }),
   );
+}
+
+// The files of the last commit in this folder, from its top; none known where there is no commit to read.
+function filesIn(target: string, home: string): string[] | undefined {
+  const state = probeRepo(target, home);
+  if (state.kind !== 'git' || state.head === null) return undefined;
+  const top = relative(real(state.root), target);
+  return commitFiles(real(state.root), state.head)?.files.flatMap((f) => (!top ? [f] : f.startsWith(`${top}/`) ? [f.slice(top.length + 1)] : []));
 }
 
 // launch.sh's own defaults, which Trimates leaves as they are; vmrun.test holds the two together.
@@ -234,10 +251,12 @@ function proofFor(p: PartResult): string | undefined {
 // proved of it, for questions after; then that the report is already on the screen, and what to say under it.
 export const UNDER_THE_REPORT =
   'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
+const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.`, ...(p.nothing ? { nothing: true as const } : {}) });
+
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
     `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}${plan.unread ? ` Kerckhoffs cannot read ${names(unreadSaid(plan.unread))} here${plan.unread.mostly ? ', which is most of this project, so never call the project clean' : ''}.` : ''}`,
-    ...parts.map((p) => (p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
+    ...parts.map((p) => (p.nothing ? `${INSPECTORS[p.inspector].name} was not run: ${p.couldntTest}.` : p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,
     UNDER_THE_REPORT,
@@ -487,7 +506,7 @@ export const startRun: Tool = {
       type: 'object',
       properties: {
         inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which inspectors the request needs, at least one.' },
-        url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
+        url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. Left out, it is the dev server already running from this project.' },
         target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
         start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or finds it in the repository's files and asks." },
         starts: { type: 'object', additionalProperties: { type: 'string' }, description: "When the folder holds several apps: each app's start command as the user gave it, by the app's folder from the top of the repository (\".\" for the top), as a run named it. Only for apps a run could not start or start right; Trimates finds the rest itself." },
@@ -536,7 +555,7 @@ export const startRun: Tool = {
     const project = real(projectRoot(started));
     if (!ctx.permit) return fail("A run needs the user's yes, and there is no one to ask here.");
 
-    const parts = await partsFor(requested, str(input.url), ctx);
+    const parts = await partsFor(requested, str(input.url), target, ctx);
     const runnable = parts.filter((p) => !p.cannot);
     // Itten's browsers, when missing, are part of the run's one question. Read-only mode runs nothing, and
     // says the command that would install them.
@@ -621,6 +640,7 @@ export const startRun: Tool = {
     const permit = ctx.permit;
     const asking: ToolContext = told ? { ...ctx, permit: { ...permit, ask: (r) => permit.ask({ ...r, ...(from && r.title ? { title: `Continue run ${from.id}: ${r.title[0]!.toLowerCase()}${r.title.slice(1)}` } : {}), reason: `${told} ${r.reason}` }) } } : ctx;
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking, [
+      ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${p.adapter.name}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
     ]);
@@ -680,7 +700,7 @@ export const startRun: Tool = {
       if (notSaved) shown.push(`The start ${one ? 'command was' : 'commands were'} not saved: ${notSaved}.`);
       else savedStart = true;
     };
-    const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: { inspector: p.inspector, findings: [], couldntTest: p.cannot } } : { inspector: p.inspector, state: 'waiting' }]));
+    const live = new Map<Inspector, LivePart>(parts.map((p) => [p.inspector, p.cannot ? { inspector: p.inspector, state: 'done', result: notRun(p) } : { inspector: p.inspector, state: 'waiting' }]));
     let now: Phase = 'plan';
     let step: string | undefined;
     const tell = (phase: Phase) => {
@@ -988,7 +1008,7 @@ export const startRun: Tool = {
       shown.push(...answersSaid(answered, down, files && !serverUp ? spokenOf(files, repo!.rel) : []));
     }
 
-    const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? { inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.` });
+    const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? notRun(p));
     const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
     tell('prove');

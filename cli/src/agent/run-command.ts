@@ -3,11 +3,11 @@ import type { Brain, ChatMessage } from '../brain/brain.js';
 // /run starts the run a model would, by the same call and so with the same question first, and asks no model: some
 // decline to start a security run, even on the person's own project. What it runs is what the instructions tell a
 // model to start for "check this repo" and "check this repo and fix what you can prove".
-export const RUN_USAGE = '/run checks this folder and changes nothing. /run fix also fixes what it proves, on a new branch.';
+export const RUN_USAGE = '/run checks this folder and changes nothing. /run fix also fixes what it proves, on a new branch. /run http://localhost:3000 says where your page is.';
 
 export function runCommand(text: string): Record<string, unknown> | undefined {
-  const m = /^\/run(?:\s+(fix))?\s*$/.exec(text);
-  return m ? { inspectors: ['kerckhoffs'], ...(m[1] ? { fix: true } : {}) } : undefined;
+  const m = /^\/run(?:\s+(fix))?(?:\s+(https?:\/\/\S+))?\s*$/.exec(text);
+  return m ? { inspectors: ['kerckhoffs', 'erlang', 'itten'], ...(m[1] ? { fix: true } : {}), ...(m[2] ? { url: m[2] } : {}) } : undefined;
 }
 
 const ASKED = /\b(?:check|prove|scan|audit|test|fix|review|secur\w*|vulnerab\w*|run)\b/i;
