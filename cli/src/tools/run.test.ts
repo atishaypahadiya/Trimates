@@ -2211,9 +2211,9 @@ describe('start_run fixing what it proves', () => {
     expect(vms).toHaveLength(3);
     // The question named it before anything was started.
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.title).toBe('Start a run that fixes what it proves, and load problems it finds only by reading');
-    expect(Object.fromEntries(asked[0]!.facts!)['Not proved']).toBe('Trimates may also fix load problems it finds only by reading your code and will not see happen. It will say so on each');
-    expect(asked[0]!.reason).toContain("Trimates may also fix load problems it finds only by reading your code and will not see happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, Claude Code is asked to fix that problem too.");
+    expect(asked[0]!.title).toBe('Start a run that fixes what it proves, and load problems it only reads in the code');
+    expect(Object.fromEntries(asked[0]!.facts!)['Not proved']).toBe('Trimates may also fix load problems it finds only by reading your code, without seeing them happen. It marks each one');
+    expect(asked[0]!.reason).toContain("Trimates may also fix load problems it finds only by reading your code, without seeing them happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, Claude Code is asked to fix that problem too.");
     expect(forModel).toContain("Fixes by Claude Code and Trimates' own edits, on a new branch");
     expect(forModel).toContain('- pool-exhaustion at api/pay.js:1: fixed, found by reading and not proved: Trimates, reading the code again, no longer finds it and finds nothing new.');
     expect(forModel).toContain('The fixes for what was only read in the code are not proved; say so.');
