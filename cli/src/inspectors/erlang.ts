@@ -25,6 +25,10 @@ import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type Ru
 // called by a scan.
 // Live load testing (its Docker and k6 harnesses, npm run trace and npm run load) is not run from here: it
 // starts the service and sends it traffic, which waits for M4's runner on a copy of the app.
+export const ERLANG_CHECKS = [
+  'blocking-work', 'client-load', 'cold-start', 'deadline-order', 'dynamic-page', 'memory-growth', 'missing-index', 'n-plus-one', 'no-cache', 'no-load-shedding',
+  'no-timeout', 'oversized-payload', 'per-row-writes', 'pool-exhaustion', 'pool-sizing', 'retry-budget', 'retry-policy', 'rls-cost', 'unbounded-query',
+];
 export const ERLANG: InspectorAdapter = {
   id: 'erlang',
   name: 'Erlang',
@@ -35,7 +39,7 @@ export const ERLANG: InspectorAdapter = {
   offline: true,
   readsSecrets: false,
   readsEnvExamples: true,
-  readsSecretSources: true,
+  readsSecretSources: ERLANG_CHECKS,
   startsProcesses: false,
   scope: "Erlang's static checks only: it read the service's source and ran nothing, so no load was sent and no number was measured. A clean result is not a load test.",
   args: ({ target, out }) => [target, '--out', out],

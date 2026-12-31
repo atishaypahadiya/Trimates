@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { startOf } from './locate.js';
@@ -7,6 +7,7 @@ import type { Fence } from '../sandbox/fence.js';
 import { checkouts, gitFence, gitLine } from '../sandbox/git-programs.js';
 import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
+import { heldIn, type Judge } from '../run/held.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
 import { textsOf } from './ready.js';
@@ -34,8 +35,8 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
-  // The report as it was written, with nothing hidden: for what judges by it, and never for a screen, a record or a model.
-  onReport?: (json: string) => void;
+  // What answers by the report as it was written, in words of Trimates' own. The report itself never leaves here.
+  onReport?: (judge: Judge) => void;
   // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
   // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
   worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string };
@@ -161,24 +162,61 @@ function historyStores(commonDir: string): string[] {
 
 const failed = (error: string, ms = 0, raw: string[] = []): InspectorResult => ({ status: 'error', counts: noCounts(), findings: [], error, ms, raw });
 
+// A report can quote a file that no one else is to see, so none outlives Trimates: not when it ends in the middle of a run,
+// and not past the next start where it was killed.
+const REPORT_DIR = 'trimates-report-';
+const reportDirs = new Set<string>();
+const gone = (dir: string) => {
+  rmSync(dir, { recursive: true, force: true });
+  reportDirs.delete(dir);
+};
+let swept = false;
+function reportDir(): string {
+  if (!swept) {
+    swept = true;
+    process.once('exit', () => reportDirs.forEach(gone));
+    for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith(REPORT_DIR))) {
+      const at = join(tmpdir(), name);
+      const st = lstatSync(at, { throwIfNoEntry: false });
+      // Another Trimates may be at work in a newer one.
+      if (st?.isDirectory() && st.uid === process.getuid?.() && Date.now() - st.mtimeMs > 24 * 60 * 60 * 1000) rmSync(at, { recursive: true, force: true });
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), REPORT_DIR));
+  reportDirs.add(dir);
+  return dir;
+}
+
 // One read-only run of an inspector, inside the fence: it writes nothing but its report, in a folder of
 // Trimates' own that goes when the run does, reads no credential outside the folder it inspects, and, when
 // it is offline, reaches no network. Its output and its findings are scrubbed as a tool's are.
 export function inspect(request: InspectRequest): Inspection {
   const { adapter, target } = request;
-  const first = inspectOnce(request);
-  if (!adapter.readsSecretSources || first.pid === undefined) return first;
+  if (!adapter.readsSecretSources) return inspectOnce(request);
+  const checks = adapter.readsSecretSources;
+  // Told once, by the run whose word stands: the one that read more, where it judged.
+  let judge: Judge | undefined;
+  const { onReport, ...asked } = request;
+  const first = inspectOnce({ ...asked, onReport: (j) => void (judge = j) });
   let now = first;
   let stopped = false;
-  const done = first.done.then(async (shut): Promise<InspectorResult> => {
-    const sources = stopped || shut.status === 'error' ? undefined : secretSources(target);
+  const wasStopped = (ms: number): InspectorResult => ({ ...failed(`${adapter.name} was stopped before it finished.`, ms), ended: 'stopped' });
+  const both = first.done.then(async (shut): Promise<InspectorResult> => {
+    if (stopped && shut.status !== 'error') return wasStopped(shut.ms);
+    const sources = shut.status === 'error' ? undefined : secretSources(target);
     if (!sources?.files.length) return shut;
-    // Nothing it prints or reports leaves here.
-    const { onLine: _, onReport: __, ...quiet } = request;
-    now = inspectOnce(quiet, sources);
+    // Nothing it prints leaves here.
+    const { onLine: _, ...quiet } = asked;
+    let opened: Judge | undefined;
+    now = inspectOnce({ ...quiet, onReport: (j) => void (opened = j) }, sources);
     const open = await now.done;
-    if (open.ended === 'stopped') return { ...failed(`${adapter.name} was stopped before it finished.`, shut.ms + open.ms), ended: 'stopped' };
-    return withSecretSources(target, adapter.name, shut, open);
+    if (open.ended === 'stopped') return wasStopped(shut.ms + open.ms);
+    if (open.status !== 'error') judge = opened;
+    return withSecretSources({ folder: target, name: adapter.name, checks, shut, open });
+  });
+  const done = both.then((r) => {
+    if (judge) onReport?.(judge);
+    return r;
   });
   return {
     pid: first.pid,
@@ -216,7 +254,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   // Values first, while each is still whole, then what is left of a key's shape.
   const withShapes = (hide: (s: string) => string) => (hold ? (s: string) => hidingShapes(hide(s)) : hide);
   const hideValues = withShapes(hiding(known.sort((a, b) => b.length - a.length)));
-  const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
+  const outDir = reportDir();
   const out = join(outDir, 'report.json');
   const code = ownCode(request.path, adapter.binary);
   const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
@@ -259,8 +297,8 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   });
   const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
-    if (report.report !== undefined) request.onReport?.(report.report);
-    rmSync(outDir, { recursive: true, force: true });
+    if (report.report !== undefined) request.onReport?.((lock) => heldIn(report.report!, lock));
+    gone(outDir);
     // Held lines are as printed: each is retold and hidden here, with what the run made known, before any is read.
     const shown = (findings: Finding[], hide: (s: string) => string) => {
       const lines = hold ? shownLines(adapter.retell ? adapter.retell(r.lines, findings) : r.lines, request.env, hide) : r.lines;

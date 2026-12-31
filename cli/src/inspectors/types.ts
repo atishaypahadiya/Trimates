@@ -136,8 +136,9 @@ export type InspectorAdapter = {
   // when it does not read credentials otherwise: Erlang alone, for the database settings in them. Their values
   // are hidden in all it says (cli/CONTRACT.md).
   readsEnvExamples?: boolean;
-  // Whether it may read source files and migrations that only the word "secret" in their path keeps closed.
-  readsSecretSources?: boolean;
+  // Set for one that may read source files and migrations that only the word "secret" in their path keeps closed: the names
+  // its checks go by, since of those files nothing else it says is taken.
+  readsSecretSources?: readonly string[];
   // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
   startsProcesses: boolean;
   // The folders whose programs one that starts others may start, as a browser's; left out, it may start any.

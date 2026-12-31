@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { trimatesHome } from './config/store.js';
 import { detectInspectors, INSPECTORS, notReady } from './inspectors/index.js';
 import { inspect, reportText } from './inspectors/runner.js';
-import { heldIn } from './run/held.js';
+import type { Judge } from './run/held.js';
 import { LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
 import { partResult } from './run/proof.js';
 
@@ -28,13 +28,13 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
       const mine = read.filter((l) => l.by === adapter.id);
       if (!mine.length) return { lines: [`${adapter.name}: no locks.`], broken: 0, unsure: 0 };
       const at = found.find((f) => f.id === adapter.id);
-      let report: string | undefined;
-      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (json) => void (report = json) }).done) : undefined;
+      let judge: Judge | undefined;
+      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (j) => void (judge = j) }).done) : undefined;
       const lost = part ? (part.couldntTest ?? (part.partial && `${adapter.name} read only part of the code: ${part.partial}`)) : notReady(adapter, at);
       const broken: string[] = [];
       const unsure: string[] = [];
       for (const l of mine) {
-        const held = report === undefined ? undefined : heldIn(report, l);
+        const held = judge?.(l);
         const file = reportText(l.file, o.env);
         const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : `${adapter.name} gave no report`);
         // Seen in a part of the code, it is there, whatever else was left unread.

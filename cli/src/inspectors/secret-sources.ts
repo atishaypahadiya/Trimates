@@ -1,4 +1,4 @@
-import { closeSync, constants, type Dirent, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { closeSync, constants, type Dirent, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { secretName } from '../tools/paths.js';
 import { titleOf } from '../ui/titles.js';
@@ -144,9 +144,11 @@ export function secretSources(folder: string): SecretSources {
 }
 
 const sameOne = (f: Finding) => JSON.stringify([f.rule, f.severity, f.file, f.line]);
-const isFile = (folder: string, file: string) => {
+// A line past the end is none, and a number out of the file could stand there.
+const isPlace = (folder: string, { file, line }: Finding) => {
   try {
-    return !file.startsWith('/') && !file.split('/').includes('..') && lstatSync(join(folder, file)).isFile();
+    if (file.startsWith('/') || file.split('/').includes('..') || !lstatSync(join(folder, file)).isFile()) return false;
+    return line === undefined || line <= readFileSync(join(folder, file), 'utf8').split('\n').length;
   } catch {
     return false;
   }
@@ -154,35 +156,40 @@ const isFile = (folder: string, file: string) => {
 
 // shut: the run with those files closed, whose words may be passed on. open: the run with them open, which saw more, so
 // what is a problem is its to say and how it is put is not.
-export function withSecretSources(folder: string, name: string, shut: InspectorResult, open: InspectorResult): InspectorResult {
+export function withSecretSources({ folder, name, checks, shut, open }: { folder: string; name: string; checks: readonly string[]; shut: InspectorResult; open: InspectorResult }): InspectorResult {
   const unread = (why: string) => ({ ...shut, partial: [shut.partial, `the source files with "secret" in their path were not judged: ${why}`].filter(Boolean).join('; ') });
   if (open.status === 'error') return unread(open.ended === 'timedOut' ? `${name} did not finish with them` : `${name} failed on them`);
   const said = new Map<string, Finding[]>();
   for (const f of shut.findings) said.set(sameOne(f), [...(said.get(sameOne(f)) ?? []), f]);
   let left = 0;
   const added: Finding[] = [];
+  // Which findings it told as one, by a number and not by its own name for them.
+  const groups: string[] = [];
+  const group = (joined: string) => `open ${groups.includes(joined) ? groups.indexOf(joined) : groups.push(joined) - 1}`;
   const findings = open.findings.flatMap((f): Finding[] => {
     const had = said.get(sameOne(f))?.shift();
     if (had) return [had];
     // A finding on no file is on a route or a table, whose name can be out of such a file.
-    if (!/^[a-z][a-z0-9-]{1,60}$/.test(f.rule) || !isFile(folder, f.file)) {
+    if (!checks.includes(f.rule) || !isPlace(folder, f)) {
       left++;
       return [];
     }
     const title = titleOf(f.rule);
-    const own = { rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), message: `${title}. It shows once the files with "secret" in their path are read, so ${name}'s own words are left out: they could quote one.`, ...(f.look ? { look: f.look } : {}) };
+    const own = { rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), message: `${title}. It shows once the files with "secret" in their path are read, so ${name}'s own words are left out: they could quote one.`, ...(f.look ? { look: f.look } : {}), ...(f.joined !== undefined ? { joined: group(f.joined) } : {}) };
     added.push(own);
     return [own];
   });
+  // A check that stopped there may have found it with them closed.
+  if (open.partial) findings.push(...[...said.values()].flat());
   // What the run with them closed could not read is mostly these files; what the other could not read may be named after what is in them.
   const partial = [
     ...(open.partial ? [shut.partial ?? `${name} could not judge everything once it read the files with "secret" in their path`] : []),
-    ...(left ? [`${left} more finding${left === 1 ? '' : 's'} on no one file, left out since the name could be out of a file with "secret" in its path`] : []),
+    ...(left ? [`${left} more finding${left === 1 ? '' : 's'} at no place in a file, left out since a name in ${left === 1 ? 'it' : 'them'} could be out of a file with "secret" in its path`] : []),
   ].join('; ');
   const { partial: _, ...rest } = shut;
   return {
     ...rest,
-    status: open.status,
+    status: open.partial && shut.status === 'findings' ? 'findings' : open.status,
     counts: countOf(findings),
     findings,
     ...(partial ? { partial } : {}),

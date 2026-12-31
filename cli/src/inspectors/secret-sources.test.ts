@@ -72,32 +72,42 @@ describe('what is passed on of a run that read them', () => {
   const V = 'blue-Door-7';
   const f = (file: string, extra: Partial<Finding> = {}): Finding => ({ rule: 'no-timeout', severity: 'medium', file, line: 2, message: `fetch('${V}') waits`, ...extra });
   const of = (findings: Finding[], extra: Partial<InspectorResult> = {}): InspectorResult => ({ status: findings.length ? 'findings' : 'pass', counts: countOf(findings), findings, ms: 1, raw: [], ...extra });
-  const at = () => project({ 'src/pay.ts': PROGRAM, 'src/rotate-secret.ts': PROGRAM });
+  const both = (shut: InspectorResult, open: InspectorResult) => withSecretSources({ folder: project({ 'src/pay.ts': PROGRAM, 'src/rotate-secret.ts': PROGRAM }), name: 'Erlang', checks: ['no-timeout'], shut, open });
 
   it('is which check, where, and nothing it said, showed, edited or named a route by', () => {
     const open = of([f('src/rotate-secret.ts', { snippet: V, routes: [`GET /hook/${V}`], ready: [{ file: 'src/rotate-secret.ts', line: 1, column: 1, length: 0, replace: V }], cause: { file: V, line: 1 }, joined: V })], { raw: [V], partial: `${V} could not be read` });
-    const got = withSecretSources(at(), 'Erlang', of([]), open);
+    const got = both(of([]), open);
     expect(JSON.stringify(got)).not.toContain(V);
-    expect(got.findings).toEqual([{ rule: 'no-timeout', severity: 'medium', file: 'src/rotate-secret.ts', line: 2, message: expect.stringContaining('own words are left out') }]);
+    expect(got.findings).toEqual([{ rule: 'no-timeout', severity: 'medium', file: 'src/rotate-secret.ts', line: 2, joined: 'open 0', message: expect.stringContaining('own words are left out') }]);
     expect(got).toMatchObject({ status: 'findings', counts: { medium: 1 }, partial: expect.stringContaining('could not judge everything') });
   });
 
   it('keeps the words of the run with them closed, and drops what that one was wrong about', () => {
     const plain = { ...f('src/pay.ts'), message: 'said without them' };
-    const got = withSecretSources(at(), 'Erlang', of([plain, { ...plain, line: 9 }], { partial: 'src/rotate-secret.ts could not be read' }), of([f('src/pay.ts')]));
+    const got = both(of([plain, { ...plain, line: 9 }], { partial: 'src/rotate-secret.ts could not be read' }), of([f('src/pay.ts')]));
     expect(got.findings).toEqual([plain]);
     expect(got.partial).toBeUndefined();
   });
 
   it('leaves out a finding whose place is a name and no file, and says so', () => {
-    const got = withSecretSources(at(), 'Erlang', of([]), of([f(`GET /hook/${V}`), f(`../${V}`), f('src/pay.ts', { rule: V })]));
+    const got = both(of([]), of([f(`GET /hook/${V}`), f(`../${V}`), f('src/pay.ts', { rule: 'blue-door-7' }), f('src/pay.ts', { line: 48392011 })]));
     expect(got.findings).toEqual([]);
-    expect(got.partial).toMatch(/^3 more findings on no one file/);
+    expect(got.partial).toMatch(/^4 more findings at no place in a file/);
     expect(JSON.stringify(got)).not.toContain(V);
   });
 
+  it('loses nothing the other run found where this one stopped part of the way', () => {
+    const plain = { ...f('src/pay.ts'), message: 'said without them' };
+    expect(both(of([plain]), of([], { partial: V }))).toMatchObject({ status: 'findings', findings: [plain], counts: { medium: 1 } });
+  });
+
+  it('counts one fault at several places as one, as it does elsewhere', () => {
+    const got = both(of([]), of([f('src/pay.ts', { joined: 'a' }), f('src/rotate-secret.ts', { joined: 'a' })]));
+    expect(got.counts.medium).toBe(1);
+  });
+
   it('is nothing where it failed, and the other run stands', () => {
-    const got = withSecretSources(at(), 'Erlang', of([]), of([], { status: 'error', error: V }));
+    const got = both(of([]), of([], { status: 'error', error: V }));
     expect(got.partial).toBe('the source files with "secret" in their path were not judged: Erlang failed on them');
     expect(JSON.stringify(got)).not.toContain(V);
   });

@@ -2,6 +2,9 @@
 // in it, and a name changed there would match nothing. why holds none of the report's words.
 export type Held = { state: 'holds' } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string };
 
+// Asks a report of a lock, for whoever is not to have the report itself.
+export type Judge = (lock: { check: string; file: string }) => Held;
+
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
