@@ -387,7 +387,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     if (first.it && ask.want === 'arrives') {
       await openToAll();
       if (word === 'mark') words.set('mark', newMark());
-      return { state: 'seen', facts: { ...(anyone && (await act(does)).open ? { open: true } : {}) } };
+      return { state: 'seen', facts: { shown: true, ...(anyone && (await act(does)).open ? { open: true } : {}) } };
     }
     if (first.it) { need(ask.event !== undefined, 'something with it arrived, and whether it is what the claim speaks of does not show without a name'); return { state: 'refuted', facts: {} }; }
     need(first.may, 'it did not arrive at the one who may have it either');
@@ -399,7 +399,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     }
     if (first.renamed) return { state: 'seen', facts: { renamed: true } };
     const w = String(words.get(word));
-    if (await comes([w])) return { state: 'seen', facts: arrived(ear, 0, word) ? {} : { renamed: true } };
+    if (await comes([w])) return { state: 'seen', facts: arrived(ear, 0, word) ? { shown: true } : { renamed: true } };
     need(!ear?.got.some((m) => JSON.stringify(m.args).includes(w.slice(0, 8))), 'a part of it arrived');
     const facts = gone();
     // Who joins may name a team and a room in it, and the app look at the team alone. In the one shape a plan has for both
@@ -418,7 +418,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
       await sleep(times.settleMs);
       ear = sockets.get(heard.id);
       const again = await act(does);
-      if (again.it) return { state: 'seen', facts: {} };
+      if (again.it) return { state: 'seen', facts: { shown: true } };
       need(again.may, 'it did not arrive a second time at the one who may have it');
     }
     return { state: 'refuted', facts };
@@ -440,7 +440,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
   if (!later) words.set('mark', newMark());
   const second = await act(later ?? does, later ? 'mark2' : 'mark');
   const facts = { ms: Date.now() - from, ...(shut ? { shut } : {}), ...(first.open || second.open ? { open: true } : {}) };
-  if (second.it) return { state: 'seen', facts };
+  if (second.it) return { state: 'seen', facts: { ...facts, ...(shut ? { shown: true } : {}) } };
   need(steady, 'it did not arrive a second time before that either');
   need(second.may, 'nothing showed that the app had sent the second one');
   need(!later, 'the second one was another request, which may not be meant for this socket');

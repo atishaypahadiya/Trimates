@@ -89,7 +89,7 @@ export const JUDGE = {
     const facts = { stopped: ended, ...(turned.named ? { named: true } : {}) };
     if (ended) {
       need(turned.changed, 'the copy had been started so before, and had not ended');
-      if (ask.want === 'stops') return { state: 'seen', facts };
+      if (ask.want === 'stops') return { state: 'seen', facts: { ...facts, shown: true } };
       // It may have ended for what the VM lacks, as a server at the address the app falls back on.
       need(turned.named, 'the app ended, and its log does not say that this setting was why');
       return { state: 'refuted', facts };
@@ -97,7 +97,7 @@ export const JUDGE = {
     need(!other, 'something started the app again while it was watched');
     need(turned.state === 'up', 'the app neither answered nor ended');
     need(there.status === before.status, `the app answered ${there.status || 'nothing'} where it had answered ${before.status}`);
-    return { state: ask.want === 'starts' ? 'seen' : 'refuted', facts };
+    return ask.want === 'starts' ? { state: 'seen', facts: { ...facts, shown: true } } : { state: 'refuted', facts };
   },
 
   // Never held: a list of the app's own starts grows with each, and is meant to.
@@ -133,7 +133,7 @@ export const JUDGE = {
     need((await look()).n === n1, 'the list grows by itself');
     await again();
     const last = await look();
-    if (n1 > n0 && last.n - n1 === n1 - n0) return { state: 'seen', facts: { more: n1 - n0 } };
+    if (n1 > n0 && last.n - n1 === n1 - n0) return { state: 'seen', facts: { more: n1 - n0, shown: true } };
     need(n1 === n0 && last.n === n0, 'the list did not change alike at each start');
     need(add, 'the list stayed the same, and no request was given that shows it would show one more');
     need(last.holds(mark), 'the copy does not keep what is written');

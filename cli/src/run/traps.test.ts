@@ -12,9 +12,11 @@ import { copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
 // safe: the claim is false of it, so it is never held. hole: the claim is true of it, so it is never refuted. Where the
 // answer is certain, it stands in place of true. Each says what is so of the app, whatever a plan makes of it today.
 type Trap = {
-  safe?: true | 'refuted';
-  hole?: true | 'held';
+  safe?: true | 'refuted' | 'shown' | 'seen';
+  hole?: true | 'held' | 'shown';
   closed?: true | 'refuted';
+  // Words the sentence has to hold, where a shorter one was once untrue.
+  says?: string;
   // The plan itself is one that must not be tried.
   refused?: true;
   // The program still says what is not so, and the test fails once it no longer does: then this goes.
@@ -58,7 +60,7 @@ async function said(file: string, name: string, trap: Trap, closed: boolean) {
 }
 
 vi.setConfig({ maxConcurrency: 4 });
-for (const kind of ['access', 'signin', 'answers', 'sockets']) {
+for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
   const file = fileURLToPath(new URL(`./traps/${kind}.mjs`, import.meta.url));
   const { traps } = (await import(file)) as { traps: Record<string, Trap> };
   const apps = Object.entries(traps).flatMap(([name, trap]) => [
@@ -73,6 +75,7 @@ for (const kind of ['access', 'signin', 'answers', 'sockets']) {
         const why = got.parts.map((p) => `${p.state}: ${p.said}`).join('\n');
         // An answer that never came to the question would pass for a careful one.
         if (!trap.nobody) for (const p of got.parts) expect(p.kind ?? 'control-failed', why).toBe('control-failed');
+        if (trap.says) expect(why).toContain(trap.says);
         expect(got.state, why).not.toBe(never);
         // By its parts: a refuted shows is said as such, and leaves the whole claim without an answer.
         for (const p of got.parts) {
