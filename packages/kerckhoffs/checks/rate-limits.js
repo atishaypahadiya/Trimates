@@ -97,6 +97,8 @@ const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register(?!\/(?:notifica
 // word of its own: POST / under /login signs in, /setup under /mfa does not.
 const saysFor = (r) => (/[^/:*]/.test((r.within ?? '').replace(/[:*][^/]*/g, '')) ? r.within : r.path);
 // A Next.js server action has no path; its name says what it is for.
+// What a passkey signs is not found by trying, however often.
+const PASSKEY = /(?:^|\/)(?:passkeys?|webauthn|fido2?)\//i;
 const AUTH_ACTION = /^(?:log-?in|sign-?in|sign-?up|register|forgot|reset|requestReset|sendOtp|verify(?:Otp|Code|Email)|sendMagicLink|magicLink|authenticate)/i;
 const MANAGED = /\.auth\.(?:signInWithPassword|signUp|signInWithOtp|resetPasswordForEmail|verifyOtp|signInWithIdToken)\s*\(/;
 const ADMIN = /admin|staff|role/i;
@@ -1069,7 +1071,7 @@ export function run(root, { only = null } = {}) {
     const { routes, uses } = routesIn(file, f.text, tokens);
     for (const r of routes) {
       if (!r.handler || !r.kind && sendsRequests(follow, home, r.call)) continue;
-      const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(saysFor(r)) && !/log-?out|sign-?out/i.test(r.path));
+      const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(saysFor(r)) && !PASSKEY.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       // The service of a NestJS controller sends the mail, and is judged in its place.
       const stages = isAuth || r.kind !== 'nest' ? [] : stagesOf(follow, home, r);
       const stage = stages.find((s) => costlyIn(s.ctx.tokens, s.r.handler.from, s.r.handler.to));

@@ -52,6 +52,9 @@ says('a write nobody is asked for', 'unauthenticated-write', 'look', '@Post() ad
 says('the same behind a guard', 'unauthenticated-write', null, '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
 says('the same behind a guard that was not read', 'unauthenticated-write', 'look', '@UseGuards(OddGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
 
+says('a change that asks nobody', 'route-callers', 'look', "@Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');
+says('the same behind a guard', 'route-callers', null, "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');
+
 const ALL = 'all() { return this.prisma.user.findMany(); }';
 says('every user, to anyone', 'unauthenticated-read', 'error', '@Get() all() { return this.notes.all(); }', ALL);
 says('the same behind a guard', 'unauthenticated-read', null, '@UseGuards(AuthGuard) @Get() all() { return this.notes.all(); }', ALL);
@@ -86,6 +89,7 @@ says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@T
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
 
+says('a passkey, which no script can guess', 'auth-rate-limit', null, AT.replace(/@Post\([^)]*\)/, "@Post('passkey/login/verify')"), LOGIN);
 says('one a decorator of the project sets', 'auth-rate-limit', 'look', `@Often() @UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/often.ts': "import { applyDecorators } from '@nestjs/common';\nimport { Throttle } from '@nestjs/throttler';\nexport const Often = () => applyDecorators(Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }));\n" });
 says('a throttler that lets some by', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: 10, skipIf: (context) => context.quiet') });
 

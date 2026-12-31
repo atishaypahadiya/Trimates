@@ -249,7 +249,11 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   if (!h && !r.kind && !serves(ctx, r)) return null;
   h ??= r.kind ? null : handlerByName(follow, flow, ctx, r);
   const own = h && (h.f.file === ctx.file ? ctx : follow.at(h.f.file));
+  // The guards of a NestJS route stand outside its handler, and lib/nest.js read them.
+  const guard = r.guard?.signedIn ? { says: 'checked', seen: { file: ctx.file, line: r.line } }
+    : r.guard?.behind ? { says: 'unsure', why: `${r.guard.names[0] ?? 'a guard'} runs before it, and that it turns a stranger away was not followed` } : null;
   if (!own) {
+    if (guard) return { does: [], ...guard };
     const front = guardBefore(follow, ctx, r, uses);
     return front ? { does: [], says: 'checked', seen: front } : { does: [], says: 'unsure', why: named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'the code that answers it was not found' };
   }
@@ -282,6 +286,7 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const w = (work.find((x) => x.kind !== 'reads') ?? work.at(-1))?.at ?? to - 1;
   const answer = (more) => ({ does: [...does].sort(), ...more });
 
+  if (guard?.seen) return answer(guard);
   const wrap = runsKnown(follow, own, calls, w);
   if (wrap) return answer({ says: 'checked', seen: { file: own.file, line: own.tokens[wrap.at].line } });
   const layers = middlewareOf(r, uses);
@@ -290,6 +295,7 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const closed = soft ? null : closedBy(follow, ctx, r, uses, h, { start: t.start, end: t.end, loc: { start: { index: t.start, line: t.line } } });
   const seen = closed === false ? placeOf(follow, own, from, w, h.fn.body.end, ctx, r, uses) : refusedAt(follow, own, from, w, to);
   if (seen) return answer({ says: 'checked', seen });
+  if (guard) return answer(guard);
   if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }
