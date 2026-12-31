@@ -380,7 +380,7 @@ async function focusIssues(page) {
       const f = await page.evaluate(focused, FOCUS_PAD);
       if (!f || seen.has(f.element.sel)) break;
       seen.add(f.element.sel);
-      if (f.offscreen || f.typing || f.clip.width < 1 || f.clip.height < 1) continue;
+      if (f.offscreen || f.typing || f.view.width < 1 || f.view.height < 1) continue;
       // An animation that never ends (a pulse, a growing box above) moves
       // what is under the clip between the two shots, so animations are held
       // for them. The stop's own finite animations have finished by now.
@@ -399,7 +399,7 @@ async function focusIssues(page) {
       // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
       // still shows a reader where they are, so Itten fails an indicator under
       // half of a 1 px ring: a line along one edge, or none.
-      const change = indicatorArea(on, off, f.clip.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
+      const change = indicatorArea(on, off, f.view.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
       if (area < thin * FOCUS_SEEN && area + change.faint >= thin * FOCUS_SEEN) {
         const one = faint.get(f.ring) ?? { elements: [], ratios: [], whole: [] };
