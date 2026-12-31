@@ -127,6 +127,20 @@ describe('three looks that write as they go', () => {
     expect(outs[5]).toContain('export const f5');
   });
 
+  it('ends with the note that says it is the last, and not before what was wrong in it is mended', async () => {
+    let turns = 0;
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.look !== 1) return [{ tool: 'note', input: { problems: [], done: true } }];
+      turns++;
+      return [{ tool: 'note', input: { problems: [t.round ? problem(1, 1) : problem(1, 1, { wrong: '' })], done: true } }];
+    });
+    const r = await run(brain);
+    expect(turns).toBe(2);
+    expect(r.looks.map((l) => l.ended.why)).toEqual(['done', 'done', 'done']);
+    expect(r.notes).toHaveLength(1);
+  });
+
   it('asks once for what was said and not noted', async () => {
     const brain = scripted((t) => {
       if (t.look !== 1) return ['Done.'];
