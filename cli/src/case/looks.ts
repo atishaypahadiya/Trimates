@@ -18,8 +18,8 @@ const REMIND = 2;
 const REFUSE = 3;
 const MAX_NOTES = 25;
 const MAX_WHERE = 12;
-// Room for one more turn of reading and one to note it, each somewhat larger than the last.
-const LAST_NOTE = 2.4;
+// Room for one more turn of reading and one to note it, which also sends what that turn showed.
+const LAST_NOTE = 3;
 const MAX_FIRST = 60;
 const UNREAD_SHOWN = 30;
 // Of a look's room: told once what is left, so that what matters most is read while it still can be.
