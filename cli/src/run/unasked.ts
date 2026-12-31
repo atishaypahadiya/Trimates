@@ -52,8 +52,8 @@ export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, strin
     'public-key-open-table': 'people lose access that the table gave them',
     'rls-disabled': 'nobody reaches the table until it has policies',
     'rls-permissive': 'people lose access that the policies gave them',
-    'secret-in-bundle': 'source maps are no longer built',
     'secret-public-prefix': 'a setting gets another name',
+    'source-map-sources': 'source maps are no longer built',
   },
 };
 
