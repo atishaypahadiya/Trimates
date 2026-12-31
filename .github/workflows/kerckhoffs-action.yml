@@ -66,7 +66,8 @@ jobs:
           node -e '
             const p = JSON.parse(process.env.PLANTED), c = JSON.parse(process.env.CLEAN);
             const fail = [];
-            if (p.errors !== "3" || p["exit-code"] !== "1" || p.status !== "complete") fail.push(`planted: ${JSON.stringify(p)}`);
+            // Two of the three faults planted have one cause, and are one finding with both places.
+            if (p.errors !== "2" || p["exit-code"] !== "1" || p.status !== "complete") fail.push(`planted: ${JSON.stringify(p)}`);
             if (process.env.DEFAULT_OUTCOME !== "failure") fail.push(`the defaults let the planted twin pass (${process.env.DEFAULT_OUTCOME})`);
             if (c.status !== "complete" || c.errors !== "0" || c.warnings !== "0" || c["exit-code"] !== "0") fail.push(`clean: ${JSON.stringify(c)}`);
             for (const f of fail) console.log(`FAIL  ${f}`);
