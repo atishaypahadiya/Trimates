@@ -21,8 +21,9 @@ const REMIND = 2;
 const REFUSE = 3;
 const MAX_NOTES = 25;
 const MAX_WHERE = 12;
-// Room for one more turn of reading and one to note it, which also sends what that turn showed.
-const LAST_NOTE = 3;
+// Room for one more turn of reading and one to note it, which also sends again what that turn wrote and showed:
+// as much, it is taken, as the last one did, and twice, since what is written is paid for before it is sent. With three whole turns, looks at two large apps left a third of their room unused.
+const LAST_NOTE = 2;
 const READING_TIME = 0.85;
 const MAX_FIRST = 60;
 const UNREAD_SHOWN = 30;
@@ -258,7 +259,10 @@ export async function runLooks(o: LooksInput): Promise<LooksReport> {
         return said.join('\n') || undefined;
       },
       more: () => (asked ? undefined : ((asked = true), `You noted ${count === 1 ? '1 problem' : `${count} problems`}. Anything you have seen and not noted is lost: note it now, or say again that you are done.`)),
-      keep: LAST_NOTE,
+      get keep() {
+        const next = Math.ceil((common.system.length + JSON.stringify(thread.history).length) / 4);
+        return LAST_NOTE + (2 * Math.max(0, next - thread.before)) / next;
+      },
       timeShare: READING_TIME,
       maxRounds: limits.rounds,
     });
