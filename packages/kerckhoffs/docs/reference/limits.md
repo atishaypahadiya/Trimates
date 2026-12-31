@@ -112,6 +112,13 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `DEEP` | `8` |  |
 
+## lib/oapi.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+| `MANY` | `5000` |  |
+
 ## lib/pgwire.js
 
 | Constant | Value | Comment in the source |

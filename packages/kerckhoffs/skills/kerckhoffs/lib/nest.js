@@ -30,6 +30,17 @@ const backFrom = (tokens, i) => {
   for (let k = i; tokens[k]?.type === 'name'; k -= 2) { chain.unshift(tokens[k].value); if (!dot(tokens[k - 1])) break; }
   return chain;
 };
+// req.user, or a user that was looked up. One taken from a header, the body or
+// the address is whoever the sender says it is.
+const CLAIMED = ['headers', 'query', 'body', 'params', 'cookies'];
+export const isUser = (all, chain) => {
+  const at = chain.findIndex((w) => /^(?:user|currentUser)$/i.test(w));
+  if (at < 0) return false;
+  if (at > 0) return !chain.slice(0, at).some((w) => CLAIMED.includes(w));
+  const from = all.findIndex((t, k) => isName(t, chain[0]) && isName(all[k - 1], ['const', 'let']));
+  const to = from < 0 ? -1 : all.findIndex((t, k) => k > from && isPunct(t, ';'));
+  return to > 0 && !all.slice(from, to).some((t) => isName(t, CLAIMED));
+};
 const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 
 // The decorators, classes and methods of a file.
@@ -216,7 +227,7 @@ class Nest {
     const SECRET = /secret|api_?-?key|shared_?key|(?:^|_)token$/i;
     const shared = pieces.some((all) => all.some((t, k) => isName(t, 'timingSafeEqual') || t.type === 'punct' && ['===', '!==', '==', '!='].includes(t.value) && [this.nameAt({ tokens: all }, k + 1), backFrom(all, k - 1)].some((c) => c.length > 1 && (c.includes('env') || c[0] === 'this') && SECRET.test(c.at(-1)))));
     const person = said.some((w) => /^(?:session|currentUser|getSession|isAuthenticated|authenticate|passport)$/i.test(w) || /jwt|session/i.test(w) || /^verify(?:Async|(?:Id|Access|User|Session|Auth)?Token)$/.test(w) && !shared)
-      || pieces.some((all) => all.some((t, k) => isPunct(t, '!') && this.nameAt({ tokens: all }, k + 1).some((w) => /^(?:user|cookies?|payload|userId)$/i.test(w))));
+      || pieces.some((all) => all.some((t, k) => isPunct(t, '!') && isUser(all, this.nameAt({ tokens: all }, k + 1))));
     // Asks for proof of something else than who it is: a person at a screen, a form of our own.
     const other = said.some((w) => /captcha|turnstile|csrf|xsrf/i.test(w));
     const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
@@ -243,12 +254,15 @@ class Nest {
       if (!isPunct(tokens[eq], '=')) continue;
       let to = eq;
       for (let d = 0; to < b && !(d === 0 && isPunct(tokens[to], ';')); to++) { if (opens(tokens[to])) d++; else if (tokens[to].type === 'punct' && [')', ']', '}'].includes(tokens[to].value)) d--; }
-      const whole = end === i + 1 && tokens.slice(eq, to).some((t) => isName(t, ['getRequest', 'switchToHttp', 'getArgByIndex'])) && !tokens.slice(eq, to).some((t) => t.type === 'name' && SENT.test(t.value));
+      // context.switchToHttp().getRequest() itself, and nothing taken out of it.
+      const said = tokens.slice(eq + 1, to).filter((t) => t.type === 'name').map((t) => t.value);
+      const last = said.indexOf('getRequest');
+      const whole = end === i + 1 && last > 0 && !isPunct(tokens[to - 1], ']') && isPunct(tokens[to - 1], ')') && said[0] !== 'await' && said.slice(0, last).every((w) => w === 'switchToHttp' || w === said[0]) && !tokens.slice(eq + 1, to).some((t, k, all) => isPunct(t, '(') && isName(all[k + 1], said[0]));
       for (let k = i + 1; k <= end; k++) if (tokens[k].type === 'name') made.set(tokens[k].value, { from: eq, to, whole });
     }
     const sent = (from, to, depth = 0) => tokens.slice(from, to).some((t, k, all) => {
       if (t.type !== 'name') return false;
-      if (dot(all[k - 1])) return SENT.test(t.value);
+      if (dot(all[k - 1])) return SENT.test(t.value) || t.value === 'getRequest';
       const m = made.get(t.value);
       return !!m && (m.whole || depth < DEEP && m.from !== from && sent(m.from, m.to, depth + 1));
     });
@@ -258,17 +272,18 @@ class Nest {
       const shut = closing(tokens, i + 1);
       const k = isPunct(tokens[shut + 1], '{') ? shut + 2 : shut + 1;
       if (!isName(tokens[k], 'return') || !isName(tokens[k + 1], 'true')) continue;
-      for (let q = i + 2; q < shut; q++) {
-        if (!isPunct(tokens[q], '!')) continue;
-        const chain = this.nameAt(ctx, q + 1);
-        const m = made.get(chain[0]);
-        if (m?.whole && chain.length === 1 || chain[0] === 'this' && !isPunct(tokens[q + 2 * chain.length], '(')) continue;
-        const end = isPunct(tokens[q + 2 * chain.length], '(') ? closing(tokens, q + 2 * chain.length) : q + 2 * Math.max(chain.length, 1);
-        if (sent(q + 1, end + 1) || chain.slice(1).some((n) => SENT.test(n))) return true;
-        // A mark on the route, which marksRead() follows.
-        const from = m ?? { from: q + 1, to: end };
-        if (!tokens.slice(from.from, from.to + 1).some((t) => t.type === 'name' && /reflector/i.test(t.value))) unsure = true;
-      }
+      // A mark on the route, which marksRead() follows.
+      const cond = tokens.slice(i + 2, shut);
+      const from = (name) => { const m = made.get(name); return m ? tokens.slice(m.from, m.to) : []; };
+      if ([...cond, ...cond.flatMap((t) => (t.type === 'name' ? from(t.value) : []))].some((t) => t.type === 'name' && /reflector/i.test(t.value))) continue;
+      const chain = this.nameAt(ctx, i + 2 + (isPunct(cond[0], '!') ? 1 : 0));
+      const alone = cond.length === 2 * chain.length - 1 + (isPunct(cond[0], '!') ? 1 : 0);
+      if (isPunct(cond[0], '!') && alone && chain.length === 1 && made.get(chain[0])?.whole) continue;
+      const missing = cond.some((t, k) => isPunct(t, '!') || t.type === 'punct' && ['==', '==='].includes(t.value) && (isName(cond[k + 1], ['null', 'undefined']) || cond[k + 1]?.type === 'str' && cond[k + 1].value === '' || cond[k + 1]?.type === 'num' && String(cond[k + 1].value) === '0'));
+      if (missing && sent(i + 2, shut)) return true;
+      // if (session) return true: the one it was looking for is there.
+      if (!missing && alone && (isUser(tokens.slice(a, b), chain) || from(chain[0]).some((t) => t.type === 'name' && /^(?:getSession|verify(?:Async|\w*Token))$/.test(t.value)))) continue;
+      unsure = true;
     }
     return unsure ? null : false;
   }

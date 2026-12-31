@@ -259,6 +259,13 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('one that lets by for a reason that was not read is named', "if (!(await this.rules.closed())) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('a helper called validateToken that compares a shared key asks for a key', "if (!this.validateToken(req.headers.authorization)) throw new UnauthorizedException(); return true; } validateToken(t) { return t === process.env.WORKER_TOKEN;", false, 'key');
   asks('a helper whose code is elsewhere is named and not believed', "const token = this.tokens.getToken(req); if (!(await this.tokens.check(token))) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a user id the sender names is not a sign-in', "const userId = req.headers['x-user-id']; if (!userId) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor a user looked up by what the sender names', "const user = await this.users.byId(req.query.userId); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a missing token taken straight from the request', "const token = tokenOf(context.switchToHttp().getRequest()); if (!token) return true; await this.jwt.verifyAsync(token).catch(() => { throw new UnauthorizedException(); }); return true;", false);
+  asks('a missing token compared with undefined', "const token = req.cookies.token; if (token === undefined) return true; if (!(await this.jwt.verifyAsync(token))) throw new UnauthorizedException(); return true;", false);
+  asks('a header that opens the door is named', "if (req.headers['x-internal']) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a switch that turns it off is named', "if (!this.enabled) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a session that is there lets by, and none is refused', "const session = await this.auth.getSession(req); if (session) return true; throw new UnauthorizedException();", true);
   asks('a puzzle for people is not a sign-in, and is named', "if (!(await this.captcha.verifyToken(req.headers['x-captcha-token']))) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('one that refuses for a reason of its own is named', "if (this.config.get('closed')) throw new ForbiddenException(); return true;", false, 'unread');
   asks('one that only notes the user does not', "req.act = await this.acts.find(req.headers['x-act'], req.user); if (req.act?.gone) throw new ForbiddenException(); return true;", false, 'unread');
@@ -301,6 +308,49 @@ export class AppModule { configure(consumer) { consumer.apply(SessionMiddleware)
   say('one address said to be public does not silence the other', found([{ route: 'DELETE /v1/orders/:id' }]) === both, found([{ route: 'DELETE /v1/orders/:id' }]));
   say('all of them said to be public does', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]) === '', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]));
 }
+
+// express-openapi, by the rules of openapi-framework 12.
+const SET = (paths, doc, more = '') => `import express from 'express';\nimport { initialize } from 'express-openapi';\nimport { requireUser } from './auth.js';\nconst app = express();\ninitialize({ app, apiDoc: ${doc}, paths: ${paths}${more} });\n`;
+const OPENAPI = {
+  'package.json': '{"dependencies":{"express":"5","express-openapi":"12"}}',
+  'src/auth.js': "export const requireUser = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };\nexport const loadUser = (req, res, next) => { if (!req.user) return next(); next(); };\n",
+};
+reads('openapi: a folder of modules, index files and parameters, tests left out', {
+  ...OPENAPI,
+  'src/index.js': SET("'./src/paths'", "{ swagger: '2.0', basePath: '/api', paths: {} }"),
+  'src/paths/users/index.js': "import { requireUser, loadUser } from '../../auth.js';\nexport const GET = [loadUser, (req, res) => res.json([])];\nexport const POST = [requireUser, add];\nfunction add(req, res) { res.end(); }\nexport const helper = 1;\n",
+  'src/paths/users/{id}.js': 'export function get(req, res) { res.end(); }\nconst del = (req, res) => res.end();\nexport { del };\n',
+  'src/paths/users/{id}.test.js': 'export function put(req, res) { res.end(); }\n',
+}, ['GET /api/users', 'POST /api/users!', 'GET /api/users/:id', 'DELETE /api/users/:id']);
+reads('openapi: a list made with map, on an app another file mounts, and operations a function gives back', {
+  ...OPENAPI,
+  'src/index.js': "import express from 'express';\nimport api from './api';\nconst main = express();\nmain.use('/v1', api);\n",
+  'src/api.ts': "import express from 'express';\nimport { initialize } from 'express-openapi';\nimport routes from './routes';\nimport doc from './doc';\nconst api = express();\ninitialize({ app: api, apiDoc: doc, paths: routes.map((r) => ({ path: `/${r}`, module: require(`./v1/${r}`) })) });\nexport default api;\n",
+  'src/doc.ts': "const doc = { swagger: '2.0', basePath: '/' };\nexport default doc;\n",
+  'src/routes.ts': "const routes = ['pets', 'pets/{petId}', 'ranks'];\nexport default routes;\n",
+  'src/v1/pets/index.ts': "import { requireUser } from '../../auth';\nexport default function () {\n  const operations = { GET, POST: [requireUser, POST] };\n  async function GET(req, res) { res.end(); }\n  async function POST(req, res) { res.end(); }\n  return operations;\n}\n",
+  'src/v1/pets/{petId}.ts': 'export default function () { return { DELETE: [DELETE] }; function DELETE(req, res) { res.end(); } }\n',
+  'src/v1/ranks.ts': "import { rank } from '../make';\nexport default rank({ of: 'pets' });\n",
+  'src/make.ts': "import { requireUser } from './auth';\nexport const rank = <T>(options: { of: string }) => () => {\n  const operations = { GET: [requireUser, GET] };\n  async function GET(req, res) { res.json(options.of); }\n  return operations;\n};\n",
+}, ['GET /v1/pets', 'POST /v1/pets!', 'DELETE /v1/pets/:petId', 'GET /v1/ranks!']);
+reads('openapi: security of the document, of one operation, and a scheme that lets strangers by', {
+  ...OPENAPI,
+  'src/index.js': SET("[{ path: '/a', module: a }, { path: '/b', module: b }, { path: '/c', module: c }]", "{ ...base, security: [{ Bearer: [] }] }", ", securityHandlers: { Bearer: async (req) => { if (!req.headers.authorization) throw new Error('no'); return true; }, Maybe: async (req) => check(req).catch(() => true) }").replace('const app', "import * as a from './a.js';\nimport * as b from './b.js';\nimport * as c from './c.js';\nimport { base } from './base.js';\nconst app"),
+  'src/base.js': "export const base = { openapi: '3.0.0', servers: [{ url: 'http://localhost:1/x' }, { url: 'https://example.com/y/' }] };\n",
+  'src/a.js': 'export const GET = (req, res) => res.end();\n',
+  'src/b.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [] };\n',
+  'src/c.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [{ Maybe: [] }] };\n',
+}, ['GET /x/a!', 'GET /y/a!', 'GET /x/b', 'GET /y/b', 'GET /x/c', 'GET /y/c']);
+reads('openapi: a document in a file of its own, and one whose servers the code sets', {
+  ...OPENAPI,
+  'api.yml': "swagger: '2.0'\ninfo:\n  title: x\nbasePath: /yaml\npaths: {}\n",
+  'src/index.js': SET("'./src/paths'", "load(readFileSync('api.yml', 'utf8'))"),
+  'src/paths/a.js': 'export const get = (req, res) => res.end();\n',
+  'other/package.json': '{"dependencies":{"express":"5","express-openapi":"12"}}',
+  'other/api.yml': "openapi: 3.0.0\nservers: []\n",
+  'other/index.js': SET("'./paths'", 'doc()') + "function doc() { const d = load(readFileSync('api.yml', 'utf8')); d.servers = config.servers; return d; }\n",
+  'other/paths/b.js': 'export const get = (req, res) => res.end();\n',
+}, ['GET /yaml/a']);
 
 rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `routes-test: ${failed} failed` : `routes-test: ${n} passed`);

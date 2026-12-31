@@ -36,6 +36,7 @@ import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { nestOf } from '../lib/nest.js';
+import { openapiOf } from '../lib/oapi.js';
 import { META as HEADER_META } from './security-headers.js';
 import { META as LIMIT_META } from './rate-limits.js';
 import { META as ERROR_META } from './errors-and-logs.js';
@@ -145,10 +146,14 @@ export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
       else for (const p of r.places ?? [r]) out.push({ ...row, path: p.path, signedIn: signedIn || !!p.asks, ...(r.places?.length > 1 && p === r.places[0] ? { also: [...new Set(r.places.map((q) => q.path))] } : {}) });
     }
   });
-  const nest = perFile(gaps, '.', () => nestOf(root)) ?? { routes: [], lost: [], gaps: [] };
-  for (const { cls, m, ...r } of nest.routes) out.push({ ...r, project: projectOf(root, r.file) ?? '.' });
-  for (const { cls, m, ...r } of nest.lost) lost.push({ ...r, project: projectOf(root, r.file) ?? '.' });
-  apart.push(...nest.gaps);
+  for (const read of [nestOf, openapiOf]) {
+    const all = perFile(gaps, '.', () => read(root));
+    if (!all) continue;
+    const row = ({ method, path, file, line, signedIn, own, behind, why }) => ({ method, path, file, line, signedIn, own, project: projectOf(root, file) ?? '.', ...(behind ? { behind } : {}), ...(why ? { why } : {}) });
+    out.push(...all.routes.map(row));
+    lost.push(...all.lost.map(row));
+    apart.push(...all.gaps);
+  }
   every.push(...out, ...lost);
   const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
   return [...read, ...followed(root)];
