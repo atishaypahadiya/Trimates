@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { accountsFor, betterAuthAt, accountsSaid, readAccounts } from './accounts.js';
+import { givenOf, secretsOf } from './full-strength.js';
+import { accountsFor, accountsSaid, authSignUpsIn, betterAuthAt, firstAdminIn, readAccounts, withFirstAdmin } from './accounts.js';
 
 describe('two people in the copy', () => {
   it('are looked for only at routes that sign a person up or in, and only where there is a way to both', () => {
@@ -22,13 +23,44 @@ describe('two people in the copy', () => {
     const files = { files: Object.keys(texts), read: (f: string) => texts[f], load: () => {} };
     expect(betterAuthAt(files)).toEqual(['/api/auth', '/v1/identity', '/auth', '/api/v1/identity']);
     expect(betterAuthAt({ ...files, read: (f) => (f === 'package.json' ? '{"dependencies":{"better-auth-ui":"1"}}' : texts[f]) })).toEqual([]);
-    expect(accountsFor(['GET /me'], [], ['/api/auth'])).toEqual({ signUp: [], signIn: [], asks: ['/me'], seeds: [], betterAuth: ['/api/auth'] });
+    expect(accountsFor(['GET /me'], [], { betterAuth: ['/api/auth'] })).toEqual({ signUp: [], signIn: [], asks: ['/me'], seeds: [], betterAuth: ['/api/auth'] });
+  });
+
+  it('are looked for at a sign-up of a plugin, with the administrator the app makes first, and at a route that makes people', () => {
+    const texts: Record<string, string> = {
+      'package.json': '{"dependencies":{"better-auth":"^1.4.0"}}',
+      'src/auth.ts': "import { createAuthEndpoint } from 'better-auth/api';\nexport const a = createAuthEndpoint(\n  '/house/register', {});\nexport const b = createAuthEndpoint('/house/reset-register', {});\nexport const c = createAuthEndpoint('/house/list', {});",
+      'src/config.ts': "export const c = { mail: process.env.HOUSE_ADMIN_EMAIL ?? 'root@house.test', word: process.env.HOUSE_ADMIN_PASSWORD, smtp: process.env.SMTP_ADMIN_EMAIL };",
+      'src/other.ts': 'const { ADMIN_USERNAME, DB_ROOT_USER, DB_ROOT_PASSWORD } = process.env;',
+      'src/setup.test.ts': "process.env.ADMIN_EMAIL = 'x'; process.env.ADMIN_PASSWORD = 'y';",
+    };
+    const files = { files: Object.keys(texts), load: () => {}, read: (f: string) => texts[f] };
+    expect(authSignUpsIn(files)).toEqual(['/house/register']);
+    expect(firstAdminIn(files)).toEqual({ email: 'HOUSE_ADMIN_EMAIL', password: 'HOUSE_ADMIN_PASSWORD' });
+    expect(firstAdminIn({ ...files, files: ['src/other.ts'] })).toBeUndefined();
+    const admin = { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' };
+    expect(accountsFor(['POST /login', 'POST /admin/users', 'POST /users/:id', 'GET /me'], [], { admin })).toEqual({ signUp: [], signIn: ['/login'], asks: ['/me'], seeds: [], admin, makes: ['/admin/users'] });
+    expect(accountsFor(['POST /user', 'GET /me'], [])).toMatchObject({ signUp: ['/user'], signIn: [] });
+  });
+
+  it('are given values of Trimates for the administrator the app makes, in place of any the project has', () => {
+    const admin = { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' };
+    const recipe: { env: Record<string, string>; shapes: Record<string, number>; start: string } = { env: { PORT: '1', ADMIN_EMAIL: 'root@house.test' }, shapes: { ADMIN_PASSWORD: 1, JWT_SECRET: 2 }, start: 'x' };
+    const set = withFirstAdmin(recipe, admin);
+    expect(set).toMatchObject({ start: 'x', env: { PORT: '1', ADMIN_EMAIL: 'trimates@example.invalid' } });
+    expect(set.env.ADMIN_PASSWORD).toMatch(/^trimates-made-up-Aa1![0-9a-f]{16}$/);
+    expect(set.shapes).toEqual({ JWT_SECRET: 2 });
+    expect(withFirstAdmin(recipe, undefined)).toBe(recipe);
+    // Told of by its name, as every secret made up for a copy.
+    expect(givenOf(set, {}).map((g) => g.name)).not.toContain('ADMIN_PASSWORD');
+    expect(secretsOf(set)).toContain('ADMIN_PASSWORD');
   });
 
   it('are read back as numbers and names of tables, with nothing else taken', () => {
     const read = (o: object) => readAccounts(JSON.stringify({ format: 'trimates-accounts/1', ...o }), (s) => s.replace('secret', '[hidden]'));
     expect(read({ people: 9, shut: 3, way: 'sign-up', probe: true, given: ['notes', 'a b', 4], password: 'x' })).toEqual({ people: 2, shut: 3, way: 'sign-up', probe: true, given: ['notes'] });
     expect(read({ people: 0, shut: 3, way: 'seed', probe: true, why: 'the secret' })).toEqual({ people: 0, shut: 3, probe: false, given: [], why: 'the [hidden]' });
+    expect(read({ people: 1, shut: 3, way: 'admin', rights: ['a', 'c', 7] })).toEqual({ people: 1, shut: 3, way: 'admin', rights: ['a'], probe: false, given: [] });
     for (const bad of ['', '{}', 'null', '[]']) expect(readAccounts(bad, (s) => s)).toBeUndefined();
   });
 

@@ -22,14 +22,14 @@ const MAX_WAIT_S = 60;
 const REST_MS = 11_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function send(base, { method = 'GET', path, body, session }) {
+export function send(base, { method = 'GET', path, body, session, origin }) {
   return new Promise((done) => {
     const url = new URL(base);
     const host = url.hostname.replace(/^\[|\]$/g, '');
     if (host !== '127.0.0.1' && host !== '::1') throw new Error('the app is not on this machine');
     const text = body === undefined ? undefined : JSON.stringify(body);
     // The path is only ever a path: with a host of its own, new URL would have gone there.
-    const req = request({ host, port: url.port, method, path, agent: false, timeout: REQUEST_MS, headers: { host: url.host, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9', ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
+    const req = request({ host, port: url.port, method, path, agent: false, timeout: REQUEST_MS, headers: { host: url.host, 'user-agent': 'trimates', accept: 'application/json, text/html;q=0.9', ...(text === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(origin ? { origin } : {}), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
       const end = () => {
@@ -121,18 +121,25 @@ export function fieldsIn(json) {
 const ok = (r) => r.status >= 200 && r.status < 300;
 const CONFIRM = /verif|confirm|activat|check your (?:e-?mail|inbox)/i;
 
+// An app that lets only its own page sign people up says so; it knows the page by an address from its settings.
+const WANTS_ORIGIN = /origin|csrf|cross-?site/i;
+const asOneOfOurs = (r) => [400, 401, 403].includes(r.status) && WANTS_ORIGIN.test(r.text.slice(0, 2000));
+
 // One POST at a time, each with the fields the last refusal asked for.
-async function fits(base, path, fields, p, session) {
+async function fits(base, path, fields, p, { session, origins = [] } = {}) {
+  let origin;
+  const next = [...origins];
   let tried = new Map(fields.map((f) => [f, 0]));
   // For a refusal that names no field: less than was given, then more.
   const others = [fields.filter((f) => f !== 'name'), [...fields, 'username', 'firstName', 'lastName', 'confirmPassword', 'passwordConfirmation']];
   let last;
   for (let i = 0; i < ROUNDS; i++) {
     const body = Object.fromEntries([...tried].map(([f, n]) => [f, valuesFor(f, p)[n]]));
-    last = await send(base, { method: 'POST', path, body, session });
+    last = await send(base, { method: 'POST', path, body, session, origin });
+    while (asOneOfOurs(last) && next.length) last = await send(base, { method: 'POST', path, body, session, origin: (origin = next.shift()) });
     if (last.status === 429 && last.again > 0 && last.again <= MAX_WAIT_S) {
       await sleep(last.again * 1000 + 200);
-      last = await send(base, { method: 'POST', path, body, session });
+      last = await send(base, { method: 'POST', path, body, session, origin });
     }
     if (ok(last)) return { r: last, fields: [...tried.keys()] };
     if (last.status !== 400 && last.status !== 422) break;
@@ -160,6 +167,9 @@ async function fits(base, path, fields, p, session) {
   return { why: last.status ? `it answered ${last.status}` : 'it did not answer', status: last.status, r: last };
 }
 
+// Every token at the top of an answer, those that say they are of a session first.
+const tokensIn = (json) => (json && typeof json === 'object' && !Array.isArray(json) ? Object.keys(json) : []).flatMap((k) => tokenIn({ [k]: json[k] }) ?? []).sort((a, b) => /auth|session|jwt/i.test(b.field ?? '') - /auth|session|jwt/i.test(a.field ?? ''));
+
 // A session's token by the name of its field: at the top of the answer, where a brief can name it, or further in.
 export function tokenIn(json) {
   const is = (k, v) => typeof v === 'string' && /^[\x21-\x7e]{16,4096}$/.test(v) && /token|jwt/i.test(k) && !/refresh|csrf|xsrf/i.test(k);
@@ -179,13 +189,13 @@ async function opens(base, shut, session) {
   return false;
 }
 
-async function enter(base, paths, p, names, shut, went) {
+async function enter(base, paths, p, names, shut, went, origins) {
   let why = 'the app has no route that signs in, as far as Trimates read';
   for (const path of paths) {
     went.add(`POST ${path}`);
     const pass = names.find((f) => isWho(f) === 1) ?? 'password';
     for (const who of new Set([...names.filter((f) => [0, 2].includes(isWho(f))), 'email', 'username'])) {
-      const got = await fits(base, path, [who, pass], p);
+      const got = await fits(base, path, [who, pass], p, { origins });
       if (!got.fields) {
         why = CONFIRM.test(got.r?.text ?? '') ? 'the app wants the account confirmed by a mail or a code first, and none reaches the VM' : `signing in at ${path}: ${got.why}`;
         continue;
@@ -204,6 +214,25 @@ async function enter(base, paths, p, names, shut, went) {
     }
   }
   return { why };
+}
+
+// Where people are made, a stranger may be given a session with the account, and nothing to sign in with later.
+async function atOnce(base, path, shut) {
+  const people = [];
+  let field;
+  for (const which of ['a', 'b']) {
+    const r = await send(base, { method: 'POST', path, body: {} });
+    if (!ok(r)) return undefined;
+    for (const s of [r.cookies.length ? { session: { cookie: r.cookies.join('; ') } } : undefined, ...tokensIn(r.json).map((t) => ({ session: { bearer: t.value }, field: t.field }))]) {
+      if (!s || (field && s.field !== field) || !(await opens(base, shut, s.session))) continue;
+      // The same session twice is one person.
+      if (people.some((q) => JSON.stringify(q.session) === JSON.stringify(s.session))) break;
+      field ??= s.field;
+      people.push({ p: person(which), session: s.session, live: { method: 'POST', path, body: {}, ...(s.field ? { token: s.field } : {}) }, username: 'none', none: true });
+      break;
+    }
+  }
+  return people.length ? people : undefined;
 }
 
 const EMAIL = /['"`]([\w.+-]{1,60}@[\w-]{1,60}(?:\.[\w-]{1,30}){1,3})['"`]/g;
@@ -237,7 +266,17 @@ export function give(db, who) {
   return [...new Set(given)];
 }
 
-export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], rest = REST_MS, database, env, mark, psql }) {
+// What a page of the app's own is known by: where it answers, and any address its settings hold.
+export const originsIn = (url, env = {}) => [...new Set([url, String(url).replace('127.0.0.1', 'localhost'), ...Object.values(env)].flatMap((v) => {
+  try {
+    const u = new URL(v);
+    return /^https?:$/.test(u.protocol) ? [u.origin] : [];
+  } catch {
+    return [];
+  }
+}))].slice(0, 6);
+
+export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], authSignUps = [], makes = [], admin, origins = [], rest = REST_MS, database, env, mark, psql }) {
   const out = { format: 'trimates-accounts/1', shut: 0, people: 0, given: [] };
   const shut = [];
   // Every route that had a part in who the two are, those that turned them away as well.
@@ -251,12 +290,12 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   // The project's text only says where it may be; the running app says where it is.
   let at;
   for (const b of betterAuth) if (at === undefined && (await send(url, { path: `${b}/ok` })).json?.ok === true) at = b;
-  if (at !== undefined) [signUp, signIn] = [[`${at}/sign-up/email`, ...signUp], [`${at}/sign-in/email`, ...signIn]];
+  if (at !== undefined) [signUp, signIn] = [[`${at}/sign-up/email`, ...authSignUps.map((p) => `${at}${p}`), ...signUp], [`${at}/sign-in/email`, ...signIn]];
   const two = async (people, names) => {
     const got = [];
     let why;
     for (const p of people) {
-      const e = await enter(url, signIn, p, names, doors, went);
+      const e = await enter(url, signIn, p, names, doors, went, origins);
       if (e.session) got.push({ p, ...e });
       else why ??= e.why;
       if (got.length === 2 || (!got.length && names.length && why)) break;
@@ -270,7 +309,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   for (const path of signUp) {
     went.add(`POST ${path}`);
     const [a, b] = [person('a'), person('b')];
-    const first = await fits(url, path, SIGN_UP, a);
+    const first = await fits(url, path, SIGN_UP, a, { origins });
     const off = first.r?.json?.code === 'EMAIL_PASSWORD_SIGN_UP_DISABLED';
     const no = off ? "better-auth's sign-up with a mail and a password is off in this project" : first.fields ? undefined : `signing up at ${path}: ${first.why}`;
     // An app can keep the person and then fail, as when its mail cannot go out: only signing in tells.
@@ -279,14 +318,41 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       continue;
     }
     const fields = first.fields ?? SIGN_UP;
-    const second = await fits(url, path, fields, b);
+    const second = await fits(url, path, fields, b, { origins });
     const t = await two(second.fields || no ? [a, b] : [a], fields);
     if (t.got.length > found.length) {
       [found, way] = [t.got, 'sign-up'];
-      another = async (p) => ((await fits(url, path, fields, p)).r?.status ? (await enter(url, signIn, p, fields, doors, went)).session : undefined);
+      another = async (p) => ((await fits(url, path, fields, p, { origins })).r?.status ? (await enter(url, signIn, p, fields, doors, went, origins)).session : undefined);
     }
     if (found.length === 2) break;
     why ??= t.why ?? `signing up twice at ${path}: ${second.why}`;
+  }
+  let rights;
+  if (found.length < 2 && !signIn.length) {
+    for (const path of signUp) {
+      const got = await atOnce(url, path, doors);
+      if (got && got.length > found.length) {
+        [found, way] = [got, 'sign-up'];
+        another = async () => (await atOnce(url, path, doors))?.[0].session;
+      }
+    }
+  }
+  const chief = found.length < 2 && admin && env?.[admin.email] && env[admin.password] ? { email: env[admin.email], user: env[admin.email], password: env[admin.password] } : undefined;
+  const boss = chief && (await enter(url, signIn, chief, [], doors, went, origins));
+  if (boss?.session) {
+    const o = { session: boss.session, origins };
+    for (const path of makes) {
+      went.add(`POST ${path}`);
+      const [a, b] = [person('a'), person('b')];
+      const first = await fits(url, path, SIGN_UP, a, o);
+      const second = first.fields && (await fits(url, path, first.fields, b, o));
+      const t = second?.fields ? await two([a, b], first.fields) : { got: [] };
+      if (t.got.length < 2) continue;
+      [found, way] = [t.got, 'admin'];
+      another = async (p) => ((await fits(url, path, first.fields, p, o)).r?.status ? (await enter(url, signIn, p, first.fields, doors, went, origins)).session : undefined);
+      break;
+    }
+    if (!found.length) [found, way, rights] = [[{ p: chief, ...boss }], 'admin', ['a']];
   }
   if (found.length < 2) {
     const written = seeds.filter((s) => !isAbsolute(s) && !s.split('/').includes('..')).flatMap((s) => {
@@ -298,7 +364,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     });
     const t = await two(written.slice(0, MAX_SEED_TRIES), []);
     const each = t.got.filter((g, i) => t.got.findIndex((o) => o.p.email === g.p.email) === i);
-    if (each.length > found.length) [found, way] = [each, 'seed'];
+    if (each.length > found.length) [found, way, rights] = [each, 'seed', undefined];
   }
   if (!found.length) return { said: { ...out, why }, entered: [...went] };
   if (at !== undefined) await sleep(rest);
@@ -312,11 +378,11 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   }
   const live = found.length === 2 && found[0].live && found[1].live ? found[1].live : undefined;
   return {
-    said: { ...out, way, people: found.length, probe: Boolean(live) },
+    said: { ...out, way, people: found.length, ...(rights ? { rights } : {}), probe: Boolean(live) },
     session: last.session,
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
-    ...(way === 'sign-up' ? { join: another } : {}),
+    ...(way !== 'seed' && another ? { join: another } : {}),
     ...(live ? {
       live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },
       env: Object.fromEntries(found.flatMap((f, i) => [[`KERCKHOFFS_LIVE_${'AB'[i]}_NAME`, f.username], [`KERCKHOFFS_LIVE_${'AB'[i]}_PASSWORD`, f.p.password]])),
@@ -331,7 +397,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dir = join('/srv/app', r.dir ?? '');
   const keep = (name, text) => writeFileSync(join(folder, name), text, { mode: 0o600 });
   try {
-    const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, ...(r.mark ? { database: PG_URL, mark: r.mark, env: r.env } : {}) });
+    const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, env: r.env, origins: originsIn(r.url, r.env), ...(r.mark ? { database: PG_URL, mark: r.mark } : {}) });
     if (got.session) keep('session.json', JSON.stringify(got.session));
     if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
       // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.

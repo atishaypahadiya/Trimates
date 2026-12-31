@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import type { Located } from '../inspectors/types.js';
-import { accountsFor, betterAuthAt } from '../run/accounts.js';
+import { accountsFor, accountsIn } from '../run/accounts.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import { heldIn } from '../run/held.js';
@@ -239,7 +239,7 @@ async function tryOn(name: 'before' | 'after', commit: string, plans: Plan[], pr
   if (!files) return { error: 'git could not give the files of the commit' };
   const dir = appFolderOf(proving, rel);
   const mine = { ...files, files: files.files.filter((f) => !dir || f.startsWith(`${dir}/`)) };
-  const accounts = accountsFor(o.routes, mine.files, betterAuthAt(mine));
+  const accounts = accountsFor(o.routes, mine.files, accountsIn(mine));
   const copy = await tryCopy(proving, wt, folder, rel, `locks-${name}`, ctx, o.located, undefined, o.hide, { plans, routes: o.routes, ...(accounts ? { accounts } : {}) });
   if ('error' in copy) return copy;
   if (copy.lacking) return { error: `the copy answered, but ${copy.lacking}` };
