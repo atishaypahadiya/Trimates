@@ -8,9 +8,10 @@
 // What asks for a sign-in: a layer in an operation's own list, and the
 // document's security where securityHandlers refuses.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { isAside } from './aside.js';
+import { within } from './env.js';
 import { callsIn, expressionEnd, follower } from './follow.js';
 import { decode } from './isolate.js';
 import { closing, isName, isPunct, parts } from './js.js';
@@ -168,7 +169,7 @@ class Openapi {
       });
       let some = null;
       for (const dir of tries) {
-        if (dir.startsWith('..') || !existsSync(join(this.root, dir)) || !statSync(join(this.root, dir)).isDirectory()) continue;
+        if (!within(this.root, join(this.root, dir), 'dir')) continue;
         const files = jsFiles(this.root).filter((f) => f.startsWith(`${dir}/`) && !isAside(f));
         some = files.map((f) => ({ f, route: `/${f.slice(dir.length + 1).replace(/(?:index)?\.[cm]?[jt]sx?$/, '')}` })).filter(({ route }) => !ignore?.test(route) && !/\.(?:spec|test)$/.test(route))
           .map(({ f, route }) => ({ path: route, def: { ctx: this.follow.at(f), all: true } })).filter((m) => m.def.ctx);
@@ -209,7 +210,9 @@ class Openapi {
     const names = tokens.slice(a, b + 1).filter((t) => t.type === 'str' && /\.(?:ya?ml|json)$/.test(t.value));
     if (names.length !== 1) return null;
     let text;
-    try { text = decode(readFileSync(join(this.root, posix.normalize(posix.join(this.project(file), names[0].value))))); } catch { return null; }
+    const kept = join(this.root, this.project(file), names[0].value);
+    if (!within(this.root, kept)) return null;
+    try { text = decode(readFileSync(kept)); } catch { return null; }
     if (/\.json$/.test(names[0].value)) {
       try { const doc = JSON.parse(text); return doc.openapi ? (doc.servers ?? [{ url: '' }]).map((s) => pathOf(s.url)) : [doc.basePath ?? '']; } catch { return null; }
     }
@@ -381,7 +384,7 @@ class Openapi {
           if (why) { lost.push({ ...row, path, signedIn: false, own: layers.length, why }); continue; }
           const own = given ? this.docOf(op) : null;
           const asked = given ? (own ? this.part(this.value(own.ctx, own.range), 'security') : null) : null;
-          const schemes = given ? this.schemes(asked ?? root) : [];
+          const schemes = given ? this.schemes(asked === null ? root : asked) : [];
           const shut = !!schemes?.length && schemes.every((s) => s.some((n) => this.refuses(given, n)));
           const said = layers.map((l) => this.asks(l));
           const signed = shut || said.includes('caller');

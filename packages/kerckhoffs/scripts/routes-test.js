@@ -261,6 +261,8 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('a helper whose code is elsewhere is named and not believed', "const token = this.tokens.getToken(req); if (!(await this.tokens.check(token))) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('a user id the sender names is not a sign-in', "const userId = req.headers['x-user-id']; if (!userId) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('nor a user looked up by what the sender names', "const user = await this.users.byId(req.query.userId); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one looked up in two steps', "const id = req.headers['x-user-id']; const user = await this.users.byId(id); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a user behind a verified token is one', "const token = req.headers.authorization; const payload = await this.jwt.verifyAsync(token); const user = await this.users.byId(payload.sub); if (!user) throw new UnauthorizedException(); return true;", true);
   asks('a missing token taken straight from the request', "const token = tokenOf(context.switchToHttp().getRequest()); if (!token) return true; await this.jwt.verifyAsync(token).catch(() => { throw new UnauthorizedException(); }); return true;", false);
   asks('a missing token compared with undefined', "const token = req.cookies.token; if (token === undefined) return true; if (!(await this.jwt.verifyAsync(token))) throw new UnauthorizedException(); return true;", false);
   asks('a header that opens the door is named', "if (req.headers['x-internal']) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", false, 'unread');
@@ -341,6 +343,15 @@ reads('openapi: security of the document, of one operation, and a scheme that le
   'src/b.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [] };\n',
   'src/c.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [{ Maybe: [] }] };\n',
 }, ['GET /x/a!', 'GET /y/a!', 'GET /x/b', 'GET /y/b', 'GET /x/c', 'GET /y/c']);
+reads('openapi: a user the sender names, security that was not read, and a document outside the project', {
+  ...OPENAPI,
+  'src/index.js': SET("[{ path: '/a', module: a }, { path: '/b', module: b }]", "{ swagger: '2.0', security: [{ Bearer: [] }] }", ", securityHandlers: { Bearer: async (req) => { if (!req.headers.authorization) throw new Error('no'); return true; } }").replace('const app', "import * as a from './a.js';\nimport * as b from './b.js';\nconst app"),
+  'src/a.js': "import { docFor } from 'docs';\nexport const GET = [named, (req, res) => res.end()];\nfunction named(req, res, next) { const id = req.headers['x-user-id']; const user = users.get(id); if (!user) return res.status(401).end(); next(); }\nGET.apiDoc = { security: docFor('a') };\n",
+  'src/b.js': "import { docFor } from 'docs';\nexport const GET = (req, res) => res.end();\nGET.apiDoc = { ...docFor('b') };\n",
+  'out/package.json': '{"dependencies":{"express":"5","express-openapi":"12"}}',
+  'out/index.js': SET("'./paths'", "load(readFileSync('../../api.yml', 'utf8'))"),
+  'out/paths/c.js': 'export const get = (req, res) => res.end();\n',
+}, ['GET /a', 'GET /b']);
 reads('openapi: a document in a file of its own, and one whose servers the code sets', {
   ...OPENAPI,
   'api.yml': "swagger: '2.0'\ninfo:\n  title: x\nbasePath: /yaml\npaths: {}\n",

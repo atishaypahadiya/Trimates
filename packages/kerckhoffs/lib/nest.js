@@ -30,16 +30,37 @@ const backFrom = (tokens, i) => {
   for (let k = i; tokens[k]?.type === 'name'; k -= 2) { chain.unshift(tokens[k].value); if (!dot(tokens[k - 1])) break; }
   return chain;
 };
-// req.user, or a user that was looked up. One taken from a header, the body or
-// the address is whoever the sender says it is.
-const CLAIMED = ['headers', 'query', 'body', 'params', 'cookies'];
+// req.user, or a user that was looked up. One found by what a header, the body
+// or the address says is whoever the sender claims to be, however many names
+// that went through, unless a token or a session was verified on the way.
+const CLAIMED = ['headers', 'header', 'query', 'body', 'params', 'cookies'];
+const VERIFIES = /^(?:getSession|verify(?:Async|\w*Token)?|jwtVerify)$/;
+const madeOf = (all, name) => {
+  for (let k = 0; k < all.length; k++) {
+    if (!isName(all[k], ['const', 'let', 'var'])) continue;
+    let eq = k + 1;
+    while (eq < all.length && !isPunct(all[eq], '=') && !isPunct(all[eq], ';')) eq++;
+    if (!isPunct(all[eq], '=') || !all.slice(k + 1, eq).some((t) => isName(t, name))) continue;
+    let to = eq + 1;
+    for (let d = 0; to < all.length && !(d === 0 && isPunct(all[to], ';')); to++) { if (opens(all[to])) d++; else if (all[to].type === 'punct' && [')', ']', '}'].includes(all[to].value)) d--; }
+    return all.slice(eq + 1, to);
+  }
+  return null;
+};
+const claimed = (all, from, seen = new Set()) => !from.some((t) => t.type === 'name' && VERIFIES.test(t.value)) && from.some((t, k) => {
+  if (t.type !== 'name') return false;
+  if (dot(from[k - 1])) return CLAIMED.includes(t.value);
+  if (CLAIMED.includes(t.value)) return true;
+  if (seen.has(t.value)) return false;
+  seen.add(t.value);
+  const made = madeOf(all, t.value);
+  return !!made && claimed(all, made, seen);
+});
 export const isUser = (all, chain) => {
   const at = chain.findIndex((w) => /^(?:user|currentUser)$/i.test(w));
-  if (at < 0) return false;
-  if (at > 0) return !chain.slice(0, at).some((w) => CLAIMED.includes(w));
-  const from = all.findIndex((t, k) => isName(t, chain[0]) && isName(all[k - 1], ['const', 'let']));
-  const to = from < 0 ? -1 : all.findIndex((t, k) => k > from && isPunct(t, ';'));
-  return to > 0 && !all.slice(from, to).some((t) => isName(t, CLAIMED));
+  if (at < 0 || chain.slice(0, at).some((w) => CLAIMED.includes(w))) return false;
+  const made = madeOf(all, chain[0]);
+  return made ? !claimed(all, made) : at > 0;
 };
 const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 
