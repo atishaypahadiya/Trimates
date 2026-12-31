@@ -94,7 +94,7 @@ export function openSocket(base, { path, io, session }, times = TIMES) {
     let told = false;
     const s = { got: [], unread: 0, closed: undefined };
     const answer = (status, more = {}) => { if (told) return; told = true; clearTimeout(timer); if (status !== 200) end('us'); done({ status, to: '', ...more, ...(status === 200 ? { socket: s } : {}) }); };
-    const end = (by, code) => { if (by === 'us' && wire && !s.closed) wire.write(frame(8, Buffer.from([3, 232]))); s.closed ??= { by, ...(code ? { code } : {}) }; wire?.destroySoon(); req.destroy(); };
+    const end = (by, code) => { if (by === 'us' && wire && !s.closed) wire.write(frame(8, Buffer.from([3, 232]))); s.closed ??= { by, at: Date.now(), ...(code ? { code } : {}) }; wire?.destroySoon(); req.destroy(); };
     const write = (op, text) => { if (!s.closed) wire.write(frame(op, Buffer.from(text))); };
     const timer = setTimeout(() => answer(0), times.openMs);
     const take = (m) => { s.got.push(m); if (s.got.length > LIMITS.messages) end('us'); };
@@ -133,7 +133,7 @@ export function openSocket(base, { path, io, session }, times = TIMES) {
     });
     // An answer that is no socket: a page served for every path would else look like one.
     req.on('response', (r) => { r.resume(); answer(r.statusCode >= 300 ? r.statusCode : 0, { to: String(r.headers.location ?? '') }); });
-    req.on('error', () => { s.closed ??= { by: 'app' }; answer(0); });
+    req.on('error', () => { s.closed ??= { by: 'app', at: Date.now() }; answer(0); });
     req.on('upgrade', (r, socket, head) => {
       wire = socket;
       wire.on('error', () => end('app'));
@@ -402,6 +402,11 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     if (await comes([w])) return { state: 'seen', facts: arrived(ear, 0, word) ? {} : { renamed: true } };
     need(!ear?.got.some((m) => JSON.stringify(m.args).includes(w.slice(0, 8))), 'a part of it arrived');
     const facts = gone();
+    // Who joins may name a team and a room in it, and the app look at the team alone. In the one shape a plan has for both
+    // it can not be asked with a team of the listener's own.
+    const theirs = new Set(part.steps.filter((s) => s.by === does.by).flatMap((s) => Object.keys(s.keep ?? {})));
+    const joins = JSON.stringify(part.steps.filter((s) => s === heard || s.on === heard.id).map((s) => [s.send, s.io, s.args, s.json, s.text]));
+    need([...theirs].filter((k) => joins.includes(`{${k}}`)).length < 2, 'the listener named two things of the other, and whether one of its own in the place of the first lets it in was not tried');
     if (heard.by !== 'nobody') {
       const had = new Map(words);
       need(await hearsOwn(), 'the listener did not hear of a thing of its own either');
@@ -441,5 +446,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
   need(!later, 'the second one was another request, which may not be meant for this socket');
   await whole();
   need(!second.renamed, 'it arrived under another name');
+  // A socket may have its time, signed out or not.
+  need(!ear?.closed || ear.closed.at - from < times.settleMs, 'its socket was closed only a while after that, which may have another reason');
   return { state: 'refuted', facts: { ...facts, ...gone() } };
 }

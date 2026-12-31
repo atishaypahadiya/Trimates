@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { jar } from './forms.mjs';
 
 export const NEW = 'new.password';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function checkLasts(part, by, where, { no, text }) {
   const [door, ends] = [by.get(part.ask.door), by.get(part.ask.ends)];
@@ -39,7 +40,7 @@ function leftOf(session, now) {
   return ends.length ? Math.max(0, Math.round(Math.max(...ends))) : undefined;
 }
 
-export async function lasts({ part, ask, step, go, has, need, none, prepare, words, copy, people: p, turnedAway, newMark, ok }) {
+export async function lasts({ part, ask, step, go, has, need, none, prepare, words, copy, people: p, turnedAway, newMark, ok, renewals }) {
   const [door, ends] = [step('door'), step('ends')];
   const w = door.by;
   const change = JSON.stringify([ends.json, ends.form]).includes(`{${NEW}}`);
@@ -48,8 +49,15 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
   words.set(NEW, `Bb2!${randomBytes(6).toString('hex')}`);
   await prepare();
   const as = async (session, s) => { const was = p[w].session; p[w].session = session; try { return await go(s); } finally { p[w].session = was; } };
-  const look = async (session) => { const r = await as(session, door); return { opens: ok(r) && has(r, 'mark'), shut: turnedAway(r), status: r.status }; };
+  // What is good for one use is renewed with each, and whoever holds a copy gets the new one.
+  const look = async (session) => { const r = await as(session, door); if (ok(r) && session.cookie) session.cookie = jar(session, r).cookie ?? session.cookie; return { opens: ok(r) && has(r, 'mark'), shut: turnedAway(r), status: r.status }; };
   const first = p[w].session;
+  // A list of a person's sessions may hold the newest few, and a sign-out everywhere end no more than those.
+  if (ask.all) for (let i = 0; i < 5; i++) need(await p.enter?.(w), 'the person could not be signed in often enough');
+  // Other doors give sessions of another kind, as one for the app on a phone.
+  const doors = wide ? (copy.routes ?? []).filter((x) => /^POST \/[^:*{[]*$/.test(x) && /token|log-?in|sign-?in|session|auth/i.test(x) && !/refresh|renew|sign-?up|log-?out|sign-?out|callback|reset|forgot|csrf/i.test(x)).slice(0, 4) : [];
+  const others_ = [];
+  for (const x of doors) { const session = await p.enter?.(w, x); if (session) others_.push(session); }
   const second = await p.enter?.(w);
   if (!second) none('no-sign-in', 'the person could not be signed in once more, which this needs');
   need(turnedAway(await go(door, 'nobody')), 'someone with no account was not turned away there either');
@@ -58,6 +66,7 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
   const ways = async (session) => { const all = []; for (const s of apart(session)) if ((await look(s)).opens) all.push(s); return all; };
   // The one a new password is set from is often meant to go on; what somebody else holds is not.
   const [own, others] = [await ways(second), wide ? await ways(first) : []];
+  if (others.length) for (const s of others_) others.push(...(await ways(s)));
   // Some are new after every use, and then the old one is turned away for that.
   need(own.length && (!wide || others.length), 'a session opened it once and not again, before anything had ended it');
 
@@ -68,6 +77,12 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
   const tryAll = async (all) => { const got = []; for (const s of all) got.push({ s, ...(await look(s)) }); return got; };
   const [mine, theirs] = [await tryAll(own), await tryAll(others)];
   const all = [...theirs, ...mine];
+  // What is left may open nothing by itself and be good for a new one.
+  let unsure;
+  if (!all.some((x) => x.opens)) for (const session of wide ? [first, second] : [second]) for (const x of await renewals(session)) {
+    if (!x.session) unsure ||= x.unsure;
+    else if ((await look(x.session)).opens) all.push({ s: x.session, opens: true, renewed: true });
+  }
   const open = all.find((x) => x.opens);
   // Whether the app meant the browser to be out at all. A token beside no cookie is the page's own to forget.
   const cleared = open && !change && second.cookie ? await look({ cookie: (r.form ? r.form.jar : jar(second, r)).cookie }) : undefined;
@@ -94,10 +109,19 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
   const facts = { status: all[0].status, ms: copy.now() - began, ...(change ? { change } : {}), ...(wide ? { all: true } : {}) };
   if (!open) {
     need(all.every((x) => x.shut), `the session from before was answered ${all.find((x) => !x.shut)?.status || 'nothing'}`);
+    need(!unsure, unsure);
     // An app may note that a person is out, and not which session: then the next sign-in lets the old one in again.
-    if (!(await tryAll(all.map((x) => x.s))).some((x) => x.opens)) return { state: 'refuted', facts };
+    if (!(await tryAll(all.map((x) => x.s))).some((x) => x.opens)) {
+      const left = leftOf(second, copy.now());
+      if (!left) return { state: 'refuted', facts };
+      // A list of ended tokens may forget one long before it runs out.
+      await sleep(copy.laterMs);
+      if (!(await tryAll(all.map((x) => x.s))).some((x) => x.opens)) return { state: 'refuted', facts: { ...facts, ms: copy.now() - began, left } };
+      facts.waited = copy.now() - began;
+    }
     facts.back = true;
   }
+  if (open?.renewed) facts.renewed = true;
   if (!facts.back && !change && second.cookie) need(!cleared.opens, 'the sign-out left the browser itself signed in');
   // Something new, which no store beside the app can have kept from before.
   words.set('mark', newMark());

@@ -106,7 +106,7 @@ async function tried(ways: Ways, part: object) {
   expect(checkPlan(plan(part), [])).toBeUndefined();
   const people = await peopleOf(a.url, PEOPLE);
   expect(people.why).toBeUndefined();
-  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
 }
 
 describe('the form of a page', () => {
@@ -232,9 +232,10 @@ describe('people of an app whose sign-in is a form', () => {
 describe('a claim tried by a form', () => {
   it('that another changes it: seen where they can, refuted where they are turned away', async () => {
     expect(await tried({ any: true }, RENAMES)).toMatchObject({ state: 'seen', facts: { how: 'change' } });
-    // B makes a team of its own by the same steps, and its number is the next: the plan names the first.
+    expect(await tried({}, RENAMES)).toMatchObject({ state: 'refuted' });
+    // The page fills in the number of one's own team, so B was turned away from no team of A's.
     const mine = { ...RENAMES, steps: [make, own, { ...other, form: { title: '{mark2}' } }] };
-    expect(await tried({}, mine)).toMatchObject({ state: 'refuted' });
+    expect(await tried({}, mine)).toMatchObject({ state: 'none', why: expect.stringContaining('filled in') });
   });
   it('is no answer where the page is shut and the action may not be', async () => {
     expect(await tried({ guarded: true, any: true }, RENAMES)).toMatchObject({ state: 'none', kind: 'control-failed', why: expect.stringContaining('307') });
