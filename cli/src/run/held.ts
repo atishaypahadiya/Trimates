@@ -25,8 +25,10 @@ export function heldIn(json: string, lock: { check: string; file: string }): Hel
   const notJudged = 'the tool says that it did not judge all there';
   let doubt: Held | undefined;
   for (const f of findings) {
-    const at = list(obj(f.where).locations).map(obj);
     const ext = obj(f[by]);
+    // The other places of the same fault, which the tool tells once.
+    const told = [obj(f.where), ...list(ext.same).map(obj)].map((w) => list(w.locations).map(obj));
+    const at = told.flat();
     const files = at.map((l) => l.file);
     const same = f.check === lock.check;
     if (ext.notJudged !== undefined) {
@@ -41,7 +43,7 @@ export function heldIn(json: string, lock: { check: string; file: string }): Hel
     if (!same) continue;
     const here = at.find((l) => l.file === lock.file);
     if (here) return { state: 'broken', ...(Number.isInteger(here.line) && (here.line as number) > 0 ? { line: here.line as number } : {}) };
-    if (!files.length) doubt ??= unsure('the tool reports this check without saying in which file');
+    if (told.some((l) => !l.length) || (ext.same !== undefined && !Array.isArray(ext.same))) doubt ??= unsure('the tool reports this check without saying in which file');
   }
   if (texts(obj(own.scope).exclude).some((p) => covers(p, lock.file))) return unsure(`${by}.config.json leaves it out`);
   if (doubt) return doubt;

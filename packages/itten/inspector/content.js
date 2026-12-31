@@ -239,6 +239,21 @@ export async function content(opts) {
     try { await probe.decode(); } catch { return null; }
     return { w: probe.naturalWidth, h: probe.naturalHeight };
   };
+  // The box around a turned picture has other proportions than the picture, so
+  // its own two sides are measured through the transforms that turn it. Null
+  // when nothing turns it, or when a 3D transform leaves no single scale.
+  const turned = (el) => {
+    let m = new DOMMatrix();
+    for (let e = el; e; e = e.parentElement) {
+      const s = style(e), own = new DOMMatrix();
+      if (s.rotate && s.rotate !== 'none') { const a = s.rotate.split(' '); if (a.length > 1) return null; own.rotateSelf(parseFloat(a[0])); }
+      if (s.scale && s.scale !== 'none') own.scaleSelf(...s.scale.split(' ').map(Number));
+      if (s.transform !== 'none') own.multiplySelf(new DOMMatrix(s.transform));
+      m = own.multiply(m);
+    }
+    if (!m.is2D || (Math.abs(m.b) < 1e-3 && Math.abs(m.c) < 1e-3)) return null;
+    return [Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)];
+  };
   for (const im of imgs) {
     const src = im.currentSrc || im.src;
     if (!im.complete) continue;   // not loaded yet (lazy, below the screen): nothing to judge
@@ -250,7 +265,8 @@ export async function content(opts) {
     const s = style(im), q = im.getBoundingClientRect();
     const bw = parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth) + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
     const bh = parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom);
-    const cw = q.width - bw, ch = q.height - bh;
+    const turn = turned(im);
+    const cw = turn ? (im.offsetWidth - bw) * turn[0] : q.width - bw, ch = turn ? (im.offsetHeight - bh) * turn[1] : q.height - bh;
     if (cw < 8 || ch < 8) continue;
     const fit = s.objectFit;
     if (want.has('image-aspect') && fit === 'fill' && live(im, 'image-aspect')) {

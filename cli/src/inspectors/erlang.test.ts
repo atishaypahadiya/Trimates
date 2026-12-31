@@ -93,6 +93,13 @@ describe('a scan by a fake erlang on PATH, through the runner every inspector go
     expect(call.env.ANTHROPIC_API_KEY).toBeUndefined();
   });
 
+  it('says apart what is to check by hand and what is good practice, which are no issues', () => {
+    const f = (check: string, severity: string, erlang: object) => ({ specialist: 'erlang', check, severity, message: 'Said.', where: { locations: [{ file: 'a.js', line: 1 }] }, erlang });
+    const r = parsed(0, { schema: 'report/1', status: 'complete', findings: [f('cold-start', 'info', { goodPractice: true }), f('missing-index', 'info', { byHand: { why: 'x' } }), f('no-cache', 'info', {})] });
+    expect(r.status).toBe('pass');
+    expect(r.findings.map((x) => x.look)).toEqual(['good-practice', 'by-hand', undefined]);
+  });
+
   it('is a pass with only info left, and a partial one says what it could not read', async () => {
     expect(await scan({ report: erlangReport([{ check: 'no-cache', severity: 'info', file: 'src/a.js', line: 1, message: 'Unknown.' }]) }).result).toMatchObject({ status: 'pass', counts: { info: 1 } });
     const partial = await scan({ report: erlangReport([], { status: 'partial', reason: 'not everything could be read: .env.example: EPERM' }), exit: 3 }).result;

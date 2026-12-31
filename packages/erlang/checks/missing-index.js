@@ -37,7 +37,7 @@
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, evalObject, lookup, symbolAt } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
-import { looksUp } from '../lib/doubt.js';
+import { looksUp, removesMany } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { findHandlers } from '../lib/handlers.js';
 import { databases, prismaFacts } from '../lib/db.js';
@@ -333,7 +333,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (unsure) message += ' Unknown: Erlang found no request handler, so whether a request runs this is unknown (name entry points under handlers in erlang.config.json).';
     const eps = [];
     for (const u of uses) for (const h of u.reach) if (h.endpoint && !eps.some((x) => x.method === h.endpoint.method && x.route === h.endpoint.route)) eps.push(h.endpoint);
-    const doubt = uses.length || looksUp(files, [t.name, t.map, t.prop], g.col) ? null : `no query here was seen to look rows up by it, so only a delete or a key change in ${g.fk.ref} would`;
+    const parent = g.fk && [...schema.prisma.models.values()].find((m) => m.name === g.fk.ref);
+    const doubt = uses.length || looksUp(files, [t.name, t.map, t.prop], g.col) || removesMany(files, [g.fk.ref, parent?.map]) ? null : `no query here was seen to look rows up by it, or to delete many rows of ${g.fk.ref} at a time, so only the delete or key change of one row there would`;
     findings.push({
       doubt, severity: unsure ? 'info' : 'warning', message, locations: locs, endpoints: eps,
       keyParts: [t.kind, t.name, g.col],

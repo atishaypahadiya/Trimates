@@ -17,6 +17,14 @@ describe('what a report says of a lock', () => {
     expect(heldIn(report('erlang', [finding('no-timeout', at('a.js', 'b.js', 'api/pay.js'))]), LOCK)).toEqual({ state: 'broken', line: 3 });
   });
 
+  it('is that it is broken at a place the tool told together with another of the same fault', () => {
+    const same = [{ message: 'n', ...at('b.js') }, { message: 'o', locations: [{ file: 'api/pay.js', line: 9 }] }];
+    for (const by of ['erlang', 'kerckhoffs'] as const) expect(heldIn(report(by, [finding('no-timeout', at('a.js'), { same }, by)]), LOCK)).toEqual({ state: 'broken', line: 9 });
+    const many = Array.from({ length: 700 }, (_, i) => ({ message: 'n', ...at(`f${i}.js`) }));
+    expect(heldIn(report('erlang', [finding('no-timeout', at('a.js'), { same: [...many, same[1]] })]), LOCK)).toEqual({ state: 'broken', line: 9 });
+    expect(heldIn(report('erlang', [finding('no-timeout', at('a.js'), { same: 'many' })]), LOCK)).toEqual(UNSURE);
+  });
+
   it('is unsure for a finding of the check that gives no file', () => {
     expect(heldIn(report('kerckhoffs', [finding('csrf', { endpoints: [{ method: 'POST', route: '/pay' }] }, {}, 'kerckhoffs')]), { check: 'csrf', file: 'a.js' })).toEqual(UNSURE);
   });

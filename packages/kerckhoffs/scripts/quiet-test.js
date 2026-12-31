@@ -218,9 +218,124 @@ CASES.push(['error-detail', 'the error is thrown again inside what is sent', fai
 CASES.push(['error-detail', 'nothing is sent when it fails', failing('res.json(await load(req.params.id).catch((e) => null));'), /thrown on or let go/, 'src/app.js']);
 CASES.push(['error-detail', 'the error is what is sent when it fails', failing('res.json(await load(req.params.id).catch((e) => { return e.message; }));'), false, 'src/app.js']);
 CASES.push(['error-detail', 'the error is sent inside a function that also throws', failing('res.json(await load(req.params.id).catch((e) => { if (e.code) throw e; return e.message; }));'), false, 'src/app.js']);
+const answering = (body, top = '') => `import express from 'express';\nimport db from './db.js';\n${top}\nconst app = express();\n${body}\napp.listen(3000);`;
+const caught = "app.get('/b', async (req, res) => { try { res.json(await db.one(req.query.id)); } catch (error) { console.error(error); res.status(500).end(); } });";
+for (const [name, code, quiet] of [
+  ['the text was written the line before', answering(`${caught}\napp.get('/a', (req, res) => { if (!req.query.id) { error = \`No order \${req.query.id}\`; res.status(404).send({ error }); return; } res.end(); });`), /only what the code says/],
+  ['another error was put there the line before', answering("app.get('/a', async (req, res) => { try { res.json(await db.one(req.query.id)); } catch (e) { let error; error = e.message; res.status(500).send({ error }); } });"), 'a problem'],
+  ['the text was written, and a caught error put over it', answering("app.get('/a', async (req, res) => { let error; error = 'none'; try { res.json(await db.one(req.query.id)); } catch (e) { error = e.message; res.status(500).send({ error }); } });"), 'a problem'],
+  ['a window tells its own app', "export const run = async () => { try { await window.api.render(); } catch (error) { window.ipcRenderer.send('done', { message: error.message }); } };", 'by hand'],
+  ['the same text goes to a caller', answering("app.get('/a', async (req, res) => { try { res.json(await db.one(req.query.id)); } catch (error) { res.send({ message: error.message }); } });"), 'a problem'],
+  ['a helper is only ever given a text written here', answering(`${caught}\nconst reply = (res, error) => res.status(400).json({ error });\napp.get('/a', (req, res) => (req.query.id ? reply(res, 'No such order') : reply(res, 'Say which order')));`), /only what the code says/],
+  ['a helper is given a name', answering(`${caught}\nconst reply = (res, error) => res.status(400).json({ error });\napp.get('/a', (req, res) => { const refuse = (why) => reply(res, why); return refuse(req.query.id ? 'No such order' : 'Say which order'); });`), 'by hand'],
+  ['a helper is given what was caught', answering("const reply = (res, error) => res.status(500).json({ error });\napp.get('/a', async (req, res) => { try { res.json(await db.one(req.query.id)); } catch (error) { reply(res, error); } });"), 'a problem'],
+  ['a helper is given the text of what was caught', answering("const reply = (res, error) => res.status(500).json({ error });\napp.get('/a', async (req, res) => { try { res.json(await db.one(req.query.id)); } catch (error) { reply(res, error.message); } });"), 'a problem'],
+]) CASES.push(['error-detail', name, code, quiet, 'src/app.js']);
+const guarded = (wrap) => ({
+  'src/problem.js': 'export class Problem extends Error { constructor(status, text) { super(text); this.status = status; } }',
+  'src/text.js': "export function parse(t) { if (!t) throw new Error('Say something'); return t; }",
+  'src/order.js': `import db from './db.js';\nimport { parse } from './text.js';\nimport { Problem } from './problem.js';\n${wrap}`,
+  'src/app.js': answering("app.get('/a', async (req, res) => { try { res.json(await order(req.query.id)); } catch (err) { const error = err instanceof Problem ? err : new Problem(503, 'Try again'); res.status(error.status).json({ error: error.message }); } });", "import { Problem } from './problem.js';\nimport { order } from './order.js';"),
+});
+CASES.push(['error-detail', 'its own class is given what a check of the project says', guarded('export function order(t, error) { if (error) throw new Problem(error.status === 429 ? 429 : 400, `Try again`); try { return parse(t); } catch (error) { throw new Problem(400, error.message); } }'), 'by hand', 'src/app.js']);
+CASES.push(['error-detail', 'its own class is given what the database says, cleaned', guarded('export async function order(t) { try { return await db.one(t); } catch (error) { throw new Problem(400, `Not saved: ${sanitizeError(error)}`); } }'), 'by hand', 'src/app.js']);
+CASES.push(['error-detail', 'its own class is given what the database says', guarded('export async function order(t) { try { return await db.one(parse(t)); } catch (error) { throw new Problem(400, error.message); } }'), 'a problem', 'src/app.js']);
+for (const [name, code, quiet, file = 'src/links.js'] of [
+  ['a form is sent as the body, and another function has a body too', "export async function revoke(token) { const body = new URLSearchParams({ token }); await fetch('https://a.example/revoke', { method: 'POST', body: body.toString() }); }\nexport async function other() { const body = await load(); console.log(body, JSON.stringify(body)); }", /sent as the body/],
+  ['a form is joined to an address in the same function', "export async function revoke(token) { const body = new URLSearchParams({ token }); if (token) { await fetch('https://a.example/revoke?' + body); } }\nexport async function other() { const body = 1; }", 'a problem'],
+  ['a form of a name that is changed further out', "let body;\nexport function fill(token) { body = new URLSearchParams({ token }); }\nexport const go = () => fetch('https://a.example/revoke?' + body);", 'a problem'],
+  ['a link that is signed for one file', "export async function signUrl(key) { const token = await make(key); return `https://a.example/object/${key}?token=${token}`; }", 'by hand'],
+  ['a link to a file of Firebase storage', "export const link = (path, token) => `https://firebasestorage.googleapis.com/v0/b/b1/o/${path}?alt=media&token=${token}`;", 'by hand'],
+  ['a link that signs a person in', "export async function signInUrl(user) { const token = await make(user); return `https://a.example/home?token=${token}`; }", 'a problem'],
+  ['a link in an invitation', "export const link = (base, token) => `${base}?${new URLSearchParams({ to: '/', token })}`;", 'by hand', 'src/invite.js'],
+  ["a session's token in a file named after a check", "export const link = (base, session) => { const url = new URL(base); url.search = new URLSearchParams({ token: session.token }); return url; };", 'a problem', 'src/verify.js'],
+  ['the same link in no invitation', "export const link = (base, token) => `${base}?${new URLSearchParams({ to: '/', token })}`;", 'a problem'],
+  ['the web key of a Firebase app', "const config = JSON.parse(text);\nconst apiKey = config.client?.[0]?.api_key?.[0]?.current_key;\nexport const ask = (path) => fetch(`https://firestore.googleapis.com/v1/${path}?key=${apiKey}`);", /key of a Firebase app/],
+  ['another key out of a file', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);", 'a problem'],
+]) CASES.push(['secret-in-url', name, code, quiet, file]);
+const nextApp = (proxy, guard) => ({
+  'package.json': '{"name":"a","scripts":{"start":"next start"},"dependencies":{"next":"16.0.0"}}',
+  ...(proxy ? { 'proxy.ts': proxy } : {}),
+  ...(guard ? { 'lib/guard.ts': guard } : {}),
+  'app/api/a/route.ts': "import { db } from '../../../lib/db';\nexport async function GET() { try { return Response.json(await db.all()); } catch (err) { return Response.json({ error: err.message }, { status: 500 }); } }",
+});
+const inFront = (matcher) => `import { NextResponse } from 'next/server';\nimport { check } from './lib/guard';\nexport function proxy(req) { const verdict = check({ host: req.headers.get('host') }); if (!verdict.ok) return NextResponse.json({ error: 'No' }, { status: 403 }); return NextResponse.next(); }\nexport const config = { matcher: ['${matcher}'] };`;
+const guardOf = (names, first = '') => `const NAMES = new Set([${names}]);\nconst isOwn = (host: string | null) => host !== null && NAMES.has(host);\nexport function check(req: { host: string | null }) { ${first}if (!isOwn(req.host)) return { ok: false }; return { ok: true }; }`;
+const EVERY = '/((?!_next/static).*)';
+const local = (front) => `import express from 'express';\nimport db from './db.js';\nconst app = express();\n${front}\napp.get('/a', async (req, res) => { try { res.json(await db.all()); } catch (err) { res.status(500).json({ error: err.message }); } });\napp.listen(3000, '127.0.0.1');`;
+for (const [name, code, quiet, file] of [
+  ['a proxy refuses every host but this computer', nextApp(inFront(EVERY), guardOf("'localhost', '127.0.0.1'")), 'by hand', 'app/api/a/route.ts'],
+  ['no proxy stands in front', nextApp(null), 'a problem', 'app/api/a/route.ts'],
+  ['another host is let in as well', nextApp(inFront(EVERY), guardOf("'localhost', 'shop.example'")), 'a problem', 'app/api/a/route.ts'],
+  ['the proxy stands before the pages alone', nextApp(inFront('/((?!api|_next/static).*)'), guardOf("'localhost'")), 'a problem', 'app/api/a/route.ts'],
+  ['a request with a key is let in from anywhere', nextApp(inFront(EVERY), guardOf("'localhost'", 'if (req.key) return { ok: true }; ')), 'a problem', 'app/api/a/route.ts'],
+  ['the server refuses every host but this computer', local("app.use((req, res, next) => { if (req.hostname !== 'localhost') return res.status(403).end(); next(); });"), 'by hand', 'src/app.js'],
+  ['the server listens on this computer alone, as behind a proxy', local(''), 'a problem', 'src/app.js'],
+  ['this computer is let past the check', local("app.use((req, res, next) => { if (req.hostname === 'localhost') return next(); return signedIn(req, res, next); });"), 'a problem', 'src/app.js'],
+]) CASES.push(['error-detail', name, code, quiet, file]);
 const bearer = (first) => `import express from 'express';\nimport jwt from 'jsonwebtoken';\n${first}\nconst app = express();\napp.use(express.json());\napp.delete('/orders/:id', async (req, res) => { const user = jwt.verify(req.headers.authorization, process.env.S); await db.order.deleteMany({ where: { id: req.params.id, userId: user.id } }); res.end(); });\napp.listen(3000);`;
 CASES.push(['csrf', 'a package for cookies is taken in and never used', bearer("import cookieSession from 'cookie-session';"), 'nothing to ask', 'src/app.js']);
 CASES.push(['csrf', 'the same package is used', "import express from 'express';\nimport cookieSession from 'cookie-session';\nconst app = express();\napp.use(express.urlencoded({ extended: true }));\napp.use(cookieSession({ keys: [process.env.K], sameSite: 'none' }));\napp.post('/a', async (req, res) => { if (!req.session.user) return res.status(401).end(); await db.order.create({ data: { userId: req.session.user } }); res.end(); });\napp.listen(3000);", 'by hand', 'src/app.js']);
+
+const askKey = "import { readFileSync } from 'node:fs';\nconst { clientSecret } = JSON.parse(readFileSync('k.json', 'utf8'));\nexport const ask = () => fetch(`https://pay.example/a?client_secret=${clientSecret}`);\n";
+CASES.push(['secret-in-url', 'a smoke run that nothing loads', askKey, 'by hand', 'ops/smoke-pay.mjs']);
+CASES.push(['secret-in-url', 'the same words in the name of a file that the server loads', { 'lib/smoke-pay.mjs': askKey, 'server.js': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }, 'a problem']);
+CASES.push(['secret-in-url', 'the same words in the name of the file that is started', { 'smoke-pay.mjs': askKey, 'package.json': '{"name":"a","type":"module","scripts":{"start":"node smoke-pay.mjs"}}' }, 'a problem']);
+
+const OLD = "import express from 'express';\nimport got from 'got';\nconst app = express();\napp.get('/low/:video', async (req, res) => { res.send((await got(req.params.video)).body); });\napp.listen(4000);\n";
+const started = (more) => ({ 'index.js': "import express from 'express';\nconst app = express();\napp.listen(3000);\n", 'store/backup.js': OLD, 'package.json': '{"name":"a","type":"module","main":"index.js","scripts":{"start":"node index.js"}}', ...more });
+CASES.push(['ssrf', 'an old server that nothing starts or imports', started(), 'by hand']);
+CASES.push(['ssrf', 'the same file, started from a Procfile', started({ Procfile: 'web: node store/backup.js\n' }), 'a problem']);
+CASES.push(['ssrf', 'the same file, which the readme says to start', started({ 'README.md': 'Run `node store/backup.js`.\n' }), 'a problem']);
+CASES.push(['ssrf', 'the same file, imported by the server', started({ 'index.js': "import './store/backup.js';\n" }), 'a problem']);
+CASES.push(['ssrf', 'the same file, loaded by a path that is made as it runs', started({ 'index.js': 'await import(process.env.APP);\n' }), 'a problem']);
+CASES.push(['secret-in-repo', 'a key in a file that nothing starts or imports', started({ 'store/backup.js': `${OLD}const key = 'sk_live_${'4eC39HqLyjWDarjtT1zdp7dc'}';\n` }), 'a problem']);
+// Files that a library loads by a folder, a pattern or a name in a string.
+const BY_NAME = [
+  ['express-openapi, a folder of nested paths', 'src/routers/users/orders/{id}.js', { 'src/index.js': "const { initialize } = require('express-openapi');\ninitialize({ app, apiDoc: './doc.yml', paths: './src/routers' });\napp.listen(3000);\n" }],
+  ['@fastify/autoload, two folders down', 'src/routes/users/orders/list.js', { 'src/index.js': "const { join } = require('node:path');\napp.register(require('@fastify/autoload'), { dir: join(__dirname, 'routes') });\napp.listen({ port: 3000 });\n" }],
+  ['tsoa, a pattern in its settings', 'src/users/usersController.js', { 'tsoa.json': '{"entryFile":"src/index.ts","controllerPathGlobs":["src/**/*Controller.js"],"routes":{"routesDir":"build"}}' }],
+  ['awilix, loadModules', 'src/services/mail/send.js', { 'src/index.js': "container.loadModules(['services/**/*.js'], { cwd: __dirname });\napp.listen(3000);\n" }],
+  ['awilix, a pattern under the folder of the file', 'src/mail/send.service.js', { 'src/index.js': 'container.loadModules([`${__dirname}/**/*.service.js`]);\napp.listen(3000);\n' }],
+  ['moleculer, loadServices', 'src/services/mail/send.js', { 'src/index.js': "broker.loadServices('./src/services');\nbroker.start();\n" }],
+  ['moleculer, loadServices with its own folder', 'services/mail.js', { 'src/index.js': 'broker.loadServices();\nbroker.start();\n' }],
+  ['moleculer-runner in the start script', 'services/mail/send.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"moleculer-runner --hot services"}}' }],
+  ['umzug, a pattern', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { glob: 'db/steps/*.js' } }).up();\napp.listen(3000);\n" }],
+  ['umzug, a path put together', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { path: path.join(__dirname, '..', 'db', 'steps') } }).up();\napp.listen(3000);\n" }],
+  ['a queue, the file of its processor', 'src/jobs/mail.js', { 'src/index.js': "new Worker('mail', path.join(__dirname, './jobs/mail.js'));\napp.listen(3000);\n" }],
+  ['a queue, a processor named without its ending', 'src/jobs/mail.js', { 'src/index.js': "queue.process(`${__dirname}/jobs/mail`);\napp.listen(3000);\n" }],
+];
+// The same words where they load nothing.
+const NOT_BY_NAME = [
+  ['an import of the folder beside it', 'src/stock/old.js', { 'src/index.js': "const stock = require('./stock');\napp.listen(3000);\n", 'src/stock/index.js': 'module.exports = {};\n' }],
+  ['the folder a compiler reads', 'src/stock/old.js', { 'tsconfig.json': '{"include":["src/**/*.js"]}', 'tailwind.config.js': "module.exports = { content: ['./src/**/*.js'] };\n" }],
+  ['the folder a start script watches or goes to', 'src/stock/old.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"nodemon --watch src src/index.js"}}' }],
+];
+const askOld = "const { readFileSync } = require('node:fs');\nconst { clientSecret } = JSON.parse(readFileSync('k.json', 'utf8'));\nconst ask = () => fetch(`https://pay.example/a?client_secret=${clientSecret}`);\nmodule.exports = { ask };\n";
+const loadedBy = (file, more) => ({ 'src/index.js': "const express = require('express');\nexpress().listen(3000);\n", [file]: askOld, 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"node src/index.js"}}', ...more });
+for (const [name, file, more] of BY_NAME) CASES.push(['secret-in-url', `loaded by name: ${name}`, loadedBy(file, more), 'a problem', file]);
+for (const [name, file, more] of NOT_BY_NAME) CASES.push(['secret-in-url', `not loaded: ${name}`, loadedBy(file, more), 'by hand', file]);
+const BARE = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
+const hosted = (more, headers = []) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'X-A', value: '1' }, ...headers] }] }), 'index.html': BARE, ...more });
+const served = (more) => ({ 'server.js': "import express from 'express';\nconst app = express();\napp.use(express.static('public'));\napp.listen(3000);\n", 'public/index.html': BARE, ...more });
+CASES.push(['csp-missing', 'pages where nobody signs in and nothing can be changed', hosted({ 'app.js': "document.body.append('Hello');\n" }), 'by hand']);
+CASES.push(['csp-missing', 'the same pages with a sign-in', hosted({ 'app.js': "import { getAuth, signInWithPopup } from 'firebase/auth';\nsignInWithPopup(getAuth());\n" }), 'a problem']);
+CASES.push(['csp-missing', 'the same pages with a form that changes something', hosted({ 'app.js': "fetch('/api/notes', { method: 'DELETE' });\n" }), 'a problem']);
+CASES.push(['csp-missing', 'a page nobody signs in to that drives a terminal', served({ 'public/index.html': BARE.replace('</body>', "<script>const ws = new WebSocket('ws://' + location.host); term.onData((d) => ws.send(d));</script></body>") }), 'a problem']);
+const logsIn = { 'login.js': "fetch('/login', { method: 'POST', body: new FormData(form) });\n" };
+CASES.push(['csp-missing', 'a sandbox that lets no script run', hosted({ ...logsIn }, [{ key: 'Content-Security-Policy', value: 'sandbox' }]), true]);
+CASES.push(['csp-missing', 'a sandbox that lets scripts run', hosted({ ...logsIn }, [{ key: 'Content-Security-Policy', value: 'sandbox allow-scripts' }]), 'a problem']);
+const byNext = (key) => ({ ...logsIn, 'next.config.js': `const name = ${key};\nmodule.exports = { async headers() { return [{ source: '/:path*', headers: [{ key: name, value: "object-src 'none'; base-uri 'none'" }, { key: 'X-A', value: '1' }] }]; } };\n` });
+CASES.push(['csp-missing', 'a policy that a setting turns on', byNext("process.env.CSP_ENFORCE ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only'"), 'by hand']);
+CASES.push(['csp-missing', 'a policy that only reports', byNext("'Content-Security-Policy-Report-Only'"), 'a problem']);
+CASES.push(['csp-missing', 'a server that hands out uploads and no page', { ...logsIn, 'server.js': "import express from 'express';\nconst app = express();\napp.use('/uploads', express.static('uploads'));\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n" }, 'by hand']);
+CASES.push(['csp-missing', 'the same server that hands out the built site', { ...logsIn, 'server.js': "import express from 'express';\nconst app = express();\napp.use(express.static('dist'));\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n" }, 'a problem']);
+const pipe = (body) => ({ ...logsIn, 'index.html': BARE, 'pages.js': "export const page = (res) => res.sendFile('/x/index.html');\n", 'pipe.js': `import { createServer } from 'node:http';\ncreateServer((req, res) => { ${body} }).listen('/tmp/a.sock');\n` });
+CASES.push(['csp-missing', 'a server that answers JSON alone', pipe("res.setHeader('Content-Type', 'application/json'); res.end('{}');"), 'by hand']);
+CASES.push(['csp-missing', 'the same server that answers a page', pipe("res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html>');"), 'a problem']);
+const ui = (root) => ({ 'src/app.ts': "import { app } from './make';\napp.get('/x', (req, res) => { res.sendFile('/ui/index.html'); res.setHeader('X-A', '1'); });\n", 'src/root.ts': root, 'src/root.test.ts': "import express from 'express';\nexpress().listen(0);\n", 'ui/package.json': '{"name":"ui","private":true}', 'ui/src/index.html': BARE, 'ui/src/login.js': logsIn['login.js'] });
+CASES.push(['csp-missing', 'pages whose policy the server in another folder sets', ui("export const headers = { 'Content-Security-Policy': \"object-src 'none'; base-uri 'self'\" };\n"), 'by hand']);
+CASES.push(['csp-missing', 'the same pages where no server sets one', ui("export const headers = { 'X-A': '1' };\n"), 'a problem']);
 
 let failed = 0;
 CASES.forEach(([check, name, code, quiet, page], i) => {
@@ -237,8 +352,9 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   // What is reported must not stand in the ledger as settled too.
   const settled = (got.kerckhoffs?.proved ?? []).filter((x) => x.check === check);
   const hand = got.findings.filter((f) => f.check === check).every((f) => f.severity === 'info' && f.kerckhoffs?.byHand);
-  const good = got.status === 'complete' && (quiet === 'by hand' ? said > 0 && hand : !said === !!quiet) && (quiet === true || quiet instanceof RegExp ? settled.length > 0 && settled.every((x) => (quiet === true ? x.says : quiet.test(x.says)) && x.at) : !settled.length);
-  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet === 'by hand' ? 'said to be for a person' : quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ', and no proof'})`}`);
+  const problem = got.findings.some((f) => f.check === check && f.severity !== 'info');
+  const good = got.status === 'complete' && (quiet === 'a problem' ? problem : quiet === 'by hand' ? said > 0 && hand : !said === !!quiet) && (quiet === 'a problem' || (quiet === true || quiet instanceof RegExp ? settled.length > 0 && settled.every((x) => (quiet === true ? x.says : quiet.test(x.says)) && x.at) : !settled.length));
+  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet === 'a problem' ? 'a problem' : quiet === 'by hand' ? 'said to be for a person' : quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ', and no proof'})`}`);
   if (!good) failed++;
 });
 rmSync(TMP, { recursive: true, force: true });

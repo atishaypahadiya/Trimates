@@ -18,6 +18,9 @@ export type Finding = {
   file: string;
   line?: number;
   message: string;
+  // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
+  // own, since what was seen at one place says nothing of the others; only the counts take them as one.
+  joined?: string;
   snippet?: string;
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.
@@ -139,6 +142,8 @@ export type InspectorAdapter = {
   programs?(input: { env: NodeJS.ProcessEnv; home: string; code: string }): string[];
   // Variables that send what it would write outside its report into scratch, the run's own folder.
   envFor?(scratch: string): Record<string, string>;
+  // How long a run may take, where the shared limit is too short for it.
+  timeoutMs?: number;
   // What a run leaves unchecked by design, for the model to pass on.
   scope?: string;
   // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
@@ -155,9 +160,11 @@ export const noCounts = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0
 
 export function countOf(findings: Finding[]): Counts {
   const counts = noCounts();
-  for (const f of findings) counts[f.severity]++;
+  for (const severity of SEVERITIES) counts[severity] = faultsIn(findings.filter((f) => f.severity === severity));
   return counts;
 }
+
+export const faultsIn = (findings: Finding[]): number => new Set(findings.map((f) => f.joined ?? f)).size;
 
 // Most severe first, then by file and line, so the same report always reads the same way.
 export function bySeverity(findings: Finding[]): Finding[] {

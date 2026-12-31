@@ -305,6 +305,13 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
   });
 
+  it('counts a fault in many places once, and says apart the place that was proved', () => {
+    const at = (file: string, more: Partial<ProvedFinding> = {}) => k({ rule: 'error-detail', file, line: 4, joined: 'error-detail 0', ...more });
+    const shown = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [at('a.ts', { proof: { state: 'proved' } }), at('b.ts'), at('c.ts')] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(shown).toContain('proved 1 problem · 1 to review');
+    expect(shown).toMatch(/Proved[^]*a\.ts:4[^]*To review[^]*b\.ts:4; c\.ts:4/);
+  });
+
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
     expect(shown[0]).toBe('● Kerckhoffs · 53 problems found by reading the code, and 1 in test files, none tried on the running app');

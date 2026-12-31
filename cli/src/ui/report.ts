@@ -1,6 +1,6 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
-import { bySeverity } from '../inspectors/types.js';
+import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { type ComparedSummary, leftToCheck, type Left, besideSaid, refusedSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
@@ -241,10 +241,10 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   // An unfinished run's dot takes no colour: Kerckhoffs' own is green, which reads as done.
   const tint = color && !stopped ? { color } : {};
   const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
-  const n = (sec: Section) => sections.get(sec)?.length ?? 0;
+  const n = (sec: Section) => faultsIn(sections.get(sec) ?? []);
   if (part.unproved && !stopped) {
     const read = n('To review');
-    const inTests = sections.get('To review')?.filter((f) => TEST_FILE.test(f.file)).length ?? 0;
+    const inTests = read - faultsIn((sections.get('To review') ?? []).filter((f) => !TEST_FILE.test(f.file)));
     const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
     return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
   }

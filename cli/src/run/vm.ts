@@ -423,8 +423,10 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
     let stopped: string | undefined;
     let killer: NodeJS.Timeout | undefined;
     // TERM first: the runner's trap deletes the VM before it exits.
+    // Once only: the signal goes to the whole group, so a second one would end the program that deletes the VM.
     const stop = (why: string) => {
-      stopped ??= why;
+      if (stopped) return;
+      stopped = why;
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };

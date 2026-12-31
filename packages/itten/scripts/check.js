@@ -66,6 +66,8 @@
 //   (scripts/health-test.js);
 // - a command runs on a flag it does not know, or the inspector's exit code
 //   is not the shared one for its report (scripts/exit-test.js);
+// - a run with --no-motion clicks something on the page, or an ordinary run
+//   clicks nothing, the control (scripts/clicks-test.js);
 // - a fingerprint holds a value the sweep measured, or the fixtures' 0.3.3
 //   baseline does not match a run of the fixtures with nothing new and
 //   nothing fixed (scripts/fingerprint-test.js);
@@ -633,6 +635,13 @@ try {
 }
 
 // ------------------------------------------------------------------- Exit
+// Nothing on the page is clicked with --no-motion (scripts/clicks-test.js).
+try {
+  const { run: clicksTest } = await import('./clicks-test.js');
+  for (const f of await clicksTest()) fail('Clicks', f);
+} catch (e) {
+  fail('Clicks', `the clicks test could not run: ${e.message.split('\n')[0]}`);
+}
 // The shared exit codes and strict command lines (scripts/exit-test.js).
 try {
   const { run: exitTest } = await import('./exit-test.js');

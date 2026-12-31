@@ -707,6 +707,7 @@ Focus that cannot be seen. At the key widths, up to 40 Tab stops, each scrolled 
 | `40` | Tab stops, the most judged | `inspector/inspect.js` |
 | `8` | px around the element in which focus must change a pixel | `inspector/inspect.js` |
 | `3` | :1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13) | `inspector/inspect.js` |
+| `0.5` | of a 1 px line around the element, the least change that counts as visible | `inspector/inspect.js` |
 | `16` | px, the farthest a wrapper may stand from the element on any side and still be read with it | `inspector/content.js` |
 
 ## `flash`

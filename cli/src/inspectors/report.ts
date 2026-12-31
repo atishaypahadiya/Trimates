@@ -58,6 +58,24 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   return shape ? shape(f, read) : read;
 }
 
+// Kerckhoffs and Erlang make one finding of the same fault in many places, the others under same. Here each is
+// a finding of its own, in the words it was found with.
+const MAX_PLACES = 500;
+function apart(v: unknown): unknown[] {
+  const f = (v ?? {}) as Record<string, unknown>;
+  const ext = typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
+  if (!ext || !Array.isArray(ext.same) || typeof f.message !== 'string') return [v];
+  const { same, ...own } = ext;
+  return [
+    { ...f, message: f.message.replace(/ The same is so at \d+ more places?: [^]*$/, ''), [f.specialist as string]: own },
+    ...(same as unknown[]).slice(0, MAX_PLACES).map((x) => {
+      const { message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
+      const { fix: _, ...rest } = own;
+      return { ...f, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(fix ? { fix } : {}) } };
+    }),
+  ];
+}
+
 // A report as written, or why it cannot be read. A finding that is not one is counted, not fatal.
 export function readReport(json: string, shape?: Shape): Report | { error: string } {
   let r: unknown;
@@ -74,10 +92,13 @@ export function readReport(json: string, shape?: Shape): Report | { error: strin
   if (!Array.isArray(o.findings)) return { error: 'the report has no findings list' };
   const findings: Finding[] = [];
   let unread = 0;
-  for (const f of o.findings) {
-    const read = readFinding(f, shape);
-    if (read) findings.push(read);
-    else unread++;
+  for (const [i, f] of o.findings.entries()) {
+    const places = apart(f);
+    for (const place of places) {
+      const read = readFinding(place, shape);
+      if (read) findings.push(places.length > 1 ? { ...read, joined: `${read.rule} ${i}` } : read);
+      else unread++;
+    }
   }
   return { status: o.status, ...(text(o.reason) ? { reason: text(o.reason)! } : {}), findings, unread };
 }

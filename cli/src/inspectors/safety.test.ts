@@ -264,13 +264,13 @@ describe('Itten, an inspector of pages, inside the fence', () => {
     return { ...p, fake, inspection };
   }
 
-  it('runs its script by its real path with node, on the page, fast tier only, and keeps all it writes in the run\'s own folder, which goes with the run', async () => {
+  it('runs its script by its real path with node, on the page, clicking nothing, and keeps all it writes in the run\'s own folder, which goes with the run', async () => {
     const { inspection, fake } = itten({});
     const r = await inspection.done;
     expect(r.status).toBe('pass');
     const call = fake.calls()[0]!;
     expect(call.argv1).toBe(realpathSync(fake.script));
-    expect(call.argv).toEqual([`http://127.0.0.1:${port}/`, '--fast', '--out', dirname(call.out!)]);
+    expect(call.argv).toEqual([`http://127.0.0.1:${port}/`, '--no-engines', '--no-motion', '--out', dirname(call.out!)]);
     const folder = dirname(call.out!);
     expect(call.env).toMatchObject({ ITTEN_TIMINGS: join(folder, 'timings.json'), ITTEN_LOCK_DIR: join(folder, 'locks') });
     expect(existsSync(folder)).toBe(false);

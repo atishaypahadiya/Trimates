@@ -24,7 +24,7 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
   const found = read.length ? await detectInspectors(o.env, undefined, o.bundled) : [];
   const parts = await Promise.all(
     INSPECTORS.map(async (adapter) => {
-      if (adapter.input === 'page') return { lines: [`${adapter.name}: not read. Its rules are about a page as it is shown, and check starts nothing.`], broken: 0, unsure: 0 };
+      if (adapter.input === 'page') return { lines: [`${adapter.name}: the design isn't checked yet. It has no locks.`], broken: 0, unsure: 0 };
       const mine = read.filter((l) => l.by === adapter.id);
       if (!mine.length) return { lines: [`${adapter.name}: no locks.`], broken: 0, unsure: 0 };
       const at = found.find((f) => f.id === adapter.id);

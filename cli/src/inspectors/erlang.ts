@@ -1,5 +1,5 @@
 import { takeReady } from './ready.js';
-import { readReport } from './report.js';
+import { readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
 // Erlang 0.5.0, read at its v0.5.0 commit (c48948b) in packages/erlang (bin/erlang.js, lib/erlang.js,
@@ -49,6 +49,13 @@ const lastSaid = (lines: string[]) =>
       .slice(-2)
       .join(' ')).slice(0, 400);
 
+// What Erlang is unsure of, and what is worth doing and no problem, are said as that and counted as no issue.
+const shaped: Shape = (written, read) => {
+  const ext = (written.erlang ?? {}) as Record<string, unknown>;
+  const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
+  return takeReady('erlang')(written, look ? { ...read, look } : read);
+};
+
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
@@ -60,7 +67,7 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Erlang ended without an exit code' : `Erlang ended with exit ${code}, which it never uses: ${said}`);
   // It writes the report before it prints anything, so with no report to read, what it printed vouches for
   // nothing, whatever the exit code said.
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeReady('erlang'));
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shaped);
   if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
   if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');

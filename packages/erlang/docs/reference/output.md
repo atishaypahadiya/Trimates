@@ -61,10 +61,17 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `same` | array | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
+| `same[].fingerprint` | string | yes | |
+| `same[].message` | string | yes | |
+| `same[].locations` | array | yes | |
+| `same[].endpoints` | array | no | |
+| `same[].fix` | object | no | As fix below, for this place. |
 | `strength` | "MUST", "SHOULD", "MAY" | yes | From the rule, as written in reference/. |
 | `client` | "fetch", "axios", "got", "node:http", "node:https", "pg", "prisma", "supabase-js", "drizzle", "d1", "sqlite", "nodemailer", "resend" | no | The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client. |
 | `byHand` | object | no | What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem. |
 | `byHand.why` | string | yes | What the code does not show, in one clause. |
+| `goodPractice` | "true" | no | On an info finding: worth doing, and not a problem where it is not done. |
 | `unresolved` | "true" | no | The check could not read what decides the finding (options spread from a package, a value computed at run time), so the finding is info, not a defect. |
 | `calls` | integer | no | no-timeout on an instance: how many calls on it set no timeout; each is listed in where.locations after the instance. |
 | `over` | "query result", "request input", "fixed count", "unknown" | no | n-plus-one and per-row-writes: what the list the statement runs once per item of comes from: a query, request input, or a count written in the code above ten (a loop to 1,000). unknown goes with unresolved. |

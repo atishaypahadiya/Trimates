@@ -71,7 +71,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 
 **What was kept back.** A check may keep a report back only on a proof: the code was followed, and what it does decides. Each is in `kerckhoffs.proved` as `{ check, file, line, route, says, at }`, where `file`, `line` and `route` say what would have been reported, `says` is the proof and `at` the place in the code it rests on. A word, a name, a path, a number, or a call whose answer was not followed is no proof: the report stays, by hand, and its `why` names what was seen. Reports of one check that only such a sign speaks for, all with the same reason, are one finding with every place in `where.locations`. What `lib/app` keeps back on Hono and Fastify is in `quiet`, as above.
 
-**Good practice.** `referrer-policy`, `nosniff` and `brief-missing` are info on every project, seen live or not. Their messages open with `Good practice, not a problem`, and `kerckhoffs.goodPractice` is true.
+**Good practice.** `referrer-policy`, `nosniff`, `stack-headers`, `lockfile-missing` and `brief-missing` are info on every project, seen live or not. Their messages open with `Good practice, not a problem`, and `kerckhoffs.goodPractice` is true.
 
 **A guard that a setting switches off.** Where the check of who is calling stands only when a variable of the environment or an option says so, an open route is to check by hand, since the repository does not say how the app is set up where it runs. The same goes for a route whose 401 was found and whose other ways could not be followed to their end.
 

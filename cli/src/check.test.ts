@@ -30,7 +30,7 @@ function setup(o: { lock?: string; files?: Record<string, string>; kerckhoffs?: 
   const run = () => checkLocks({ folder, env: { ...process.env, ...k.vars, ...e.vars, ...o.env }, home: temp(), trimatesHome: temp(), bundled: NO_BUNDLE });
   return { folder, k, e, run };
 }
-const ITTEN = 'Itten: not read. Its rules are about a page as it is shown, and check starts nothing.';
+const ITTEN = "Itten: the design isn't checked yet. It has no locks.";
 
 describe('trimates check', () => {
   it('says in a line for each tool that its locks hold, and exits 0', async () => {
