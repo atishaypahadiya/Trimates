@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -347,7 +347,7 @@ export function judge(pages, code = null) {
     const m = mainCause(edge, 'justify-content', () => null);
     say('button-words', 66, { head: edge.length === 1 ? `The wide button ${called(edge[0].text)} does not centre its words.` : `Some wide buttons, like ${called(edge[0].text)}, do not centre their words.`, count: edge.length, pages: pagesOf(edge), elements: elements(edge), cause: m.cause?.file ? m.cause : undefined,
       message: `${plural(edge.length, 'wide button')} ${edge.length === 1 ? 'has its' : 'have their'} words at the left edge, ${where(edge)}: ${quoted(edge.map((c) => c.text))}. ${plural(middle.length, 'other')} ${middle.length === 1 ? 'centres its' : 'centre theirs'}, as ${quoted(middle.map((c) => c.text), 1)} on ${short(middle[0].page)}.`,
-      change: 'Centre the words where the button itself is made, so every page has it.' });
+      change: 'Centre the words where the button itself is made, so every page has it.', fix: code && centred(tools, edge, middle, all('controls')) });
   }
 
   // --- checkboxes in the browser's blue

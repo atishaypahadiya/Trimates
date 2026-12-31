@@ -173,3 +173,19 @@ export function outlines({ code, classIn }, low, high, gap) {
   if (less.includes(null)) return none('the padding is put together from several');
   return together([{ edit: valueEdit(pad, less.join(' ')) }, { edit: valueEdit(line, `${gap}px solid transparent`) }]);
 }
+
+// ------------------------------------------------- words in the middle, once
+export function centred({ code }, edge, middle, all) {
+  const spots = edge.map((c) => code.classes(c.classes, null, c.page)), at = spots[0];
+  if (!at || spots.some((s) => s?.spot !== at.spot)) return none('these buttons are not made in one place');
+  if (written(code, at) > 1) return none(manyTimes(written(code, at)));
+  const { spot } = at, has = (c, t) => c.classes.split(' ').includes(t);
+  if (!spot.tokens.some((t) => /^(inline-)?flex$/.test(t)) || !middle.some((c) => has(c, 'justify-center'))) return none('nothing of yours centres words by one name');
+  if (spot.tokens.some((t) => /^justify-/.test(t))) return none('the button places its words itself');
+  // The component's name, to see whether a place that uses it asks for words elsewhere than the middle.
+  const name = [...spot.text.slice(0, spot.at).matchAll(/\b(?:function|const|let|class)\s+([A-Z]\w*)/g)].at(-1)?.[1];
+  const other = /\bjustify-(start|end|between|around|evenly)\b/;
+  if (all.some((c) => other.test(c.classes) && spot.tokens.every((t) => has(c, t))) || (name && code.all.some((f) => [...f.text.matchAll(new RegExp(`<${name}\\b[^<]*`, 'g'))].some(([tag]) => other.test(tag))))) return none('some of these buttons keep their words elsewhere on purpose');
+  const after = spot.tokens.find((t) => /^items-/.test(t)) ?? spot.tokens.find((t) => /^(inline-)?flex$/.test(t));
+  return together([{ edit: tokenEdit(spot, after, `${after} justify-center`) }]);
+}
