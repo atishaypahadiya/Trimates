@@ -138,7 +138,7 @@ describe('explain_finding', () => {
     const fixed = (await call(ctx, 'explain_finding', { file: 'api/pay.js:1' })).forModel;
     expect(fixed).toContain('- Fix: fixed: found by reading and not proved; Erlang no longer reports it, and no inspector that reads the code reports anything new. The app answered as before.');
     expect(fixed).not.toContain('ran the check');
-    expect((await call(ctx, 'explain_finding', { file: 'api/pay.js:9' })).forModel).toContain('- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it.');
+    expect((await call(ctx, 'explain_finding', { file: 'api/pay.js:9' })).forModel).toContain('- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it and the app runs in the VM.');
   });
 
   it("says why one is open from the record: its proof, where the VM saw it and each attempt's reason, saying where each came from", async () => {

@@ -196,7 +196,7 @@ function explained(rec: RunRecord, f: RecordFinding): string[] {
         : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
   const fixLines = !fix
-    ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
+    ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it and the app runs in the VM.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'
       ? [`- Fix: fixed${fix.checked?.read ? `: found by reading and not proved; ${readSaid(fix.checked.read)}. The app answered as before` : fix.checked ? `: Kerckhoffs ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
       : fix.attempts

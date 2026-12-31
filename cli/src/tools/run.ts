@@ -430,8 +430,9 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const commit = commitOf(given[at[0]!]!);
       const patch = o.state === 'open' ? o.patches.at(-1) : undefined;
       const may = how === 'probe' ? at.flatMap((i) => testable[i]!.plan.may ?? []) : [];
-      const measured = (found: boolean) => ({ how, found, answers: statuses });
-      return [{ kind: 'fix', held: o.state === 'fixed', mends: at.map((i) => whole[i]!).map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) })), ...(commit ? { commit } : {}), ...(patch ? { patch: relative(runs, patch) } : {}), before: measured(true), ...(o.state === 'fixed' ? { after: measured(false) } : {}), ...(may.length ? { may } : {}) }];
+      // A change holds only when each compared route answers with the status it had, but for what it was declared to alter.
+      const after = { how, found: false, answers: statuses.filter((a) => !may.some((b) => b.route === a.route)) };
+      return [{ kind: 'fix', held: o.state === 'fixed', mends: at.map((i) => whole[i]!).map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) })), ...(commit ? { commit } : {}), ...(patch ? { patch: relative(runs, patch) } : {}), before: { how, found: true, answers: statuses }, ...(o.state === 'fixed' ? { after } : {}), ...(may.length ? { may } : {}) }];
     };
     const given = testable.map((x) => x.finding);
     const changes = [...changesOf(given).flatMap((at) => changeOf(at, given, given.map((f) => proved[own.indexOf(f)]!), 'probe', 0)), ...(lackingWhy ? [] : changesOf(reading).flatMap((at) => changeOf(at, reading, reading, 'reading', testable.length)))];
