@@ -1,3 +1,4 @@
+import type { Budget } from '../run/recipe-model.js';
 import type { Answered } from '../run/answered.js';
 import type { chromiumFor, installChromium } from '../inspectors/chromium.js';
 import type { BackgroundShells } from '../agent/background.js';
@@ -23,7 +24,11 @@ export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, ca
 // What a tool tells the screen while it runs, before its outcome: a run, as it goes.
 export type ToolProgress = { run: LiveRun };
 
-export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; readsOnly?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; progress?: (update: ToolProgress) => void };
+// For our own trials on public projects, handed in by the code that runs one and by nothing a person or a model can set:
+// the providers that may be asked though users are not yet offered them, and what one project may cost over all its runs.
+export type Trial = { providers: readonly string[]; budget: Budget };
+
+export type ToolContext = { cwd: string; home: string; setCwd: (dir: string) => void; signal: AbortSignal; env: NodeJS.ProcessEnv; permit?: Permit; fromText?: boolean; readsOnly?: boolean; jobs?: BackgroundShells; agents?: Agents; inspectors?: Inspectors; trial?: Trial; progress?: (update: ToolProgress) => void };
 
 // The coding agents a tool can ask: the one chosen with /agent, any other found on PATH, and where calls run.
 // trimatesHome is kept from every agent, for reading and writing.

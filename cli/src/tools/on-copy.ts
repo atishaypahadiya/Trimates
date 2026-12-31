@@ -19,8 +19,8 @@ import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
-import { changesNamed, receiverOf, startQuestion, startRounds } from '../run/model-start.js';
-import { askWith, type Attempted, type Failed, MAX_TRIES, type ModelFiles, nextTries, PROPOSAL_MINUTES, SAID, type Tried, type TryRecipe } from '../run/recipe-model.js';
+import { changesNamed, LIMITS, receiverOf, startQuestion, startRounds } from '../run/model-start.js';
+import { type Ask, type Attempted, type Budget, type Failed, MAX_TRIES, type ModelFiles, nextTries, PROPOSAL_MINUTES, SAID, type Tried, type TryRecipe, withinBudget } from '../run/recipe-model.js';
 import { emptySubmodules, submoduleNamed } from '../run/repo.js';
 import { alteredSaid, type Compared, heldFor, judgeStart } from '../run/altered.js';
 import { type Answered, answeredBy, isServer } from '../run/answered.js';
@@ -419,14 +419,16 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
     const last = t.ended?.startsWith('It used') && why ? `${t.ended.slice(0, -1)}, and the last ended so: ${why}` : (t.ended ?? why);
     // Without this a reader takes the check's words for something the app said.
     const turnedDown = !t.ended && end !== undefined && !end.recipe;
-    tried.push(`${who} did not find a way in ${n} (${spent})${last ? `${turnedDown ? '; Trimates turned down its last answer' : ''}: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 240)}` : ''}`);
+    tried.push(`${who} did not find a way in ${n} (${spent})${last ? `${turnedDown ? '; Trimates turned down its last answer' : ''}: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 400)}` : ''}`);
   };
+  // Both turns, and in a trial every run and app of the project, draw on the one.
+  const budget: Budget = ctx.trial?.budget ?? { limit: LIMITS.tokens, used: 0 };
   let won: VmResult | undefined;
   // own: past the project's own commands, where a recipe is kept with what it rests on.
-  const trying = async (model: TryModel, turn: (ask: ReturnType<typeof askWith>, attempt: (recipe: TryRecipe, ms?: number) => Promise<Attempted>) => Promise<Tried>, own: boolean): Promise<Tried> => {
+  const trying = async (model: TryModel, turn: (ask: Ask, attempt: (recipe: TryRecipe, ms?: number) => Promise<Attempted>) => Promise<Tried>, own: boolean): Promise<Tried> => {
     // A conversation of its own: what the person is talking about is no part of this, and stays as it was.
     const brain = model.brain.withModel(model.brain.model);
-    const asking = askWith(brain);
+    const asking = withinBudget(brain, budget);
     try {
       return await turn(
         (system, messages, signal) => (proving.step?.(`${model.name} is reading why it did not start`), asking(system, messages, signal)),
@@ -461,7 +463,8 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
     open = t.ended === undefined || t.ended === SAID.none;
   }
   const { starter } = proving;
-  if (!starter || !open || !ctx.permit || ctx.signal.aborted || NOT_YET.has(starter.brain.provider)) return { tried };
+  if (!starter || !open || budget.ended || !ctx.permit || ctx.signal.aborted) return { tried };
+  if (NOT_YET.has(starter.brain.provider) && !ctx.trial?.providers.includes(starter.brain.provider)) return { tried };
   const last = failed.at(-1)!;
   const reason = oneLine(o.hide(last.needs?.at(-1) ?? last.why ?? 'nothing answered')).replaceAll('"', "'").slice(0, 200);
   // A no is about this alone: the run goes on without a running copy.

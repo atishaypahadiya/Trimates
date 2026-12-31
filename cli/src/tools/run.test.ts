@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENTS, type AgentId } from '../agents/agents.js';
 import { AgentRuns } from '../agents/runs.js';
 import { readSeen } from '../run/started-app.js';
+import { BrainError } from '../brain/brain.js';
 import { FakeBrain } from '../test/fake-brain.js';
 import { type FakeAgentPlan, fakeAgents } from '../test/fake-agents.js';
 import { detectInspectors } from '../inspectors/index.js';
@@ -771,6 +772,59 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
         await start(made.ctx, { inspectors: ['kerckhoffs'] });
         expect(made.asked[1]!.facts!.at(-1)![1]).toMatch(/^to gpu\.example\.com: /);
         expect(JSON.stringify(made.asked[1])).not.toContain('this Mac');
+      });
+
+      describe('in a trial of ours, on a ChatGPT plan', () => {
+        const NONE: [string, { usage: { input: number; output: number } }] = ['{"none":true}', { usage: { input: 900, output: 100 } }];
+        const trial = (budget = { limit: 200_000, used: 0 }) => ({ providers: ['chatgpt'], budget });
+        const onPlan = (made: ReturnType<typeof setup>, script: ConstructorParameters<typeof FakeBrain>[2]) => {
+          const brain = new FakeBrain('chatgpt', 'm', script);
+          talking(made);
+          made.ctx.agents = { ...made.ctx.agents!, same: () => ({ kind: 'brain', name: 'GPT', brain }) };
+          return brain;
+        };
+        const PROVIDER = new BrainError('rate', 'You have hit your usage limit. Buy credits to go on.', "Your ChatGPT plan's usage limit is reached for now.");
+
+        it('asks only where the caller says the provider may be asked, which no input of the tool can', async () => {
+          const user = answering(withProver({ files: FILES }, inTurn(down('it needs A')).p), 'no');
+          onPlan(user, { replies: [NONE] });
+          await start(user.ctx, { inspectors: ['kerckhoffs'], trial: trial(), providers: ['chatgpt'] });
+          expect(user.asked.map((a) => a.title)).toEqual(['Start a report-only run']);
+          const ours = answering(withProver({ files: FILES }, inTurn(down('it needs A')).p), 'no');
+          onPlan(ours, { replies: [NONE] });
+          await start({ ...ours.ctx, trial: trial() }, { inspectors: ['kerckhoffs'] });
+          expect(ours.asked[1]!.facts!.at(-1)![1]).toMatch(/^to OpenAI, on your ChatGPT plan: /);
+        });
+
+        it('holds one project to 200,000 tokens, the three quoted tries and any later run included', async () => {
+          const costly = (reply: object): [string, { usage: { input: number; output: number } }] => [JSON.stringify(reply), { usage: { input: 55_000, output: 5000 } }];
+          const quoted = [{ recipe: RECIPE }, { recipe: { ...RECIPE, start: { run: 'npm run build', file: 'package.json', line: 5 } } }, { recipe: { ...RECIPE, steps: [{ folder: '', run: 'npm run build', file: 'package.json', line: 5 }] } }].map(costly);
+          const made = answering(withProver({ files: FILES }, inTurn(down('it needs A')).p), 'once');
+          const brain = onPlan(made, { replies: [...quoted, costly({ recipe: own }), costly({ recipe: own })] });
+          const t = trial();
+          const { outcome } = await start({ ...made.ctx, trial: t }, { inspectors: ['kerckhoffs'] });
+          expect(brain.sent).toHaveLength(3);
+          expect(t.budget.used).toBe(180_000);
+          expect(outcome.run!.parts[0]!.unproved).toContain('It used its 200,000 tokens');
+          await start({ ...made.ctx, trial: t }, { inspectors: ['kerckhoffs'] });
+          expect(brain.sent).toHaveLength(3);
+        });
+
+        it('ends at once when the plan’s limit is reached, says so, and asks nothing more, in either turn', async () => {
+          for (const [failAt, sent] of [[0, 1], [1, 2]] as const) {
+            const made = answering(withProver({ files: FILES }, inTurn(down('it needs A')).p), 'once');
+            const brain = onPlan(made, {});
+            const plain = new FakeBrain('chatgpt', 'm', { replies: [NONE] }, brain.sent);
+            let n = 0;
+            const stream: FakeBrain['stream'] = (...a) => (n++ < failAt ? plain : new FakeBrain('chatgpt', 'm', { failWith: PROVIDER }, brain.sent)).stream(...a);
+            Object.assign(brain, { stream, withModel: () => brain });
+            const { outcome } = await start({ ...made.ctx, trial: trial() }, { inspectors: ['kerckhoffs'] });
+            expect([failAt, brain.sent.length]).toEqual([failAt, sent]);
+            expect(outcome.run!.parts[0]!.unproved).toContain('usage limit is reached for now');
+            expect(outcome.run!.parts[0]!.unproved).toContain('You have hit your usage limit. Buy credits to go on.');
+            expect(made.asked.filter((a) => a.title?.startsWith('Let '))).toHaveLength(failAt);
+          }
+        });
       });
 
       it('lets a local model try, says that nothing leaves this Mac, and never asks for a ChatGPT plan', async () => {

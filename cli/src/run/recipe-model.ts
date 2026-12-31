@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { posix } from 'node:path';
-import { type Brain, BrainError, type ChatMessage, hint } from '../brain/brain.js';
+import { type Brain, BrainError, type ChatMessage, hint, textOf } from '../brain/brain.js';
 import { hidingShapes, saysSecret } from '../inspectors/env-examples.js';
 import { scrub } from '../term/errors.js';
 import { HOME_SECRETS, oneLine, secretName } from '../tools/paths.js';
@@ -796,5 +796,57 @@ export const askWith = (brain: Brain): Ask => async (system, messages, signal) =
   } catch (error) {
     if (!(error instanceof BrainError)) throw error;
     return error.kind === 'refused' ? { refused: true, ...spent() } : { error: hint(error), ...spent() };
+  }
+};
+
+// What one project may cost, for all a model is sent and answers about it, whichever turn or run asks. ended: why nothing
+// more is asked on it.
+export type Budget = { readonly limit: number; used: number; ended?: string };
+// What a reply may come to before the provider says so: a model that reasons may show none of it until the end.
+const REPLY_ROOM = 30_000;
+const tokensIn = (text: string) => Math.ceil(Buffer.byteLength(text) / 3);
+// Said in many ways, and under more than one kind of error.
+const NEEDS_PAYING = /\bcredits?\b|\bquota\b|\bbilling\b|\bpayment\b|\bupgrade\b|\b(?:usage|spending|hard) limit\b/i;
+
+// askWith, held to that. A provider's word that a limit is reached or credits are needed ends it for good: asked again,
+// it could be paid for.
+export const withinBudget = (brain: Brain, budget: Budget): Ask => async (system, messages, signal) => {
+  const spent = () => ({ error: (budget.ended = `It used its ${budget.limit.toLocaleString('en-US')} tokens.`) });
+  if (budget.ended) return { error: budget.ended };
+  const size = tokensIn(system + messages.map(textOf).join(''));
+  if (budget.used + size + REPLY_ROOM > budget.limit) return spent();
+  let mine = 0;
+  // One cut off by the clock can still be ending as the next is asked, so each counts only its own.
+  const charge = (n: number) => {
+    budget.used += n - mine;
+    mine = n;
+  };
+  charge(size);
+  const cut = new AbortController();
+  let text = '';
+  let heard = 0;
+  let input: number | undefined;
+  let output: number | undefined;
+  try {
+    for await (const part of brain.stream(system, messages, AbortSignal.any([signal, cut.signal]))) {
+      if (part.type === 'text') text = part.replacesThinking ? part.text : text + part.text;
+      if (part.type === 'text' || part.type === 'thinking') heard += Buffer.byteLength(part.text);
+      if (part.type === 'usage') {
+        input = part.input ?? input;
+        output = part.output ?? output;
+      }
+      charge((input ?? size) + Math.max(output ?? 0, input === undefined || output === undefined ? Math.ceil(heard / 3) : 0));
+      if (budget.used > budget.limit) {
+        cut.abort();
+        return { ...spent(), tokens: mine };
+      }
+    }
+    return { text, tokens: mine };
+  } catch (error) {
+    if (!(error instanceof BrainError)) throw error;
+    if (error.kind === 'refused') return { refused: true, tokens: mine };
+    if (error.kind !== 'rate' && !NEEDS_PAYING.test(error.message)) return { error: hint(error), tokens: mine };
+    const said = oneLine(error.message).replaceAll('"', "'").slice(0, 200);
+    return { error: (budget.ended = `${hint(error)}${said ? ` It said: "${said}"` : ''}`), tokens: mine };
   }
 };

@@ -4,7 +4,7 @@ import { BrainError, type Brain, type ChatMessage, type StreamPart } from '../br
 import { makeRepo } from '../test/corpus.js';
 import { madeUpValue } from './apps.js';
 import { commitFiles } from './commit-files.js';
-import { type Ask, type Asked, askWith, type Attempted, checkProposal, commandSaid, MAX_TRIES, mayShow, type ModelFiles, nextTries, proposeRecipe, recipeKey, SAID, type TryRecipe } from './recipe-model.js';
+import { type Ask, type Asked, askWith, type Attempted, checkProposal, commandSaid, MAX_TRIES, mayShow, type Budget, type ModelFiles, nextTries, proposeRecipe, recipeKey, SAID, type TryRecipe, withinBudget } from './recipe-model.js';
 
 const files = (all: Record<string, string>): ModelFiles => ({ files: Object.keys(all), read: (f) => (Object.hasOwn(all, f) ? all[f] : undefined) });
 const text = (...l: string[]) => l.join('\n');
@@ -543,6 +543,36 @@ describe('asking a brain', () => {
     const tools: unknown[] = [];
     expect(await askWith(brain([{ type: 'usage', input: 7 }, { type: 'text', text: '{' }, { type: 'text', text: '}' }, { type: 'usage', output: 3 }], undefined, tools))('s', [], signal)).toEqual({ text: '{}', tokens: 10 });
     expect(tools).toEqual([undefined]);
+  });
+  it('stops a reply that would go past what is left, and counts what was sent and heard where the provider says neither', async () => {
+    const budget: Budget = { limit: 60_000, used: 0 };
+    const long = Array.from({ length: 100 }, () => ({ type: 'text' as const, text: 'x'.repeat(3000) }));
+    let given = 0;
+    const slow = { async *stream() { for (const p of long) yield (given++, p); } } as unknown as Brain;
+    expect(await withinBudget(slow, budget)('s', [{ role: 'user', content: 'y'.repeat(30_000) }], signal)).toMatchObject({ error: 'It used its 60,000 tokens.' });
+    expect(given).toBeLessThan(55);
+    expect(budget.used).toBeGreaterThan(10_000);
+    expect(budget.used).toBeLessThan(62_000);
+    // Nothing more is sent on it, however small.
+    expect(await withinBudget(slow, budget)('s', [], signal)).toMatchObject({ error: 'It used its 60,000 tokens.' });
+    const own: Budget = { limit: 60_000, used: 0 };
+    await withinBudget(brain([{ type: 'text', text: '{}' }, { type: 'usage', input: 7, output: 3 }]), own)('s', [], signal);
+    expect(own.used).toBe(10);
+    await withinBudget(brain([], new BrainError('network', 'x')), own)('s', [{ role: 'user', content: 'y'.repeat(300) }], signal);
+    expect(own.used).toBe(111);
+    // A reply can be long before a provider says what it came to, so room is kept for one.
+    expect(await withinBudget(brain([]), { limit: 60_000, used: 40_000 })('s', [], signal)).toHaveProperty('error');
+  });
+  it('asks no more once a provider says a limit is reached or credits are needed, and repeats its words', async () => {
+    for (const e of [new BrainError('rate', 'Quota gone.', 'Your plan is used up.'), new BrainError('auth', 'Add credits to go on.'), new BrainError('other', 'Billing hard limit reached')]) {
+      const budget: Budget = { limit: 200_000, used: 0 };
+      const said = await withinBudget(brain([], e), budget)('s', [], signal);
+      expect(said).toMatchObject({ error: expect.stringContaining(`It said: "${e.message}"`) });
+      let asked = false;
+      const next = { async *stream() { asked = true; yield { type: 'text', text: '{}' }; } } as unknown as Brain;
+      expect(await withinBudget(next, budget)('s', [], signal)).toMatchObject({ error: (said as { error: string }).error });
+      expect(asked).toBe(false);
+    }
   });
   it('tells a refusal from another error', async () => {
     expect(await askWith(brain([], new BrainError('refused', 'x')))('s', [], signal)).toEqual({ refused: true });
