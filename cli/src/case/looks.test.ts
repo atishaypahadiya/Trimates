@@ -169,6 +169,26 @@ describe('three looks that write as they go', () => {
     expect(r.notes).toHaveLength(1);
   });
 
+  it('says how to end only with the last files, once, and after them', async () => {
+    const heard: string[] = [];
+    let first = '';
+    const words = 'go back through all you were shown';
+    const r = await run(scripted((t) => {
+      if (t.tools.includes('group')) return ['Done.'];
+      if (t.look !== 1) return [{ tool: 'note', input: { problems: [], done: true } }];
+      first ||= t.system;
+      heard.push(lastOutput(t));
+      if (t.round === 0) return [read(1)];
+      if (t.round < 3) return [{ tool: 'note', input: { problems: [problem(1, t.round)], last: true } }, read(t.round + 1)];
+      return [{ tool: 'note', input: { problems: [problem(1, 3)], done: true } }];
+    }));
+    expect(first).not.toContain(words);
+    expect(heard.map((h) => h.split(words).length - 1)).toEqual([0, 0, 1, 0]);
+    expect(heard[2]!.indexOf(words)).toBeGreaterThan(heard[2]!.indexOf('1 noted.'));
+    expect(heard[2]!.trimEnd()).toMatch(/With that note say that you are done\.$/);
+    expect(r.notes).toHaveLength(3);
+  });
+
   it('takes a last note of many problems whole, without another turn', async () => {
     const many = Array.from({ length: 43 }, (_, i) => problem(1, i + 1));
     const r = await run(scripted((t) => (t.round === 0 ? [read(1)] : t.round === 1 ? [{ tool: 'note', input: { problems: many, done: true } }] : ['One turn too many.'])));
