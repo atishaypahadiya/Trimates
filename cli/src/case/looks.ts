@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Refused } from '../agents/own-fixer.js';
 import type { Brain, ToolCall, ToolSpec } from '../brain/brain.js';
 import { type Answer, asData, Budget, converse, type Ended, type Thread } from './converse.js';
+import { LIVE } from '../run/live-proof.js';
 import { FIRST_ASK, FIRST_RULES } from './harness.js';
 import { sources } from './coverage.js';
 import { ordersOf, tooLarge } from './order.js';
@@ -23,15 +24,20 @@ const LAST_NOTE = 3;
 const READING_TIME = 0.85;
 const MAX_FIRST = 60;
 const UNREAD_SHOWN = 30;
+const SEEN_ON = 5;
 // Of a look's room: told once what is left, so that what matters most is read while it still can be.
 const ROOM_SAID = 0.6;
 
 type At = { file: string; from: number; to: number };
-type Note = { title: string; wrong: string; follows: string; fix: string; sure: boolean; where: At[]; look: number; n: number };
+// look: 0 for what the running copy showed, which was seen on these routes.
+export type Note = { title: string; wrong: string; follows: string; fix: string; sure: boolean; where: At[]; look: number; n: number; on?: string[] };
 // Files of code that no look opened, and those opened and not shown to the end.
 export type Unread = { of: number; never: string[]; part: string[] };
-export type Problem = { notes: number[]; harm?: Harm };
-export type LooksReport = { notes: Note[]; groups: Problem[]; looks: { ended: Ended; tokens?: number }[]; grouping?: Ended; unread?: Unread };
+// tries: what the probe may have done about it. gone: the routes it was tried on and not seen, when it names no other;
+// unseen: the same when it does.
+export type Try = { rule: string; route: string };
+export type Problem = { notes: number[]; harm?: Harm; tries?: Try[]; gone?: string[]; unseen?: string[] };
+export type LooksReport = { notes: Note[]; groups: Problem[]; looks: { ended: Ended; tokens?: number }[]; grouping?: Ended; unread?: Unread; noCopy?: string };
 
 // same: three looks with the same words. orders: each begins with other files. told: one after the other, each with the
 // notes so far.
@@ -99,7 +105,7 @@ const GROUP_RULES = 'Several people looked at the same app and did not know of e
 
 const said = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const whole = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
-function readNote(v: unknown): Omit<Note, 'look' | 'n'> | string {
+function readNote(v: unknown): Omit<Note, 'look' | 'n' | 'on'> | string {
   const p = (v ?? {}) as Record<string, unknown>;
   const [title, wrong, follows, fix] = [said(p.title, 200), said(p.wrong, 3000), said(p.follows, 2000), said(p.fix, 2000)];
   const empty = Object.entries({ title, wrong, follows, fix }).filter(([, t]) => !t).map(([k]) => k);
@@ -134,14 +140,17 @@ export function notesIn(dir: string): Note[] {
 
 // Every note once, whatever the writer sent: a number that is no note is passed over, lists that share one are one, and
 // the worst harm any of them was given stands.
-export function grouped(problems: unknown, notes: readonly Note[]): Problem[] {
+export function grouped(problems: unknown, notes: readonly Note[], routes?: readonly string[]): Problem[] {
   const of = new Map(notes.map((x) => [x.n, x.n]));
   const harms = new Map<number, Harm>();
+  const tries = new Map<number, Try[]>();
   for (const p of Array.isArray(problems) ? problems : []) {
     const [first, ...others] = (Array.isArray(p?.notes) ? p.notes : []).filter((n: unknown) => of.has(n as number)) as number[];
     if (first === undefined) continue;
     const harm = HARMS.find((h) => h === p.harm);
     if (harm && worse(harm, harms.get(first)) < 0) harms.set(first, harm);
+    const asked = (Array.isArray(p.tries) ? p.tries : []).filter((x: Try) => LIVE.has(x?.rule) && (routes ? routes.includes(x.route) : typeof x.route === 'string')) as Try[];
+    if (asked.length) tries.set(first, [...(tries.get(first) ?? []), ...asked.map(({ rule, route }) => ({ rule, route }))]);
     for (const n of others) {
       const [to, was] = [of.get(first)!, of.get(n)!];
       for (const [k, g] of of) if (g === was) of.set(k, to);
@@ -151,7 +160,8 @@ export function grouped(problems: unknown, notes: readonly Note[]): Problem[] {
   for (const [n, g] of of) groups.set(g, [...(groups.get(g) ?? []), n]);
   return [...groups.values()].map((all) => {
     const harm = all.flatMap((n) => harms.get(n) ?? []).sort(worse)[0];
-    return { notes: all, ...(harm ? { harm } : {}) };
+    const asked = all.flatMap((n) => tries.get(n) ?? []);
+    return { notes: all, ...(harm ? { harm } : {}), ...(asked.length ? { tries: asked } : {}) };
   });
 }
 const rank = (h: Harm | undefined) => (h ? HARMS.indexOf(h) : HARMS.length);
@@ -293,8 +303,10 @@ const why = (e: Ended) => (e.why === 'error' ? `because of an error: ${e.error}`
 
 export function looksText(r: LooksReport): string {
   const by = new Map(r.notes.map((x) => [x.n, x]));
-  const problems = r.groups.map((g) => {
-    const all = g.notes.map((n) => by.get(n)!);
+  const problems = r.groups.filter((g) => !g.gone).map((g) => {
+    const shown = g.notes.map((n) => by.get(n)!).filter((x) => !x.look);
+    const looks = g.notes.map((n) => by.get(n)!).filter((x) => x.look);
+    const all = looks.length ? looks : shown;
     // The fullest of those that are sure speaks first; what the others say is printed after it and never put into other words.
     const lead = [...all].sort((a, b) => Number(b.sure) - Number(a.sure) || b.wrong.length + b.follows.length - a.wrong.length - a.follows.length)[0]!;
     const told = new Set<string>();
@@ -302,27 +314,34 @@ export function looksText(r: LooksReport): string {
     const more = all.filter((x) => x !== lead);
     return {
       harm: g.harm,
+      proved: shown.length > 0,
       sure: lead.sure,
       looks: new Set(all.map((x) => x.look)).size,
       text: [
-        `${lead.sure ? 'Likely' : 'Worth a look'}: ${lead.title}`,
+        `${shown.length ? 'Proved' : lead.sure ? 'Likely' : 'Worth a look'}: ${lead.title}`,
         ...once(lead.wrong),
         ...once(lead.follows),
+        ...shown.map((x) => `On a running copy of the app: ${told.has(x.wrong) ? 'seen' : `${x.wrong} Seen`}${x.on?.length ? ` on ${x.on.slice(0, SEEN_ON).join(', ')}` : ''}.`),
+        ...(g.unseen ? [`On a running copy of the app this was not seen on ${g.unseen.slice(0, SEEN_ON).join(', ')}, and it is told of more than that.`] : []),
         ...more.flatMap((x) => {
           const own = [...once(x.wrong), ...once(x.follows)];
           return own.length ? [`Told with it${x.sure || !lead.sure ? '' : ', less sure'}: ${x.title}`, own.join(' ')] : [];
         }),
-        `Fix: ${[lead, ...more].flatMap((x) => once(x.fix)).join(' Or: ')}`,
-        `Where: ${placesSaid([lead, ...more].flatMap((x) => x.where))}`,
+        ...[[lead, ...more].flatMap((x) => (x.fix ? once(x.fix) : [])).join(' Or: ')].filter(Boolean).map((f) => `Fix: ${f}`),
+        `Where: ${placesSaid([lead, ...more, ...shown].flatMap((x) => x.where))}`,
       ].join('\n'),
     };
   });
-  const ordered = [...problems].sort((a, b) => worse(a.harm, b.harm) || Number(b.sure) - Number(a.sure) || b.looks - a.looks);
+  const ordered = [...problems].sort((a, b) => worse(a.harm, b.harm) || Number(b.proved) - Number(a.proved) || Number(b.sure) - Number(a.sure) || b.looks - a.looks);
   const kinds = [...HARMS, undefined].map((h) => ordered.filter((p) => p.harm === h));
   const headed = kinds.filter((k) => k.length).map((k) => ({ said: HARM_SAID[k[0]!.harm ?? 'none'], k }));
   const out = headed.length ? [`${ordered.length} problems, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => [said[0], ...k.map((p) => p.text)])] : [];
   if (!out.length) out.push('Nothing was noted. That is not a promise that nothing is there.');
+  const gone = r.groups.filter((g) => g.gone).map((g) => `${by.get(g.notes[0]!)!.title}: tried on a running copy and not seen there, on ${g.gone!.slice(0, SEEN_ON).join(', ')}`);
   const ends = [
+    ...(problems.length ? [`${problems.some((p) => p.proved) ? 'Proved means seen on a running copy of the app. ' : ''}Likely means read in the code, and not seen running.`] : []),
+    ...(r.noCopy ? [`No copy of the app was started, so nothing here is proved: ${r.noCopy}.`] : []),
+    ...(gone.length ? [`Left out, because the running copy says otherwise:\n${gone.join('\n')}`] : []),
     ...r.looks.flatMap((l, i) => (l.ended.why === 'done' ? [] : [`Look ${i + 1} stopped early, ${why(l.ended)}. What it had noted is above.`])),
     ...(r.grouping && r.grouping.why !== 'done' ? [`Notes that tell the same problem were not put together: the writer stopped ${why(r.grouping)}.`] : []),
   ];
