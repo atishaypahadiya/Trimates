@@ -6,10 +6,13 @@ export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const by = (who) => (send, json, keep) => ({ by: who, send, json, keep });
 export const [A, B, nobody] = ['A', 'B', 'nobody'].map(by);
-const ASKED = { reaches: ['own', 'other'], tells: ['known', 'unknown', 'right'], limit: ['wrong', 'right', 'round', 'other'], breaks: ['plain', 'odd', 'still'], shows: ['step'], keeps: ['read', 'opens'], takes: ['plain', 'odd'], hears: ['heard', 'may', 'does', 'ends', 'door'] };
+const ASKED = { reaches: ['own', 'other'], tells: ['known', 'unknown', 'right'], limit: ['wrong', 'right', 'round', 'other'], breaks: ['plain', 'odd', 'still'], shows: ['step'], keeps: ['read', 'opens'], takes: ['plain', 'odd'], lasts: ['door', 'ends'], hears: ['heard', 'may', 'does', 'ends', 'door'] };
 // A step named after what is asked of it is asked that.
 // A step without a body has no key for one, which a step on a socket may not hold.
 export const part = (kind, steps, ask) => ({ kind, steps: Object.entries(steps).map(([id, s]) => JSON.parse(JSON.stringify({ id, ...s }))), ask: { ...Object.fromEntries(ASKED[kind].filter((k) => steps[k]).map((k) => [k, k])), ...ask } });
+// A page, and where a form leads.
+export const page = (res, html) => void res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html>${html}`);
+export const leads = (res, to, headers = {}) => void res.writeHead(303, { location: to, ...headers }).end();
 export const PEOPLE = { signUp: { send: 'POST /signup', json: { email: '{me.email}', password: '{me.password}', name: '{me.name}' } }, signIn: { send: 'POST /login', json: { email: '{me.email}', password: '{me.password}' } } };
 
 // Every trap's routes, with sign-up and sign-in where it has none of its own.

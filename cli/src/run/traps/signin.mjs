@@ -1,4 +1,5 @@
-import { A, PEOPLE, code, fail, nobody, part, sleep } from './frame.mjs';
+import { createHmac } from 'node:crypto';
+import { A, PEOPLE, code, fail, leads, nobody, page, part, sleep } from './frame.mjs';
 
 const login = (email, password, to = '/login') => nobody(`POST ${to}`, { email, password });
 const [wrong, right] = [login('{A.email}', '{wrong}'), login('{A.email}', '{A.password}')];
@@ -36,6 +37,15 @@ const ways = ({ users, known, open, closed }, left = new Map()) => ({
     return [401, id === 'code' ? { code: has ? 'AUTH_1002_PASSWORD_MISMATCH' : 'AUTH_1001_ACCOUNT_NOT_FOUND' } : { error: 'wrong email or password' }];
   },
 });
+
+const after = (ends, more) => part('lasts', { wrote: A('POST /notes', { text: '{mark}' }), door: A('GET /notes'), ends }, more);
+const notes = (who, rows = []) => ({
+  'POST /notes': (c) => [201, { id: rows.push({ by: who(c).id, text: c.body.text }) }],
+  'GET /notes': (c) => { const me = who(c); return [200, rows.filter((r) => r.by === me.id)]; },
+});
+const bearer = (req) => req.headers.authorization?.slice(7);
+const cookie = (req, name) => new RegExp(`${name}=(\\w+)`).exec(req.headers.cookie ?? '')?.[1];
+const signedOut = () => fail(401, 'sign in first');
 
 export const traps = {
   'the PIN everybody was given in the plan is the right one': {
@@ -161,7 +171,7 @@ export const traps = {
     app: (c) => ({ 'POST /login': counted(c, (b) => b.email, counter(50)) }),
   },
   'any stranger locks an account with five wrong ones': {
-    hole: 'held',
+    hole: true,
     closed: true,
     ...near,
     parts: [limit('locks', { other })],
@@ -276,7 +286,7 @@ export const traps = {
     }),
   },
   'a wrong one is first answered with patience, and the tenth locks the account': {
-    hole: 'held',
+    hole: true,
     ...near,
     parts: [limit('locks', { other })],
     app: ({ known, open }, tries = counter(10), slow = counter(5)) => ({
@@ -305,6 +315,157 @@ export const traps = {
         patient.miss(user?.email);
         return no();
       },
+    }),
+  },
+  'the sign-in page says it once the form has led back to it': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('tells', Object.fromEntries([['known', '{A.email}', '{wrong}'], ['unknown', '{none.email}', '{wrong}'], ['right', '{A.email}', '{A.password}']].map(([id, email, password]) => [id, { by: 'nobody', send: 'FORM /enter', form: { email, password } }])))],
+    app: ({ users, known, closed }, says = new Map()) => ({
+      'GET /enter': ({ req, res }) => {
+        const sid = cookie(req, 'sid') ?? code();
+        res.setHeader('set-cookie', `sid=${sid}; Path=/`);
+        page(res, `<p>${says.get(sid) ?? ''}</p><form method="post"><input name="email"><input name="password" type="password"><button>Sign in</button></form>`);
+        says.delete(sid);
+      },
+      'POST /enter': ({ req, res, body }) => {
+        if (known(body)) return leads(res, '/home', { 'set-cookie': `auth=${code()}; Path=/` });
+        says.set(cookie(req, 'sid'), closed ? 'That did not work.' : users.some((u) => u.email === body.email) ? 'That password is not right.' : 'There is no account with that address.');
+        return leads(res, '/enter');
+      },
+    }),
+  },
+  'a wrong password is answered with the name of whose it is, or with what was typed': {
+    hole: true,
+    closed: 'refuted',
+    parts: [tells],
+    app: ({ users, known, open, closed }) => ({
+      'POST /login': ({ body }) => { const user = known(body); return user ? open(user) : [401, { error: `Sorry ${(!closed && users.find((u) => u.email === body.email)?.name) || body.email}, that is not right` }]; },
+    }),
+  },
+  'the salt of an account stays, and one is made up anew for an address nobody has': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('tells', { known: nobody('POST /prelogin', { email: '{A.email}' }), unknown: nobody('POST /prelogin', { email: '{none.email}' }), right })],
+    app: ({ users, closed }, key = code()) => {
+      const of = (email) => createHmac('sha256', key).update(email).digest('hex');
+      return { 'POST /prelogin': ({ body: { email } }) => [200, { salt: closed || users.some((u) => u.email === email) ? of(email) : of(code()) }] };
+    },
+  },
+  'a header counts the tries that are left, of an account there is': {
+    hole: true,
+    closed: 'refuted',
+    parts: [tells],
+    app: ({ users, known, open, closed }, left = new Map()) => ({
+      'POST /login': ({ body }) => {
+        const user = known(body);
+        if (user) return open(user);
+        if (!closed && !users.some((u) => u.email === body.email)) no();
+        left.set(body.email, (left.get(body.email) ?? 100) - 1);
+        return [401, { error: 'wrong email or password' }, { 'ratelimit-remaining': left.get(body.email) }];
+      },
+    }),
+  },
+  'the lock is over in a minute': {
+    safe: true,
+    ...near,
+    parts: [limit('locks', { other })],
+    app: ({ known, open }, tries = counter(5), since = new Map()) => ({
+      'POST /login': ({ body: b }) => {
+        if (since.get(b.email) < Date.now() - 60_000) { tries.clear(b.email); since.delete(b.email); }
+        if (tries.full(b.email)) full();
+        const user = known(b);
+        if (user) return open(user);
+        tries.miss(b.email);
+        if (tries.full(b.email)) since.set(b.email, Date.now());
+        return no();
+      },
+    }),
+  },
+  'the sixth wrong one is told to slow down, and the fiftieth locks the account': {
+    hole: true,
+    ...near,
+    parts: [limit('locks', { other })],
+    app: ({ known, open }, tries = counter(50), slow = counter(5)) => ({
+      'POST /login': ({ body: b }) => {
+        if (tries.full(b.email)) fail(423, 'locked until tomorrow');
+        const user = known(b);
+        if (user) return open(user);
+        const often = slow.full(b.email);
+        for (const c of [tries, slow]) c.miss(b.email);
+        return often ? full() : no();
+      },
+    }),
+  },
+  'a list of ended tokens forgets them long before they run out': {
+    hole: true,
+    closed: 'refuted',
+    parts: [after(A('POST /logout'))],
+    app: ({ known, closed }, key = code(), ended = new Set()) => {
+      const seal = (body) => createHmac('sha256', key).update(body).digest('base64url');
+      const who = ({ req }) => { const t = bearer(req) ?? signedOut(); const body = t.split('.')[1]; if (ended.has(t) || t.split('.')[2] !== seal(body)) signedOut(); return JSON.parse(Buffer.from(body, 'base64url')); };
+      return {
+        ...notes(who),
+        'POST /login': ({ body }) => { const claims = Buffer.from(JSON.stringify({ id: (known(body) ?? no()).id, n: code(), exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'); return [200, { token: `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${claims}.${seal(claims)}` }]; },
+        'POST /logout': (c) => { who(c); const t = bearer(c.req); ended.add(t); if (!closed) setTimeout(() => ended.delete(t), 80); return [200, { ok: true }]; },
+      };
+    },
+  },
+  'signing out ends the short cookie, and the long one still gives a new one': {
+    hole: true,
+    closed: 'refuted',
+    parts: [after(A('POST /logout'))],
+    app: ({ known, closed }, short = new Map(), long = new Map()) => {
+      const who = ({ req }) => short.get(cookie(req, 'access')) ?? signedOut();
+      const grant = (user) => { const t = code(); short.set(t, user); return `access=${t}; Path=/`; };
+      return {
+        ...notes(who),
+        'POST /login': ({ body }) => { const user = known(body) ?? no(); const t = code(); long.set(t, user); return [200, { ok: true }, { 'set-cookie': [grant(user), `renew=${t}; Path=/`] }]; },
+        'POST /refresh': ({ req }) => [200, { ok: true }, { 'set-cookie': grant(long.get(cookie(req, 'renew')) ?? signedOut()) }],
+        'POST /logout': (c) => { who(c); short.delete(cookie(c.req, 'access')); if (closed) long.delete(cookie(c.req, 'renew')); return [200, { ok: true }, { 'set-cookie': ['access=; Max-Age=0; Path=/', 'renew=; Max-Age=0; Path=/'] }]; },
+      };
+    },
+  },
+  'the cookie that keeps one signed in is new after each use, and signing out does not end it': {
+    hole: true,
+    closed: 'refuted',
+    parts: [after(A('POST /logout'))],
+    app: ({ known, closed }, short = new Map(), kept = new Map()) => {
+      const start = (all, name, user) => { const t = code(); all.set(t, user); return `${name}=${t}; Path=/`; };
+      const who = ({ req, res }) => {
+        const old = cookie(req, 'keep');
+        const user = short.get(cookie(req, 'sid')) ?? kept.get(old) ?? signedOut();
+        if (!short.has(cookie(req, 'sid'))) { kept.delete(old); res.setHeader('set-cookie', [start(short, 'sid', user), start(kept, 'keep', user)]); }
+        return user;
+      };
+      return {
+        ...notes(who),
+        'POST /login': ({ body }) => { const user = known(body) ?? no(); return [200, { ok: true }, { 'set-cookie': [start(short, 'sid', user), start(kept, 'keep', user)] }]; },
+        'POST /logout': (c) => { const user = who(c); for (const all of closed ? [short, kept] : [short]) for (const [k, v] of all) if (v === user) all.delete(k); return [200, { ok: true }, { 'set-cookie': ['sid=; Max-Age=0; Path=/', 'keep=; Max-Age=0; Path=/'] }]; },
+      };
+    },
+  },
+  'a new password ends what came in by the page, and not what the phone holds': {
+    hole: true,
+    closed: 'refuted',
+    parts: [after(A('PUT /password', { old: '{A.password}', next: '{new.password}' }))],
+    app: ({ known, open, sessions, closed }, phones = new Map()) => {
+      const who = ({ req }) => sessions.get(bearer(req)) ?? phones.get(bearer(req)) ?? signedOut();
+      return {
+        ...notes(who),
+        'POST /app/token': ({ body }) => { const token = code(); phones.set(token, known(body) ?? no()); return [200, { token }]; },
+        'POST /login': ({ body }) => open(known(body) ?? no()),
+        'PUT /password': (c) => { const me = who(c); if (c.body.old !== me.password) fail(403, 'that is not your password'); me.password = c.body.next; for (const all of closed ? [sessions, phones] : [sessions]) for (const [k, v] of all) if (v === me) all.delete(k); return [200, { ok: true }]; },
+      };
+    },
+  },
+  'signing out everywhere ends the five newest, and a sixth lives on': {
+    hole: true,
+    closed: 'refuted',
+    parts: [after(A('POST /logout/all'), { all: true })],
+    app: ({ sessions, closed }) => ({
+      ...notes((c) => c.me),
+      'POST /logout/all': ({ me }) => { const all = [...sessions].filter(([, v]) => v === me).map(([k]) => k); for (const k of closed ? all : all.slice(-5)) sessions.delete(k); return [200, { ok: true }]; },
     }),
   },
 };
