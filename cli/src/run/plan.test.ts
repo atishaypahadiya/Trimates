@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Held } from './full-strength.js';
+import { type Held, heldBack } from './full-strength.js';
 import { checkedPlans, type Plan, readPlans } from './plan.js';
 
 const ROUTES = ['POST /notes', 'GET /notes', 'GET /notes/:id', 'POST /login'];
@@ -103,5 +103,18 @@ describe('what the copy showed of a claim', () => {
     const { good, refused } = await checkedPlans([READS, { ...LIMIT, id: 'c7' }, { ...LIMIT, headers: {} }, 'x'], ROUTES);
     expect(good).toEqual([READS]);
     expect(refused).toEqual([{ id: 'c7', why: 'another plan has the same id' }, { id: 'c8', why: expect.stringContaining('headers') }, { why: expect.any(String) }]);
+  });
+  it('takes what a page says for shown, but not from a developer’s server, nor where the code asks for the mode', async () => {
+    const page: Plan = { id: 'p9', claim: 'a page', parts: [{ kind: 'shows', steps: [{ id: 'x', by: 'nobody', send: 'GET /notes' }], ask: { step: 'x', lacks: 'deny', header: 'x-frame-options' } }] };
+    const said = async (code: string, dev: boolean, status = 200) => {
+      const app = files({ 'server.js': code });
+      const text = vm('p9', { state: 'seen', facts: { status, by: 'nobody', shown: true, twice: true }, sent: [{ id: 'x' }] });
+      return (await readPlans(text, { plans: [page], routes: ['GET /notes'], held: heldBack(app, [], false, dev), files: app, say: (x) => x }))[0]!.state;
+    };
+    const plain = "const app = require('express')(); app.get('/notes', (q, s) => s.json([])); app.listen(1);";
+    expect(await said(plain, false)).toBe('shown');
+    expect(await said(plain, true)).toBe('seen');
+    expect(await said(plain, false, 500)).toBe('seen');
+    expect(await said(`${plain} if (process.env.NODE_ENV === 'production') app.use((q, s, next) => next());`, false)).toBe('seen');
   });
 });

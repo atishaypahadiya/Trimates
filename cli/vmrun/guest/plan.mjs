@@ -1136,8 +1136,8 @@ const JUDGE = {
       return all;
     };
     const finds = (re, x) => texts(x).some((t) => re.test(t));
-    // What a page of the app's own answers twice alike is so of the copy, when that runs as the app is run.
-    const twice = async (has) => { if (!copy.production || !s.send.startsWith('GET ')) return {}; const x = await go(s); return x.status === r.status && has(x) ? { shown: true } : {}; };
+    // What a page of the app's own answers twice alike is so of the copy. Whether that runs as the app is run, the Mac knows.
+    const twice = async (has) => { if (!s.send.startsWith('GET ')) return {}; const x = await go(s); return x.status === r.status && has(x) ? { shown: true, twice: true } : {}; };
     // Put there by an earlier step or at a sign-up, and not by the request that is looked at.
     const planted = (words_) => words_.length > 0 && words_.every((w) => ![...uses(s)].some((u) => String(words.get(u)).includes(String(words.get(w)))) && (/^[AB]\./.test(w) || part.steps.some((x) => x !== s && x.by !== 'nobody' && uses(x).has(w))));
     const absent = () => {

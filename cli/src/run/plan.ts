@@ -251,7 +251,7 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (state === 'seen' && record(r.facts).shown !== true) return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
       if (state === 'refuted' && part.kind === 'breaks' && putsOff(c.files, num(record(r.facts).status) < 400 ? undefined : route(part.ask.odd))) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
       const happened = state !== 'refuted';
-      const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
+      const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : record(r.facts).twice === true ? (num(record(r.facts).status) >= 500 ? 'error-detail' : 'plan-page') : 'plan';
       // How the people came to be is on the way too.
       const entered = [...how, ...(went ?? [])].map(name);
       // Where the VM does not say it, any route may have made them.
