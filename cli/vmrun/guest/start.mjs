@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hider, plainWords, valuesIn } from './hide.mjs';
+import { ANSI, errorLine, lastLines, logLines, ownLine, printable } from './reasons.mjs';
 
 const APP_USER = 'app';
 const UNIT = 'trimates-app';
@@ -24,6 +25,8 @@ const MOST_TRIES = 10;
 const BESIDE_MS = 60_000;
 const REQUEST_MS = 30_000;
 const STEP_MS = 300_000;
+// What of the steps before the app is sent: the Mac reads five in all (readStart in src/run/vm.ts).
+const MOST_BEFORE = 4;
 // Node's inspector, which a dev server can open beside the app: never the app.
 const NOT_APP = new Set([9229, 9230]);
 const NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -34,7 +37,6 @@ export const MYSQL_URL = 'mysql://app:app@127.0.0.1:3306/app';
 export const REDIS_URL = 'redis://127.0.0.1:6379';
 export const MONGO_URL = 'mongodb://127.0.0.1:27017/app';
 
-const printable = (s) => String(s).replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const MAX_NEED = 2400;
 // What the VM sends of each need. Never cut: a value cut in two is no longer one the Mac would know, were one left.
@@ -191,37 +193,9 @@ const wantsSaid = (list) => {
   return `it wants ${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}`;
 };
 
-// What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
-// A terminal's colour codes, taken out before a line is read: wrangler writes "\x1b[41;97mERROR", and with
-// only the escape made a space, ERROR has no word boundary to be found at.
-const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g;
-// A logger's JSON line is read for its message alone, an error's first.
-const messageIn = (l) => {
-  if (!/^\s*\{.*\}\s*$/.test(l)) return l;
-  try {
-    const x = JSON.parse(l);
-    const m = x.err?.message ?? x.error?.message ?? x.msg ?? x.message;
-    if (typeof m !== 'string' || !m) return l;
-    return (x.level >= 50 || /^(?:error|fatal)$/i.test(x.level)) && !/\berror\b/i.test(m) ? `Error: ${m}` : m;
-  } catch {
-    return l;
-  }
-};
-const logLines = (log) => log.split('\n').map(messageIn).map((l) => printable(l.replace(ANSI, ''))).filter((l) => l && l.length <= 2000);
-// systemd's own lines about the unit say only that it stopped, never why. Nor do a package manager's own lines
-// about the script it ran: the app's line is the one before them.
-const WRAPPER = /ELIFECYCLE|Command failed with exit code|^npm error (?:code|path|command|workdir|A complete log)|^npm ERR! |^error Command failed|YN0000: |all goroutines are asleep|The Workers runtime failed to start\. /;
-// Where in the code it stopped, and the brackets of a list: neither says why.
-const NO_REASON = /^at .{1,1000}(?::\d+:\d+\)?|<anonymous>\)?|native code\)?)$|^Node\.js v\d|^[\s[\](){},;^~]*$/;
-const ownLine = (l) => !NO_REASON.test(l) && !l.startsWith('trimates-app.service: ') && !/^Started trimates-app\.service\b/.test(l) && !/^npm (?:error|ERR!)/.test(l) && !WRAPPER.test(l);
-
 // Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
-// The app's own last line, for when its log says nothing plain, so the person reads its words.
-export function lastFrom(log, hide = plainWords) {
-  const last = logLines(log).filter(ownLine).at(-1);
-  return last && hide(last);
-}
-
+// What the app needed, in one line a person can act on, from its log; undefined when the log says nothing plain.
+// Every line of the log that is sent goes through hide first, whole, so no value is cut before it is looked for.
 export function needFrom(log, services, hide = plainWords) {
   const lines = logLines(log);
   const has = (re) => lines.find((l) => re.test(l));
@@ -249,7 +223,7 @@ export function needFrom(log, services, hide = plainWords) {
     const before = lines.slice(0, lines.indexOf(failed)).filter(ownLine).at(-1);
     return `a request it sent while starting failed, and the VM is cut off from the internet once the app runs${before ? `; the line before says "${hide(before)}"` : ''}`;
   }
-  const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
+  const err = errorLine(lines);
   return err && hide(err);
 }
 
@@ -460,12 +434,31 @@ export function devVars(dir, env, run = runAs) {
   return run('runuser', ['-u', APP_USER, '--', 'sh', '-c', 'umask 077 && cd -- "$1" && rm -f .dev.vars && cat > .dev.vars', 'sh', dir], text).status === 0;
 }
 
+const NOTHING_MORE = 'and Trimates does not know more';
+const shownLast = (last) => `the last it printed was "${last}"`;
+// Why a try ended without the app up, in one line a person can act on.
+export function stoppedSaid(result, log, services, hide = plainWords, known = undefined) {
+  const said = known ?? needFrom(log, services, hide);
+  const last = lastLines(logLines(log), hide);
+  const with_ = (s) => (said ? `${s}: ${said}` : last ? `${s}; ${shownLast(last)}` : s);
+  if (result.state === 'failing') return with_(`it started on port ${result.at.port} but answered every request with ${result.status}`);
+  if (result.state === 'silent') return with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`);
+  if (result.state === 'not-listening') return with_(`it ran for ${WAIT_MS / 1000} s without listening on any port${/\b[Ww]atching for (?:file )?changes\b/.test(log) ? ', and only waits for files to change' : ''}`);
+  return said ?? (last ? `it stopped before it listened on any port; ${shownLast(last)}, ${NOTHING_MORE}` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why');
+}
+
+// A value Trimates made up is no secret, and a reason that turns on one is Trimates' doing, so it is named for what it is.
+export const namingMadeUp = (env, hide) => {
+  const made = Object.entries(env).filter(([, v]) => /^trimates-made-up-.{4,}/.test(v)).sort(([, a], [, b]) => b.length - a.length);
+  return (line) => hide(made.reduce((l, [n, v]) => l.split(v).join(`the value Trimates made up for ${n}`), line));
+};
+
 function steps(recipe, dir, env, needs, kind, hide) {
   for (const command of recipe[kind] ?? []) {
     const r = asApp(dir, env, command);
     if (r.status !== 0) {
-      const out = r.stderr || r.stdout || '';
-      const said = needFrom(out, recipe.services ?? [], hide) ?? lastFrom(out, hide) ?? `exit ${r.status}`;
+      const outs = [r.stderr, r.stdout].filter(Boolean);
+      const said = outs.map((o) => needFrom(o, recipe.services ?? [], hide)).find(Boolean) ?? outs.map((o) => lastLines(logLines(o), hide)).find(Boolean) ?? `exit ${r.status}`;
       needs.push(`${kind === 'migrate' ? 'a migration' : 'the seed'} (${cut(command, 60)}) failed: ${said}`);
     }
   }
@@ -687,19 +680,14 @@ export async function main(recipePath, resultPath, secretsPath) {
     return answer(recipe);
   }, journal);
   if (result.state !== 'up') {
-    const said = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout) ?? needFrom(log, recipe.services ?? [], hide);
-    const with_ = (s) => (said ? `${s}: ${said}` : s);
-    const need =
-      result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)
-      : result.state === 'silent' ? with_(`it listened on port ${result.at.port} but answered no request within ${REQUEST_MS / 1000} s`)
-      : result.state === 'not-listening' ? with_(`it ran for ${WAIT_MS / 1000} s without listening on any port`)
-      : (said ?? (lastFrom(log, hide) ? `it stopped before it listened on any port; its last line was "${lastFrom(log, hide)}", and Trimates does not know more` : 'it stopped before it listened on any port and printed nothing, so Trimates does not know why'));
-    needs.unshift(need);
+    const unserved = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout);
+    // Last, after what failed before the app was started: the first thing that failed is said first, on the Mac too.
+    needs.splice(MOST_BEFORE, Infinity, stoppedSaid(result, log, recipe.services ?? [], namingMadeUp(appEnv(recipe, added), hide), unserved));
   }
   const up = result.state === 'up';
   if (result.alone) {
     const said = needFrom(log, recipe.services ?? [], hide);
-    needs.unshift(`only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
+    needs.splice(MOST_BEFORE, Infinity, `only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
   }
   writeFileSync(resultPath, JSON.stringify({
     ready: up,
