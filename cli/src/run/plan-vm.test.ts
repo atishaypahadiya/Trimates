@@ -102,6 +102,23 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
 }
 
+describe('a value kept from an answer', () => {
+  const pass = async (token: string) => {
+    const app = await listen((q, s, b) => s.writeHead(q.url === '/login' || b.token === token ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(q.url === '/login' ? { token } : {})));
+    const part = { kind: 'shows', steps: [{ id: 'login', by: 'nobody', send: 'POST /login', json: {}, keep: { rt: '/token' } }, { id: 'uses', by: 'nobody', send: 'POST /notes', json: { token: '{rt}' } }], ask: { step: 'uses', status: 200 } };
+    expect(checkPlan(plan(part), ROUTES)).toBeUndefined();
+    return (await runPlans([plan(part)], copyOf({ url: app.url, people: {}, watchMs: 100, downMs: 100, procs: () => ['1:1'] })))[0].parts[0] as Seen;
+  };
+
+  it('may be a signed token, which is long', async () => {
+    expect(await pass(`eyJh.${'x'.repeat(900)}.sig`)).toMatchObject({ state: 'seen' });
+  });
+
+  it('and one too long to be a token is said to be that', async () => {
+    expect(await pass('x'.repeat(9000))).toMatchObject({ state: 'none', why: expect.stringContaining('too long') });
+  });
+});
+
 describe('an address written in an unusual way', () => {
   it('two slashes alone may end an app that reads them as an address, and go to no other host', async () => {
     const part = { kind: 'breaks', steps: [{ id: 'plain', by: 'nobody', send: 'GET /' }, { id: 'odd', by: 'nobody', send: 'GET //' }, { id: 'still', by: 'nobody', send: 'GET /' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };

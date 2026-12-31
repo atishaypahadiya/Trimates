@@ -19,7 +19,7 @@ import { checkRestart, isRestart, JUDGE as RESTARTS, KINDS as RESTART_KINDS, res
 import { checkHears, checkSocketStep, hears, onSocket, socketsOf } from './socket.mjs';
 import { checkConfirm, checkMail, LINK, mailbox, mailKept, mailWords, withMail } from './mail.mjs';
 
-export const LIMITS = { plans: 12, parts: 4, steps: 8, files: 3, requests: 120, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, restartMs: 4 * 60_000, allMs: 8 * 60_000 };
+export const LIMITS = { plans: 12, parts: 4, steps: 8, files: 3, requests: 120, repeats: 40, kept: 8192, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, restartMs: 4 * 60_000, allMs: 8 * 60_000 };
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const WHO = new Set(['nobody', 'A', 'B', 'owner']);
 const ID = /^[a-z][a-z0-9]{0,19}$/;
@@ -494,7 +494,7 @@ async function runPart(part, copy, restart) {
     took ||= ok(r) && mailWords(step).length > 0;
     if (signedIn(r)) for (const w of ['A', 'B']) if (text(step).includes(`{${w}.password}`)) { const k = step.send + step.by + w; copy.ins.set(k, (copy.ins.get(k) ?? 0) + 1); }
     wrote.push({ id: step.id, as, send: step.send, status: r.status });
-    for (const [k, where] of Object.entries(step.keep ?? {})) { const v = at(json(r), where); if (typeof v === 'string' ? v.length > 0 && v.length <= 200 : Number.isFinite(v)) words.set(k, v); }
+    for (const [k, where] of Object.entries(step.keep ?? {})) { const v = at(json(r), where); if (String(v ?? '').length > LIMITS.kept) none('control-failed', `what {${k}} was to keep is too long`); if (typeof v === 'string' ? v.length > 0 : Number.isFinite(v)) words.set(k, v); }
     return r;
   };
   const has = (r, w) => r.text.includes(String(words.get(w)));
