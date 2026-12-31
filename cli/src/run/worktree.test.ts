@@ -797,6 +797,18 @@ describe('fixing in a run’s checkout', () => {
   };
   const logOf = (wt: RunWorktree) => git(wt.path, 'log', '--format=%an <%ae> %s', '-3');
 
+  it.each(['trimates.lock.json', 'apps/web/trimates.lock.json', 'Trimates.Lock.json'])('commits no attempt that writes or takes away %s, which Trimates alone writes', async (path) => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    mkdirSync(dirname(join(wt.path, path)), { recursive: true });
+    writeFileSync(join(wt.path, path), '{}');
+    expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: `${path} is written by Trimates alone` });
+    git(wt.path, 'add', '--all');
+    git(wt.path, 'commit', '-qm', 'as if it had been there');
+    rmSync(join(wt.path, path));
+    expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: `${path} is written by Trimates alone` });
+  });
+
   it('commits what changed under the person’s own name, with no hook and no signing, and says when nothing did', async () => {
     const { dir, head, mark } = fixRepo();
     const hooks = join(dir, 'hooks');

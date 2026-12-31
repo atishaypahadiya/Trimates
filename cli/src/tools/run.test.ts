@@ -1573,6 +1573,17 @@ describe('start_run on a repository with two apps', () => {
     expect(web.fix).toMatchObject({ state: 'open', reason: expect.stringContaining('Trimates can’t tell that the VM started apps/web') });
   });
 
+  it('locks the fixes of several apps in one file, each in the commit of its own fix', async () => {
+    const { ctx, project, home } = twoApps({ fixes: { 'csp-missing': [{ file: 'apps/api/server.js', text: `${SERVER}// Content-Security-Policy\n` }], nosniff: [{ file: 'apps/web/server.js', text: `${SERVER}// X-Content-Type-Options\n` }] } }, { kerckhoffs: { report: report1([API[0]!, ...WEB]), exit: 1, then: { file: 'apps/web/server.js', has: 'X-Content-Type-Options', report: report1([]) } } });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
+    const locked = (ref: string) => (JSON.parse(git(project, 'show', `${ref}:trimates.lock.json`)) as { read: { check: string }[] }).read.map((l) => l.check);
+    const held = rec.changes!.filter((c) => c.held);
+    expect(held.map((c) => [c.mends[0]!.app, c.lock])).toEqual([['apps/api', { read: true }], ['apps/web', { read: true }]]);
+    expect(held.map((c) => locked(c.commit!))).toEqual([['csp-missing'], ['csp-missing', 'nosniff']]);
+    expect(rec.fixHead).toBe(git(project, 'rev-parse', outcome.run!.plan.parts[0]!.branch!));
+  });
+
   it('fixes each app on top of the last one’s fixes, reproves each in its own VM, and puts them all on one branch', async () => {
     const fix = (file: string, mark: string) => [{ file, text: `${SERVER}// ${mark}\n` }];
     const { ctx, vms, project, head } = twoApps({ fixes: { 'csp-missing': fix('apps/api/server.js', 'Content-Security-Policy'), 'error-detail': [{ file: 'apps/api/server.js', text: `${SERVER}// Content-Security-Policy catch\n` }], nosniff: fix('apps/web/server.js', 'X-Content-Type-Options') } });

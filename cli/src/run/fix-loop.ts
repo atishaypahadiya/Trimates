@@ -73,7 +73,7 @@ export const RETRY = {
   apart: 'its change no longer applied once another attempt was taken out',
   unproved: 'it could not be reproved',
   broken: (why: string) => `it broke the app: ${why}. Keep every route answering an ordinary request as it did before`,
-  refused: 'Trimates did not commit it: links, nested repositories, files named as credentials and changes to .gitattributes or .gitmodules are never committed',
+  refused: 'Trimates did not commit it: links, nested repositories, files named as credentials and changes to .gitattributes, .gitmodules or trimates.lock.json are never committed',
   failed: 'the agent stopped with an error',
   nothing: 'the agent changed nothing',
 } as const;

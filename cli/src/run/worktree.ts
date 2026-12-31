@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { secretName } from '../tools/paths.js';
 import { gitEnv, KILL_GRACE_MS, killGroup, partialCloneNote } from '../tools/shell.js';
+import { LOCK_FILE } from './lock.js';
 import { probeRepo } from './repo.js';
 import type { RunWorktree } from './types.js';
 
@@ -438,7 +439,9 @@ export async function commitRunWorktree(wt: RunWorktree, base: string, message: 
   if (staged.stopped) return { error: staged.stopped };
   if (staged.code !== 0) return { error: `git could not list the change: ${firstLine(staged.stderr)}` };
   if (!staged.stdout) return { unchanged: true };
-  const inIndex = await strayInIndex(wt, base, options);
+  // Only Trimates writes it, once the lock was seen to catch: an attempt that could would lock what nobody tried, or unlock.
+  const lock = staged.stdout.split('\0').find((f) => f.split('/').at(-1)!.toLowerCase() === LOCK_FILE);
+  const inIndex = lock !== undefined ? `${lock} is written by Trimates alone` : await strayInIndex(wt, base, options);
   if (inIndex) {
     await inCheckout(wt, ['reset', '--quiet', '--', '.'], options);
     return { error: inIndex };
