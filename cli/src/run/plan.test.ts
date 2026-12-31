@@ -17,19 +17,21 @@ const READS: Plan = {
   }],
 };
 const login = (id: string, password: string) => ({ id, by: 'nobody' as const, send: 'POST /login', json: { email: '{A.email}', password } });
-const LIMIT: Plan = { id: 'c8', claim: 'x', parts: [{ kind: 'limit', steps: [login('wrong', '{wrong}'), login('right', '{A.password}')], ask: { wrong: 'wrong', right: 'right', times: 30, want: 'none' } }] };
+const LIMIT: Plan = { id: 'c8', claim: 'x', parts: [{ kind: 'limit', steps: [login('wrong', '{wrong}'), login('right', '{A.password}')], ask: { wrong: 'wrong', right: 'right', want: 'none' } }] };
 const files = (all: Record<string, string>) => ({ files: Object.keys(all), read: (f: string) => all[f] });
 const free: Held = () => undefined;
 const vm = (id: string, ...parts: object[]) => JSON.stringify({ format: 'trimates-plans/1', plans: [{ id, parts: parts.map((p) => ({ sent: READS.parts[0]!.steps.map((s) => ({ id: s.id })), ...p })) }] });
 const read = (plan: Plan, part: object, more: Partial<Parameters<typeof readPlans>[1]> = {}) => readPlans(vm(plan.id, part), { plans: [plan], routes: ROUTES, held: free, files: files({ 'server.js': 'app.listen(1)' }), say: (s) => s, ...more }).then((r) => r[0]!);
 
 const HELD = { state: 'held', facts: { how: 'read', line: true, status: 200, open: false } };
+const ONLY_LIST = { state: 'seen', facts: { how: 'read', line: false, list: true, status: 200, open: false } };
 
 describe('what the copy showed of a claim', () => {
   it('is said in Trimates’ own words, by the app’s own routes', async () => {
     const r = await read(READS, HELD);
     expect(r).toMatchObject({ id: 'c7', state: 'held' });
-    expect(r.parts[0]).toEqual({ state: 'held', said: 'a second account read what the first account had written, on GET /notes/:id; GET /notes does not show it to them', routes: ['POST /notes', 'GET /notes/:id', 'GET /notes'] });
+    expect(r.parts[0]).toEqual({ state: 'held', said: 'a second account read what the first account had written, on GET /notes/:id; GET /notes/:id is shut to them', routes: ['POST /notes', 'GET /notes/:id', 'GET /notes'] });
+    expect((await read(READS, ONLY_LIST)).parts[0]!.said).toMatch(/GET \/notes does not show it to them, and nothing else says that they should not$/);
     expect(r.claim).not.toContain('\n');
   });
 
@@ -40,8 +42,8 @@ describe('what the copy showed of a claim', () => {
   });
 
   it('does not say nothing stops guessing where the code speaks of a limit', async () => {
-    const part = { state: 'held', facts: { times: 30, ms: 4000, status: 401 } };
-    expect((await read(LIMIT, part)).parts[0]).toMatchObject({ state: 'held', said: '30 wrong sign-ins in 4 s were each answered 401, and the right one then worked, on POST /login' });
+    const part = { state: 'seen', facts: { times: 40, ms: 4000, status: 401 } };
+    expect((await read(LIMIT, part)).parts[0]).toMatchObject({ state: 'seen', said: '40 wrong sign-ins in 4 s were each answered 401, and the right one then worked, on POST /login; whether more would be stopped is not known' });
     expect((await read(LIMIT, part, { files: files({ 'a.js': 'x\nif (process.env.LIMIT) app.use(rateLimit())' }) })).parts[0]).toMatchObject({ state: 'seen', said: expect.stringContaining('a.js:2') });
   });
 

@@ -28,11 +28,11 @@ async function listen(answer: (q: IncomingMessage, s: ServerResponse, body: Reco
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, got, server };
 }
 
-const ROUTES = ['POST /login', 'POST /register', 'POST /notes', 'GET /notes', 'GET /notes/:id', 'PATCH /notes/:id', 'DELETE /notes/:id', 'GET /me', 'PATCH /me', 'GET /admin', 'GET /seller'];
+const ROUTES = ['POST /login', 'POST /register', 'POST /notes', 'GET /notes', 'GET /notes/:id', 'PATCH /notes/:id', 'DELETE /notes/:id', 'GET /notes/:id/export', 'GET /me', 'PATCH /me', 'GET /admin', 'GET /seller'];
 const PEOPLE = { signUp: { send: 'POST /register', json: { email: '{me.email}', password: '{me.password}' } }, signIn: { send: 'POST /login', json: { email: '{me.email}', password: '{me.password}' } } };
 
 // Notes with accounts. Each switch turns off one thing a safe app does.
-type Holes = { read?: boolean; change?: boolean; shared?: boolean; tells?: boolean; noLimit?: boolean; crash?: boolean; hash?: boolean; field?: boolean; address?: boolean; broken?: boolean; open?: boolean; again?: boolean; stack?: boolean; roles?: boolean };
+type Holes = { read?: boolean; change?: boolean; shared?: boolean; tells?: boolean; noLimit?: boolean; crash?: boolean; hash?: boolean; field?: boolean; address?: boolean; broken?: boolean; open?: boolean; under?: boolean; again?: boolean; stack?: boolean; roles?: boolean };
 async function notes(holes: Holes = {}) {
   const users = new Map<string, string>();
   const rows: { id: number; by: string; text: string }[] = [];
@@ -66,6 +66,7 @@ async function notes(holes: Holes = {}) {
     }
     if (path === '/notes') return say(200, rows.filter((r) => holes.shared || r.by === me));
     const row = rows.find((r) => String(r.id) === path!.split('/')[2]);
+    if (row && path!.endsWith('/export')) return say(row.by === me || holes.under ? 200 : 403, row);
     if (!row || holes.broken) return say(holes.broken && row?.by !== me ? 500 : row ? 200 : 404, row);
     const reads = q.method === 'GET';
     if (row.by !== me && !holes.shared && !(reads ? holes.read : holes.change)) return say(404);
@@ -84,7 +85,8 @@ const READS: Part = { kind: 'reaches', steps: [made, own, { id: 'other', by: 'B'
 const CHANGES: Part = { kind: 'reaches', steps: [made, own, { id: 'other', by: 'B', send: 'PATCH /notes/{note}', json: { text: '{mark2}' } }, list], ask: { own: 'own', other: 'other', line: 'list' } };
 const signIn = (id: string, email: string, password: string) => ({ id, by: 'nobody', send: 'POST /login', json: { email, password } });
 const TELLS: Part = { kind: 'tells', steps: [signIn('known', '{A.email}', '{wrong}'), signIn('unknown', '{none.email}', '{wrong}'), signIn('right', '{A.email}', '{A.password}')], ask: { known: 'known', unknown: 'unknown', right: 'right' } };
-const LIMIT: Part = { kind: 'limit', steps: [signIn('wrong', '{A.email}', '{wrong}'), signIn('right', '{A.email}', '{A.password}')], ask: { wrong: 'wrong', right: 'right', times: 30, want: 'none' } };
+const LIMIT: Part = { kind: 'limit', steps: [signIn('wrong', '{A.email}', '{wrong}'), signIn('right', '{A.email}', '{A.password}')], ask: { wrong: 'wrong', right: 'right', want: 'none' } };
+const UNDER: Part = { kind: 'reaches', steps: [made, own, { id: 'other', by: 'B', send: 'GET /notes/{note}/export' }], ask: { own: 'own', other: 'other' } };
 const LOCKS: Part = { kind: 'limit', steps: [...LIMIT.steps, signIn('second', '{B.email}', '{B.password}')], ask: { ...LIMIT.ask, want: 'locks', other: 'second' } };
 const BREAKS: Part = { kind: 'breaks', steps: [{ ...made, id: 'plain' }, { id: 'odd', by: 'A', send: 'POST /notes', json: { text: { a: 1 } } }, { id: 'still', by: 'nobody', send: 'GET /' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };
 const SHOWS: Part = { kind: 'shows', steps: [{ id: 'me', by: 'A', send: 'GET /me' }], ask: { step: 'me', field: '/password' } };
@@ -95,7 +97,7 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   const p = plan(part);
   expect(checkPlan(p, ROUTES)).toBeUndefined();
   const people = await peopleOf(app.url, PEOPLE);
-  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 600, ...copy })))[0].parts[0];
+  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, second: '127.0.0.1', ...copy })))[0].parts[0];
 }
 
 describe('a plan a model wrote', () => {
@@ -166,8 +168,10 @@ describe('a plan a model wrote', () => {
 });
 
 describe('a claim tried on the copy', () => {
-  it('that another reads it: held on the hole, refuted where it is closed', async () => {
-    expect(await tried(READS, { read: true })).toMatchObject({ state: 'held', facts: { how: 'read', line: true } });
+  it('that another reads it: held where the app shuts the thing and not what lies under it, refuted where it is closed', async () => {
+    expect(await tried(UNDER, { under: true })).toMatchObject({ state: 'held', facts: { how: 'read', line: true } });
+    expect(await tried(UNDER)).toMatchObject({ state: 'refuted' });
+    expect(await tried(READS, { read: true })).toMatchObject({ state: 'seen', facts: { line: false, list: true } });
     expect(await tried(READS)).toMatchObject({ state: 'refuted' });
   });
   it('is no proof where everyone may read it', async () => {
@@ -184,8 +188,8 @@ describe('a claim tried on the copy', () => {
     expect(await tried(TELLS, { tells: true })).toMatchObject({ state: 'held', facts: { words: true } });
     expect(await tried(TELLS)).toMatchObject({ state: 'refuted' });
   });
-  it('that nothing stops thirty wrong passwords', async () => {
-    expect(await tried(LIMIT, { noLimit: true })).toMatchObject({ state: 'held', facts: { times: 30 } });
+  it('that nothing stopped forty wrong passwords: never a proof, since the next might be', async () => {
+    expect(await tried(LIMIT, { noLimit: true })).toMatchObject({ state: 'seen', facts: { times: 40 } });
     expect(await tried(LIMIT)).toMatchObject({ state: 'refuted', facts: { at: 11 } });
   });
   it('that anyone can lock an account, and not that the address was stopped', async () => {
@@ -200,7 +204,7 @@ describe('a claim tried on the copy', () => {
     const p = { ...plan(part), people: { ...PEOPLE, owner } };
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
-    expect((await runPlans([p], copyOf({ url: app.url, people })))[0].parts[0]).toMatchObject({ state: 'held' });
+    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1' })))[0].parts[0]).toMatchObject({ state: 'held' });
   });
   it('that one request ends the app', async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
@@ -208,6 +212,7 @@ describe('a claim tried on the copy', () => {
   });
   it('that an answer holds the password', async () => {
     expect(await tried(SHOWS, { hash: true })).toMatchObject({ state: 'held' });
+    expect(await tried({ ...SHOWS, ask: { step: 'me', pattern: 'hash' } }, { hash: true })).toMatchObject({ state: 'seen' });
     expect(await tried(SHOWS)).toMatchObject({ state: 'refuted' });
   });
   it('that an answer has a status, or a header', async () => {
@@ -222,19 +227,16 @@ describe('a claim tried on the copy', () => {
     expect(await tried(KEEPS)).toMatchObject({ state: 'refuted' });
   });
   it('is no proof where people without an account may read it', async () => {
-    expect(await tried(READS, { open: true })).toMatchObject({ state: 'seen', facts: { open: true, line: true } });
-  });
-  it('is no proof by an account of a seed’s, which may be the administrator', async () => {
-    expect(await tried(READS, { read: true }, {}, { way: 'seed' })).toMatchObject({ state: 'seen' });
+    expect(await tried(READS, { open: true })).toMatchObject({ state: 'seen', facts: { open: true, line: false } });
   });
   it('that an error says where it came from: a proof only where the copy runs as production does', async () => {
     const part: Part = { ...SHOWS, ask: { step: 'me', pattern: 'stack' } };
     expect(await tried(part, { stack: true })).toMatchObject({ state: 'seen' });
     expect(await tried(part, { stack: true }, { production: true })).toMatchObject({ state: 'held' });
   });
-  it('that anyone can make themselves administrator, and not that they may be a seller', async () => {
+  it('that doors open to a role one chose: no proof while it shows nothing of anybody else’s', async () => {
     const role = (to: string): Part => ({ kind: 'keeps', steps: [{ id: 'set', by: 'A', send: 'PATCH /me', json: { role: to } }, { id: 'me', by: 'A', send: 'GET /me' }, { id: 'door', by: 'A', send: `GET /${to}` }], ask: { read: 'me', at: '/role', want: to, opens: 'door' } });
-    expect(await tried(role('admin'), { roles: true })).toMatchObject({ state: 'held', facts: { opened: true } });
+    expect(await tried(role('admin'), { roles: true })).toMatchObject({ state: 'seen', facts: { opened: true } });
     expect(await tried(role('seller'), { roles: true })).toMatchObject({ state: 'seen', facts: { opened: true } });
   });
   it('that one request ends an app something starts again', async () => {

@@ -70,15 +70,15 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const did = f.how === 'change' ? ['changed', 'change'] : f.how === 'delete' ? ['deleted', 'delete'] : ['read', 'read'];
       const at = route(ask.other);
       if (!yes) return `${who} could not ${did[1]} what ${own} had written, on ${at} (${answered(f.status)}), and ${own} could`;
-      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.line !== true ? '; Trimates saw nothing that says they should not' : `; ${route(ask.line)} does not show it to them`;
+      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else' : ''} says that they should not` : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
       return `${who} ${did[0]} what ${own} had written, on ${at}${why}`;
     }
-    case 'tells': return yes ? `the answers for an account that exists and for one that does not differ${f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
+    case 'tells': return f.own === true ? `the answers for two addresses differ, but not by whether someone has an account with them, on ${route(ask.known)}` : yes ? `the answers for an account that exists and for one that does not differ${f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
     case 'limit': {
       const sent = `${num(f.times)} wrong sign-ins in ${seconds(f.ms)} s`;
-      if (ask.want === 'locks') return yes ? `after ${sent} for one account its right password was turned away, and another account from the same address got in, on ${route(ask.wrong)}` : `after ${sent} for one account its right password still worked, on ${route(ask.wrong)}`;
+      if (ask.want === 'locks') return yes ? `after ${sent} for one account its right password was turned away, and another account from the same address got in${f.near === true ? '; whether it is shut for its owner elsewhere too could not be told' : ', and its own was shut out from a second address too'}, on ${route(ask.wrong)}` : f.near === true ? `after ${sent} for one account its right password was turned away from that address alone, and worked from another, on ${route(ask.wrong)}` : `after ${sent} for one account its right password still worked, on ${route(ask.wrong)}`;
       if (ask.want === 'round') return yes ? `after ${sent} the right password was turned away, and worked when the same account was written another way, on ${route(ask.wrong)}` : `after ${sent} the right password was turned away, written another way too, on ${route(ask.wrong)}`;
-      return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
+      return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}${f.slower === true ? '; each took longer than the one before' : ''}; whether more would be stopped is not known` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
     }
     case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
     case 'shows': {
@@ -124,13 +124,12 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (r.state === 'none') return none(NONE.find((k) => k === r.kind) ?? 'stopped', asData(c.say(String(r.why ?? 'no reason was given')), 240));
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
       const said = sentence(part, r.state, record(r.facts), route);
-      if (r.state === 'seen') return { state: 'seen', said, routes };
+      if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
       const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
       const why = c.held(rule, [...new Set([...routes, ...entered])], r.state === 'held');
       if (why) return r.state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
-      if (r.state === 'held' && part.kind === 'limit' && part.ask.want === 'none' && limiter) return { state: 'seen', said: `${said}; but the code speaks of a limit, at ${limiter}, which may be on in the live app`, routes };
       return { state: r.state, said, routes };
     });
     const states = new Set(parts.map((p) => p.state));
