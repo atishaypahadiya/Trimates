@@ -216,7 +216,7 @@ const tried = async (how: How, people: object = BY_CODE, part: object = READS, w
   expect(checkPlan(plan, ROUTES)).toBeUndefined();
   const post = mailbox(path, waitMs);
   const who = await peopleOf(a.url, people, undefined, {}, post);
-  return { ...a, who, part: (await runPlans([plan], copyOf({ url: a.url, people: who, mail: post })))[0].parts[0] };
+  return { ...a, who, part: (await runPlans([plan], copyOf({ url: a.url, people: who, mail: post, laterMs: 5 })))[0].parts[0] };
 };
 
 describe('people whose sign-up ends with a mail', () => {

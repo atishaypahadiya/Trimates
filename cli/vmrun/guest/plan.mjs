@@ -138,13 +138,14 @@ const HASHES = /\$(?:2[aby]|argon2(?:id|i|d)|scrypt)\$[^\s"'<>\\]{20,200}|pbkdf2
 export const PATTERNS = {
   hash: /\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}|\$argon2(?:id|i|d)\$(?:v=\d+\$)?[^$\s]{3,60}\$[A-Za-z0-9+/=]{8,}\$[A-Za-z0-9+/=]{20,}|\$scrypt\$[^$\s]{3,60}\$[A-Za-z0-9+/=]{8,}\$[A-Za-z0-9+/=]{20,}|pbkdf2[_:$-]sha\d+[^\s"'<>\\]{20,}/,
   stack: /\bat [^\n]{0,200}\(?(?:\/|file:\/\/|node:)[^\s)]{1,300}:\d+:\d+\)?/,
-  sql: /\b(?:relation|column) "[^"\n]{1,80}" (?:of relation "[^"\n]{1,80}" )?does not exist|\bviolates (?:unique|foreign key|not-null|check) constraint\b|\binvalid input syntax for type \w+|\b(?:UNIQUE|NOT NULL|FOREIGN KEY|CHECK) constraint failed\b|You have an error in your SQL syntax|near "[^"\n]{0,80}": syntax error|Invalid `[\w.]*prisma\.|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/,
+  sql: /\b(?:relation|column) "[^"\n]{1,80}" (?:of relation "[^"\n]{1,80}" )?does not exist|\bviolates (?:unique|foreign key|not-null|check) constraint\b|\binvalid input syntax for type \w+|\b(?:UNIQUE|NOT NULL|FOREIGN KEY|CHECK) constraint failed\b|You have an error in your SQL syntax|near "[^"\n]{0,80}": syntax error|\bsyntax error at or near "|\bno such (?:column|table): \S|Unknown column '[^'\n]{1,80}' in |Duplicate entry '[^'\n]{0,200}' for key|Invalid `[\w.]*prisma\.|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/,
 };
 // Words an app would hardly choose for itself. That a column is missing, an importer says of a person's file too.
-const SURE_SQL = /\bviolates (?:unique|foreign key|not-null|check) constraint\b|\b(?:UNIQUE|NOT NULL|FOREIGN KEY) constraint failed: \w+\.\w+|You have an error in your SQL syntax|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/;
+const SURE_SQL = /\bviolates (?:unique|foreign key|not-null|check) constraint\b|\b(?:UNIQUE|NOT NULL|FOREIGN KEY) constraint failed: \w+\.\w+|You have an error in your SQL syntax|\bsyntax error at or near "|Unknown column '[^'\n]{1,80}' in '|Duplicate entry '[^'\n]{0,200}' for key '|SQLITE_(?:ERROR|CONSTRAINT)|ER_[A-Z_]{4,40}\b|\bE11000 duplicate key/;
 // Something kept in a form the patterns do not know: then that none was found says little.
-const HASHLIKE = /\b[0-9a-f]{40,}\b|"(?:pass\w*|pwd|hash\w*|salt|digest)"\s*:/i;
+const HASHLIKE = /\b[0-9a-f]{40,}\b|"\w*(?:pass|pwd|hash|salt|digest)\w*"\s*:/i;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const NUMBER = /^-?\d{1,15}(?:\.\d{1,10})?$/;
 
 const pathOf = (s) => (s.send.split(' ')[1] ?? '').split('?')[0].replace(/(.)\/+$/, '$1');
 // The list a request takes one thing out of: /notes of /notes/{note} and of /notes?id={note}. That a person's own list
@@ -362,13 +363,14 @@ export const at = (value, pointer) => pointer.split('/').slice(1).reduce((v, k) 
 const unguessable = (v) => typeof v === 'string' && v.length >= 12 && !/^\d+$/.test(v);
 
 // An answer without what differs from one time to the next, or was sent by the plan itself.
-export function told(r, words, exact = false) {
+export function told(r, words, exact = false, values = false) {
   let to = r.to ?? '';
   let text = json(r) === undefined ? r.text : JSON.stringify(json(r));
   for (const v of [...words.values()].map(String).filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)) text = text.replaceAll(v, '*');
-  const names = (r.cookies ?? []).map((c) => c.split('=')[0]).sort().join();
+  // A word for the next page may travel in a cookie; what signs in is another each time.
+  const names = (r.cookies ?? []).map((c) => (values ? c : c.split('=')[0])).sort().join();
   for (const v of [...words.values()].map(String).filter((x) => x.length >= 4)) to = to.replaceAll(encodeURIComponent(v), '*').replaceAll(v, '*');
-  return `${r.status} ${[to, names, text].join(' ').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '#').replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/gi, '#').replace(/\b(?=\w*\d)[\w-]{16,}\b/g, '#').replace(exact ? /(?!)/ : /\d+/g, '#').replace(/\s+/g, ' ')}`;
+  return `${r.status} ${[to, names, text].join(' ').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '#').replace(/\b[0-9a-f]{8}-[0-9a-f-]{27}\b/gi, '#').replace(/\b(?=\w*\d)[\w-]{16,}\b/g, (w) => (/^[A-Z]+\d*(?:_[A-Z]+\d*|_\d{1,6})+$/.test(w) ? w : '#')).replace(exact ? /(?!)/ : /\d+/g, '#').replace(/\s+/g, ' ')}`;
 }
 
 class NoAnswer extends Error {
@@ -402,15 +404,18 @@ export function socketOf(url, read = (f) => readFileSync(f, 'utf8')) {
 // The programs that run, each by its number and when it began: a worker that ends leaves the port open behind it.
 export function procsOf() {
   try {
-    return readdirSync('/proc').filter((d) => /^\d+$/.test(d)).flatMap((d) => { try { const t = readFileSync(`/proc/${d}/stat`, 'utf8'); return /\((?:node|bun|deno|next-server)/.test(t) ? [`${d}:${t.slice(t.lastIndexOf(')') + 2).split(' ')[19]}`] : []; } catch { return []; } });
+    // Trimates' own programs run here as other users.
+    const app = /^app:[^:]*:(\d+):/m.exec(readFileSync('/etc/passwd', 'utf8'))?.[1];
+    if (app === undefined) return undefined;
+    return readdirSync('/proc').filter((d) => /^\d+$/.test(d)).flatMap((d) => { try { if (new RegExp(`^Uid:\\s+${app}\\s`, 'm').test(readFileSync(`/proc/${d}/status`, 'utf8')) === false) return []; const t = readFileSync(`/proc/${d}/stat`, 'utf8'); return /\((?:node|bun|deno|next-server)/.test(t) ? [`${d}:${t.slice(t.lastIndexOf(')') + 2).split(' ')[19]}`] : []; } catch { return []; } });
   } catch {
     return undefined;
   }
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000, sockets = {}, mail }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, sockets, mail, began: now(), sent: 0, ins: new Map() };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map() };
 }
 
 async function runPart(part, copy, restart) {
@@ -420,7 +425,7 @@ async function runPart(part, copy, restart) {
   if (p.owner?.is.password) words.set('owner.password', p.owner.is.password);
   const nobody = { ...isOf(person('n')), phone: phoneOf(2) };
   for (const [k, v] of [['filename', `trimates-${randomBytes(6).toString('hex')}`], ['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', nobody.email], ['none.user', nobody.user], ['none.phone', nobody.phone], ['none.digits', nobody.phone.slice(2)]]) words.set(k, v);
-  const until = copy.now() + (isRestart(part) ? LIMITS.restartMs : LIMITS.planMs);
+  const until = copy.now() + (isRestart(part) ? LIMITS.restartMs : part.ask.ends === undefined ? LIMITS.planMs : 2 * LIMITS.planMs);
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
   let left = LIMITS.requests;
@@ -452,11 +457,19 @@ async function runPart(part, copy, restart) {
   const { ask } = part;
   const named = new Set(Object.values(ask).filter((v) => typeof v === 'string' && by.has(v)));
   // What prepares the question, in the order it was written, up to the first step that is asked about.
-  const went = (s, r) => need(ok(r) || (r.status >= 300 && r.status < 400 && !toSignIn(r)), `${s.send} was answered ${r.status || 'nothing'}`);
-  const prepare = async () => { for (const s of part.steps) if (!named.has(s.id)) went(s, await go(s)); };
+  const went = (s, r) => { need(ok(r) || (r.status >= 300 && r.status < 400 && !toSignIn(r)), `${s.send} was answered ${r.status || 'nothing'}`); return r; };
+  const prepare = async () => { const got = []; for (const s of part.steps) if (!named.has(s.id)) got.push([s, went(s, await go(s))]); return got; };
+  // Somebody who signs up now: the first of all may be special, and what the app remembers of one it has not of them.
+  const third = async (run) => {
+    const is = { ...isOf(person('c')), phone: phoneOf(2) };
+    const session = await p.join?.(is);
+    if (!session) return undefined;
+    p.C = { is, session };
+    try { return await run(); } finally { delete p.C; }
+  };
   const step = (k) => by.get(ask[k]);
   try {
-    const got = await JUDGE[part.kind]({ part, ask, step, by, go, has, need, prepare, went, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark });
+    const got = await JUDGE[part.kind]({ part, ask, step, by, go, has, need, prepare, went, third, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark });
     return { ...(mailed ? withMail(got, took) : got), sent: wrote };
   } catch (error) {
     if (error instanceof NoAnswer) return { state: 'none', kind: error.kind, why: error.message, sent: wrote };
@@ -477,23 +490,28 @@ const sets = (v, name, want) => v !== null && typeof v === 'object' && Object.en
 // Whether, as far as the plan's own steps say, the owner gave the other something: named them, let them in, or did more
 // with the thing than make it. Making what it belongs to first is no gift.
 const uses = (s) => new Set([...text(s).matchAll(WORD)].map((m) => m[1]));
-export function given(part, owner, asked) {
+export const given = (part, owner, asked) => gifts(part, owner, asked).length > 0;
+function gifts(part, owner, asked) {
   const theirs = part.steps.filter((s) => s.by === owner);
   const made = new Set(theirs.filter((s) => !s.send.startsWith('GET ') && uses(s).has('mark')).slice(0, 1));
   for (const s of [...theirs].reverse()) if ([...made].some((m) => m !== s && Object.keys(s.keep ?? {}).some((k) => uses(m).has(k)))) made.add(s);
-  if (theirs.some((s) => (!s.send.startsWith('GET ') && !made.has(s)) || /\{(?:B|none)\./.test(text(s)))) return true;
+  const other = asked?.other.by ?? 'B';
+  const out = theirs.filter((s) => (!s.send.startsWith('GET ') && !made.has(s)) || /\{(?:B|none)\./.test(text(s)));
+  // So may an administrator have done, for the one who is to be shut out.
+  out.push(...part.steps.filter((s) => s.by !== owner && s.by !== other && !s.send.startsWith('GET ') && (s.by === 'owner' || text(s).includes(`{${other}.`))));
   const kept = new Set(theirs.flatMap((s) => Object.keys(s.keep ?? {})));
   const own = asked ? uses(asked.own) : new Set();
-  return part.steps.some((s) => s.by !== owner && [...uses(s)].some((w) => kept.has(w) && !(s === asked?.other && own.has(w))));
+  return [...out, ...part.steps.filter((s) => s.by !== owner && [...uses(s)].some((w) => kept.has(w) && !(s === asked?.other && own.has(w))))];
 }
 
 // What gives the whole thing over again, or what only its keeper needs. Any other page below may be made for others.
 const SAME_THING = /^\/(?:export|edit|history|versions|revisions|backup|audit|logs?)(?:[/.]|$)/i;
+const RANK = /^(?:(?:super|site|sys|system|global|org|app)[ _-]?)?(?:admin|administrator)$|^super[ _-]?user$|^staff$/i;
 const JUDGE = {
   ...RESTARTS,
-  async reaches({ part, step, go, has, need, prepare, words, by, ask }) {
+  async reaches({ part, step, go, has, need, prepare, words, by, ask, copy, third }) {
     const [own, other] = [step('own'), step('other')];
-    await prepare();
+    const made = await prepare();
     const mine = await go(own);
     need(ok(mine) && has(mine, 'mark'), `${own.by} did not read back what ${own.by} had written`);
     // Some things are gone once they were read, whoever else asks.
@@ -501,17 +519,20 @@ const JUDGE = {
     need(ok(again) && has(again, 'mark'), `${own.by} could read it only once`);
     const how = other.send.startsWith('GET ') ? 'read' : other.send.startsWith('DELETE ') ? 'delete' : 'change';
     const linked = [...uses(other)].some((w) => !FIXED.has(w) && unguessable(words.get(w)));
-    const gift = given(part, own.by, { own, other });
-    const shared = gift || shown(json(mine), words) || part.steps.some((s) => s.by === own.by && shown(s.json ?? s.form, words));
+    const given_ = gifts(part, own.by, { own, other });
+    const gift = given_.length > 0;
+    const shared = gift || shown(json(mine), words) || made.some(([s, r]) => s.by === own.by && shown(json(r), words)) || part.steps.some((s) => s.by === own.by && shown(s.json ?? s.form, words));
     const below = pathOf(other).slice(pathOf(own).length);
     const under = pathOf(other).startsWith(`${pathOf(own)}/`);
+    // Beside the thing itself, what gives it whole. Any other part of it may be for others to read or to change.
+    const same = pathOf(other) === pathOf(own) || (under && SAME_THING.test(below));
     const worked = (r) => ok(r) || (r.status >= 300 && r.status < 400 && !toSignIn(r));
     const gone = (r) => [404, 410].includes(r.status) || (ok(r) && !has(r, 'mark'));
     const facts = { how, by: other.by, own: own.by, ...(linked ? { linked } : {}), ...(shared ? { shared } : {}) };
     // The same steps with a new mark, by someone else or for a second thing.
-    const makes = async (who) => {
+    const makes = async (who, but = []) => {
       words.set('mark', newMark());
-      for (const s of part.steps) if (s.by === own.by && s !== own) { const r = await go(s, who); if (!worked(r)) return false; }
+      for (const s of part.steps) if (s.by === own.by && s !== own && !but.includes(s)) { const r = await go(s, who); if (!worked(r)) return false; }
       const r = await go(own, who);
       return ok(r) && has(r, 'mark');
     };
@@ -519,19 +540,49 @@ const JUDGE = {
     // is none: a feed and a market show some and let every member open any. Asked after the other's request, since an app
     // may remember what it once answered.
     const lineOf = async () => turnedAway(await go(own, other.by));
-    const list = async () => { const r = ask.line === undefined ? undefined : await go(by.get(ask.line)); return r && ok(r) && !has(r, 'mark') ? { list: true } : {}; };
+    const above = /^(GET \/.*[^/])\/\{[^{}/]+\}$/.exec(own.send)?.[1];
+    const known = [ask.line === undefined ? undefined : by.get(ask.line).send, above];
+    const others = (copy.routes ?? []).filter((x) => /^GET \/[^:*{]*$/.test(x) && !known.includes(x) && !/log-?out|sign-?out|export|download|stream|events/i.test(x)).slice(0, 12);
+    const lists = [...others.map((send) => ({ id: own.id, by: other.by, send })), ...(ask.line === undefined ? [] : [by.get(ask.line)]), ...(above && by.get(ask.line)?.send !== above ? [{ id: own.id, by: other.by, send: above }] : [])];
+    const ids = () => [...uses(own)].filter((w) => !FIXED.has(w)).map((w) => String(words.get(w)));
+    const first_ = ids();
+    const names = (v, id, k = '') => (v !== null && typeof v === 'object' ? Object.entries(v).some(([n, x]) => names(x, id, Array.isArray(v) ? k : n)) : (String(v) === id && (id.length > 5 || /id$|^(?:no|nr|number|key|slug|code)$/i.test(k))) || (typeof v === 'string' && v.split(/[/?#]/).slice(1).includes(id)));
+    // Whether a list shows the thing to this sender too, who then is no stranger to it: true, false, or undefined where no
+    // list was read. first: whether the one the plan names leaves it out.
+    const listed = async () => {
+      let said, first;
+      for (const l of lists) {
+        const r = await go(l);
+        if (!ok(r)) continue;
+        const it = ['mark', 'mark2'].some((w) => has(r, w)) || (how !== 'read' && [...first_, ...ids()].some((id) => names(json(r), id)));
+        if (it) return { it: true };
+        said = false;
+        if (l.send === by.get(ask.line)?.send) first = true;
+      }
+      return { it: said, first };
+    };
 
+    // The other's request once more, after all that may have been missing the first time.
+    let again_;
     if (how === 'read') {
       const reached = async (theirs) => {
-        const more = { ...facts, ...(await list()), line: await lineOf(), status: theirs.status };
+        const l = await listed();
+        const more = { ...facts, ...(l.first ? { list: true } : {}), ...(l.it ? { listed: true } : {}), line: await lineOf(), status: theirs.status };
         // What the app shows to people with no account at all, it may mean to.
         const anyone = await go(other, 'nobody');
         const open = ok(anyone) && has(anyone, 'mark');
-        const same = under && SAME_THING.test(below);
-        return { state: more.line && !linked && !shared && !open && same ? 'held' : 'seen', facts: { ...more, open, ...(same ? {} : { beside: true }) } };
+        // What it said before may be known to everybody where what is kept beside it is not.
+        const sure = !l.it && json(mine) !== undefined && (l.it === false || !/^\/(?:history|versions|revisions)/i.test(below));
+        return { state: more.line && !linked && !shared && !open && same && sure ? 'held' : 'seen', facts: { ...more, open, ...(same ? {} : { beside: true }) } };
       };
       const theirs = await go(other);
       if (ok(theirs) && has(theirs, 'mark')) return reached(theirs);
+      again_ = async () => {
+        // What is looked at first, or put into a list from time to time, is there a little later.
+        await sleep(ok(theirs) ? 3 * copy.laterMs : copy.laterMs);
+        const r = await go(other);
+        return ok(r) && has(r, 'mark') ? reached(r) : undefined;
+      };
       const after = await go(own);
       need(ok(after) && has(after, 'mark'), 'what had been written was gone before the end');
       need(turnedAway(theirs) || (ok(theirs) && other.send === own.send), `the other's request was answered ${theirs.status || 'nothing'}`);
@@ -548,20 +599,36 @@ const JUDGE = {
     } else {
       const done = (r, after) => worked(r) && (how === 'delete' ? gone(after) : ok(after) && has(after, 'mark2'));
       const changed = async (theirs, after) => {
-        const more = { ...facts, status: theirs.status, ...(gone(after) ? {} : { added: true }) };
+        const went = gone(after);
+        const more = { ...facts, status: theirs.status, ...(went ? {} : { added: true }) };
         // To add a line, as one does with POST, may push the older one off a page that shows the last.
-        const same = (under || !below) && !other.send.startsWith('POST ');
-        if (how === 'change') { more.line = await lineOf(); return { state: more.line && !linked && !shared && same && gone(after) ? 'held' : 'seen', facts: more }; }
+        const plain = same && !other.send.startsWith('POST ');
+        if (how === 'change') {
+          // Asked of one that nobody else has touched: a change may itself be what shuts it.
+          more.line = (await makes(own.by)) && (await lineOf());
+          if ((await listed()).it) more.listed = true;
+          return { state: more.line && !more.listed && !linked && !shared && plain && went ? 'held' : 'seen', facts: more };
+        }
         // Another thing of the owner's, read as often and deleted by nobody, is still there; or it went by itself.
         const twin = (await makes(own.by)) && ok(await go(own));
         more.line = twin && (await lineOf());
+        if (twin && (await listed()).it) more.listed = true;
         const still = twin ? await go(own) : undefined;
         const alone = !(still && ok(still) && has(still, 'mark'));
-        return { state: more.line && !alone && !linked && !shared && same ? 'held' : 'seen', facts: { ...more, ...(alone ? { alone } : {}) } };
+        return { state: more.line && !more.listed && !alone && !linked && !shared && plain ? 'held' : 'seen', facts: { ...more, ...(alone ? { alone } : {}) } };
       };
       const theirs = await go(other);
       const after = await go(own);
-      if (done(theirs, after)) return changed(theirs, after);
+      // Whatever it was answered: an app may say no and go on.
+      const did = (r, now) => done(r, now) || (how === 'change' && ok(now) && has(now, 'mark2'));
+      if (did(theirs, after)) return changed(theirs, after);
+      again_ = async () => {
+        if (how === 'delete' && !(await makes(own.by))) return undefined;
+        words.set('mark2', newMark());
+        const r = await go(other);
+        const now = await go(own);
+        return did(r, now) ? changed(r, now) : undefined;
+      };
       need(ok(after) && has(after, 'mark'), 'what had been written was gone before the end');
       need(turnedAway(theirs), `the other's request was answered ${theirs.status || 'nothing'}`);
       words.set('mark2', newMark());
@@ -573,26 +640,47 @@ const JUDGE = {
     }
     // Turned away as a stranger, someone who was let in only on paper says nothing of those who are in.
     if (gift) need(!(await lineOf()), `what ${own.by} did for ${other.by} did not let ${other.by} in`);
+    const first = new Map(words);
+    if (gift) need(!(await makes(own.by, given_)) || (await lineOf()), `${other.by} could read it before ${own.by} did anything for ${other.by}, so whether that let ${other.by} in is not known`);
     // Nor does an account that may do nothing yet.
-    if (other.by !== 'nobody') need(await makes(other.by), `${other.by} could not do the same with a thing of its own`);
+    if (other.by !== 'nobody') {
+      need(await makes(other.by), `${other.by} could not do the same with a thing of its own`);
+      // The first account may be the administrator's, and its things better kept than those of others.
+      const theirs = await third(async () => {
+        words.set('mark2', newMark());
+        const r = await go(other, 'C');
+        if (how === 'read') return ok(r) && has(r, 'mark');
+        const now = await go(own, other.by);
+        return how === 'delete' ? worked(r) && gone(now) : ok(now) && has(now, 'mark2');
+      });
+      need(!theirs, `${other.by} was turned away from what ${own.by} had written, but a third account was not from what ${other.by} had`);
+    }
+    for (const [k, v] of first) words.set(k, v);
+    const late = await again_();
+    if (late) return late;
     return { state: 'refuted', facts };
   },
 
-  async tells({ step, go, need, prepare, words, people: p, nobody }) {
+  async tells({ part, step, go, need, prepare, words, copy, people: p, nobody }) {
     await prepare();
     const [known, unknown, right] = [step('known'), step('unknown'), step('right')];
     const fine = (...all) => need(all.every((r) => r.status && r.status < 500 && !stopped(r)), 'the app stopped answering them alike');
     const [k1, u1, u2, k2] = [await go(known), await go(unknown), await go(unknown), await go(known)];
     fine(k1, u1, u2, k2);
-    need(signedIn(await go(right)), 'the right sign-in did not work');
-    need(!signedIn(k1), 'what was to be a wrong sign-in signed in');
+    const good = await go(right);
+    need(signedIn(good), 'the right sign-in did not work');
+    // Many an app answers 200 to all: then what gives a session, or is answered as the right one is, has signed in.
+    need(!signedIn(k1) || (ok(k1) && !sessionOf(k1) && told(k1, words) !== told(good, words)), 'what was to be a wrong sign-in signed in');
     const facts = { known: k1.status, unknown: u1.status, words: k1.status === u1.status };
-    const four = (exact) => [k1, u1, u2, k2].map((r) => told(r, words, exact));
+    const four = (exact) => [k1, u1, u2, k2].map((r) => told(r, words, Boolean(exact), exact === 'values'));
     // A number may be one that counts the requests. One that stays the same for each address is an answer.
-    const exact = [false, true].find((x) => { const [a, b, c, d] = four(x); return a === d && b === c && a !== b; });
+    const exact = [false, true, 'values'].find((x) => { const [a, b, c, d] = four(x); return a === d && b === c && a !== b; });
     if (exact === undefined) {
       const [a, b, c, d] = four(false);
       need(a === d && b === c, 'the same request was not answered the same twice');
+      // Tries left are counted down for one of them, and for the other there is nothing to count.
+      const [e, f, g, h] = four(true);
+      if ((e === h) !== (f === g)) return { state: 'seen', facts };
       // The lock that only real accounts have shows after a few more, and what is looked up only for them takes its time.
       // Tried on somebody new where that can be, so as not to lock the first account for the rest.
       const joined = await p.join?.(nobody);
@@ -609,7 +697,9 @@ const JUDGE = {
         if (apart === 2) return { state: 'seen', facts: { ...facts, after: n + 1 } };
       }
       const [x, y] = times.map((t) => t.sort((a, b) => a - b)[t.length >> 1]);
-      if (Math.max(x, y) > 1.5 * Math.min(x, y) + 20) return { state: 'seen', facts: { ...facts, time: true } };
+      const [low, high] = x < y ? times : [times[1], times[0]];
+      if (Math.max(x, y) > 1.5 * Math.min(x, y) + 20 || (Math.max(x, y) > 3 * Math.min(x, y) + 5 && low.at(-2) < high[1])) return { state: 'seen', facts: { ...facts, time: true } };
+      need(!(k1.status >= 300 && k1.cookies.length), 'the answer leads to another page with a cookie, and what that page says was not read');
       return { state: 'refuted', facts };
     }
     const [a, b] = four(exact);
@@ -617,45 +707,78 @@ const JUDGE = {
     if (!p.join || !(await p.join(nobody))) return { state: 'seen', facts };
     const now = await go(unknown);
     fine(now);
-    const e = told(now, words, exact);
-    return e === b ? { state: 'refuted', facts: { ...facts, own: true } } : { state: e === a ? 'held' : 'seen', facts };
+    const as = (r) => told(r, words, Boolean(exact), exact === 'values');
+    const e = as(now);
+    const asked = async (from) => {
+      const [is, not] = ['n', 'n'].map((x) => ({ ...isOf(person(x)), phone: phoneOf(2) }));
+      const ask = async (who) => { for (const f of ['email', 'user', 'phone']) words.set(`none.${f}`, who[f]); words.set('none.digits', who.phone.slice(2)); return go(unknown, unknown.by, from); };
+      return (await p.join(is)) ? [await ask(is), await ask(not)] : undefined;
+    };
+    if (e === b) {
+      // What A did before may be what makes the difference, and the app may still say what it said a moment ago.
+      if (part.steps.some((s) => s.by === 'A' && ![known, unknown, right].includes(s))) return { state: 'seen', facts };
+      const two = await asked();
+      return two && as(two[0]) === a && as(two[1]) === b ? { state: 'seen', facts } : { state: 'refuted', facts: { ...facts, own: true } };
+    }
+    if (e !== a) return { state: 'seen', facts };
+    // An address of the network that somebody has signed in from may be told more than others are.
+    const [far, strange] = [await go(known, known.by, copy.second), (await asked(copy.second))?.[1]];
+    return { state: !far.nowhere && strange && as(far) === a && as(strange) === b ? 'held' : 'seen', facts };
   },
 
   async limit({ ask, step, by, go, need, prepare, words, copy, people: p }) {
     const [wrong, right] = [step('wrong'), step('right')];
     await prepare();
-    need(signedIn(await go(right)), 'the right sign-in did not work before');
+    const good = await go(right);
+    need(signedIn(good), 'the right sign-in did not work before');
+    // Let in to the same place as before, and not to a page that asks for more.
+    const door = (r) => `${r.status} ${(r.to ?? '').split('?')[0]} ${Boolean(sessionOf(r))}`;
+    const isIn = (r) => { need(!signedIn(r) || door(r) === door(good), 'the right sign-in was answered otherwise than before, and whether it let the account in is not known'); return signedIn(r); };
+    const repeat = async (s, on) => {
+      let [status, stop] = [undefined, 0];
+      for (let i = 1; i <= LIMITS.repeats && !(stop && !on); i++) {
+        words.set('wrong', `Zz9!${randomBytes(8).toString('hex')}`);
+        const r = await go(s);
+        need(r.status && r.status < 500 && !signedIn(r), `the wrong one was answered ${r.status || 'nothing'}`);
+        status ??= r.status;
+        took.push(r.ms);
+        if (!stop && (stopped(r) || r.status !== status)) stop = i;
+      }
+      return { status, stop };
+    };
     const roundWorked = ask.want === 'round' && signedIn(await go(by.get(ask.round)));
     const began = copy.now();
-    let first;
-    let at = 0;
     const took = [];
-    for (let i = 1; i <= LIMITS.repeats && !at; i++) {
-      words.set('wrong', `Zz9!${randomBytes(8).toString('hex')}`);
-      const r = await go(wrong);
-      need(r.status && r.status < 500 && !signedIn(r), `the wrong one was answered ${r.status || 'nothing'}`);
-      first ??= r.status;
-      took.push(r.ms);
-      if (stopped(r) || r.status !== first) at = i;
-    }
-    const facts = { want: ask.want, times: at || took.length, ms: copy.now() - began, status: first, ...(at ? { at } : {}) };
+    // The first other answer may only ask for patience, and the lock come after it.
+    const { status: first, stop: at } = await repeat(wrong, ask.want === 'locks');
+    const facts = { want: ask.want, times: took.length, ms: copy.now() - began, status: first, ...(at ? { at } : {}) };
     const middle = (of) => of.sort((a, b) => a - b)[of.length >> 1] ?? 0;
     if (middle(took.slice(-5)) > 2 * middle(took.slice(0, 5)) + 100) facts.slower = true;
     const after = await go(right);
     // Some check the password first and count afterwards: then the one who guesses right gets in all the same.
     if (ask.want === 'none') {
-      need(at || signedIn(after), 'the right sign-in was turned away, and no wrong one had been answered otherwise');
-      return at && !signedIn(after) ? { state: 'refuted', facts } : { state: 'seen', facts: { ...facts, ...(at ? { through: true } : {}) } };
+      need(at || isIn(after), 'the right sign-in was turned away, and no wrong one had been answered otherwise');
+      const through = { state: 'seen', facts: { ...facts, ...(at ? { through: true } : {}) } };
+      if (!at || isIn(after)) return through;
+      // A limit of a moment stops nobody who has the time.
+      await sleep(copy.downMs);
+      if (isIn(await go(right))) return through;
+      // Only some accounts may have one, and the first to sign up is often another kind.
+      const forB = (s) => JSON.parse(JSON.stringify(s).replaceAll('{A.', '{B.'));
+      if (p.B && !same(forB(wrong), wrong) && signedIn(await go(forB(right)))) need((await repeat(forB(wrong))).stop, 'the app stopped wrong sign-ins for one account, and not for another');
+      return { state: 'refuted', facts };
     }
     if (ask.want === 'locks') {
-      if (signedIn(after)) { need(at, `${LIMITS.repeats} wrong ones stopped nothing, and what more would do is not known`); return { state: 'refuted', facts }; }
+      if (isIn(after)) { need(at, `${LIMITS.repeats} wrong ones stopped nothing, and what more would do is not known`); return { state: 'refuted', facts }; }
       // One sign-in more than the first account was let in: an app may count those, and the next was turned away.
       const second = by.get(ask.other);
       do need(signedIn(await go(second)), 'another account was turned away as well, so it was not the wrong ones'); while ((copy.ins.get(second.send + second.by + 'B') ?? 0) <= (copy.ins.get(right.send + right.by + 'A') ?? 0));
       // A lock may be for the account and an address together, and the address the one a proxy names.
       const far = await go({ ...right, from: 'another' }, right.by, copy.second);
       if (far.nowhere) return { state: 'seen', facts: { ...facts, near: true } };
-      if (signedIn(far)) return { state: 'refuted', facts: { ...facts, near: true } };
+      if (isIn(far)) return { state: 'refuted', facts: { ...facts, near: true } };
+      // The owner's own page may answer what is asked for, or send what their device was given.
+      if ([after, far].some((r) => /captcha|challenge|turnstile|puzzle|proof.?of.?work|\bnonce\b|one.?time|verification|unlock/i.test(r.text)) || /device|remember|trust/i.test(good.text)) return { state: 'seen', facts: { ...facts, near: true } };
       // Shut for a moment slows whoever guesses, and hardly the owner.
       await sleep(copy.downMs);
       if (signedIn(await go(right))) return { state: 'seen', facts: { ...facts, near: true } };
@@ -681,7 +804,8 @@ const JUDGE = {
     }
     own ||= !signedIn(await go(round));
     // Behind a proxy of its own the app may be right to believe that address, and there is none here.
-    return { state: own || round.from ? 'seen' : 'held', facts: { ...facts, ...(own ? { counted: true } : round.from ? { forged: true } : {}) } };
+    // And one that comes later than the tries made here.
+    return { state: 'seen', facts: { ...facts, ...(own ? { counted: true } : round.from ? { forged: true } : {}) } };
   },
 
   async breaks({ part, step, go, need, prepare, words, copy }) {
@@ -691,7 +815,7 @@ const JUDGE = {
       let down = false;
       for (const end = copy.now() + copy.watchMs; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
       const now = copy.procs();
-      return { down, worker: Boolean(procs && now && procs.some((x) => !now.includes(x))) };
+      return { down, worker: Boolean(procs && now && procs.some((x) => !now.includes(x))), looked: Boolean(procs?.length && now?.length) };
     };
     const began = [copy.socket(copy.url), copy.procs()];
     const usual = await go(plainOne);
@@ -701,29 +825,36 @@ const JUDGE = {
     need(!calm.down && !calm.worker, 'the ordinary request ended it too');
     // A message need not be answered: that it was sent says nothing of whether it was read.
     const answered = (x) => (onSocket(odd) ? x.replied : x.status);
+    // Another thing asked of the app altogether: it may be the one that is there to end it.
+    const op = (s) => [s.json, s.form, s.args].flat().flatMap((v) => (v !== null && typeof v === 'object' ? ['op', 'type', 'event', 'action', 'cmd', 'command', 'method'].filter((k) => typeof v[k] === 'string').map((k) => `${k} ${v[k]}`) : []));
+    const held = op(odd).every((x) => op(plainOne).includes(x)) ? 'held' : 'seen';
+    const own = uses(odd).has('mark') && !part.steps.some((s) => ![plainOne, odd, still].includes(s) && uses(s).has('mark'));
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
       const was = [copy.socket(copy.url), copy.procs()];
+      // Else it may be turned away as one that is there already, before its odd value is looked at.
+      if (own) words.set('mark', newMark());
       const asked = go(odd);
       // While it is at work on the odd one, others may have to wait.
       const meanwhile = (await Promise.race([asked.then(() => false), sleep(250).then(() => true)])) ? await go(still, still.by, copy.second).then((x) => (x.nowhere ? go(still) : x)) : undefined;
       const r = await asked;
-      const { down, worker } = await watch(...was);
+      const { down, worker, looked } = await watch(...was);
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, worker, waited: meanwhile ? meanwhile.ms - before.ms : 0 };
+      return { r, down, up, worker, looked, waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
     };
     const first = await once();
     const { r, down, up } = first;
     const facts = { status: r.status, ...(down ? { down, up } : {}) };
     // An app may say yes and stop, to be started again with what it was told.
-    if (down && !up) return { state: ok(r) && answered(r) ? 'seen' : 'held', facts };
+    // Nor is it what ended the app when it was turned away in good order: that may be the ordinary one, a while later.
+    if (down && !up) return { state: answered(r) && !(r.status >= 500) ? 'seen' : held, facts };
     if (down) {
       // Something starts it again. Twice in a row, with no answer to either, it was the request. Its socket went with it.
       for (const s of part.steps) if (odd.on && (s.id === odd.on || (s.on === odd.on && s !== odd && s !== plainOne))) await go(s);
       const second = await once();
-      return { state: !answered(r) && !answered(second.r) && second.down ? 'held' : 'seen', facts };
+      return { state: !answered(r) && !answered(second.r) && second.down ? held : 'seen', facts };
     }
     need(!r.unsent, 'its socket was closed before the odd message');
     const after = await go(still);
@@ -733,15 +864,24 @@ const JUDGE = {
       need(!others.status, 'the app turned away the one who had sent it, and went on answering others');
       await sleep(copy.downMs);
       const later = await go(still);
-      return { state: others.nowhere || later.status ? 'seen' : 'held', facts: { ...facts, silent: true } };
+      return { state: others.nowhere || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
     }
     if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
-    if (first.waited > 2000) return { state: 'seen', facts: { ...facts, waited: first.waited } };
+    if (first.waited > 700) return { state: 'seen', facts: { ...facts, waited: first.waited } };
     if (r.status >= 500 || !r.status) return { state: 'seen', facts };
-    need(!stopped(r) && !turnedAway(r), `the odd request was answered ${r.status}`);
+    need(!stopped(r) && !turnedAway(r) && r.status !== 409, `the odd request was answered ${r.status}`);
     need(answered(r), 'nothing showed that the app had read the odd message');
-    need(!onSocket(odd) || told(r, words) !== told(usual, words), 'the app answered the odd message as it does an ordinary one, and may not have looked at it');
+    if (onSocket(odd)) {
+      need(told(r, words) !== told(usual, words), 'the app answered the odd message as it does an ordinary one, and may not have looked at it');
+      // Its pages may stand while what the sockets share is broken.
+      for (const s of part.steps) if (odd.on && (s.id === odd.on || (s.on === odd.on && s !== odd && s !== plainOne))) await go(s);
+      if (own) words.set('mark', newMark());
+      const again = await go(plainOne);
+      need(Boolean(answered(again)) === Boolean(answered(usual)) && told(again, words) === told(usual, words), 'the ordinary message was not answered as before after it');
+    }
+    // One worker of many may have ended while the others answered.
+    need(first.looked, `the odd request was answered ${r.status || 'by nothing'} and the app went on answering, but which of its processes ran could not be read`);
     return { state: 'refuted', facts };
   },
 
@@ -757,14 +897,25 @@ const JUDGE = {
     const forAll = async (has) => { if (s.by === 'nobody' || s.by === 'B') return true; const other = p.B ? await go(s, 'B') : undefined; return Boolean(other && other.status && has(other)); };
     const facts = { status: r.status, by: s.by, ...(ask.pattern ? { pattern: ask.pattern } : {}) };
     // As it was sent, and as it reads once the quotes of JSON are taken off.
-    const texts = (x) => { const all = [x.text]; const walk = (v) => { if (typeof v === 'string') all.push(v); else if (v !== null && typeof v === 'object') for (const y of Object.values(v)) walk(y); }; walk(json(x)); return all; };
+    const texts = (x) => { const all = [x.text]; const walk = (v) => { if (typeof v === 'string') all.push(v); else if (v !== null && typeof v === 'object') for (const y of Object.values(v)) walk(y); };
+      walk(json(x));
+      // As a person reads a page, and what a token says of itself.
+      if (/<[a-z!][^>]*>/i.test(x.text)) all.push(x.text.replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').replace(/&(?:#(\d{1,6})|#x([0-9a-f]{1,5})|(amp|lt|gt|quot|apos|nbsp));/gi, (_, d, h, n) => (n ? { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[n.toLowerCase()] : String.fromCodePoint(Math.min(Number.parseInt(d ?? h, d ? 10 : 16), 0x10ffff)))));
+      for (const m of [x.text, ...[x.headers['set-cookie'] ?? []].flat()].join('\n').matchAll(/\beyJ[\w-]{5,}\.(eyJ[\w-]{5,})\./g)) all.push(Buffer.from(m[1], 'base64url').toString('utf8'));
+      return all;
+    };
     const finds = (re, x) => texts(x).some((t) => re.test(t));
-    const absent = () => { need(!r.cut, 'the answer was too long to be read to its end'); return { state: 'refuted', facts }; };
+    const absent = () => {
+      need(!r.cut, 'the answer was too long to be read to its end');
+      need(/^(?:$|text\/|application\/(?:[\w.+-]*\+)?(?:json|xml|javascript|x-ndjson|x-www-form-urlencoded))/i.test(String(r.headers['content-type'] ?? '')) && !r.headers['content-encoding'] && !r.text.includes('\0'), 'the answer is no text, and what is packed in it was not read');
+      return { state: 'refuted', facts }; };
     if (ask.status && ask.has === undefined && ask.lacks === undefined) {
       if (r.status === ask.status) return { state: 'seen', facts };
       need(!turnedAway(r), `it was turned away with ${r.status} before that`);
       return { state: 'refuted', facts };
     }
+    // Apps seal other things the same way: only its name tells whose hash it is.
+    const ofPassword = (v, k = '') => (v !== null && typeof v === 'object' ? Object.entries(v).some(([n, x]) => ofPassword(x, Array.isArray(v) ? k : n)) : typeof v === 'string' && PATTERNS.hash.test(v) && /pass|pwd/i.test(k));
     // One in a page that explains them is nobody's. One that is there because somebody signed up is theirs.
     const account = async () => {
       const of = (x) => [...x.text.matchAll(HASHES)].map((m) => m[0]).sort().join();
@@ -777,6 +928,7 @@ const JUDGE = {
       need(ok(r), `it was answered ${r.status}`);
       // Whole, or somebody took it apart: whether every script goes that way, one does not tell.
       need(['mark', 'mark2'].some((w) => r.text.includes(scriptOf(words.get(w)))), 'the answer does not hold the script as it was sent');
+      need(!/<meta[^>]+content-security-policy/i.test(r.text), 'the page names a policy of its own, and only a browser would tell what it allows');
       const runs = runsAsPage(r.headers);
       if (runs) return { state: 'seen', facts: { ...facts, page: true } };
       need(runs === false, 'whether a browser would run it, its headers do not say');
@@ -786,7 +938,7 @@ const JUDGE = {
     }
     if (ask.pattern) {
       const re = PATTERNS[ask.pattern];
-      if (ask.pattern === 'hash' && finds(re, r)) return { state: (await account()) && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
+      if (ask.pattern === 'hash' && finds(re, r)) return { state: ofPassword(json(r)) && (await account()) && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
       if (finds(re, r)) {
         // A place in a snippet somebody sent is no place in the app: the file has to be there.
         const sure = ask.pattern === 'sql' ? finds(SURE_SQL, r) : texts(r).some((t) => [...t.matchAll(/(?:file:\/\/)?(\/[^\s():]{1,300}):\d+:\d+/g)].some((m) => copy.has(m[1])));
@@ -819,8 +971,15 @@ const JUDGE = {
     const inIt = (t) => t.toLowerCase().includes(wanted) || tight(t).includes(tight(wanted));
     // Each cookie is a line of its own, and what one has the next may lack.
     const lines = ask.header === undefined ? undefined : [r.headers[ask.header] ?? ''].flat();
-    const yes = ask.has !== undefined ? (lines ?? texts(r)).some(inIt) : lines ? lines.some((l) => !inIt(l)) : !texts(r).some(inIt);
+    // A cookie's own name may hold the word of an attribute.
+    const attribute = ask.header === 'set-cookie' && /^(?:httponly|secure|partitioned|samesite(?:=\w+)?)$/.test(wanted);
+    const onLine = (l) => (attribute ? l.toLowerCase().split(';').slice(1).some((x) => x.replace(/\s/g, '').split(wanted.includes('=') ? '\0' : '=')[0] === wanted) : inIt(l));
+    const yes = ask.has !== undefined ? (lines ? lines.some(onLine) : texts(r).some(inIt)) : lines ? lines.some((l) => !onLine(l)) : !texts(r).some(inIt);
     if (yes) { need(ask.has !== undefined || lines || !r.cut, 'the answer was too long to be read to its end'); return { state: 'seen', facts }; }
+    if (lines) {
+      need(ask.status || r.status < 400, `it was answered ${r.status}, and what it says of itself when it works is not known`);
+      need(!ask.header.startsWith('access-control-'), 'an app may send that header only to a page of another origin, and none asked');
+    }
     return ask.has !== undefined && !lines ? absent() : { state: 'refuted', facts };
   },
 
@@ -850,6 +1009,7 @@ const JUDGE = {
       if (taken || same([other.as, other.name], [o.as, o.name])) continue;
       const r = await as(other);
       need(ok(r) || refused(r), `the file under another type or name was answered ${r.status || 'nothing'}`);
+      facts.tried = true;
       if (ok(r)) { taken = true; Object.assign(facts, { status: r.status, disguised: true }); }
     }
     if (taken) {
@@ -862,13 +1022,13 @@ const JUDGE = {
     return { state: 'refuted', facts };
   },
 
-  async keeps({ part, ask, step, by, go, has, need, prepare, words, people: p }) {
+  async keeps({ part, ask, step, by, go, has, need, prepare, words, people: p, third }) {
     const read = step('read');
     const door = ask.opens === undefined ? undefined : by.get(ask.opens);
     if (door) need(turnedAway(await go(door)), 'what it is said to open was open before');
     await prepare();
     const want = fillValue(ask.want, words);
-    const is = (r) => { const v = at(json(r), ask.at) ?? null; return same(v, want) || (typeof v === 'string' && typeof want === 'string' && v.toLowerCase() === want.toLowerCase()); };
+    const is = (r) => { const v = at(json(r), ask.at) ?? null; return same(v, want) || (typeof v === 'string' && typeof want === 'string' && v.toLowerCase() === want.toLowerCase()) || ([v, want].every((x) => NUMBER.test(String(x))) && Number(v) === Number(want)); };
     const look = async () => { const r = await go(read); need(ok(r), `reading it back was answered ${r.status || 'nothing'}`); return { r, now: door ? await go(door) : undefined }; };
     let { r, now } = await look();
     const kept = () => is(r) || Boolean(now && ok(now));
@@ -879,6 +1039,28 @@ const JUDGE = {
       if (!kept()) {
         if (at(json(r), ask.at) === undefined && want !== null) none('not-expressible', 'the answer has nothing at that place');
         need(fresh, 'whether it shows after signing in anew could not be tried');
+        // Kept in another unit, or as a text, it still goes the way of what was sent.
+        const sent = part.steps.filter((s) => s.by === read.by && s !== read && s !== door);
+        const was = at(json(r), ask.at);
+        const names = new Set();
+        const shift = (v, name, k) => (v !== null && typeof v === 'object' ? (Array.isArray(v) ? v.map((x) => shift(x, name, k)) : Object.fromEntries(Object.entries(v).map(([n, x]) => [n, shift(x, name, n)]))) : typeof want === 'number' && v === want ? (names.add(k), k === name ? want + 7 : v) : v);
+        for (const s of sent) shift(s.json ?? null);
+        // Of a number of things the sum may well depend.
+        for (const name of names) if (!/id$|qty|quantity|count|number|seats|nights|days/i.test(name ?? '')) {
+          for (const s of sent) await go(s.json === undefined ? s : { ...s, json: shift(s.json, name) });
+          need(same(at(json(await go(read)), ask.at), was), 'what was read back changed with what was sent, but is not written as the claim says');
+        }
+        // An app may answer from what it remembers for a while. Then a name sent the same way does not show either.
+        const seen = Object.entries(json(r) ?? {}).find(([k, v]) => /^(?:display_?|full_?)?name$|^title$|^bio$/i.test(k) && typeof v === 'string' && k !== ask.at.slice(1))?.[0];
+        const set = seen && sent.findLast((s) => s.json !== undefined && sets(s.json, ask.at.split('/').at(-1), ask.want));
+        if (set) {
+          const fresh = `Trimates ${randomBytes(4).toString('hex')}`;
+          const did = await go({ ...set, json: { ...set.json, [seen]: fresh } });
+          need(!ok(did) || (await go(read)).text.includes(fresh), 'another change sent the same way did not show either, so what was read back may be from before');
+        }
+        // What the app remembers of this account may be from before: someone new has not asked anything yet.
+        const other = read.by === 'nobody' ? undefined : await third(async () => { for (const s of sent) if (!ok(await go(s, 'C'))) return false; return is(await go(read, 'C')); });
+        need(!other, 'for a third account, which had asked for nothing before, it was what the claim says');
         return { state: 'refuted', facts: { by: read.by } };
       }
     }
@@ -888,9 +1070,10 @@ const JUDGE = {
     const others = [...new Set(part.steps.filter((s) => s.by !== read.by && s.by !== 'nobody').map((s) => s.by))];
     const beyond = opened && has(now, 'mark') && !part.steps.some((s) => s.by === read.by && uses(s).has('mark'))
       && !part.steps.some((s) => s.by !== read.by && shown(s.json ?? s.form, words)) && others.length === 1 && !given(part, others[0]);
-    const admin = /admin|superuser|staff/i.test(typeof want === 'string' ? want : want === true ? name : '');
-    // With another value the door has to shut again. Else what opened it may be that the form was filled in.
     const name = ask.at.split('/').at(-1);
+    // A rank by its own name, in a field for ranks: a department may be called administration.
+    const admin = typeof want === 'string' ? RANK.test(want) && /role|rank|admin|staff|perm|type|level|access|privilege|scope/i.test(name) : want === true && RANK.test(name.replace(/^(?:is|has)_?/i, ''));
+    // With another value the door has to shut again. Else what opened it may be that the form was filled in.
     const chose = part.steps.find((s) => s.by === read.by && s.json !== undefined && sets(s.json, name, ask.want));
     const counts = async () => {
       for (const v of typeof ask.want === 'boolean' ? [!ask.want] : ['user', 'member']) if (chose && ok(await go({ ...chose, json: put(chose.json, name, ask.want, v) }))) return turnedAway(await go(door));
@@ -962,7 +1145,7 @@ export async function peopleOf(url, how, input, env = {}, mail = undefined) {
     const went = (up) => ok(up) || signedIn(up) || (up.status >= 300 && up.status < 400);
     const last = async () => (how.confirm && mail ? mail.last() : 0);
     // One more, later: what is said of an address before and after somebody signs up with it.
-    out.join = async (is) => { try { const after = await last(); const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map())); return went(up) && (!how.confirm || !(await confirm(is, 2, after)).shut) && Boolean(how.signIn && (await enter(withMe(how.signIn, is, 2))).session); } catch (error) { if (error instanceof Refused) return false; throw error; } };
+    out.join = async (is) => { try { const after = await last(); const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, 2) }, new Map())); return went(up) && (!how.confirm || !(await confirm(is, 2, after)).shut) && ((how.signIn && (await enter(withMe(how.signIn, is, 2))).session) || false); } catch (error) { if (error instanceof Refused) return false; throw error; } };
     for (const [i, w] of ['A', 'B'].entries()) {
       const is = { ...isOf(person(w.toLowerCase())), phone: phoneOf(i) };
       const after = await last();
@@ -1010,7 +1193,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const how = Object.assign({}, ...good.map((p) => p.people ?? {}));
     const mail = r.mail ? mailbox() : undefined;
     const people = await peopleOf(r.url, how, input, r.env, mail);
-    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production', restart: restarter(), mail })), entered: people.entered ?? [] };
+    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production', restart: restarter(), mail, routes })), entered: people.entered ?? [] };
   } catch (error) {
     process.stderr.write(`plan: ${error.message}\n`);
   }

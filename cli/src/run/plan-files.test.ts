@@ -48,7 +48,7 @@ const check = (part: object) => checkPlan({ id: 't', claim: 'c', parts: [part] }
 async function tried(answer: (c: Call) => unknown, part: object) {
   const url = await app(answer);
   expect(check(part)).toBeUndefined();
-  return (await runPlans([{ id: 't', claim: 'c', parts: [part] }], copyOf({ url, people: { A: person('A'), B: person('B') }, watchMs: 100, downMs: 100, second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([{ id: 't', claim: 'c', parts: [part] }], copyOf({ url, people: { A: person('A'), B: person('B') }, watchMs: 100, downMs: 100, laterMs: 5, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
 }
 
 const up = (id: string, file: unknown, more = {}) => ({ id, by: 'A', send: 'POST /files', files: { photo: file }, keep: { f: '/id' }, ...more });
@@ -139,8 +139,8 @@ describe('a file in a plan', () => {
 describe('a file another reads', () => {
   const reads = (path: string) => ({ kind: 'reaches', steps: [up('made', 'png'), get('own', 'A'), get('other', 'B', path)], ask: { own: 'own', other: 'other' } });
   const under = (hole: boolean) => { const s = store({ mine: true }); return (c: Call) => (hole && c.me && /raw|avatar|export/.test(c.path) ? s({ ...c, me: 'A' }) : s(c)); };
-  it('is held under an address that is shut, refuted where all of it is', async () => {
-    expect(await tried(under(true), reads('/files/{f}/export'))).toMatchObject({ state: 'held' });
+  it('is seen under an address that is shut, since a file says nothing of who may have it, and refuted where all of it is', async () => {
+    expect(await tried(under(true), reads('/files/{f}/export'))).toMatchObject({ state: 'seen' });
     expect(await tried(under(true), reads('/files/{f}/raw'))).toMatchObject({ state: 'seen', facts: { beside: true } });
     expect(await tried(under(false), reads('/files/{f}/raw'))).toMatchObject({ state: 'refuted' });
   });

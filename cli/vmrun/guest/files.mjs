@@ -77,7 +77,7 @@ const MAKE = {
   svg: words((mark) => `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#666"/>${scriptOf(mark)}</svg>\n`),
   // Written so that it is a page as XML too.
   html: words((mark) => `<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Trimates</title></head><body>${scriptOf(mark)}</body></html>\n`),
-  thin: (mark) => png(mark, 0, 1, 20_000),
+  thin: (mark) => png(mark, 0, 320, 20_000),
   cut: (mark) => { const whole = png(mark, 0); return whole.subarray(0, whole.length - 40); },
   empty: () => Buffer.alloc(0),
 };
@@ -112,7 +112,9 @@ export function runsAsPage(headers) {
     // The first of a name counts, as in a browser.
     const says = new Map(policy.split(';').map((d) => d.trim().toLowerCase().split(/\s+/)).reverse().map(([k, ...v]) => [k, v]));
     const box = says.get('sandbox');
-    if (box && !(box.includes('allow-scripts') && box.includes('allow-same-origin'))) return false;
+    if (box && !box.includes('allow-scripts')) return false;
+    // They run, cut off from the app.
+    if (box && !box.includes('allow-same-origin')) sure = false;
     const from = says.get('script-src-elem') ?? says.get('script-src') ?? says.get('default-src');
     if (from && (!from.length || (from.length === 1 && from[0] === "'none'"))) return false;
     if (from && (!from.includes("'unsafe-inline'") || from.some((x) => /^'(?:nonce-|sha\d+-|strict-dynamic)/.test(x)))) sure = false;

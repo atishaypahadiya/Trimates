@@ -66,7 +66,7 @@ describe('what the copy showed of a claim', () => {
     const up = (id: string, file: 'png' | 'html' | { kind: 'png'; size: number }) => ({ id, by: 'A' as const, send: 'POST /notes', files: { photo: file } });
     const of = (odd: Parameters<typeof up>[1]): Plan => ({ id: 'c9', claim: 'x', parts: [{ kind: 'takes', steps: [up('plain', 'png'), up('odd', odd)], ask: { plain: 'plain', odd: 'odd' } }] });
     const said = async (plan: Plan, part: object) => (await read(plan, part)).parts[0]!.said;
-    expect(await said(of('html'), { state: 'refuted', facts: { status: 415, plain: 201 } })).toBe('an HTML page with a script was answered 415, under another type and name too, and a PNG was answered 201, on POST /notes');
+    expect(await said(of('html'), { state: 'refuted', facts: { status: 415, plain: 201, tried: true } })).toBe('an HTML page with a script was answered 415, under another type and name too, and a PNG was answered 201, on POST /notes');
     expect(await said(of('html'), { state: 'seen', facts: { status: 201, plain: 201, disguised: true } })).toBe('an HTML page with a script was answered 201 under another type or name, on POST /notes; whether the app kept it is not known, and whether it should take it is for a person');
     expect(await said(of({ kind: 'png', size: 900_000 }), { state: 'refuted', facts: { status: 413, plain: 201 } })).toBe('a PNG of 900000 bytes was answered 413, and a PNG of an ordinary size was answered 201, on POST /notes');
     const page = (by: 'A' | 'B'): Plan => ({ id: 'c10', claim: 'x', parts: [{ kind: 'shows', steps: [up('up', 'html'), { id: 'x', by, send: 'GET /notes/1' }], ask: { step: 'x', page: true } }] });

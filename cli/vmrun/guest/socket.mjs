@@ -281,7 +281,8 @@ export function socketsOf(base, given, { fillText, fillValue, checkPath, no, max
 
 const leaf = (v, want) => (v !== null && typeof v === 'object' ? Object.values(v).some((x) => leaf(x, want)) : String(v) === String(want));
 
-// Whether what one person does arrives at another's open socket.
+// Whether what one person does arrives at another's open socket. Never more than seen: that it is meant for them, or stops a
+// minute later, does not show here.
 export async function hears({ part, ask, by, go, need, went, words, sockets, copy, newMark, turnedAway, shown, has, ok }) {
   const { times } = sockets;
   const [heard, does, may, ends, later, door] = ['heard', 'does', 'may', 'ends', 'later', 'door'].map((k) => by.get(ask[k]));
@@ -289,7 +290,6 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
   const word = ask.holds ? ask.holds.slice(1, -1) : 'mark';
   const barred = (r) => turnedAway(r) && r.status !== 404 && r.status !== 410;
   let refused = false;
-  let asked = false;
   for (const s of part.steps) {
     if (afterwards.has(s) || (refused && s.on === heard.id)) continue;
     const r = await go(s);
@@ -297,18 +297,40 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     else if (s.on !== heard.id) went(s, r);
   }
   // Someone with no account, who opens and joins in the same words: what they receive as well, the app may mean for all.
-  if (ask.want === 'arrives' && !ask.many && (heard.by !== 'nobody' || heard.signed)) {
+  // Only once the first has arrived, since a name may have one socket and the newest take it.
+  const openToAll = async () => {
+    if (ask.want !== 'arrives' || ask.many || (heard.by === 'nobody' && !heard.signed)) return;
     const { signed, ...bare } = heard;
-    const r = await go({ ...bare, id: '-anyone', by: 'nobody' });
-    asked = ok(r) || barred(r);
+    await go({ ...bare, id: '-anyone', by: 'nobody' });
     for (const s of part.steps) if (s.on === heard.id) await go({ ...s, id: '-says', by: 'nobody', on: '-anyone' });
-  }
+    await sleep(times.settleMs);
+    anyone = sockets.get('-anyone');
+  };
   if (word !== 'mark') need(String(words.get(word) ?? '').length >= 6, 'what it is known by is too short to be told from another');
   await sleep(times.settleMs);
   const ear = sockets.get(heard.id);
   const other = may && sockets.get(may.id);
-  const anyone = sockets.get('-anyone');
+  let anyone;
   const arrived = (s, from, w, named = true) => Boolean(s?.got.slice(from).some((m) => (!named || m.event === ask.event) && (w === word && word !== 'mark' ? leaf(m.args, words.get(w)) : JSON.stringify(m.args).includes(words.get(w)))));
+  // What comes only after a while, or in batches, comes all the same.
+  const comes = async (marks) => {
+    const all = () => marks.every((m) => ear?.got.some((x) => JSON.stringify(x.args).includes(m)));
+    for (const end = Date.now() + copy.downMs; Date.now() < end && !all(); ) await sleep(Math.min(50, times.settleMs));
+    return all();
+  };
+  // Whether the listener hears of a thing of its own: one that may do nothing yet says nothing of those who may.
+  const hearsOwn = async () => {
+    if (word === 'mark') words.set('mark', newMark());
+    const mine = (s) => ({ ...s, ...(s.on ? { id: `-${s.id}`, on: '-own' } : {}) });
+    for (const s of part.steps) if (![heard, may].includes(s) && !afterwards.has(s) && s.by === does.by && !s.on) { const r = await go(s, heard.by); if (!(r.status >= 200 && r.status < 400)) return false; }
+    if (!ok(await go({ ...heard, id: '-own' }))) return false;
+    for (const s of part.steps) if (s.on === heard.id) await go({ ...s, id: '-own-says', on: '-own' });
+    await sleep(times.settleMs);
+    const own = sockets.get('-own');
+    await go(mine(does), heard.by);
+    for (const end = Date.now() + times.hearMs; Date.now() < end; await sleep(10)) if (arrived(own, 0, word)) return true;
+    return false;
+  };
   const act = async (step, w = word, ms = times.hearMs) => {
     const from = [ear, other, anyone].map((s) => s?.got.length ?? 0);
     const r = await go(ask.many ? { ...step, quick: true } : step);
@@ -338,12 +360,14 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     let got = 0;
     let missed = 0;
     let shut = false;
+    const lost = [];
     while (sent < LIMITS.repeats && missed < LIMITS.misses && !shut) {
       if (word === 'mark') words.set('mark', newMark());
       const a = await act(does, word, times.settleMs);
       sent++;
       shut = !ok(a.r);
       if (a.it) got++;
+      else lost.push(String(words.get(word)));
       missed = a.it ? 0 : missed + 1;
       if (sent === 1) need(a.it, 'the first one did not arrive');
       need(!shut || a.r.status === 400, 'the socket that sent them broke off');
@@ -353,12 +377,18 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     await whole();
     need(!ear.closed, 'the socket that received them was closed');
     need(shut || missed >= LIMITS.misses, `${got} of ${sent} arrived, and why the others did not could not be told`);
+    need(shut || word !== 'mark' || !(await comes(lost)), 'those that had not arrived at once did arrive later');
     return { state: 'refuted', facts };
   }
 
   const first = await act(does);
   if (!ends) {
-    if (first.it) return { state: ask.want === 'arrives' ? 'seen' : 'refuted', facts: { ...(first.open ? { open: true } : {}) } };
+    if (first.it && ask.want === 'arrives') {
+      await openToAll();
+      if (word === 'mark') words.set('mark', newMark());
+      return { state: 'seen', facts: { ...(anyone && (await act(does)).open ? { open: true } : {}) } };
+    }
+    if (first.it) { need(ask.event !== undefined, 'something with it arrived, and whether it is what the claim speaks of does not show without a name'); return { state: 'refuted', facts: {} }; }
     need(first.may, 'it did not arrive at the one who may have it either');
     await whole();
     if (ask.want === 'nothing') {
@@ -366,10 +396,20 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
       need(!first.renamed, 'it arrived under another name');
       return { state: 'seen', facts: {} };
     }
-    return first.renamed ? { state: 'seen', facts: { renamed: true } } : { state: 'refuted', facts: gone() };
+    if (first.renamed) return { state: 'seen', facts: { renamed: true } };
+    const w = String(words.get(word));
+    if (await comes([w])) return { state: 'seen', facts: arrived(ear, 0, word) ? {} : { renamed: true } };
+    need(!ear?.got.some((m) => JSON.stringify(m.args).includes(w.slice(0, 8))), 'a part of it arrived');
+    const facts = gone();
+    if (heard.by !== 'nobody') need(await hearsOwn(), 'the listener did not hear of a thing of its own either');
+    return { state: 'refuted', facts };
   }
 
   need(first.it, 'it did not arrive before either');
+  // Once more after as long as is waited below, or its not coming then would be laid to what ends it.
+  let steady = true;
+  if (!later && word === 'mark') { await sleep(copy.downMs); words.set('mark', newMark()); steady = (await act(does)).it; }
+  await openToAll();
   const before = door && (await go(door));
   const r = await go(ends);
   need(r.status >= 200 && r.status < 400, `${ends.send} was answered ${r.status || 'nothing'}`);
@@ -381,12 +421,8 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
   if (!later) words.set('mark', newMark());
   const second = await act(later ?? does, later ? 'mark2' : 'mark');
   const facts = { ms: Date.now() - from, ...(shut ? { shut } : {}), ...(first.open || second.open ? { open: true } : {}) };
-  if (second.it) {
-    const shared = [does, later].some((s) => s && shown(s.json ?? s.form ?? s.args, words));
-    // That someone with no account got nothing says something only of a socket that could have.
-    const control = asked && (!anyone || (!anyone.unread && anyone.closed?.by !== 'us' && (anyone.closed || (await anyone.alive()))));
-    return { state: shut && control && !facts.open && !shared ? 'held' : 'seen', facts };
-  }
+  if (second.it) return { state: 'seen', facts };
+  need(steady, 'it did not arrive a second time before that either');
   need(second.may, 'nothing showed that the app had sent the second one');
   need(!later, 'the second one was another request, which may not be meant for this socket');
   await whole();

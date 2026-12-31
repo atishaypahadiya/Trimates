@@ -99,7 +99,7 @@ export function limiterIn(files: Files): string | undefined {
   return undefined;
 }
 
-const LATER = /\bsetInterval\(|\bcron\b|schedule\w*\(|\bnew (?:Queue|Worker|Agenda)\(|pg-boss/;
+const LATER = /\bset(?:Interval|Timeout)\(|\bcron\b|schedule\w*\(|\bnew (?:Queue|Worker|Agenda)\(|pg-boss/;
 // Work the code puts off: what it does with an odd value may come after the few seconds that were watched.
 function putsOff(files: Files): boolean {
   const code = sourcesOf(files);
@@ -108,7 +108,7 @@ function putsOff(files: Files): boolean {
 }
 
 const WHO: Record<string, string> = { A: 'the first account', B: 'a second account', nobody: 'someone with no account', owner: "the seed's own account" };
-const FILES = { png: 'a PNG', jpeg: 'a JPEG', pdf: 'a PDF', text: 'a text file', svg: 'an SVG with a script', html: 'an HTML page with a script', thin: 'a PNG one pixel wide and 20,000 high', cut: 'a PNG that is cut short', empty: 'an empty file' };
+const FILES = { png: 'a PNG', jpeg: 'a JPEG', pdf: 'a PDF', text: 'a text file', svg: 'an SVG with a script', html: 'an HTML page with a script', thin: 'a PNG 320 pixels wide and 20,000 high', cut: 'a PNG that is cut short', empty: 'an empty file' };
 const seconds = (ms: unknown) => Math.max(1, Math.round(num(ms) / 1000));
 
 // What was seen, from the kind, the facts read field by field and the app's own routes: no word of the model's or the app's.
@@ -123,14 +123,14 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const did = f.how === 'change' ? ['changed', 'change'] : f.how === 'delete' ? ['deleted', 'delete'] : ['read', 'read'];
       const at = route(ask.other);
       if (!yes) return `${who} could not ${did[1]} what ${own} had written, on ${at} (${answered(f.status)}), and ${own} could`;
-      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
+      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.listed === true ? '; a list shows it to them, so the app may let them' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
       return `${who} ${did[0]} what ${own} had written, on ${at}${why}`;
     }
     case 'tells': return f.own === true ? `the answers for two addresses differ, but not by whether someone has an account with them, on ${route(ask.known)}` : f.time === true ? `the answer for one of two addresses took clearly longer, on ${route(ask.known)}` : f.after !== undefined ? `the answers for an account that exists and for one that does not differ from about the ${num(f.after)}th wrong try on, on ${route(ask.known)}` : yes ? `the answers for an account that exists and for one that does not differ${f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
     case 'limit': {
       const sent = `${num(f.times)} wrong sign-ins in ${seconds(f.ms)} s`;
       if (ask.want === 'locks') return yes ? `after ${sent} for one account its right password was turned away, and another account from the same address got in${f.near === true ? '; whether it is shut for its owner elsewhere too could not be told' : ', and its own was shut out from a second address too' + (f.watched === undefined ? '' : `, and still ${seconds(f.watched)} s later`)}, on ${route(ask.wrong)}` : f.near === true ? `after ${sent} for one account its right password was turned away from that address alone, and worked from another, on ${route(ask.wrong)}` : `after ${sent} for one account its right password still worked, on ${route(ask.wrong)}`;
-      if (ask.want === 'round') return yes ? `after ${sent} the right password was turned away, and worked when the same account was written another way, on ${route(ask.wrong)}${f.counted === true ? '; that way has a limit of its own' : f.forged === true ? '; that way names another address, which the app may be right to believe behind its own proxy' : ''}` : `after ${sent} the right password was turned away, written another way too, on ${route(ask.wrong)}`;
+      if (ask.want === 'round') return yes ? `after ${sent} the right password was turned away, and worked when the same account was written another way, on ${route(ask.wrong)}${f.counted === true ? '; that way has a limit of its own' : f.forged === true ? '; that way names another address, which the app may be right to believe behind its own proxy' : '; whether more tries that way would be stopped is not known'}` : `after ${sent} the right password was turned away, written another way too, on ${route(ask.wrong)}`;
       if (f.through === true) return `the app stopped wrong sign-ins at number ${num(f.at)}, and the right one then got in all the same, on ${route(ask.wrong)}`;
       return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}${f.slower === true ? '; each took longer than the one before' : ''}; whether more would be stopped is not known` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
     }
@@ -158,7 +158,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (f.out === true) return `a file whose name leads out of its folder was found outside it, on ${route(ask.out)}, where one with an ordinary name was not, after ${route(ask.odd)}`;
       const file = `${FILES[o!.kind]}${o!.size ? ` of ${o!.size} bytes` : ''}`;
       const under = f.disguised === true || (yes && (o!.as !== undefined || o!.name !== undefined)) ? ' under another type or name' : '';
-      return yes ? `${file} was ${answered(f.status)}${under}, on ${route(ask.odd)}; ${f.kept === true ? 'it came back when it was read' : 'whether the app kept it is not known'}, and whether it should take it is for a person` : `${file} was ${answered(f.status)}${o!.kind === p!.kind ? '' : ', under another type and name too'}, and ${FILES[p!.kind]}${o!.size ? ' of an ordinary size' : ''} was ${answered(f.plain)}, on ${route(ask.odd)}`;
+      return yes ? `${file} was ${answered(f.status)}${under}, on ${route(ask.odd)}; ${f.kept === true ? 'it came back when it was read' : 'whether the app kept it is not known'}, and whether it should take it is for a person` : `${file} was ${answered(f.status)}${f.tried === true ? ', under another type and name too' : ''}, and ${FILES[p!.kind]}${o!.size ? ' of an ordinary size' : ''} was ${answered(f.plain)}, on ${route(ask.odd)}`;
     }
     case 'starts': {
       const [name, value] = Object.entries(part.with ?? {})[0] ?? ['a setting', null];
@@ -250,9 +250,10 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     });
     const states = new Set(parts.map((p) => p.state));
     // A claim with two faults must not go because one was refuted, nor stand whole because one was held.
-    // What no part tried is open as well. That one answer lacks one thing says nothing of the others a claim speaks of,
+    // What no part tried is open as well. That one answer lacks one thing says nothing of the others a claim speaks of, nor
+    // that one file was refused of the next one,
     // whether or not the plan says that it left them out.
-    const narrow = states.has('refuted') && plan.parts.some((p) => p.kind === 'shows');
+    const narrow = states.has('refuted') && plan.parts.some((p) => p.kind === 'shows' || p.kind === 'takes');
     const state = states.size === 1 && !plan.partly && !narrow ? parts[0]!.state : states.has('held') || states.has('seen') ? 'seen' : 'none';
     return { id: plan.id, claim: asData(plan.claim ?? '', 300), state, parts, ...(plan.partly ? { partly: asData(plan.partly, 300) } : {}) };
   });

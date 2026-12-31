@@ -97,7 +97,7 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   const p = plan(part);
   expect(checkPlan(p, ROUTES)).toBeUndefined();
   const people = await peopleOf(app.url, PEOPLE);
-  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, second: '127.0.0.1', ...copy })))[0].parts[0];
+  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
 }
 
 describe('a plan a model wrote', () => {
@@ -222,7 +222,8 @@ describe('a claim tried on the copy', () => {
     expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', status: 400 } })).toMatchObject({ state: 'seen', facts: { status: 400 } });
     expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', status: 500 } })).toMatchObject({ state: 'refuted' });
     expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'content-type', has: 'JSON' } })).toMatchObject({ state: 'seen' });
-    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'x-powered-by', has: 'express' } })).toMatchObject({ state: 'refuted' });
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'x-powered-by', has: 'express', status: 400 } })).toMatchObject({ state: 'refuted' });
+    expect(await tried({ kind: 'shows', steps: [step], ask: { step: 'x', header: 'x-powered-by', has: 'express' } })).toMatchObject({ state: 'none' });
   });
   it('that a field is thrown away: seen, for a person', async () => {
     expect(await tried(KEEPS, { field: true })).toMatchObject({ state: 'seen' });

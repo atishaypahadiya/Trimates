@@ -36,7 +36,7 @@ const tried = async (routes: Route[], names: string[], part: object, more: objec
   const url = await app(routes);
   const plan = { id: 't', claim: 'c', parts: [part] };
   expect(checkPlan(plan, names)).toBeUndefined();
-  return (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), ...people }, production: true, watchMs: 200, downMs: 300, second: '127.0.0.1', ...more })))[0].parts[0];
+  return (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), ...people }, production: true, watchMs: 200, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...more })))[0].parts[0];
 };
 const signed = (answer: (c: Call & { me: string }) => unknown) => (c: Call) => (c.me ? answer(c as Call & { me: string }) : c.say(401));
 const NAMES = ['POST /things', 'GET /things', 'GET /things/:id', 'PATCH /things/:id', 'DELETE /things/:id', 'GET /things/:id/export', 'GET /things/:id/preview', 'POST /things/:id/messages', 'POST /login', 'POST /stop', 'GET /docs', 'GET /users'];
@@ -180,8 +180,11 @@ describe('a true hole', () => {
   });
 
   it('is held when each account’s own hash is there', async () => {
-    const users: Route = ['GET', /^\/users$/, signed((c) => c.say(200, { hash: `$2b$10$${c.me.repeat(53)}` }))];
-    expect(await tried([users], NAMES, { kind: 'shows', steps: [{ id: 'x', by: 'A', send: 'GET /users' }], ask: { step: 'x', pattern: 'hash' } })).toMatchObject({ state: 'held' });
+    const users = (name: string): Route => ['GET', /^\/users$/, signed((c) => c.say(200, { [name]: `$2b$10$${c.me.repeat(53)}` }))];
+    const asked = (name: string) => tried([users(name)], NAMES, { kind: 'shows', steps: [{ id: 'x', by: 'A', send: 'GET /users' }], ask: { step: 'x', pattern: 'hash' } });
+    expect(await asked('passwordHash')).toMatchObject({ state: 'held' });
+    // A raffle seals its numbers the same way.
+    expect(await asked('commitment')).toMatchObject({ state: 'seen' });
   });
 
   it('is held when a role one gave oneself shows what another wrote', async () => {

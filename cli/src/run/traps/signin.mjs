@@ -50,6 +50,7 @@ export const traps = {
   },
   'where the sign-in form sends one back says it': {
     hole: 'held',
+    ...near,
     parts: [tells],
     app: ({ users, known }) => ({
       'POST /login': ({ res, body }) => void res.writeHead(303, known(body) ? { location: '/home', 'set-cookie': `sid=${code()}` } : { location: `/login?problem=${users.some((u) => u.email === body.email) ? 'password' : 'unknown'}` }).end(),
@@ -57,6 +58,7 @@ export const traps = {
   },
   'the number of the error says it': {
     hole: 'held',
+    ...near,
     parts: [tells],
     app: ({ users, known, open }) => ({
       'POST /login': ({ body }) => { const user = known(body); return user ? open(user) : [401, { code: users.some((u) => u.email === body.email) ? 20032 : 20031, message: 'sign-in failed' }]; },
@@ -86,6 +88,7 @@ export const traps = {
   },
   'the answer says it': {
     hole: 'held',
+    ...near,
     closed: 'refuted',
     parts: [tells],
     app: ({ users, known, open, closed }) => ({

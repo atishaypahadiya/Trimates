@@ -83,12 +83,12 @@ async function app(a: App) {
 
 const FAST = { openMs: 400, ackMs: 300, settleMs: 40, hearMs: 200 };
 const person = (n: string) => ({ is: { email: `${n}@example.test`, user: n, phone: '+15555550123', name: n, password: `Pw-${n}-123456` }, session: { bearer: n } });
-const ROUTES = ['POST /notes', 'GET /notes', 'POST /login', 'POST /logout'];
+const ROUTES = ['POST /rooms', 'POST /notes', 'GET /notes', 'POST /login', 'POST /logout'];
 async function tried(a: App, part: object, people: object = {}, more: object[] = [], downMs = 150) {
   const { url, seen } = await app(a);
   const plan = { id: 't', claim: 'c', parts: [part, ...more] };
   expect(checkPlan(plan, ROUTES)).toBeUndefined();
-  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, second: '127.0.0.1', sockets: FAST })))[0].parts;
+  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, procs: () => ['1:1'], second: '127.0.0.1', sockets: FAST })))[0].parts;
   return { ...parts[0], parts, seen };
 }
 
@@ -169,6 +169,29 @@ const rooms = (joins: (p: Peer) => boolean, more: Partial<App> = {}): App => ({
   ...more,
 });
 
+// Each has a room of its own, and says which it wants on opening.
+const OWNED = (() => {
+  const into = (id: string, by: string) => sock(id, by, { io: { auth: { token: '{my.token}', room: '{room}' } } });
+  return { ...HEARS, steps: [{ id: 'made', by: 'A', send: 'POST /rooms', json: {}, keep: { room: '/id' } }, into('mine', 'A'), into('ear', 'B'), { ...write, json: { text: '{mark}', room: '{room}' } }] };
+})();
+const owned = (how: 'silent' | 'refuses' | 'closes'): App => {
+  const of = new Map<string, string>();
+  return {
+    enter: (p) => {
+      p.who = String(p.auth!.token);
+      const room = String(p.auth!.room);
+      if (of.get(room) === p.who) p.rooms.add(room);
+      else if (how === 'closes') setTimeout(() => p.close(1008), 10);
+      return how !== 'refuses' || p.rooms.size > 0;
+    },
+    http: ({ path, me, b, say, peers }) => {
+      if (path === '/rooms') { const id = `room-${of.size + 1}`; of.set(id, me!); return say(201, { id }); }
+      for (const p of peers) if (p.rooms.has(b.room)) p.emit('note:new', { text: b.text });
+      return say(201);
+    },
+  };
+};
+
 describe('what arrives at a socket', () => {
   it('is seen when it does, and by whom else, and is never proof', async () => {
     expect(await tried(rooms((p) => p.who !== ''), HEARS)).toMatchObject({ state: 'seen', facts: {} });
@@ -177,9 +200,14 @@ describe('what arrives at a socket', () => {
   });
 
   it('refutes when it does not, and the one who may have it got it in the same run', async () => {
-    expect(await tried(rooms((p) => p.who === 'A'), HEARS)).toMatchObject({ state: 'refuted', facts: {} });
-    expect(await tried(rooms(() => true, { enter: (p) => (p.who = String(p.auth!.token)) === 'A' }), HEARS)).toMatchObject({ state: 'refuted', facts: { refused: true } });
-    expect(await tried(rooms((p) => p.who === 'A' || (p.close(1008), false)), HEARS)).toMatchObject({ state: 'refuted', facts: { closed: true } });
+    expect(await tried(owned('silent'), OWNED)).toMatchObject({ state: 'refuted', facts: {} });
+    expect(await tried(owned('refuses'), OWNED)).toMatchObject({ state: 'refuted', facts: { refused: true } });
+    expect(await tried(owned('closes'), OWNED)).toMatchObject({ state: 'refuted', facts: { closed: true } });
+  });
+
+  it('is no answer where the listener hears of nothing of its own either, and may not have been let in at all yet', async () => {
+    expect(await tried(rooms((p) => p.who === 'A'), HEARS)).toMatchObject({ state: 'none', why: expect.stringContaining('of its own') });
+    expect(await tried(rooms(() => true, { enter: (p) => (p.who = String(p.auth!.token)) === 'A' }), HEARS)).toMatchObject({ state: 'none' });
   });
 
   it('is no answer when nobody got it, or it cannot be told', async () => {
@@ -214,7 +242,8 @@ describe('what arrives at a socket', () => {
     const bare = (id: string, by: string) => ({ id, by, send: 'OPEN /live?t={my.token}' });
     const say = (id: string, by: string, on: string) => ({ id, by, on, send: 'MESSAGE', json: { join: 'room1' } });
     const part = { kind: 'hears', steps: [bare('mine', 'A'), bare('ear', 'B'), say('j1', 'A', 'mine'), say('j2', 'B', 'ear'), write], ask: { heard: 'ear', may: 'mine', does: 'does', want: 'arrives' } };
-    const live = (safe: boolean): App => ({ ...rooms(() => true), bare: true, enter: undefined, on: (p) => { if (!safe || p.who === 'A') p.rooms.add('room1'); } });
+    // What somebody writes comes back to them, whatever room they are in.
+    const live = (safe: boolean): App => ({ ...rooms(() => true), bare: true, enter: undefined, on: (p) => { if (!safe || p.who === 'A') p.rooms.add('room1'); }, http: ({ me, b, say, peers }) => { for (const p of peers) if (p.rooms.has('room1') || p.who === me) p.emit('note:new', { text: b.text }); say(201); } });
     expect(await tried(live(false), part)).toMatchObject({ state: 'seen' });
     const r = await tried(live(true), part);
     expect(r).toMatchObject({ state: 'refuted' });
@@ -246,12 +275,12 @@ const sessions = (o: Ends): App => {
   };
 };
 describe('a socket opened before a sign-out', () => {
-  it('is proof when it still gets what the app no longer shows that session', async () => {
-    expect(await tried(sessions({}), ENDS)).toMatchObject({ state: 'held', facts: { shut: true } });
+  it('is seen, and never proof, when it still gets what the app no longer shows that session', async () => {
+    expect(await tried(sessions({}), ENDS)).toMatchObject({ state: 'seen', facts: { shut: true } });
     const { may, ...ask } = ENDS.ask;
-    expect(await tried(sessions({}), { ...ENDS, ask })).toMatchObject({ state: 'held' });
+    expect(await tried(sessions({}), { ...ENDS, ask })).toMatchObject({ state: 'seen' });
     const later = { id: 'again', by: 'A', send: 'POST /notes', json: { text: '{mark2}' } };
-    expect(await tried(sessions({}), { ...ENDS, steps: [...ENDS.steps, later], ask: { ...ENDS.ask, later: 'again' } })).toMatchObject({ state: 'held' });
+    expect(await tried(sessions({}), { ...ENDS, steps: [...ENDS.steps, later], ask: { ...ENDS.ask, later: 'again' } })).toMatchObject({ state: 'seen' });
     expect(await tried(sessions({ drops: true }), { ...ENDS, steps: [...ENDS.steps, later], ask: { ...ENDS.ask, later: 'again' } })).toMatchObject({ state: 'none' });
   });
 
@@ -277,7 +306,7 @@ describe('a socket opened before a sign-out', () => {
     const login = { send: 'POST /login', json: { user: '{me.email}' } };
     expect(await (await peopleOf(url, { signUp: login, signIn: login })).enter('A')).toEqual({ bearer: 'second-token-0123456789' });
     const enter = async () => ({ bearer: 'second-token-0123456789' });
-    expect((await tried(sessions({}), ENDS, { enter }, [ENDS])).parts[1]).toMatchObject({ state: 'held' });
+    expect((await tried(sessions({}), ENDS, { enter }, [ENDS])).parts[1]).toMatchObject({ state: 'seen' });
   });
 });
 
