@@ -20,13 +20,14 @@ const MAX_JSON = 5 * 1024 * 1024;
 
 // vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
 export type VmMade = { name: string; gone: boolean };
+// fonts: a build there was given answers in place of Google Fonts (vmrun/guest/fonts.mjs).
 // seen: what the VM saw answering on the app's port, when it wrote a record Trimates can read.
 // start: how starting went, as the VM's start.mjs said it: where the app answered, how many tries it took, the
 // settings it was given made-up values for, and what it still needed.
 export type VmStart = { port?: number; attempts?: number; added?: string[]; needs?: string[]; alone?: true };
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -115,7 +116,7 @@ const INSTALL_FAILURES: [RegExp, string][] = [
   [/`npm ci` can only install packages when your package\.json and package-lock\.json/, stale('npm', 'package-lock.json')],
   [/Your lockfile needs to be updated, but yarn was run with `--frozen-lockfile`|YN0028: The lockfile would have been modified/, stale('yarn', 'yarn.lock')],
   [/^npm error command git (?:--no-replace-objects )?ls-remote |^error: failed to download \S{1,200}@(?:github|gitlab|bitbucket|git\+)/, 'a dependency is installed from a git repository, which the install in the VM does not reach; depend on a published version'],
-  [/^Failed to fetch .{1,80} from Google Fonts\.$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
+  [/^Failed to fetch .{1,80} from Google Fonts\.$|^Error while looking up import map: url not found$/, 'the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local'],
   [/\bRollup failed to resolve import /, "the project's own build imports a module it could not find; run its build to see which"],
   [/\b(?:Request failed:|Response code|status(?: ?code)?[ :=]|returned code) ?403\b/i, 'a dependency downloads a file as it installs, from a site the install in the VM does not reach'],
   [/^npm error code EUNSUPPORTEDPROTOCOL$/, "npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses"],
@@ -139,6 +140,16 @@ function installSaid(install: string[], node: string): string | undefined {
     if (missing) return `a script of the install runs ${MISSING_KNOWN.has(missing) ? missing : 'a command'} that is not installed in the VM`;
   }
   return undefined;
+}
+
+// A build that stopped at a font and was run again: what it printed the first time is not why the install failed.
+function withoutFirstBuild(install: string[]): string[] {
+  const out: string[] = [];
+  for (const l of install) {
+    if (l === 'guest: built again with answers for its fonts') out.length = out.findLastIndex((o) => /^guest: (?:build|siblings|addresses|step \d{1,2})$/.test(o)) + 1;
+    else out.push(l);
+  }
+  return out;
 }
 
 function installFailure(lines: string[], recipe: AppRecipe): string | undefined {
@@ -383,7 +394,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (code !== 0) {
         // The install's own output goes to the launcher's log, not to what it says here.
         const logged = stage === 'install' ? (readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? []) : [];
-        const install = logged.includes('launch: install') ? logged : lines;
+        const install = withoutFirstBuild(logged.includes('launch: install') ? logged : lines);
         const why = last(/^launch: (?!provision$|install$|run$|probe$|checks$|creating )/)?.slice(8) ?? (stage === 'install' ? (installFailure(install, r.recipe) ?? installLast(install, code, r.recipe)) : undefined);
         // What the install printed, its secrets hidden in the VM, for the next recipe to be worked out from.
         const log = logged.slice(logged.findLastIndex((l) => l === 'launch: install') + 1).filter((l) => !/^time="/.test(l)).join('\n').slice(-32 * 1024);
@@ -407,7 +418,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const start = readStart(parsed.start);
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

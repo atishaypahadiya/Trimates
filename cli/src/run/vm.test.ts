@@ -33,6 +33,11 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 
+  it("reads from the VM's record that a build had answers in place of Google Fonts", async () => {
+    expect(await run(`echo '${RUN(',"fontsAnswered":true')}' > "$out/run.json"; echo null > "$out/probe.json"`)).toMatchObject({ fonts: true });
+    expect(await run(`echo '${RUN(',"fontsAnswered":null')}' > "$out/run.json"; echo null > "$out/probe.json"`)).not.toHaveProperty('fonts');
+  });
+
   it('says each stage as the VM run reaches it: making the VM, installing, starting the app, probing, the project\'s checks', async () => {
     const stages: string[] = [];
     const said = ['creating trimates-x (4 CPUs, 4 GiB)', 'provision', 'install', 'run', 'probe', 'checks'].map((s) => `echo 'launch: ${s}' >&2; sleep 0.05`).join('; ');
@@ -144,6 +149,11 @@ describe('running a copy in the VM', () => {
     expect(await said('Failed to fetch Geist from Google Fonts.')).toBe(
       'the VM run failed during install (exit 1): the build fetches fonts from Google Fonts, which the install in the VM does not reach; self-host them with next/font/local',
     );
+    // What the build printed before it was run again with answers for its fonts is not why it failed after.
+    const twice = (after: string) => said(`guest: build\nFailed to fetch Geist from Google Fonts.\nguest: built again with answers for its fonts\n${after}`);
+    expect(await twice("./app/page.tsx(1,2): error TS2307: Cannot find module")).toContain('does not type-check (TS2307)');
+    expect(await twice('Something else')).not.toContain('Google Fonts');
+    expect(await twice('Error while looking up import map: url not found')).toContain('the build fetches fonts from Google Fonts');
     // The unseen repositories' installs (relay 006): each cause read by hand in the VM's log gets a line.
     expect(await said('npm error code EUNSUPPORTEDPROTOCOL')).toBe("the VM run failed during install (exit 1): npm cannot install its workspace: dependencies: set packageManager in the workspace's package.json to the manager it uses");
     expect(await said('npm error code ERESOLVE')).toBe('the VM run failed during install (exit 1): npm found peer dependencies that conflict; if the project installs with --legacy-peer-deps, say so in its CI or README, or set legacy-peer-deps=true in its .npmrc');

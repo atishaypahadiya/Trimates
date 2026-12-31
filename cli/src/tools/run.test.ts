@@ -741,6 +741,12 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       expect((await start(none.ctx, { inspectors: ['kerckhoffs'] })).outcome.run!.parts[0]!.partial).toContain("only the web page's own dev server answered");
     });
 
+    it('says that the copy was built with made-up answers for Google Fonts, and only then', async () => {
+      const notes = async (r: object) => JSON.stringify((await start(withProver({ files: FILES }, inTurn({ ...UP, ...r }).p).ctx, { inspectors: ['kerckhoffs'] })).outcome.run!.notes ?? []);
+      expect(await notes({ fonts: true })).toContain('The build in the VM got made-up answers in place of Google Fonts, so text there is drawn in a fallback font.');
+      expect(await notes({})).not.toContain('Google Fonts');
+    });
+
     it('goes on after a failed install, and stops when a later VM could not be made', async () => {
       const { p, seen } = inTurn({ error: 'the VM run failed during install (exit 1)', stage: 'install', log: 'npm error' }, { error: 'busy', stage: 'machine' });
       const made = withProver({ files: FILES }, p);

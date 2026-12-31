@@ -137,7 +137,7 @@ describe("the proving VM's settings", () => {
   it('starts the app though a step it may do without fails, and says so', () => {
     const fn = /^build_or_go_on\(\) \{\n[\s\S]*?^\}/m.exec(read('guest/guest.sh'))![0];
     const out = mkdtempSync(join(tmpdir(), 'unmade-'));
-    const go = (build: string) => spawnSync('bash', ['-c', `set -euo pipefail\nOUT=${out}; HEAP=A=1\nas_app() { shift 3; "$@"; }\nrecipe() { echo '${build}'; }\n${fn}\nbuild_or_go_on ${out} B=2\n[[ -e $OUT/.unmade ]] && echo unmade || echo made`], { encoding: 'utf8' });
+    const go = (build: string) => spawnSync('bash', ['-c', `set -euo pipefail\nOUT=${out}; HEAP=A=1\nbuilding() { shift 3; "$@"; }\nrecipe() { echo '${build}'; }\n${fn}\nbuild_or_go_on ${out} B=2\n[[ -e $OUT/.unmade ]] && echo unmade || echo made`], { encoding: 'utf8' });
     expect(go('true').stdout).toBe('made\n');
     const failed = go('false');
     expect(failed).toMatchObject({ status: 0, stdout: 'unmade\n' });
@@ -181,7 +181,7 @@ describe("the proving VM's settings", () => {
         { dir: '', makes: 'gen/client', run: 'mkdir -p gen/client && echo root > gen/client/a.js' },
       ],
     }));
-    const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${guest.match(/^HEAP=.*$/m)![0]}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
+    const script = `set -euo pipefail; R=${r}; WORK=${work}\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'WORD=two words\\0'; }\nas_app() { "$@"; }\nbuilding() { "$@"; }\ntimeout() { shift 2; "$@"; }\n${fn('example_settings')}\n${guest.match(/^HEAP=.*$/m)![0]}\n${fn('build_siblings')}\nexample_settings\nbuild_siblings`;
     const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
     expect([done.status, done.stderr]).toEqual([0, 'guest: packages/c did not build\n']);
     expect([readFileSync(join(work, '.env'), 'utf8'), readFileSync(join(work, 'have.json'), 'utf8')]).toEqual(['', 'its own']);
@@ -212,7 +212,7 @@ describe("the proving VM's settings", () => {
       // Root's parts stand in: the app's user is this one, and its folder for the scripts a temporary one.
       // The VM's Ubuntu has timeout; not every macOS does, GitHub's among them.
       const body = fn.replaceAll('/opt/vmrun/checks', scripts).replace(/^\s*install -d .*$/m, '');
-      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\ntimeout() { shift 2; "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
+      const script = `R=${r}; OUT=${out}; WORK=${work}; APP_USER=nobody\nrecipe() { jq -r "$1" "$R"; }\napp_env() { printf 'SECRET=s3cret\\0'; }\nas_app() { "$@"; }\nbuilding() { "$@"; }\ntimeout() { shift 2; "$@"; }\npkill() { :; }\n${body}\nproject_checks\ncat "$OUT/.checks"`;
       const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
       return done.stdout.trim().split('\n').map((l) => { const { s: _s, ...x } = JSON.parse(l) as Record<string, unknown>; return x; });
     };

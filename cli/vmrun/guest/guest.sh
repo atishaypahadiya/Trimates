@@ -526,6 +526,20 @@ example_settings() {
 # Node gives itself half the VM's memory, too little for a large type check; the project's own NODE_OPTIONS win.
 HEAP=NODE_OPTIONS=--max-old-space-size=3072
 
+# A build as the app's user. One that stops at Google Fonts is run once more with answers for the addresses it asked,
+# told by a setting of that build alone: the address stays closed, and nothing is written into the project.
+FONTS=/opt/vmrun/fonts
+building() {
+  local code=0 said=/opt/vmrun/build.log
+  as_app "$@" 2>&1 | (umask 077; tee "$said") || code=$?
+  [[ $code != 0 && $code != 124 ]] && /usr/local/bin/node /opt/vmrun/fonts.mjs "$said" "$FONTS" || { rm -f "$said"; return "$code"; }
+  rm -f "$said"
+  # The Mac leaves out what the build before this line printed: it is not why a later one stops.
+  echo "guest: built again with answers for its fonts"
+  as_app NEXT_FONT_GOOGLE_MOCKED_RESPONSES="$FONTS/answers.js" "$@" || return
+  : > "$OUT/.fonts"
+}
+
 # A package that does not build is not the end: the app may start without it, and says so when it does not.
 # One time limit for them all, so they never hold the VM past its own.
 build_siblings() {
@@ -534,7 +548,7 @@ build_siblings() {
   while IFS=$'\t' read -r dir makes run; do
     [[ ! -e $WORK/$dir/$makes && $left -gt 0 ]] || continue
     from=$SECONDS
-    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
+    building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" bash -c "cd '$WORK/$dir' && $run" < /dev/null || echo "guest: $dir did not build" >&2
     left=$(( left - (SECONDS - from) ))
   # read drops an empty field before a tab, and the root's folder is one.
   done < <(jq -r '.siblings[] | [(if .dir == "" then "." else .dir end), .makes, .run] | join("\t")' "$R")
@@ -565,7 +579,7 @@ image_steps() {
     dir=$(jq -r --argjson i "$i" '.steps[$i].dir' "$R"); from=$SECONDS
     echo "guest: step $i" >&2
     # The image's settings for its running app come last in it, so a step has only those set before it.
-    as_app timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
+    building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
     left=$(( left - (SECONDS - from) )); [[ $left -gt 0 ]] || return 124
   done
 }
@@ -596,7 +610,7 @@ install_stage() {
     while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
     # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
     if [[ $(recipe .mayFail) == true ]]; then phase build build_or_go_on "$app" "${envs[@]}"
-    else phase build as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
+    else phase build building timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
   fi
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
@@ -605,7 +619,7 @@ install_stage() {
 # A step the app may start without. That it failed goes to start.mjs, which writes it beside what the app lacks.
 build_or_go_on() {
   local app=$1; shift
-  as_app timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
+  building timeout --kill-after=10 300 env "$HEAP" "$@" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)" && return 0
   echo "guest: that step failed, and the app is started without it" >&2
   : > "$OUT/.unmade"
 }
@@ -625,7 +639,7 @@ shipped_addresses() {
       p=${o%%/*}; [[ -e $app/$p ]] && p=$o
       [[ -n $o && ! -e $app/$p ]] && made+=("$p")
     done < <(recipe '.addresses.out[]?')
-    as_app timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
+    building timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .addresses.build)" >&2 && built=1 || echo "guest: the build for reading what the app ships failed" >&2
   fi
   if [[ -n $built ]]; then
     while IFS= read -r o; do
@@ -785,7 +799,7 @@ run_stage() {
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
     --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
-    --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
+    --argjson fonts "$([[ -e $OUT/.fonts ]] && echo true || echo null)" --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
       vm: { arch: $arch, kernel: $kernel },
@@ -796,11 +810,12 @@ run_stage() {
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs, alone } | with_entries(select(.value != null))),
       listener: $listener,
+      fontsAnswered: $fonts,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.fonts
   chmod -R a+rX "$OUT"
 }
 

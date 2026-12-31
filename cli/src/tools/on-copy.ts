@@ -66,7 +66,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
-export type Proving = { turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -145,6 +145,8 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
 }
 
 export const standInSaid = (p: Proving): string[] => (p.recipe?.store ? [`${p.app?.label ?? 'The app'} kept its files in a stand-in Trimates runs in the VM, not in the project's own store, so what was seen on a route that may use it is to check by hand.`] : []);
+
+export const fontsSaid = (p: Proving): string[] => (p.fonts ? [`${p.app?.label ? `${p.app.label}: the` : 'The'} build in the VM got made-up answers in place of Google Fonts, so text there is drawn in a fallback font.`] : []);
 
 // The proving as it is once it starts the app this way, for its proof, its reproofs and what the run says of it.
 function startedWith(p: Proving, plan: Pick<StartPlan, 'recipe' | 'from' | 'runs' | 'sure' | 'saved' | 'how'>): Proving {
@@ -271,6 +273,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
         : `The app did not start in the VM with ${proving.start}.${quoted} Ask the user how the app starts (one command that serves it), then start the run again with it as start.`,
     };
   }
+  if (r.fonts) proving.fonts = true;
   proving.invented = inventedIn(proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
   if (!r.report && r.probeExit === 134) return { error: `the app started, but Kerckhoffs ran out of memory reading the project in the VM` };
