@@ -75,7 +75,7 @@ describe('three looks that write as they go', () => {
 
   it('keeps the notes of a look whose model breaks, and lets the others go on', async () => {
     const brain = scripted((t) => {
-      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
       if (t.round === 0) return [note(problem(t.look, t.look))];
       if (t.look === 1) throw new Error('the line went dead');
       return ['Done.'];
@@ -103,7 +103,7 @@ describe('three looks that write as they go', () => {
 
   it('gives each look room of its own, so that one cannot use up what another needs', async () => {
     const brain = scripted((t) => {
-      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
       if (t.look === 1) return [note(problem(1, 1)), 'x'.repeat(40_000)];
       return t.round < 2 ? [read(t.round + 1)] : t.round === 2 ? [note(problem(t.look, t.look))] : ['Done.'];
     });
@@ -127,10 +127,25 @@ describe('three looks that write as they go', () => {
     expect(outs[5]).toContain('export const f5');
   });
 
+  it('lets a look whose room is gone note what it was last shown', async () => {
+    const tools: string[][] = [];
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
+      if (t.look !== 1) return ['Done.'];
+      tools.push(t.tools);
+      return t.tools.length === 1 ? [note(problem(1, 6))] : [read(1), 'x'.repeat(8_000)];
+    });
+    const r = await run(brain, { limits: { tokens: 60_000, ms: 60_000, rounds: 40 } });
+    expect(tools.at(-1)).toEqual(['note']);
+    expect(r.looks[0]!.ended.why).toBe('tokens');
+    expect(r.notes.map((n) => n.title)).toEqual(['Problem 6']);
+    expect(r.looks[0]!.tokens).toBeLessThanOrEqual(60_000 * 0.32);
+  });
+
   it('ends with the note that says it is the last, and not before what was wrong in it is mended', async () => {
     let turns = 0;
     const brain = scripted((t) => {
-      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
       if (t.look !== 1) return [{ tool: 'note', input: { problems: [], done: true } }];
       turns++;
       return [{ tool: 'note', input: { problems: [t.round ? problem(1, 1) : problem(1, 1, { wrong: '' })], done: true } }];
@@ -173,7 +188,7 @@ describe('what a look begins with, and what nobody read', () => {
   const firsts = async (how: 'same' | 'orders' | 'told', files = FILES) => {
     const asks: string[] = [];
     const brain = scripted((t) => {
-      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
       if (t.round) return ['Done.'];
       asks[t.look - 1] = (t.messages[0] as { content: string }).content;
       return [read(1), note(problem(t.look, t.look))];
@@ -212,17 +227,35 @@ describe('the writer, who can only group', () => {
 
   it('prints every sentence of every look, whatever numbers come back', () => {
     for (const same of [[], [[1, 3, 5]], [[1, 2, 3, 4, 5, 6]], [[1, 3], [3, 5]], [[1, 99], ['x', 2]], 'nonsense', [[1, 1]], null]) {
-      const text = looksText({ notes, groups: grouped(same, notes), looks: [] });
+      const text = looksText({ notes, groups: grouped(Array.isArray(same) ? same.map((notes) => ({ notes, harm: 'slow' })) : same, notes), looks: [] });
       for (const n of notes) for (const s of [n.wrong, n.follows]) expect(text, JSON.stringify(same)).toContain(s);
     }
   });
 
   it('tells a problem as sure when one look was sure of it, and once when two said the same words', () => {
     const twice = [notes[0]!, { ...notes[0]!, n: 2, look: 2, sure: false }];
-    const text = looksText({ notes: twice, groups: grouped([[1, 2]], twice), looks: [] });
+    const text = looksText({ notes: twice, groups: grouped([{ notes: [1, 2], harm: 'slow' }], twice), looks: [] });
     expect(text.split(notes[0]!.wrong)).toHaveLength(2);
     expect(text).toContain('Likely: Problem 1');
     expect(text).not.toContain('Worth a look');
+  });
+
+  it('hides no problem under the title of another it was joined with', () => {
+    const two = [{ ...problem(1, 1), title: 'AI answers are trusted', look: 1, n: 1 }, { ...problem(2, 2), title: 'The AI call has no time limit', look: 2, n: 2 }];
+    const lines = looksText({ notes: two, groups: grouped([{ notes: [1, 2], harm: 'slow' }], two), looks: [] }).split('\n');
+    for (const x of two) expect(lines.some((l) => l.includes(`${x.title}`) && l.length < 200)).toBe(true);
+  });
+
+  it('puts the worst harm first, then what is sure, and what it gave no harm last', () => {
+    const list = [1, 2, 3, 4].map((n) => ({ ...problem(1, n, { sure: n !== 3 }), look: 1, n }));
+    const text = looksText({ notes: list, groups: grouped([{ notes: [1], harm: 'rough' }, { notes: [3], harm: 'exposed' }, { notes: [4], harm: 'exposed' }, { notes: [2], harm: 'odd' }], list), looks: [] });
+    expect([...text.matchAll(/^(?:Likely|Worth a look): Problem (\d)/gm)].map((m) => m[1])).toEqual(['4', '3', '1', '2']);
+    expect(text).toContain('4 problems');
+  });
+
+  it('gives a joined problem the worst harm it was given', () => {
+    const list = [1, 2, 3].map((n) => ({ ...problem(1, n), look: 1, n }));
+    expect(grouped([{ notes: [1, 2], harm: 'rough' }, { notes: [2, 3], harm: 'stops' }], list)).toEqual([{ notes: [1, 2, 3], harm: 'stops' }]);
   });
 
   it('is told apart from the looks when it fails: every note stands by itself then', async () => {

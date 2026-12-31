@@ -49,6 +49,8 @@ export type Talk = {
   maxRounds: number;
   signal: AbortSignal;
   thread?: Thread;
+  // Ends while this many turns the size of the next still fit in the budget.
+  keep?: number;
   // What had come of a turn that was cut: nothing answers it, but it was said.
   cut?: (calls: ToolCall[]) => void;
 };
@@ -70,7 +72,7 @@ export async function converse(o: Talk): Promise<Ended> {
   else history.push({ role: 'user', content: o.first });
   for (let round = 0; round < o.maxRounds; round++) {
     if (signal.aborted) return { why: 'stopped' };
-    const over = budget.over(share);
+    const over = budget.over(share) ?? (o.keep && budget.spent + o.keep * Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN) >= budget.tokens * share ? 'tokens' : undefined);
     if (over) return { why: over };
     const limit = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.ceil(budget.left(share))))]);
     let off = () => {};
