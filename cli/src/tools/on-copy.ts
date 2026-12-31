@@ -19,8 +19,10 @@ import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction } from '../run/full-strength.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
-import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
+import { changesNamed, startQuestion, startRounds } from '../run/model-start.js';
+import { askWith, type Attempted, type Failed, MAX_TRIES, type ModelFiles, nextTries, PROPOSAL_MINUTES, SAID, type Tried, type TryRecipe } from '../run/recipe-model.js';
 import { emptySubmodules, submoduleNamed } from '../run/repo.js';
+import { alteredSaid, type Compared, heldFor, judgeStart } from '../run/altered.js';
 import { type Answered, answeredBy, isServer } from '../run/answered.js';
 import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved.js';
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
@@ -68,9 +70,14 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
+// starter: the model that may give changes of its own once nothing else started the app, asked for apart; altered: what it
+// did to the copy that started, as the report says it.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { starter?: Starter; altered?: string[]; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
+type Starter = TryModel & { local?: true };
+// The owner has not agreed yet to a ChatGPT plan doing this, so no one is asked whether it may.
+const NOT_YET = new Set(['chatgpt']);
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
 const APP_FOLDER = /^(?:\.|[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*)$/;
@@ -128,8 +135,8 @@ function shownScript(s: string): string {
   return plain.length > 200 ? `${plain.slice(0, 200)}… (${plain.length - 200} more characters)` : plain;
 }
 
-export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: string }, avoid: string[], saved: string | undefined, savedRecipe?: SavedRecipe, model?: TryModel): Proving {
-  const [first, ...plans] = plansFor(a, recipeOf(a), savedRecipe);
+export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; script: string }, avoid: string[], saved: string | undefined, savedRecipe?: SavedRecipe, model?: TryModel, starter?: Starter, files?: ModelFiles): Proving {
+  const [first, ...plans] = plansFor(a, recipeOf(a), savedRecipe, files);
   const key = a.dir ? a.dir.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'app' : 'top';
   const proving: Proving = {
     prover,
@@ -137,6 +144,7 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
     save: a.start !== saved,
     ...(plans.length ? { plans } : {}),
     ...(model && a.from !== 'you' ? { model } : {}),
+    ...(starter && a.from !== 'you' ? { starter } : {}),
     tool,
     avoid,
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
@@ -200,7 +208,7 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; seen?: Seen; compared?: Compared; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
 export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
@@ -237,10 +245,22 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const hidden = (s: string) => shownAsOnMac(folder, located, '', ctx.env)(first(s));
   const empty = name === 'proof' ? emptySubmodules(commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }) : [];
   const failures: FailedStart[] = [];
-  const inVm = async (recipe: AppRecipe, to: string) => {
+  // On a copy a model had a hand in, an answer alone is not the app started: in its proof, its reproofs and each copy
+  // asked again.
+  const judged = (r: VmResult | VmFailure, recipe: AppRecipe): VmResult | VmFailure => {
+    if (name === 'proof') delete proving.altered;
+    if (!recipe.model || 'error' in r || !r.appStarted) return r;
+    const files = commitFiles(wt.path, at.head);
+    const verdict = files ? judgeStart({ files, rel, app: { dir: proving.app?.dir ?? rel, page: proving.app?.page === true }, recipe, r }) : { why: 'something answered, but git could not give the files that say what it was' };
+    if ('why' in verdict) return { ...r, appStarted: false, start: { ...r.start, needs: [verdict.why] } };
+    if (name === 'proof') proving.altered = alteredSaid((proving.starter ?? proving.model)?.name ?? 'A model', recipe, r);
+    return r;
+  };
+  const inVm = async (recipe: AppRecipe, to: string, timeoutMs?: number) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const ran = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), onStage });
+    const r = judged(ran, recipe);
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
@@ -255,7 +275,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   };
   let r = await inVm(guessed, out);
   let tried: string[] = [];
-  if (name === 'proof' && proving.app && didNotStart(r) && (proving.plans?.length || proving.model)) {
+  if (name === 'proof' && proving.app && didNotStart(r) && (proving.plans?.length || proving.model || proving.starter)) {
     const other = await otherWays(r, proving, inVm, { out, wt, head: at.head, folder, rel, ctx, hide: hidden });
     tried = other.tried;
     if (other.r) r = other.r;
@@ -289,7 +309,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
   const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.compared ? { compared: r.compared } : {}), ...(r.checks ? { checks: r.checks } : {}) };
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.
@@ -341,7 +361,7 @@ function answerOf(p: Proving, files: CommitFiles | undefined, folder: string, re
 // Once the first way did not start the app: the project's own Dockerfile, and then the recipes a model works out from
 // what the project says, each in a VM made fresh from the same commit. The way that worked is the proving's from then on.
 type OtherWays = { out: string; wt: RunWorktree; head: string; folder: string; rel: string; ctx: ToolContext; hide: (s: string) => string };
-async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (recipe: AppRecipe, out: string) => Promise<VmResult | VmFailure>, o: OtherWays): Promise<{ r?: VmResult; tried: string[] }> {
+async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (recipe: AppRecipe, out: string, timeoutMs?: number) => Promise<VmResult | VmFailure>, o: OtherWays): Promise<{ r?: VmResult; tried: string[] }> {
   const { ctx, folder, rel } = o;
   const tried: string[] = [];
   const name = proving.app!.label ?? 'the app';
@@ -352,10 +372,10 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
   const failure = (r: VmResult | VmFailure) => ({ log: o.hide(r.log ?? ''), ...('error' in r ? { why: r.error } : r.start?.needs ? { needs: r.start.needs } : {}) });
   let copies = 1;
   // It counts only when the process that answered is this app's own server.
-  const attempt = async (plan: Parameters<typeof startedWith>[1]) => {
+  const attempt = async (plan: Parameters<typeof startedWith>[1], timeoutMs?: number) => {
     const out = `${o.out}-${++copies}`;
     mkdirSync(out, { mode: 0o700 });
-    const r = await inVm(plan.recipe, out);
+    const r = await inVm(plan.recipe, out, timeoutMs);
     const as = startedWith(proving, plan);
     const other = !('error' in r) && r.appStarted ? startedApp(as, folder, rel, r.seen) : undefined;
     const started = !didNotStart(r) && !('error' in r) && !other;
@@ -365,7 +385,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
   const was = proving.start;
   // A page's own server answering is not the app started.
   const startWord = (r: VmResult) => (isServer(answerOf(proving, commitFiles(o.wt.path, o.head), folder, rel, r)) ? 'start' : 'answer');
-  const failed: ({ recipe: AppRecipe } & ReturnType<typeof failure>)[] = [{ recipe: proving.recipe!, ...failure(first) }];
+  const failed: ({ recipe: AppRecipe } & Failed)[] = [{ recipe: proving.recipe!, ...failure(first) }];
   for (const plan of proving.plans ?? []) {
     if (ctx.signal.aborted) return { tried };
     // The file its start command names is missing in any mode.
@@ -384,50 +404,79 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
     if ('error' in r && !didNotStart(r)) return { tried };
     failed.push({ recipe: plan.recipe, ...failure(r) });
   }
-  const files = proving.model && commitFiles(o.wt.path, o.head);
-  if (!proving.model || !files || ctx.signal.aborted) return { tried };
+  const files = (proving.model ?? proving.starter) && commitFiles(o.wt.path, o.head);
+  if (!files || ctx.signal.aborted) return { tried };
   // Of the recipes that failed, the one Trimates read itself is what a model starts from.
   const base = failed.find((f) => f.recipe === proving.plans?.find((p) => p.how === 'rules' && !p.unset)?.recipe) ?? failed[0]!;
   const { recipe: rules, ...log } = base;
-  // A conversation of its own: what the person is talking about is no part of this, and stays as it was.
-  const brain = proving.model.brain.withModel(proving.model.brain.model);
-  let won: VmResult | undefined;
-  const asking = askWith(brain);
-  try {
-    const t = await nextTries({
-      files,
-      rules: waitsForServer(proving.app!.ownServer, rules),
-      failed: log,
-      before: failed.filter((f) => f !== base),
-      ask: (system, messages, signal) => (proving.step?.(`${proving.model!.name} is reading why it did not start`), asking(system, messages, signal)),
-      hide: o.hide,
-      signal: ctx.signal,
-      attempt: async (recipe) => {
-        const { r, started, other } = await attempt({ how: 'saved', recipe, from: `a recipe ${proving.model!.name} worked out from the project's own files`, saved: toSaved(recipe, rules) });
-        if (started) {
-          won = r as VmResult;
-          return { started: true };
-        }
-        return { started: false, ...failure(r), ...(other ? { why: other } : {}), ...('error' in r && !didNotStart(r) ? { end: true as const } : {}) };
-      },
-    });
-    const spent = `${t.tokens === undefined ? '' : `${t.tokens.toLocaleString('en-US')} tokens and `}${Math.max(1, Math.round(t.ms / 60_000))} min`;
-    const n = `${t.tries.length} ${t.tries.length === 1 ? 'try' : 'tries'}`;
-    if (won) {
-      const places = [...new Set((t.started?.cited ?? []).map((c) => `${c.file}:${c.line}`))];
-      proving.said = `${name} did not ${startWord(won)} with ${was}, and did with a recipe ${proving.model.name} worked out from ${places.length ? names(places.slice(0, 6)) : 'what Trimates had read'}, in ${n} (${spent}).`;
-      return { r: won, tried };
-    }
+  const from = waitsForServer(proving.app!.ownServer, rules);
+  const before = failed.filter((f) => f !== base);
+  const spentOn = (t: Tried) => ({ n: `${t.tries.length} ${t.tries.length === 1 ? 'try' : 'tries'}`, spent: `${t.tokens === undefined ? '' : `${t.tokens.toLocaleString('en-US')} tokens and `}${Math.max(1, Math.round(t.ms / 60_000))} min` });
+  const notFound = (who: string, t: Tried) => {
+    const { n, spent } = spentOn(t);
     const end = t.tries.at(-1);
-    const last = t.ended ?? end?.needs?.[0] ?? end?.why;
+    const why = end?.needs?.[0] ?? end?.why;
+    const last = t.ended?.startsWith('It used') && why ? `${t.ended.slice(0, -1)}, and the last ended so: ${why}` : (t.ended ?? why);
     // Without this a reader takes the check's words for something the app said.
     const turnedDown = !t.ended && end !== undefined && !end.recipe;
-    tried.push(`${proving.model.name} did not find a way in ${n} (${spent})${last ? `${turnedDown ? '; Trimates turned down its last answer' : ''}: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 240)}` : ''}`);
-    return { tried };
-  } finally {
-    proving.step?.(undefined);
-    await brain.close?.();
+    tried.push(`${who} did not find a way in ${n} (${spent})${last ? `${turnedDown ? '; Trimates turned down its last answer' : ''}: ${oneLine(o.hide(last)).replaceAll('"', "'").replace(/\.$/, '').slice(0, 240)}` : ''}`);
+  };
+  let won: VmResult | undefined;
+  // own: past the project's own commands, where a recipe is kept with what it rests on.
+  const trying = async (model: TryModel, turn: (ask: ReturnType<typeof askWith>, attempt: (recipe: TryRecipe, ms?: number) => Promise<Attempted>) => Promise<Tried>, own: boolean): Promise<Tried> => {
+    // A conversation of its own: what the person is talking about is no part of this, and stays as it was.
+    const brain = model.brain.withModel(model.brain.model);
+    const asking = askWith(brain);
+    try {
+      return await turn(
+        (system, messages, signal) => (proving.step?.(`${model.name} is reading why it did not start`), asking(system, messages, signal)),
+        async (recipe, ms) => {
+          const { r, started, other } = await attempt({ how: 'saved', recipe, from: own ? `a recipe ${model.name} wrote` : `a recipe ${model.name} worked out from the project's own files`, saved: toSaved(recipe, rules, own ? { commit: o.head, files } : undefined) }, ms);
+          if (started) {
+            won = r as VmResult;
+            return { started: true };
+          }
+          return { started: false, ...failure(r), ...(other ? { why: other } : {}), ...('error' in r && !didNotStart(r) ? { end: true as const } : {}) };
+        },
+      );
+    } finally {
+      proving.step?.(undefined);
+      await brain.close?.();
+    }
+  };
+  // Why its first turn ended is not always that no way was found: a model that refused or could not be asked is not
+  // asked for more.
+  let open = true;
+  if (proving.model) {
+    const { model } = proving;
+    const t = await trying(model, (ask, run) => nextTries({ files, rules: from, failed: log, before, ask, hide: o.hide, signal: ctx.signal, attempt: (recipe) => run(recipe) }), false);
+    if (won) {
+      const { n, spent } = spentOn(t);
+      const places = [...new Set((t.started?.cited ?? []).map((c) => `${c.file}:${c.line}`))];
+      proving.said = `${name} did not ${startWord(won)} with ${was}, and did with a recipe ${model.name} worked out from ${places.length ? names(places.slice(0, 6)) : 'what Trimates had read'}, in ${n} (${spent}).`;
+      return { r: won, tried };
+    }
+    notFound(model.name, t);
+    for (const x of t.tries) if (x.recipe) failed.push({ recipe: x.recipe, log: '', ...(x.needs ? { needs: x.needs } : {}), ...(x.why !== undefined ? { why: x.why } : {}) });
+    open = t.ended === undefined || t.ended === SAID.none;
   }
+  const { starter } = proving;
+  if (!starter || !open || !ctx.permit || ctx.signal.aborted || NOT_YET.has(starter.brain.provider)) return { tried };
+  const last = failed.at(-1)!;
+  const reason = oneLine(o.hide(last.needs?.at(-1) ?? last.why ?? 'nothing answered')).replaceAll('"', "'").slice(0, 200);
+  // A no is about this alone: the run goes on without a running copy.
+  const yes = await ctx.permit.ask(startQuestion({ name: starter.name, provider: starter.brain.provider, ...(starter.local ? { local: true } : {}) }, name, reason, oneLine(ctx.cwd)));
+  if (yes === 'no' || ctx.signal.aborted) return { tried };
+  const t = await trying(starter, (ask, run) => startRounds({ files, rules: from, failed: log, before: failed.filter((f) => f !== base), ask, hide: o.hide, signal: ctx.signal, attempt: (recipe, _n, ms) => run(recipe, ms) }), true);
+  if (won) {
+    const { n, spent } = spentOn(t);
+    proving.said = `${name} did not ${startWord(won)} with ${was}, and did with a recipe ${starter.name} wrote, in ${n} (${spent}).`;
+    return { r: won, tried };
+  }
+  notFound(`${starter.name}, with changes of its own,`, t);
+  const did = [...new Set(t.tries.flatMap((x) => (x.recipe && changesNamed(x.recipe) ? [changesNamed(x.recipe)] : [])))];
+  if (did.length) tried.push(`In the copies, since deleted, it tried ${oneLine(o.hide(did.join('; then '))).replaceAll('"', "'").slice(0, 1500)}`);
+  return { tried };
 }
 
 export const checksOf = (proving: Proving, wt: RunWorktree, rel: string): NonNullable<Proving['checks']> => {
@@ -476,11 +525,20 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
   return { ours, production, given, doubts: doubtsOf(ours, dir, given) };
 }
-function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
+function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string, rel: string): Held {
   const files = commitFiles(wt.path, copy.head);
   if (!files) return () => "git could not give the files that say whether its settings are the app's";
   const { ours, doubts, production } = doubtsAbout(proving, files, dir, copy.added);
-  return heldBack(ours, doubts, production, developed(startOf(proving)));
+  const held = heldBack(ours, doubts, production, developed(startOf(proving)));
+  return proving.recipe ? heldFor(ours, dir, proving.recipe, copy.compared, held, rel) : held;
+}
+// Whether what a model changed in this copy may be on the way of one of these findings, and so of whether its fix holds.
+export function changedOnTheWay(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, rel: string, on: { file: string; where: string[] }[]): string | undefined {
+  if (!proving.recipe?.model) return undefined;
+  const files = commitFiles(wt.path, copy.head);
+  if (!files) return 'git could not give the files that say what a change to the copy reaches';
+  const held = heldFor(files, proving.app?.dir ?? rel, proving.recipe, copy.compared, () => undefined, rel);
+  return on.map((f) => held('', f.where, true, f.file)).find((why) => why !== undefined);
 }
 // The settings a copy may be asked again with, and their other values, told before the person agrees to the run.
 export function turnsOf(proving: Proving, files: CommitFiles, dir: string): Record<string, (string | null)[]> {
@@ -511,7 +569,7 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
   const asked = judged.flatMap((f, i) => {
     if (f.proof.state !== 'couldnt-test' || seen[i]!.proof.state !== 'proved') return [];
     const on = where[i]?.where ?? seen[i]!.seen ?? [];
-    const names = held.names!(seen[i]!.rule, on, true);
+    const names = held.names!(seen[i]!.rule, on, true, seen[i]!.file);
     return names.length && names.every((n) => ways.has(n)) ? [{ i, rule: seen[i]!.rule, where: on, names }] : [];
   });
   if (!asked.length) return judged;
@@ -519,7 +577,7 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
   let n = 0;
   const said = await askAgain(asked, ways, was, async (turn) => {
     if (ctx.signal.aborted) return undefined;
-    const { plans: _p, model: _m, ...rest } = proving;
+    const { plans: _p, model: _m, starter: _s, ...rest } = proving;
     const turned: Proving = { ...rest, recipe: { ...recipe, env: Object.fromEntries(Object.entries({ ...recipe.env, ...turn }).flatMap(([k, v]) => (v === null ? [] : [[k, v] as const]))), ...(recipe.shapes ? { shapes: Object.fromEntries(Object.entries(recipe.shapes).filter(([k]) => !Object.hasOwn(turn, k))) } : {}) } };
     const next = await tryCopy(turned, o.wt, o.folder, o.rel, `again-${++n}`, ctx, o.located);
     // Another tree, another server or a setting given anew is no longer the same app but for what was turned.
@@ -551,7 +609,7 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   if ('error' in proved) return { part: all(proved.error) };
   // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
   // the probe did not see there is not ruled out.
-  const held = heldOf(copy, proving, wt, proving.app?.dir ?? rel);
+  const held = heldOf(copy, proving, wt, proving.app?.dir ?? rel, rel);
   const first = strengthOf(proved.findings, own, copy.report, held, proving.unset === true, text);
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
@@ -582,6 +640,7 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
   const chosen = ctx.agents?.chosen();
   const talker = ctx.agents?.same?.(Boolean(chosen && ctx.agents.off?.(chosen)));
   const model = talker?.kind === 'brain' ? { name: talker.name, brain: talker.brain } : undefined;
+  const starter: Starter | undefined = model ?? (talker?.kind === 'talks-only' && talker.brain ? { name: talker.name, brain: talker.brain, local: true } : undefined);
   const found = findApps(root, rel, { ...(savedOne ? { [rel]: savedOne } : {}), ...savedMany, ...givenStarts }, head);
   if (given !== undefined && found.apps.length > 1) return { error: `start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.` };
   // A command the person gave replaces the one read, and what the read one's script ran no longer applies.
@@ -593,8 +652,8 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
   // Never a start command shown from what was half read: the person agrees to what the VM will run.
   else if (found.unread) noProof = `git could not give every file of ${head.slice(0, 7)}, so Trimates does not know what starts the app`;
   else if (apps.length) {
-    provings = apps.map((a) => provingOf(a, prover!, tool as { dir: string; script: string }, avoid, savedMany[a.dir] ?? (a.dir === rel ? savedOne : undefined), savedRecipes[a.dir], model));
     const files = commitFiles(root, head);
+    provings = apps.map((a) => provingOf(a, prover!, tool as { dir: string; script: string }, avoid, savedMany[a.dir] ?? (a.dir === rel ? savedOne : undefined), savedRecipes[a.dir], model, starter, files));
     for (const p of provings) {
       p.app!.beside = found.apps.map((a) => a.dir);
       const turns = files ? turnsOf(p, files, p.app!.dir) : {};
@@ -687,6 +746,10 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   ];
   const otherwise = ways.length ? `; if ${several ? 'an app' : 'it'} does not start, Trimates tries again ${ways.join(', then ')}` : '';
   const turned = provings.filter((p) => p.turns);
+  // What an earlier run had a model write is the project's file to change since, so it is shown each time it is run.
+  const written = provings.filter((p) => p.recipe?.model);
+  const wrote = written.map((p) => `; ${several ? `for ${appName(p.app!.dir)}, ` : ''}TRIMATES.md has changes a model wrote for the copy alone: ${changesNamed(p.recipe!) || 'none of its own'}`).join('');
+  const whole = written.flatMap((p) => p.recipe!.model!.files.map((f) => `${asData(f.path)}: ${'content' in f ? asData(f.content, 400) : `${asData(f.find, 200)} becomes ${asData(f.replace, 200)}`}`));
   const again = turned.length ? `; if what it sees may hang on ${names([...new Set(turned.flatMap((p) => Object.keys(p.turns!)))].slice(0, 6))}, which Trimates cannot tell the live app's value of, it starts ${several ? 'that app' : 'it'} up to ${againOf(turned)} more times with that the other way, each in a fresh VM` : '';
   // The most it can come to, from the limits each VM and each question to the model is held to.
   const most = Math.max(0, ...provings.map((p) => (p.plans?.length ?? 0) * limit + (p.model ? MAX_TRIES * (limit + PROPOSAL_MINUTES) : 0)));
@@ -695,10 +758,10 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   return {
     starts,
     runs: `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`,
-    besides: `${otherwise}${again}${installs}${mirrored}${mongo}${bun}${browser}`,
+    besides: `${wrote}${otherwise}${again}${installs}${mirrored}${mongo}${bun}${browser}`,
     otherWays: ways.length > 0,
     more,
     commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],
-    why: `To prove Kerckhoffs' findings, it copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound and starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
+    why: `To prove Kerckhoffs' findings, it copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound and starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.${whole.length ? ` In the copy it changes ${whole.join('; ')}.` : ''}`,
   };
 }

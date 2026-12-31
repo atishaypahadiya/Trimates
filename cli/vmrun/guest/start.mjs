@@ -770,7 +770,7 @@ export async function main(recipePath, resultPath, secretsPath) {
   const before = recipe.model ? offIn(COPY, [...touchedIn(COMMIT), ...recipe.model.files.map((f) => f.path)]) : [];
   const loose = recipe.model?.loose?.includes('start');
   if (loose) keepMark(COPY, COMMIT);
-  const { result, attempts, log } = before.length ? { result: { state: 'off', off: before }, attempts: 0, log: '' } : await tries(recipe, added, async (given, n) => {
+  const { result, attempts, log = '' } = before.length ? { result: { state: 'off', off: before }, attempts: 0 } : await tries(recipe, added, async (given, n) => {
     if (n > 1 && recipe.devVars) devVars(dir, given);
     start(recipe, dir, given);
     const up = await (recipe.model ? answerStays(recipe) : answer(recipe));

@@ -42,8 +42,8 @@ export type Agents = {
 };
 
 // A brain fixes through Trimates' own file tools (src/agents/own-fixer.ts), Claude Code through its own fenced
-// fix mode, and a local model only talks.
-export type SameLogin = { kind: 'brain'; name: string; brain: Brain } | { kind: 'agent'; agent: AgentId } | { kind: 'talks-only'; name: string };
+// fix mode, and a local model only talks. Its brain is there to help start an app in the VM, where it writes nothing here.
+export type SameLogin = { kind: 'brain'; name: string; brain: Brain } | { kind: 'agent'; agent: AgentId } | { kind: 'talks-only'; name: string; brain?: Brain };
 
 // The inspectors a tool can run: the copy of each that the look found, and where scans run.
 export type Inspectors = {

@@ -35,7 +35,7 @@ import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
-import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { blockers, changedOnTheWay, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -351,6 +351,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (copy.lacking) return { error: `the copy with the fix answered, but ${copy.lacking}, so not seeing a finding there proves nothing` };
       const which = startedApp(proving, folder, rel, copy.seen);
       if (which) return { error: which };
+      const altered = changedOnTheWay(copy, proving, wt, rel, asked);
+      if (altered) return { error: `the copy with the fix cannot show whether it holds: ${altered}` };
       const after = shownAsOnMac(folder, [...located, ...locatedIn(report)], copy.report, ctx.env);
       // The project's own checks, against the same before the fix: one that passed and fails breaks the fix.
       // One left out that could have said something told nothing; none only when there was nothing to run.
@@ -372,6 +374,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const unset = control.lacking && { why: `the app answered in the VM before any fix, but ${control.lacking}, so a difference after a fix could come from that`, hint: 'give the VM what the app needs, and run again' };
   const planned = own.map((f, i) => ({ finding: f, plan: unset || planFor(f.rule, where[i], baselines, examples, compared) }));
   const testable = planned.flatMap((x) => ('owned' in x.plan ? [{ finding: x.finding, plan: x.plan as Plan }] : []));
+  const asked = testable.map((x) => ({ file: x.finding.file, where: where[own.indexOf(x.finding)] ?? [] }));
   const before = provedSeen ? testable.map((x) => provedSeen[own.indexOf(x.finding)]) : report;
   const runs = join(trimatesHome, 'runs');
   function soFar(result: FixResult): FixSoFar & { fixes: FixRecord[] } {
@@ -662,7 +665,7 @@ export const startRun: Tool = {
     const remember = (p: Proving) => {
       const dir = p.app?.dir ?? repo!.rel;
       if (p.said) shown.push(p.said);
-      shown.push(...standInSaid(p), ...fontsSaid(p));
+      shown.push(...(p.altered ?? []).map((s) => (p.app?.label ? `${p.app.label}: ${s}` : s)), ...standInSaid(p), ...fontsSaid(p));
       if (p.invented?.length) shown.push(`${p.app?.label ? `${p.app.label}: ` : ''}${inventedSaid(p.invented)}.`);
       if (p.save) worked[dir] = p.start;
       if (p.kept !== undefined) kept[dir] = p.kept ?? undefined;

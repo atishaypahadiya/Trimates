@@ -208,6 +208,13 @@ describe('a protection the model takes out', () => {
     expect(j.verdict).toEqual({ started: true });
     expect(proofs(SHOP, j, [['server.js', 'GET /health']])).toEqual(['couldnt-test']);
   });
+  it('takes a lockfile the project’s own install wrote anew for no change, and one a command of the model’s wrote for one', () => {
+    const all = { ...NEXT, 'package-lock.json': '{}' };
+    const on: [string, string][] = [['app/prices/page.tsx', 'GET /prices']];
+    const start = { run: 'npx next start' };
+    expect(proofs(all, judged(all, { start }, NEXT_UP, (d) => writeFileSync(join(d, 'package-lock.json'), '{"a":1}')), on)).toEqual(['proved']);
+    expect(proofs(all, judged(all, { steps: [{ folder: '', run: "echo '{}{}' > package-lock.json" }] }, NEXT_UP), on)).toEqual(['couldnt-test']);
+  });
   it('follows a route that asks another route of the app', () => {
     const all = { ...NEXT, 'app/api/me/route.ts': "import { signedIn } from '../../../lib/auth';\nexport const GET = signedIn;\n", 'app/prices/page.tsx': "export default async () => fetch(base + '/api/me');\n" };
     expect(proofs(all, judged(all, { files: EDIT }, NEXT_UP), [['app/prices/page.tsx', 'GET /prices']])).toEqual(['couldnt-test']);

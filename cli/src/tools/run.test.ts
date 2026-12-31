@@ -541,6 +541,12 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
       made.ctx.agents = { chosen: () => undefined, path: async () => undefined, runs: new AgentRuns(), timeoutMs: 20_000, trimatesHome: join(made.home, '.trimates'), same: () => ({ kind: 'brain', name: 'Kimi', brain }) };
       return brain;
     };
+    // The person agrees to the run, and answers the model's own question apart.
+    const answering = (made: ReturnType<typeof setup>, own: 'once' | 'no') => {
+      const { ask } = made.ctx.permit!;
+      made.ctx.permit = { ...made.ctx.permit!, ask: async (q, call) => (await ask(q, call), q.title?.startsWith('Let ') ? own : 'once') };
+      return made;
+    };
     const RECIPE = { folder: '', install: { keep: true }, steps: [], start: { run: 'npm run serve', file: 'package.json', line: 6 }, migrate: [], seed: [], services: [], settings: [] };
 
     it('follows the project’s Dockerfile in a fresh VM, said on the question, and saves that it did', async () => {
@@ -694,7 +700,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
 
     it('makes at most three more tries with the model, says in one sentence that it did not find a way, and saves nothing', async () => {
       const { p, seen } = inTurn(down('no'));
-      const made = withProver({ files: FILES }, p);
+      const made = answering(withProver({ files: FILES }, p), 'no');
       talking(made, { recipe: RECIPE }, { recipe: { ...RECIPE, start: { run: 'npm run build', file: 'package.json', line: 5 } } }, { recipe: { ...RECIPE, steps: [{ folder: '', run: 'npm run build', file: 'package.json', line: 5 }] } });
       const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
       expect(seen).toHaveLength(5);
@@ -703,13 +709,73 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
     });
 
     it('says that an answer was turned down, apart from a recipe that ran, and ends no reason with two full stops', async () => {
-      const made = withProver({ files: FILES }, inTurn(down('Error: it broke.')).p);
+      const made = answering(withProver({ files: FILES }, inTurn(down('Error: it broke.')).p), 'no');
       const bad = { recipe: { ...RECIPE, start: { run: 'npm run nowhere', file: 'package.json', line: 1 } } };
       talking(made, bad, bad, bad, bad, bad, bad);
       const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
       const said = outcome.run!.parts[0]!.unproved!;
       expect(said).toMatch(/Kimi did not find a way in 3 tries \([\d,]+ tokens and 1 min\); Trimates turned down its last answer: Line 1 of package\.json does not say the start command$/);
       expect(said).not.toContain('..');
+    });
+
+    describe('and the model may write commands of its own', () => {
+      const own = { ...RECIPE, start: { run: 'node dist/third.js' }, files: [{ path: 'tsconfig.json', content: '{}\n' }] };
+      const seen = { port: 3000, sockets: [{ port: 3000, pids: [9] }], procs: [{ pid: 9, ppid: 1, cwd: '/srv/app', argv: ['node', 'dist/third.js'], exe: '/usr/local/bin/node' }] };
+      const compared = { changed: [], more: 0, made: ['tsconfig.json'], madeMore: 0, packages: [] };
+      const up = { ...UP, seen, compared };
+
+      it('asks only once the rest failed, saying last what goes where, and goes on without a copy on a no', async () => {
+        const { p, seen: ran } = inTurn(down('it needs A'));
+        const made = answering(withProver({ files: FILES }, p), 'no');
+        const brain = talking(made, { none: true }, { recipe: own });
+        const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect(made.asked.map((a) => a.title)).toEqual(['Start a report-only run', 'Let Kimi try to get the app running?']);
+        expect(made.asked[1]!.facts![0]).toEqual(['Why', "the usual ways didn't start it: it needs A"]);
+        expect(made.asked[1]!.facts!.at(-1)![1]).toMatch(/^to fake: your README/);
+        expect([ran.length, brain.sent.length, made.declined()]).toEqual([2, 1, 0]);
+        expect(outcome.run!.parts[0]!.unproved).toContain('Kimi did not find a way');
+      });
+
+      it('names what it changed in the report, proves nothing it may touch, keeps it and shows it the next time', async () => {
+        const { p, seen: ran } = inTurn(down('it needs A'), down('it needs A'), up);
+        const made = answering(withProver({ files: FILES }, p), 'once');
+        talking(made, { none: true }, { recipe: own });
+        const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect(ran[2]!.request.recipe.model).toMatchObject({ files: own.files, runs: ['node dist/third.js'] });
+        expect(ran[2]!.request.timeoutMs).toBeGreaterThan(20 * 60_000);
+        const notes = JSON.stringify(outcome.run!.notes);
+        expect(notes).toContain('did with a recipe Kimi wrote, in 1 try');
+        expect(notes).toContain('Files it added: tsconfig.json');
+        expect(outcome.run!.parts[0]!.findings.map((f) => f.proof.state)).not.toContain('proved');
+        expect(readFileSync(join(made.project, 'TRIMATES.md'), 'utf8')).toMatch(/"own":\{"commit":"[0-9a-f]{40}"/);
+        made.ctx.inspectors!.prover = inTurn(up).p;
+        await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        const again = Object.fromEntries(made.asked[2]!.facts!);
+        expect(again.Runs).toContain('TRIMATES.md has changes a model wrote for the copy alone: node dist/third.js; a change to tsconfig.json');
+      });
+
+      it('does not take the answer of a file the model wrote for the app', async () => {
+        const wrote = { ...up, compared: { ...compared, made: ['dist/third.js'] } };
+        const made = answering(withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs A'), wrote).p), 'once');
+        talking(made, { none: true }, { recipe: own }, { none: true });
+        const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect(outcome.run!.parts[0]!.unproved).toContain('Kimi, with changes of its own, did not find a way in 2 tries');
+        expect(outcome.run!.parts[0]!.unproved).toContain('it tried node dist/third.js; a change to tsconfig.json');
+        expect(existsSync(join(made.project, 'TRIMATES.md'))).toBe(false);
+      });
+
+      it('lets a local model try, says that nothing leaves this Mac, and never asks for a ChatGPT plan', async () => {
+        const made = answering(withProver({ files: FILES }, inTurn(down('it needs A'), down('it needs A'), up).p), 'once');
+        const brain = talking(made, { recipe: own });
+        made.ctx.agents!.same = () => ({ kind: 'talks-only', name: 'qwen3', brain });
+        const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+        expect(made.asked[1]!.facts!.at(-1)![1]).toMatch(/^nothing leaves this Mac/);
+        expect(JSON.stringify(outcome.run!.notes)).toContain('did with a recipe qwen3 wrote');
+        const plan = withProver({ files: FILES }, inTurn(down('it needs A')).p);
+        plan.ctx.agents = { ...made.ctx.agents!, same: () => ({ kind: 'brain', name: 'GPT', brain: new FakeBrain('chatgpt', 'm', { replies: [['{"none":true}']] }) }) };
+        await start(plan.ctx, { inspectors: ['kerckhoffs'] });
+        expect(plan.asked).toHaveLength(1);
+      });
     });
 
     it('tries nothing else when the Mac was busy, the wall did not hold, or the person gave the command', async () => {
