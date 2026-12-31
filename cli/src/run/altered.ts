@@ -304,15 +304,16 @@ export function alteredSaid(name: string, recipe: AppRecipe, r: Pick<VmResult, '
   if (c?.changed.length) out.push(`Files of the app that were not as committed when it ran: ${some(c.changed.map((x) => `${asData(x.path)} (${HOW[x.how]})`), 12)}${c.more ? `, and ${c.more} more` : ''}.`);
   if (c?.made.length) out.push(`Files it added: ${some(c.made.map((x) => asData(x)), 12)}${c.madeMore ? `, and ${c.madeMore} more` : ''}.`);
   if (c?.packages.length) out.push(`Installed packages it changed: ${some(c.packages.map((x) => asData(x)), 6)}.`);
-  const left = besides(r.running ?? [], r.seen);
+  const left = besides(r.running ?? [], r.seen, single(recipe.start));
   if (left.length) out.push(`Its start also left running: ${some(left, 6)}.`);
   if (r.outward) out.push('Something it ran tried to reach outside the VM while the app was up, and was stopped.');
   if (c && (c.changed.length || c.made.length || c.packages.length || model.skips)) out.push('What was seen on a route that these may touch is not counted as proved or ruled out.');
   return out;
 }
 
-// The programs running that are neither what answered, nor above it, nor started by it.
-function besides(running: Running[], seen: Seen | undefined): string[] {
+// The programs running that are neither what answered, nor above it, nor started by it. A shell gives its place to the
+// last of several commands, and what the others left then looks started by it: so after those it is named too.
+function besides(running: Running[], seen: Seen | undefined, one: boolean): string[] {
   const up = new Map(running.map((p) => [p.pid, p.ppid]));
   const chain = (pid: number) => {
     const out = new Set<number>();
@@ -322,6 +323,6 @@ function besides(running: Running[], seen: Seen | undefined): string[] {
   const held = new Set(seen?.sockets.filter((s) => s.port === seen.port).flatMap((s) => s.pids) ?? []);
   if (!held.size) return [];
   const above = new Set([...held].flatMap((p) => [...chain(p)]));
-  const names = running.filter((p) => !above.has(p.pid) && ![...chain(p.pid)].some((x) => held.has(x))).map((p) => asData(p.argv.slice(0, 3).map((a) => posix.basename(a)).slice(0, RUNTIME.test(`/${posix.basename(p.argv[0] ?? '')}`) ? 2 : 1).join(' ') || 'a program with no name'));
+  const names = running.filter((p) => !above.has(p.pid) && !(one && [...chain(p.pid)].some((x) => held.has(x)))).map((p) => asData(p.argv.slice(0, 3).map((a) => posix.basename(a)).slice(0, RUNTIME.test(`/${posix.basename(p.argv[0] ?? '')}`) ? 2 : 1).join(' ') || 'a program with no name'));
   return [...new Set(names)];
 }

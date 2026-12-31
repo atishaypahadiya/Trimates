@@ -121,6 +121,11 @@ describe('a server that is not the project’s', () => {
     const { recipe, r } = judged(SHOP, { start: { run: 'sleep 900 & node server.js' } }, SERVER);
     const running = [{ pid: 100, ppid: 99, argv: ['node', 'server.js'] }, { pid: 99, ppid: 1, argv: ['bash', '-c', 'x'] }, { pid: 120, ppid: 99, argv: ['sleep', '900'] }];
     expect(alteredSaid('Kimi', recipe, { ...r, running }).join(' ')).toContain('also left running: sleep');
+    // Seen in the VM: bash gives its place to the last command, so what it started before looks like that one's child.
+    const gave = [{ pid: 100, ppid: 1, argv: ['node', 'server.js'] }, { pid: 120, ppid: 100, argv: ['sleep', '900'] }];
+    expect(alteredSaid('Kimi', recipe, { ...r, running: gave }).join(' ')).toContain('also left running: sleep');
+    const alone = judged(SHOP, { start: { run: 'node server.js' }, steps: [{ folder: '', run: 'echo x > made.txt' }] }, SERVER);
+    expect(alteredSaid('Kimi', alone.recipe, { ...alone.r, running: gave }).join(' ')).not.toContain('left running');
   });
   it('is not a start when the model wrote the file it runs, by name or by a command', () => {
     const files = [{ path: 'answer.js', content: "require('http').createServer((q, s) => s.end('ok')).listen(3000);\n" }];
