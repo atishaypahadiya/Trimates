@@ -20,7 +20,7 @@ It runs on macOS with Apple Silicon and Node 22 or later. Proving findings on a 
 
 ## Runs
 
-Type `/run` to check the folder you are in, `/run ~/a/folder` to check another, or `/run fix` to prove what Kerckhoffs finds and fix it. One question first covers everything the run will do; read-only mode refuses a run.
+Type `/run` to check the folder you are in with Kerckhoffs, Erlang and Itten, `/run ~/a/folder` to check another, or `/run fix` to also fix what is proved. Itten looks at your page when you give its address, or in `/run fix` when your dev server is running. One question first covers everything the run will do; read-only mode refuses a run.
 
 ## Proving
 

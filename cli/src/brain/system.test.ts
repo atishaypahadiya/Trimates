@@ -26,7 +26,7 @@ describe('the system prompt', () => {
       '- When the user asks for their repository or app as a whole to be checked ("check this repo"), call check_app with what they asked in request: all three inspectors run, and leave_out is only for those they said they do not want.',
     );
     expect(prompt).toContain(
-      'When they ask for findings to be proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, whose findings are the ones a VM proves, and set fix to true when the request asks for fixes. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
+      'When they ask for findings to be proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, erlang and itten, and set fix to true when the request asks for fixes. Leave one out only when they ask for less, such as security alone. Only what Kerckhoffs finds is proved in a VM. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
     );
   });
 

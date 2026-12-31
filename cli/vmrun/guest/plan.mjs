@@ -356,7 +356,8 @@ export function send(base, { method, path, body, type, session, claims = undefin
     const req = request({ host, port: url.port, method, path, agent: false, ...(from ? { localAddress: from } : {}), headers: { host: url.host, 'user-agent': 'trimates', accept: browser ? 'text/html,application/xhtml+xml,*/*;q=0.8' : 'application/json, text/html;q=0.9, */*;q=0.1', ...(browser && body !== undefined ? { origin: url.origin } : {}), ...(claims ? { 'x-forwarded-for': claims, 'x-real-ip': claims } : {}), ...(body === undefined ? {} : { 'content-type': type, 'content-length': Buffer.byteLength(body) }), ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) } }, (res) => {
       const parts = [];
       let size = 0;
-      const end = () => finish({ status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
+      const local = String(req.socket?.localAddress ?? '').replace(/^::ffff:/, '');
+      const end = () => finish({ local, status: res.statusCode ?? 0, text: Buffer.concat(parts).toString('utf8').slice(0, LIMITS.answer), to: String(res.headers.location ?? ''), headers: res.headers, cut: size > LIMITS.answer, cookies: (res.headers['set-cookie'] ?? []).map((c) => c.split(';')[0]).filter((c) => /^[^=\s]+=[^\s]+$/.test(c)) });
       res.on('data', (d) => { size += d.length; parts.push(d); if (size > LIMITS.answer) res.destroy(); });
       res.on('end', end);
       res.on('close', end);
@@ -465,10 +466,12 @@ export function procsOf() {
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', apart = (one, other) => one !== other, restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, apart, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
 }
 
+// One start more, by restart.mjs, and what is looked at after it.
+const FRESH_MS = 90_000;
 const FIELDS = ['email', 'user', 'phone', 'digits', 'name', 'password'];
 const fieldOf = (is, f) => (f === 'digits' ? is.phone.replace(/\D/g, '').slice(-10) : is[f]);
 async function runPart(part, copy, restart) {
@@ -478,7 +481,7 @@ async function runPart(part, copy, restart) {
   if (p.owner?.is.password) words.set('owner.password', p.owner.is.password);
   const nobody = { ...isOf(person('n')), phone: phoneOf(2) };
   for (const [k, v] of [['filename', `trimates-${randomBytes(6).toString('hex')}`], ['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', nobody.email], ['none.user', nobody.user], ['none.phone', nobody.phone], ['none.digits', nobody.phone.slice(2)]]) words.set(k, v);
-  const until = copy.now() + (isRestart(part) ? LIMITS.restartMs : part.ask.ends === undefined ? LIMITS.planMs : 2 * LIMITS.planMs);
+  let until = copy.now() + (isRestart(part) ? LIMITS.restartMs : part.ask.ends === undefined ? LIMITS.planMs : 2 * LIMITS.planMs);
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
   let left = LIMITS.requests;
@@ -499,7 +502,10 @@ async function runPart(part, copy, restart) {
     const session = step.signed ? entered.get(step.signed) : as === 'nobody' ? undefined : p[as].session;
     // What a step says of its own sender, it says of whoever stands in for them.
     const own = as === 'C' && p[step.by]?.is ? new Map([...words, ...FIELDS.map((f) => [`${step.by}.${f}`, fieldOf(p.C.is, f)])]) : words;
-    const r = onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    // A second address that is the first one again tells nothing of others: then there is none.
+    const same_ = from !== undefined && from === copy.second && !(copy.local && copy.apart(from, copy.local));
+    const r = same_ ? { status: 0, text: '', to: '', headers: {}, cookies: [], nowhere: true } : onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
+    if (from === undefined && r.local) copy.local = r.local;
     // Kept by the app from then on, it says nothing of what the app keeps of an account by itself.
     copy.typed ||= /\{[AB]\.password\}/.test(text(step)) && ok(r) && !sessionOf(r);
     if (as === 'nobody' && !onSocket(step) && signedIn(r)) entered.set(step.id, sessionOf(r));
@@ -546,6 +552,26 @@ async function runPart(part, copy, restart) {
     return { ...r, text: `${r.text} ${page.status} ${page.to} ${page.text}`, ...(!page.status || page.cut || (page.status >= 300 && page.status < 400) ? { unread: true } : {}) };
   };
   const step = (k) => by.get(asks[k]);
+  // The app started anew, with nothing left at work in it that was asked before, and the question prepared again.
+  // False where that could not be done, or no longer in the time there is.
+  const fresh = async () => {
+    if (!restart || !copy.restart || copy.now() + FRESH_MS > until) return false;
+    await sockets.close();
+    if ((await restart('was')).state !== 'up') return false;
+    for (const w of new Set(part.steps.map((s) => s.by))) {
+      if (!p[w]?.session || !p.enter) continue;
+      const session = await p.enter(w);
+      // One that keeps its people in memory has forgotten them.
+      const again = session ? { ...p[w], session } : await p.anew?.(w);
+      if (!again?.session) return false;
+      p[w] = again;
+      for (const f of FIELDS) if (w !== 'owner') words.set(`${w}.${f}`, fieldOf(again.is, f));
+    }
+    for (const w of ['mark', 'mark2']) words.set(w, newMark());
+    await prepare();
+    return true;
+  };
+  const longer = () => { if (copy.now() - copy.began + LIMITS.restartMs > LIMITS.allMs) return false; until = copy.now() + LIMITS.restartMs; return true; };
   // What the app's own routes for that make of a session: a new one, none, or no answer that tells.
   const renewals = async (session) => {
     const got = [];
@@ -558,7 +584,7 @@ async function runPart(part, copy, restart) {
     return got;
   };
   try {
-    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals });
+    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals, fresh, longer });
     if (got.state === 'refuted' || part.kind === 'keeps') need(!unsure(), 'whether the app took what its form was sent was not read back');
     if (got.state === 'refuted' && part.kind === 'shows' && onForm(step('step'))) need(asks.status !== undefined, 'whether the app took what its form was sent, its page does not say');
     return { ...(mailed ? withMail(got, took) : got), sent: wrote };
@@ -1021,18 +1047,20 @@ const JUDGE = {
     return { state: 'seen', facts: { ...facts, ...(own ? { counted: true } : round.from ? { forged: true } : {}) } };
   },
 
-  async breaks({ part, step, go, need, prepare, words, copy }) {
+  async breaks({ part, step, go, need, prepare, words, copy, fresh, longer }) {
     const [plainOne, odd, still, other] = [step('plain'), step('odd'), step('still'), step('other')];
     await prepare();
-    const watch = async (was, procs) => {
+    const started = copy.now();
+    const watch = async (was, procs, ms = copy.watchMs) => {
       let down = false;
-      for (const end = copy.now() + copy.watchMs; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
+      for (const end = copy.now() + ms; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
       const now = copy.procs();
       return { down, worker: Boolean(procs && now && procs.some((x) => !now.includes(x))), looked: Boolean(procs?.length && now?.length) };
     };
     const began = [copy.socket(copy.url), copy.procs()];
+    const works = (x) => ok(x) || (onForm(plainOne) && x.status >= 300 && x.status < 400);
     const usual = await go(plainOne);
-    need(ok(usual) || (onForm(plainOne) && usual.status >= 300 && usual.status < 400), 'the ordinary request did not work');
+    need(works(usual), 'the ordinary request did not work');
     // An ordinary one may end it as well, a moment later, as with a mail that finds no server here.
     const calm = await watch(...began);
     need(!calm.down && !calm.worker, 'the ordinary request ended it too');
@@ -1047,6 +1075,7 @@ const JUDGE = {
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
+      const beside = await go(still, still.by, copy.second);
       const was = [copy.socket(copy.url), copy.procs()];
       // Else it may be turned away as one that is there already, before its odd value is looked at.
       if (own) words.set('mark', newMark());
@@ -1061,29 +1090,62 @@ const JUDGE = {
       const late = answered(r) ? copy.now() - back > 250 : back - began > 1000;
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, late, worker, looked, waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
+      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
     };
     const first = await once();
+    const took = copy.now() - started;
+    // Near in time is not the reason: what the ordinary request set going can end the app just then, and does on a slow
+    // machine. So the app is started anew and falls again on the odd one, with no ordinary one sent to it, and started
+    // anew before and after that it stands with ordinary ones alone, sent as often and watched for longer.
+    const stands = async () => {
+      if (!(await fresh())) return false;
+      const was = [copy.socket(copy.url), copy.procs()];
+      if (!works(await go(plainOne)) || (await watch(...was)).down) return false;
+      for (let i = 0; i < 2; i++) await go(still);
+      if (uses(plainOne).has('mark')) words.set('mark', newMark());
+      await go(plainOne);
+      const { down, worker } = await watch(...was, Math.max(copy.downMs, 2 * took));
+      return !down && !worker && Boolean((await go(still)).status);
+    };
+    const tied = async (falls) => {
+      try {
+        if (!longer() || !(await stands()) || !(await fresh())) return false;
+        const calm = await watch(copy.socket(copy.url), copy.procs());
+        return !calm.down && !calm.worker && (await falls(await once())) && (await stands());
+      } catch (error) {
+        if (error instanceof NoAnswer || error instanceof Refused) return false;
+        throw error;
+      }
+    };
+    const proved = async (falls, facts) => (held === 'held' && (await tied(falls)) ? { state: 'held', facts } : { state: 'seen', facts: { ...facts, untied: true } });
+    const quick = (x) => x.down && !x.late && !(answered(x.r) && !(x.r.status >= 500));
     const { r, down, up } = first;
     const facts = { status: r.status, ...(down ? { down, up } : {}) };
     // An app may say yes and stop, to be started again with what it was told.
     // Nor is it what ended the app when it was turned away in good order: that may be the ordinary one, a while later.
-    if (down && !up) return { state: first.late || (answered(r) && !(r.status >= 500)) ? 'seen' : held, facts: { ...facts, ...(first.late ? { late: true } : {}) } };
+    if (down && !up) return quick(first) ? proved(quick, facts) : { state: 'seen', facts: { ...facts, ...(first.late ? { late: true } : { untied: true }) } };
     if (down) {
       // Something starts it again. Twice in a row, with no answer to either, it was the request. Its socket went with it.
       for (const s of part.steps) if (odd.on && (s.id === odd.on || (s.on === odd.on && s !== odd && s !== plainOne))) await go(s);
       const second = await once();
-      return { state: !answered(r) && !answered(second.r) && second.down && !first.late && !second.late ? held : 'seen', facts };
+      const silent = (x) => quick(x) && !answered(x.r);
+      return silent(first) && silent(second) ? proved(silent, facts) : { state: 'seen', facts: { ...facts, untied: true } };
     }
     need(!r.unsent, 'its socket was closed before the odd message');
     const after = await go(still);
     if (!after.status) {
       // It may have shut out the one who asked, for a while or for good, and answer everybody else.
-      const others = await go(still, still.by, copy.second);
-      need(!others.status, 'the app turned away the one who had sent it, and went on answering others');
-      await sleep(copy.downMs);
-      const later = await go(still);
-      return { state: others.nowhere || later.status ? 'seen' : held, facts: { ...facts, silent: true } };
+      const shut = async (x) => {
+        const others = await go(still, still.by, copy.second);
+        if (others.status) return undefined;
+        await sleep(copy.downMs);
+        // Only an address that was answered before can show that it is answered no more.
+        return !others.nowhere && x.beside && !(await go(still)).status;
+      };
+      const all = await shut(first);
+      need(all !== undefined, 'the app turned away the one who had sent it, and went on answering others');
+      const silent = { ...facts, silent: true };
+      return all ? proved(async (x) => !x.down && !(await go(still)).status && (await shut(x)) === true, silent) : { state: 'seen', facts: silent };
     }
     if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };

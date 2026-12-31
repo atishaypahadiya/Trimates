@@ -35,7 +35,14 @@ async function app(answer: (c: Call) => unknown) {
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   open.push(server);
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, got };
+  const { port } = server.address() as { port: number };
+  // Stopped, where it still runs, and started on the port it had.
+  const again = async () => {
+    if (server.listening) await new Promise<void>((done) => (server.close(() => done()), server.closeAllConnections()));
+    await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+    return { state: 'up' };
+  };
+  return { url: `http://127.0.0.1:${port}`, got, again };
 }
 
 // As react-dom 19 writes them: an action alone, and one of useActionState, whose state goes along in fields of its own.
@@ -106,7 +113,7 @@ async function tried(ways: Ways, part: object) {
   expect(checkPlan(plan(part), [])).toBeUndefined();
   const people = await peopleOf(a.url, PEOPLE);
   expect(people.why).toBeUndefined();
-  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, restart: a.again })))[0].parts[0];
 }
 
 describe('the form of a page', () => {
@@ -261,7 +268,7 @@ describe('a claim tried by a form', () => {
     expect(await tried({ limit: 5 }, LIMIT)).toMatchObject({ state: 'none' });
     expect(await tried({}, LOCKS)).toMatchObject({ state: 'none' });
   });
-  it('that one odd value ends the app', async () => {
+  it('that one odd value ends the app', { timeout: 30_000 }, async () => {
     expect(await tried({ crash: true }, BREAKS)).toMatchObject({ state: 'held', facts: { down: true } });
     expect(await tried({}, BREAKS)).toMatchObject({ state: 'refuted' });
   });

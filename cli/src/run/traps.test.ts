@@ -39,19 +39,22 @@ const listens = (port: number) => new Promise<boolean>((done) => { const c = con
 // A Mac has no /proc, where plan.mjs looks for the app's processes.
 const workersOf = (pid: number) => execFileSync('ps', ['-axo', 'ppid=,pid='], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/)).filter(([parent]) => parent === String(pid)).map(([, child]) => child);
 
-async function said(file: string, name: string, trap: Trap, closed: boolean) {
+async function said(file: string, name: string, trap: Trap, closed: boolean, env: Record<string, string> = {}, waits = { watchMs: 600, downMs: 500 }) {
   const routes = Object.keys(routesOf(trap).routes);
   const { good, refused } = await checkedPlans([{ id: 't', claim: name, people: trap.people ?? PEOPLE, parts: trap.parts }], routes);
   if (refused.length) return { refused: refused[0]!.why };
   const port = await free();
-  const child = spawn(process.execPath, [START, file, name, closed ? 'closed' : 'open'], { env: { PATH: process.env.PATH, PORT: String(port), NODE_ENV: 'production' }, stdio: 'ignore' });
+  const run = () => spawn(process.execPath, [START, file, name, closed ? 'closed' : 'open'], { env: { PATH: process.env.PATH, PORT: String(port), NODE_ENV: 'production', ...env }, stdio: 'ignore' });
+  // Not expect.poll: it belongs to one test, and these run side by side.
+  const until = async (up: boolean) => { for (const end = Date.now() + 15_000; (await listens(port)) !== up && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50)); };
+  let child = run();
+  const restart = async () => { child.kill(); await until(false); child = run(); await until(true); return { state: 'up' }; };
   try {
-    // Not expect.poll: it belongs to one test, and these run side by side.
-    for (const end = Date.now() + 15_000; !(await listens(port)) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+    await until(true);
     const url = `http://127.0.0.1:${port}`;
     const people = await peopleOf(url, good[0]!.people);
     const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);
-    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
+    const plans = await runPlans(good, copyOf({ url, people, production: true, ...waits, restart, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, ...(trap.second ? { apart: () => true } : {}), procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
     const [result] = await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans }), { plans: good, routes, held: () => undefined, files: { files: ['server.mjs'], read: () => String(trap.app) }, say: (s) => s });
     return result!;
   } finally {
@@ -86,3 +89,16 @@ for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
     }
   });
 }
+
+// GitHub's slower machine once had the ordinary request's mail end the app just as the odd one was on its way.
+describe.concurrent('on a slow machine, what the ordinary request set going', () => {
+  const file = fileURLToPath(new URL('./traps/answers.mjs', import.meta.url));
+  const times = Array.from({ length: 50 }, (_, i) => 160 + 14 * i);
+  it.each(times.map((ms, i) => [ms, [0, 40, 120][i % 3]!]))('ends the app after %i ms, with answers up to %i ms late, and is not laid at the odd one’s door', { timeout: 60_000 }, async (ms, slow) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const key = ms % 4 ? 'the odd one is refused, and the mail of the ordinary one ends the app meanwhile' : 'the third try to send a receipt ends the app, whatever was ordered';
+    const got = await said(file, key, traps[key]!, false, { LATE: String(ms), SLOW: String(slow) }, { watchMs: 150, downMs: 400 });
+    if ('refused' in got) throw new Error(got.refused);
+    expect(got.state, got.parts.map((p) => p.said).join()).not.toBe('held');
+  });
+});

@@ -11,6 +11,16 @@ type Seen = { state: string; kind?: string; why?: string; facts?: Record<string,
 
 const open: Server[] = [];
 afterAll(() => open.forEach((s) => s.close()));
+// The app stopped, where it still runs, and started on the port it had.
+const again = (server: Server, forget = () => {}) => {
+  const { port } = server.address() as { port: number };
+  return async () => {
+    if (server.listening) await new Promise<void>((done) => (server.close(() => done()), server.closeAllConnections()));
+    forget();
+    await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+    return { state: 'up' };
+  };
+};
 async function listen(answer: (q: IncomingMessage, s: ServerResponse, body: Record<string, unknown>) => void) {
   const got: { method: string; url: string; headers: IncomingMessage['headers']; body: string }[] = [];
   const server = createServer((q, s) => {
@@ -101,8 +111,36 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   const p = plan(part);
   expect(checkPlan(p, ROUTES)).toBeUndefined();
   const people = await peopleOf(app.url, PEOPLE);
-  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
+  return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, restart: again(app.server), ...copy })))[0].parts[0];
 }
+
+describe('an app that stopped answering', () => {
+  // Shut to everybody, or as one that bans whoever sent it: from one address alone the two look the same.
+  const hung = async (copy: object) => {
+    let shut = false;
+    const app = await listen((q, s, b) => {
+      if (shut) return void q.socket.destroy();
+      if (typeof b.text === 'string' && b.text.length > 100) { shut = true; return void s.writeHead(413).end('{}'); }
+      s.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+    const part = { kind: 'breaks', steps: [{ id: 'plain', by: 'nobody', send: 'POST /notes', json: { text: 'a' } }, { id: 'odd', by: 'nobody', send: 'POST /notes', json: { text: '{big:5000}' } }, { id: 'still', by: 'nobody', send: 'GET /notes' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };
+    return (await runPlans([plan(part as Part)], copyOf({ url: app.url, watchMs: 200, downMs: 200, procs: () => ['1:1'], restart: again(app.server, () => void (shut = false)), ...copy })))[0].parts[0];
+  };
+  it('is proved only when another address, that was answered before, is answered no more', async () => {
+    expect(await hung({ second: '127.0.0.1', apart: () => true })).toMatchObject({ state: 'held', facts: { silent: true } });
+  });
+  it('is no proof where the second address is the first one again, or is not there', async () => {
+    expect(await hung({ second: '127.0.0.1' })).toMatchObject({ state: 'seen', facts: { silent: true } });
+    expect(await hung({ second: '192.0.2.1' })).toMatchObject({ state: 'seen', facts: { silent: true } });
+  });
+  it('is no proof where the app can not be started anew, or stands then', async () => {
+    const also = { second: '127.0.0.1', apart: () => true };
+    expect(await hung({ ...also, restart: undefined })).toMatchObject({ state: 'seen', facts: { silent: true, untied: true } });
+    expect(await hung({ ...also, restart: async () => ({ state: 'exited' }) })).toMatchObject({ state: 'seen', facts: { untied: true } });
+    // One that stays shut, whatever it is sent, was not shut by the odd one.
+    expect(await hung({ ...also, restart: async () => ({ state: 'up' }) })).toMatchObject({ state: 'seen', facts: { untied: true } });
+  });
+});
 
 describe('a value kept from an answer', () => {
   const pass = async (token: string) => {
@@ -128,7 +166,7 @@ describe('an address written in an unusual way', () => {
     const asked: string[] = [];
     const run = async (falls: boolean) => {
       const app = await listen((q, s) => { asked.push(`${q.headers.host} ${q.url}`); if (falls && q.url === '//') { app.server.close(); app.server.closeAllConnections(); return; } s.writeHead(q.url === '//' ? 404 : 200).end(); });
-      const [{ parts }] = await runPlans([plan(part)], copyOf({ url: app.url, people: {}, watchMs: 100, downMs: 100, procs: () => ['1:1'] }));
+      const [{ parts }] = await runPlans([plan(part)], copyOf({ url: app.url, people: {}, watchMs: 100, downMs: 100, procs: () => ['1:1'], restart: again(app.server) }));
       return [parts[0].state, app.url.slice(7)];
     };
     const [held, host] = await run(true);
@@ -155,7 +193,7 @@ describe('a claim that changes an account', () => {
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, PEOPLE);
     const first = people.A.is.email;
-    const [{ parts }] = await runPlans([p], copyOf({ url: app.url, people, laterMs: 30, second: '127.0.0.1' }));
+    const [{ parts }] = await runPlans([p], copyOf({ url: app.url, people, laterMs: 30, second: '127.0.0.1', apart: () => true }));
     expect(parts.map((x: Seen) => x.state)).toEqual(['refuted', 'seen', 'refuted']);
     expect(people.A.is.email).not.toBe(first);
   });
@@ -269,10 +307,11 @@ describe('a claim tried on the copy', () => {
     const p = { ...plan(part), people: { ...PEOPLE, owner } };
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
-    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1' })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
+    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1', apart: () => true })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
   });
-  it('that one request ends the app', async () => {
+  it('that one request ends the app', { timeout: 30_000 }, async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
+    expect(await tried(BREAKS, { crash: true }, { restart: undefined })).toMatchObject({ state: 'seen', facts: { down: true, untied: true } });
     expect(await tried(BREAKS)).toMatchObject({ state: 'refuted' });
   });
   it('that an answer holds the password', async () => {

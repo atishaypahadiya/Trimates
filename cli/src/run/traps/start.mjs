@@ -1,6 +1,6 @@
 import cluster from 'node:cluster';
 import { createServer } from 'node:http';
-import { fail, routesOf, socketOn } from './frame.mjs';
+import { fail, routesOf, sleep, socketOn } from './frame.mjs';
 
 function serve(trap, closed) {
   const { routes, sessions, sockets } = routesOf(trap, closed);
@@ -12,6 +12,7 @@ function serve(trap, closed) {
       const url = new URL(req.url, 'http://x');
       let text = '';
       for await (const chunk of req) text += chunk;
+      if (process.env.SLOW) await sleep(Math.random() * Number(process.env.SLOW));
       const route = find(req.method, url.pathname);
       const [id, sub] = route.re.exec(url.pathname).slice(1).map(decodeURIComponent);
       // Whoever takes me from it has asked for somebody signed in.
