@@ -344,7 +344,8 @@ const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const far = (l: LooksReport['looks'][number]) => (l.turns === undefined ? '' : !l.turns ? ': it had not begun to read' : `: it had taken ${count(l.turns, 'turn')} and asked for ${count(l.files ?? 0, 'file')}`);
 const why = (e: Ended) => (e.why === 'error' ? `because of an error: ${e.error}` : e.why === 'done' ? '' : STOPPED[e.why]);
 
-export function looksText(r: LooksReport): string {
+// kept: the file that holds the whole report. With it the smaller things are one line each, so that a screen ends.
+export function looksText(r: LooksReport, kept?: string): string {
   const by = new Map(r.notes.map((x) => [x.n, x]));
   const problems = r.groups.map((g, i) => {
     const tried = r.tried?.find((t) => t.problem === i + 1);
@@ -357,18 +358,20 @@ export function looksText(r: LooksReport): string {
     const all = looks.length ? looks : shown;
     // The fullest of those that are sure speaks first; what the others say is printed after it and never put into other words.
     const lead = [...all].sort((a, b) => Number(b.sure) - Number(a.sure) || b.wrong.length + b.follows.length - a.wrong.length - a.follows.length)[0]!;
+    const label = shown.length || held ? 'Proved' : lead.sure && !refuted ? 'Likely' : 'Worth a look';
     const told = new Set<string>();
     const once = (t: string) => (told.has(t) ? [] : (told.add(t), [t]));
     const more = all.filter((x) => x !== lead);
     return {
       harm: g.harm,
+      short: `${label}: ${[...new Set([lead, ...more].map((x) => x.title))].join('; ')} (${placesSaid(lead.where.slice(0, 1))})`,
       proved: shown.length > 0 || held,
       sure: lead.sure,
       refuted: refuted && !shown.length,
       seen: parts.some((p) => p.state !== 'refuted'),
       looks: new Set(all.map((x) => x.look)).size,
       text: [
-        `${shown.length || held ? 'Proved' : lead.sure && !refuted ? 'Likely' : 'Worth a look'}: ${lead.title}`,
+        `${label}: ${lead.title}`,
         ...once(lead.wrong),
         ...once(lead.follows),
         ...shown.map((x) => `On a running copy of the app: ${told.has(x.wrong) ? 'seen' : `${x.wrong} Seen`}${x.on?.length ? ` on ${x.on.slice(0, SEEN_ON).join(', ')}` : ''}.`),
@@ -386,7 +389,11 @@ export function looksText(r: LooksReport): string {
   const ordered = [...problems].sort((a, b) => worse(a.harm, b.harm) || Number(a.refuted) - Number(b.refuted) || Number(b.proved) - Number(a.proved) || Number(b.seen) - Number(a.seen) || Number(b.sure) - Number(a.sure) || b.looks - a.looks);
   const kinds = [...HARMS, undefined].map((h) => ordered.filter((p) => p.harm === h));
   const headed = kinds.filter((k) => k.length).map((k) => ({ said: HARM_SAID[k[0]!.harm ?? 'none'], k }));
-  const out = headed.length ? [`${ordered.length} problems, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => [said[0], ...k.map((p) => p.text)])] : [];
+  const out = headed.length ? [`${ordered.length} problems, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => {
+    if (k[0]!.harm !== 'rough') return [said[0], ...k.map((p) => p.text)];
+    const head = `${said[0]}: ${k.length}`;
+    return kept ? [`${head}, in full in ${kept}`, k.map((p) => p.short).join('\n')] : [head, ...k.map((p) => p.text)];
+  })] : [];
   if (!out.length) out.push('Nothing was noted. That is not a promise that nothing is there.');
   const silent = r.tried?.filter((t) => t.parts.every((p) => p.state === 'none')).length;
   const ends = [

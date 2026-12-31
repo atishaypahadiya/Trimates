@@ -289,6 +289,29 @@ describe('the writer, who can only group', () => {
   });
 });
 
+describe('the smaller things on the screen', () => {
+  const list = [1, 2, 3, 4].map((n) => ({ ...problem(1, n, { sure: n !== 3 }), look: 1, n }));
+  const r = { notes: list, groups: grouped([{ notes: [1], harm: 'exposed' }, { notes: [2, 4], harm: 'rough' }, { notes: [3], harm: 'rough' }], list), looks: [] };
+
+  it('are one line each, every joined problem by its own name, under a heading with their count and the file', () => {
+    const lines = looksText(r, '/kept/report.md').split('\n');
+    const at = lines.indexOf('Smaller things: 2, in full in /kept/report.md');
+    expect(at).toBeGreaterThan(0);
+    const small = lines.slice(at + 1).filter(Boolean).slice(0, 2);
+    for (const title of [list[1]!.title, list[3]!.title]) expect(small[0]).toContain(title);
+    expect(small[0]).toMatch(/^Likely: /);
+    expect(small[1]).toContain(`Worth a look: ${list[2]!.title}`);
+    for (const n of [2, 3, 4]) expect(lines.join('\n')).not.toContain(list[n - 1]!.wrong);
+    expect(lines).toContain(list[0]!.wrong);
+  });
+
+  it('are whole where no file is named, under the same count', () => {
+    const text = looksText(r);
+    expect(text).toContain('Smaller things: 2');
+    for (const n of list) for (const s of [n.wrong, n.follows, n.fix]) expect(text).toContain(s);
+  });
+});
+
 describe('what came of the requests that were sent to a copy', () => {
   const list = [1, 2, 3, 4].map((n) => ({ ...problem(1, n), look: 1, n }));
   const groups = grouped([1, 2, 3, 4].map((n) => ({ notes: [n], harm: 'exposed' })), list);
