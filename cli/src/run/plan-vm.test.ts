@@ -222,6 +222,17 @@ describe('a claim tried on the copy', () => {
     const table = '  sl  local_address rem_address st tx rx tr tm->when retrnsmt uid timeout inode\n 0: 0100007F:0BB8 00000000:0000 0A 0:0 0:0 0 1000 0 4242 1\n 1: 0100007F:0BB8 0100007F:9999 01 0:0 0:0 0 1000 0 77 1\n';
     expect(socketOf('http://127.0.0.1:3000', () => table)).toBe('4242,4242');
   });
+  it('signs up two people an app holds to a rule of its own', async () => {
+    const app = await listen((q, s, b) => {
+      if (q.url === '/register') return s.writeHead(['1234', '5678'].includes(String(b.ine)) && /^\d{10}$/.test(String(b.phone)) ? 201 : 400).end();
+      return s.writeHead(200, { 'set-cookie': `sid=${String(b.phone)}` }).end();
+    });
+    const how = { signUp: { send: 'POST /register', json: { ine: '{two:1234|5678}', phone: '{me.digits}' } }, signIn: { send: 'POST /login', json: { phone: '{me.digits}' } } };
+    expect(checkPlan({ ...plan(READS), people: how }, ROUTES)).toBeUndefined();
+    const people = await peopleOf(app.url, how);
+    expect(people.A.session.cookie).not.toBe(people.B.session.cookie);
+    expect(app.got.filter((g) => g.url === '/register').map((g) => JSON.parse(g.body).ine)).toEqual(['1234', '5678']);
+  });
   it('is no answer with nobody signed in', async () => {
     const app = await notes();
     const got = await runPlans([plan(READS)], copyOf({ url: app.url }));

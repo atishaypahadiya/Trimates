@@ -17,7 +17,7 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const WHO = new Set(['nobody', 'A', 'B', 'owner']);
 const ID = /^[a-z][a-z0-9]{0,19}$/;
 const POINTER = /^(?:\/[\w$.@-]{1,60}){1,8}$/;
-const FIXED = new Set(['mark', 'mark2', 'wrong', 'none.email', 'none.user', 'none.phone', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'name', 'password'].map((f) => `${p}.${f}`))]);
+const FIXED = new Set(['mark', 'mark2', 'wrong', 'none.email', 'none.user', 'none.phone', 'none.digits', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'digits', 'name', 'password'].map((f) => `${p}.${f}`))]);
 const WORD = /\{([A-Za-z][\w.:]{0,60})\}/g;
 const BIG = /^\{big:(\d{1,7})\}$/;
 const MARK = 'tmk';
@@ -144,8 +144,8 @@ function checkPart(part, routes, kept0, where) {
   }
   if (part.kind === 'tells') {
     const [known, unknown] = [step('known'), step('unknown')];
-    const made = (s) => JSON.parse(text(s).replace(/\{A\.(email|user|phone)\}/g, '{none.$1}'));
-    if (known.by !== 'nobody' || unknown.by !== 'nobody' || !/\{A\.(?:email|user|phone)\}/.test(text(known)) || !same(made(known), JSON.parse(text(unknown)))) no(`${where}: known and unknown are one request by nobody, with {A.…} in one and {none.…} in the other`);
+    const made = (s) => JSON.parse(text(s).replace(/\{A\.(email|user|phone|digits)\}/g, '{none.$1}'));
+    if (known.by !== 'nobody' || unknown.by !== 'nobody' || !/\{A\.(?:email|user|phone|digits)\}/.test(text(known)) || !same(made(known), JSON.parse(text(unknown)))) no(`${where}: known and unknown are one request by nobody, with {A.…} in one and {none.…} in the other`);
   }
   if (part.kind === 'limit') {
     if (!['none', 'round', 'locks'].includes(ask.want)) no(`${where}: want is none, round or locks`);
@@ -172,17 +172,20 @@ function checkPart(part, routes, kept0, where) {
   }
 }
 
+// What differs between the two people: the program's own values, or one for each where the app holds a value to a rule
+// of its own, as an identity number with a check digit.
+const ME = /\{me\.(email|user|phone|digits|name|password)\}/g;
+const TWO = /\{two:([\w .@+-]{1,60})\|([\w .@+-]{1,60})\}/g;
 // people: how this app signs up and signs in, where the names of its routes do not say it.
 function checkPeople(p, routes) {
   if (p === undefined) return;
   if (!plain(p)) no('people is no object');
   only(p, ['signUp', 'signIn', 'owner'], 'people');
-  const ME = /\{me\.(email|user|phone|name|password)\}/g;
   for (const k of ['signUp', 'signIn', 'owner']) if (p[k] !== undefined) {
     const s = p[k];
     if (!plain(s)) no(`people.${k} is no request`);
     only(s, ['send', 'json', 'form'], `people.${k}`);
-    const cut = JSON.parse(JSON.stringify(s).replace(ME, 'me'));
+    const cut = JSON.parse(JSON.stringify(s).replace(ME, 'me').replace(TWO, '$1 $2'));
     // The seed's own sign-in, in the project's words or as a setting the copy was given: it is an account of this copy.
     const settings = k === 'owner' ? new Set([...JSON.stringify(s).matchAll(/\{setting:([A-Z][A-Z0-9_]{0,62})\}/g)].map((m) => `setting:${m[1]}`)) : new Set();
     checkStep({ id: 'x', by: 'nobody', ...cut }, settings, routes, `people.${k}`);
@@ -312,9 +315,9 @@ export function copyOf({ url, people = {}, production = false, now = Date.now, w
 async function runPart(part, copy) {
   const words = new Map();
   const p = copy.people;
-  for (const w of ['A', 'B']) if (p[w]) for (const f of ['email', 'user', 'phone', 'name', 'password']) words.set(`${w}.${f}`, p[w].is[f]);
+  for (const w of ['A', 'B']) if (p[w]) for (const f of ['email', 'user', 'phone', 'digits', 'name', 'password']) words.set(`${w}.${f}`, f === 'digits' ? p[w].is.phone.replace(/\D/g, '').slice(-10) : p[w].is[f]);
   const other = person('n');
-  for (const [k, v] of [['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', other.email], ['none.user', other.user], ['none.phone', '+15555550199']]) words.set(k, v);
+  for (const [k, v] of [['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', other.email], ['none.user', other.user], ['none.phone', '+15555550199'], ['none.digits', '5555550199']]) words.set(k, v);
   const until = copy.now() + LIMITS.planMs;
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
@@ -518,7 +521,7 @@ export async function runPlans(plans, copy) {
   return out;
 }
 
-const withMe = (s, me) => JSON.parse(JSON.stringify(s).replace(/\{me\.(email|user|phone|name|password)\}/g, (_, f) => me[f]));
+const withMe = (s, me, i) => JSON.parse(JSON.stringify(s).replace(ME, (_, f) => (f === 'digits' ? me.phone.replace(/\D/g, '').slice(-10) : me[f])).replace(TWO, (_, a, b) => [a, b][i]));
 const isOf = (p) => ({ email: p.email, user: p.user ?? p.email, phone: p.phone ?? '+15555550123', name: p.name ?? 'Pat Tester', password: p.password });
 // The people of this copy: by the way the plan says, else by the names of the routes.
 export async function peopleOf(url, how, input, env = {}) {
@@ -532,8 +535,8 @@ export async function peopleOf(url, how, input, env = {}) {
   if (how?.signUp) {
     for (const [i, w] of ['A', 'B'].entries()) {
       const is = { ...isOf(person(w.toLowerCase())), phone: `+1555555${String(1000 + Number.parseInt(randomBytes(2).toString('hex'), 16) % 4000 + i * 4000)}` };
-      const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is) }, new Map()));
-      const e = await enter(withMe(how.signIn, is));
+      const up = await send(url, build({ id: 'x', by: 'nobody', ...withMe(how.signUp, is, i) }, new Map()));
+      const e = await enter(withMe(how.signIn, is, i));
       if (e.session) out[w] = { is, session: e.session };
       else out.why ??= ok(up) ? e.why : `${how.signUp.send} was answered ${up.status || 'nothing'}`;
     }
