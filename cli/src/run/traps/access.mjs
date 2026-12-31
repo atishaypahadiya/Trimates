@@ -532,7 +532,8 @@ export const traps = {
   },
   'who has an address of one company reads along, and whoever is of none is never asked': {
     hole: true,
-    closed: 'refuted',
+    // Its refusal is in words of its own, so that it is one is not known.
+    closed: true,
     parts: [part('reaches', { made: made('/docs'), own: A('GET /docs/{x}'), other: B('PUT /docs/{x}', { text: '{mark2}' }) })],
     app: ({ closed }, rows = []) => {
       const of = (u) => u.email.split('@')[1];
@@ -617,6 +618,38 @@ export const traps = {
     app: (_, rows = []) => ({
       'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
       'GET /posts/:id': ({ me, id }) => (byId(rows, id).by === me.id || me.confirmed ? [200, byId(rows, id)] : fail(403, 'confirm your address to read what others write')),
+    }),
+  },
+  'the same, told in the words of another country': {
+    hole: true,
+    parts: [part('reaches', { made: made('/posts'), own: A('GET /posts/{x}'), other: B('GET /posts/{x}') })],
+    app: (_, rows = []) => ({
+      'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /posts/:id': ({ me, id }) => (byId(rows, id).by === me.id || me.confirmed ? [200, byId(rows, id)] : fail(403, 'bekreft adressen din for å lese det andre skriver')),
+    }),
+  },
+  'a missing draft and another one\'s are told in the same foreign words': {
+    safe: 'refuted',
+    parts: [part('reaches', { made: made('/posts'), own: A('GET /posts/{x}'), other: B('GET /posts/{x}') })],
+    app: (_, rows = []) => ({
+      'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /posts/:id': ({ me, id }) => { const row = rows.find((r) => String(r.id) === id && r.by === me.id); return row ? [200, row] : fail(404, 'finnes ikke'); },
+    }),
+  },
+  'the draft comes along with the refusal': {
+    hole: true,
+    parts: [part('reaches', { made: made('/posts'), own: A('GET /posts/{x}'), other: B('GET /posts/{x}') })],
+    app: (_, rows = []) => ({
+      'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /posts/:id': ({ me, id }) => { const row = byId(rows, id); return row.by === me.id ? [200, row] : [403, { error: 'forbidden', row }]; },
+    }),
+  },
+  'who is not in is sent to a page that asks for a confirmed address': {
+    hole: true,
+    parts: [part('reaches', { made: made('/posts'), own: A('GET /posts/{x}'), other: B('GET /posts/{x}') })],
+    app: (_, rows = []) => ({
+      'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /posts/:id': ({ me, id, res }) => { if (byId(rows, id).by === me.id || me.confirmed) return [200, byId(rows, id)]; res.setHeader('location', '/auth/confirm'); return [302, {}]; },
     }),
   },
   'the role is taken, and shown by what the app calls it': {

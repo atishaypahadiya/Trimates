@@ -610,6 +610,15 @@ export function goesOn(v) {
   const most = Math.max(...lists);
   return (most >= 10 && most % 5 === 0) || says.some(([k, x]) => (/^has_?(?:more|next)/i.test(k) && x === true) || (/^(?:next|(?:end_?)?cursor|next_?\w+)$/i.test(k) && Boolean(x)) || (/^(?:total|count|total_?(?:count|items|results|rows))$/i.test(k) && Number(x) > most) || (/pages$|^last_?page$|^page_?count$/i.test(k) && Number(x) > 1));
 }
+// An id of the same shape that nothing has.
+const nowhere = (v) => (/^\d+$/.test(String(v)) ? Number(v) + 7_000_003 : String(v).replace(/[0-9a-f](?=[^-]*$)/gi, () => randomBytes(1).toString('hex')[0]));
+// What a refusal says of itself: that something may not be had, that the account lacks something, or nothing that can be read.
+function saysWhy(r) {
+  const said = `${r.to ?? ''} ${r.text.replace(/<[^>]*>/g, ' ')}`.replace(/_/g, ' ');
+  if (/(?:confirm|verif|approv|activat|pending|onboard|upgrad|subscri|\bfirst\b|\byet\b)/i.test(said)) return 'lacks';
+  if (toSignIn(r) || !/\p{L}{2}/u.test(said.replace(/"[\w-]+"\s*:|\b(?:true|false|null)\b/g, ''))) return 'refused';
+  return /\b(?:forbidden|not (?:be )?found|not there|no such|does ?n[o']?t exist|un ?authori[sz]ed|(?:not|n't) (?:be )?(?:authori[sz]ed|allowed|permitted|have access)|denied|permissions?|not (?:(?:the|an?|one of (?:its|the)) )?(?:yours?|owners?|authors?|members?|reviewers?|participants?)|no access|insufficient|only (?:the )?\w+ (?:can|may)|belongs? to|members? only|private|missing|gone)\b/i.test(said) ? 'refused' : 'unread';
+}
 const RANK = /^(?:(?:super|site|sys|system|global|org|app)[ _-]?)?(?:admin|administrator)$|^super[ _-]?user$|^staff$/i;
 const JUDGE = {
   ...RESTARTS,
@@ -683,6 +692,16 @@ const JUDGE = {
     const ids = () => [...uses(own)].filter((w) => !FIXED.has(w)).map((w) => String(words.get(w)));
     const first_ = ids();
     const names = (v, id, k = '') => (v !== null && typeof v === 'object' ? Object.entries(v).some(([n, x]) => names(x, id, Array.isArray(v) ? k : n)) : (String(v) === id && (id.length > 5 || /id$|^(?:no|nr|number|key|slug|code)$/i.test(k))) || (typeof v === 'string' && v.split(/[/?#]/).slice(1).includes(id)));
+    // The same answer as for a thing that is not there, in whatever language, is about the thing and not about who asks.
+    const asMissing = async (r) => {
+      const name = [...other.send.matchAll(WORD)].map((m) => m[1]).filter((w) => !FIXED.has(w)).at(-1);
+      if (![404, 410].includes(r.status) || !name) return false;
+      const had = words.get(name);
+      words.set(name, nowhere(had));
+      const none_ = told(await go(other), words);
+      words.set(name, had);
+      return none_ === told(r, words);
+    };
     // Whether a list shows the thing to this sender too, who then is no stranger to it: true, false, or undefined where no
     // list was read. first: whether the one the plan names leaves it out.
     const listed = async () => {
@@ -701,7 +720,7 @@ const JUDGE = {
 
     // The other's request once more, after all that may have been missing the first time.
     let again_;
-    let theirAnswer = '';
+    let refusal;
     if (how === 'read') {
       const reached = async (theirs) => {
         const l = await listed();
@@ -717,6 +736,7 @@ const JUDGE = {
         // What is looked at first, or put into a list from time to time, is there a little later.
         await sleep(ok(theirs) ? 3 * copy.laterMs : copy.laterMs);
         const r = await go(other);
+        refusal = ok(r) ? undefined : r;
         return ok(r) && has(r, 'mark') ? reached(r) : undefined;
       };
       const after = await go(own);
@@ -732,7 +752,8 @@ const JUDGE = {
         if (ok(later) && has(later, 'mark')) return reached(later);
         need(turnedAway(later), `the other's request was answered ${later.status || 'nothing'}`);
       }
-      [facts.status, theirAnswer] = [theirs.status, ok(theirs) ? '' : theirs.text];
+      facts.status = theirs.status;
+      if (!ok(theirs)) refusal = theirs;
     } else {
       const done = (r, after) => worked(r) && (how === 'delete' ? gone(after) : ok(after) && has(after, 'mark2'));
       const changed = async (theirs, after) => {
@@ -765,6 +786,7 @@ const JUDGE = {
         if (how === 'delete' && !(await makes(own.by))) return undefined;
         words.set('mark2', newMark());
         const r = await go(other);
+        refusal = ok(r) ? undefined : r;
         const now = await go(own);
         return did(r, now) ? changed(r, now) : undefined;
       };
@@ -777,9 +799,9 @@ const JUDGE = {
       need(onForm(other) ? worked(r) : ok(r), `the same request by ${own.by} did not work either`);
       const last = await go(own);
       need(how === 'delete' ? gone(last) : ok(last) && has(last, 'mark2'), `the same request by ${own.by} changed nothing`);
-      [facts.status, theirAnswer] = [theirs.status, theirs.text];
+      facts.status = theirs.status;
+      refusal = theirs;
     }
-    need(!/\b(?:confirm|verif|approv|activat|pending)/i.test(theirAnswer), `the answer speaks of something ${other.by}'s account still lacks`);
     // Turned away as a stranger, someone who was let in only on paper says nothing of those who are in.
     if (gift) need(!(await turned()), `what ${own.by} did for ${other.by} did not let ${other.by} in`);
     const first = new Map(words);
@@ -829,6 +851,12 @@ const JUDGE = {
     for (const [k, v] of first) words.set(k, v);
     const late = await again_();
     if (late) return late;
+    // Read at the end, when the other has done all it may have lacked before.
+    need(!refusal || !has(refusal, 'mark'), 'the refusal itself holds what had been written');
+    // Someone with no account lacks nothing but one. An account may lack something else, and only the answer tells that.
+    const why = refusal && other.by !== 'nobody' ? saysWhy(refusal) : 'refused';
+    need(why !== 'lacks', `the answer speaks of something ${other.by}'s account still lacks`);
+    need(why === 'refused' || (await asMissing(refusal)), `why ${other.by} was turned away could not be read from the answer`);
     return { state: 'refuted', facts };
   },
 

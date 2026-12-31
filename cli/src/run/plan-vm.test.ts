@@ -70,7 +70,7 @@ async function notes(holes: Holes = {}) {
     }
     if (path === '/notes') return say(200, rows.filter((r) => holes.shared || r.by === me));
     const row = rows.find((r) => String(r.id) === path!.split('/')[2]);
-    if (row && path!.endsWith('/export')) return say(row.by === me || holes.under ? 200 : 403, row);
+    if (row && path!.endsWith('/export')) return row.by === me || holes.under ? say(200, row) : say(403);
     if (!row || holes.broken) return say(holes.broken && row?.by !== me ? 500 : row ? 200 : 404, row);
     const reads = q.method === 'GET';
     if (row.by !== me && !holes.shared && !(reads ? holes.read : holes.change)) return say(404);
