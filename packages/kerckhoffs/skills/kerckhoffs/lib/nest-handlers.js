@@ -6,7 +6,8 @@
 // ask for come from lib/nest.js.
 
 import { closing, isName, isPunct, parts } from './js.js';
-import { callsIn, follower } from './follow.js';
+import { isAside } from './aside.js';
+import { callsIn, expressionEnd, follower } from './follow.js';
 import { texts } from './mounts.js';
 import { nestOf } from './nest.js';
 import { projectOf } from './refs.js';
@@ -88,15 +89,41 @@ function givenTo(follow, ctx, [a, b]) {
   return { name, pattern, type, ...(from ?? {}) };
 }
 
-// new ValidationPipe({ whitelist: true }) anywhere it is used for all routes:
-// a body then has the fields of its class and no other.
+// new ValidationPipe({ whitelist: true }) for all routes of each app that the
+// project makes: a body then has the fields of its class and no other.
 const WHITE = new WeakMap();
-function whitelists(follow, files) {
-  if (!WHITE.has(follow)) WHITE.set(follow, files.some((f) => {
+const cuts = (tokens, a, b) => callsIn(tokens, a, b).some((c) => c.name === 'ValidationPipe' && tokens.slice(...c.args).some((t, k, all) => isName(t, 'whitelist') && isPunct(all[k + 1], ':') && isName(all[k + 2], 'true')));
+function whitelists(follow, files, file) {
+  const project = projectOf(follow.root, file) ?? '.';
+  if (!WHITE.has(follow)) WHITE.set(follow, new Map());
+  const kept = WHITE.get(follow);
+  if (kept.has(project)) return kept.get(project);
+  let made = 0;
+  let cut = 0;
+  let provided = false;
+  for (const f of files) {
+    if (isAside(f) || (projectOf(follow.root, f) ?? '.') !== project) continue;
     const ctx = follow.at(f);
-    return !!ctx && /ValidationPipe/.test(ctx.text) && callsIn(ctx.tokens, 0, ctx.tokens.length - 1).some((c) => c.name === 'ValidationPipe' && ctx.tokens.slice(...c.args).some((t, k, all) => isName(t, 'whitelist') && isName(all[k + 2], 'true')));
-  }));
-  return WHITE.get(follow);
+    if (!ctx || !/NestFactory|APP_PIPE/.test(ctx.text)) continue;
+    const { tokens } = ctx;
+    const calls = callsIn(tokens, 0, tokens.length - 1);
+    if (calls.some((c) => c.chain[0] === 'NestFactory')) {
+      made++;
+      if (calls.some((c) => c.name === 'useGlobalPipes' && parts(tokens, ...c.args).some(([a, b]) => {
+        if (a !== b) return cuts(tokens, a, b);
+        const at = tokens.findIndex((t, i) => isName(t, tokens[a].value) && isName(tokens[i - 1], 'const') && isPunct(tokens[i + 1], '='));
+        return at > 0 && cuts(tokens, at + 2, expressionEnd(tokens, at + 2));
+      }))) cut++;
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      if (!isName(tokens[i], 'APP_PIPE') || !isName(tokens[i - 2], 'provide')) continue;
+      let open = i;
+      while (open > 0 && !isPunct(tokens[open], '{')) open--;
+      if (cuts(tokens, open, closing(tokens, open))) provided = true;
+    }
+  }
+  kept.set(project, made > 0 && (cut === made || made === 1 && provided));
+  return kept.get(project);
 }
 
 // The body with the names of its parameters written as what they stand for.
@@ -176,7 +203,7 @@ export function readNest(root, file, tokens, files) {
         // A name that the body gives to something else as well stays as it is.
         const again = tokens.slice(from, to + 1).some((t, k, l) => isName(t, g.name) && !dot(l[k - 1]) && (isName(l[k - 1], ['const', 'let', 'var']) || isPunct(l[k + 1], '=>') || isPunct(l[k + 1], ')') && isPunct(l[k + 2], '=>')));
         if (!g.name || again) { unread = true; continue; }
-        const shaped = g.type && g.chain.length === 1 && g.chain[0] !== 'user' && whitelists(follow, files());
+        const shaped = g.type && g.chain.length === 1 && g.chain[0] !== 'user' && whitelists(follow, files(), file);
         const fields = shaped ? fieldsOf(follow, own, g.type) : null;
         if (shaped && !fields) unread = true;
         names.set(g.name, { chain: g.chain, fields: fields?.size ? fields : null });
@@ -189,7 +216,7 @@ export function readNest(root, file, tokens, files) {
     }
     const paths = [...new Set(all.map((r) => r.path))];
     const signedIn = all.every((r) => r.signedIn);
-    routes.push({ kind: 'nest', method: all[0].method, path: paths[0], places: paths.map((path) => ({ path })), file, line: all[0].line, call: m.at, handler: { ...done.get(m) }, middleware: [], guard: { marks: [...new Set(all.flatMap((r) => r.marks ?? []))], signedIn, behind: signedIn ? null : all.find((r) => r.behind)?.behind ?? null, names: [...new Set(all.flatMap((r) => r.unsure ?? []))], admin: all.every((r) => r.admin), limit: all.every((r) => r.limit === 'sure') ? 'sure' : all.some((r) => r.limit) ? 'maybe' : null } });
+    routes.push({ kind: 'nest', method: all[0].method, path: paths[0], places: paths.map((path) => ({ path })), file, line: all[0].line, call: m.at, handler: { ...done.get(m) }, middleware: [], guard: { marks: [...new Set(all.flatMap((r) => r.marks ?? []))], signedIn, behind: signedIn ? null : all.find((r) => r.behind)?.behind ?? null, names: [...new Set(all.flatMap((r) => r.unsure ?? []))], admin: all.every((r) => r.admin), throttle: all.map((r) => r.throttle ?? null), limit: all.every((r) => r.limit === 'sure') ? 'sure' : all.some((r) => r.limit) ? 'maybe' : null } });
   }
   routes.sort((a, b) => a.call - b.call);
   return { tokens: toks, routes };
@@ -259,7 +286,11 @@ export function nestLeft(root, project) {
     const whole = new Set((read?.routes ?? []).filter((r) => r.handler && !r.handler.unread).map((r) => `${r.method} ${r.path}`));
     left.push(...own.filter((r) => !whole.has(`${r.method} ${r.path}`)));
   }
-  return { routes: rows.length, left };
+  const { lost, gaps } = nestOf(root);
+  const here = (x) => (projectOf(root, x.file) ?? '.') === project;
+  const unmade = lost.filter(here);
+  left.push(...unmade, ...gaps.filter(here).map(({ file, line }) => ({ method: 'the routes of', path: 'an app', file, line })));
+  return { routes: rows.length + unmade.length, left };
 }
 
 const ROLE = /staff|admin|role|permi|polic|owner|member|abilit|scope|access|only|can(?=[A-Z])/i;

@@ -13,7 +13,7 @@ let n = 0;
 const BASE = {
   'package.json': '{"dependencies":{"@nestjs/core":"11","@nestjs/common":"11","@nestjs/throttler":"6","@prisma/client":"6"}}',
   'src/main.ts': "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nasync function start() { const app = await NestFactory.create(AppModule); await app.listen(3000); }\nstart();\n",
-  'src/app.module.ts': "import { Module } from '@nestjs/common';\nimport { NotesController } from './notes.controller';\nimport { NotesService } from './notes.service';\nimport { PrismaService } from './prisma.service';\n@Module({ controllers: [NotesController], providers: [NotesService, PrismaService] })\nexport class AppModule {}\n",
+  'src/app.module.ts': "import { Module } from '@nestjs/common';\nimport { NotesController } from './notes.controller';\nimport { NotesService } from './notes.service';\nimport { PrismaService } from './prisma.service';\nimport { ThrottlerModule } from '@nestjs/throttler';\n@Module({ imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }])], controllers: [NotesController], providers: [NotesService, PrismaService] })\nexport class AppModule {}\n",
   'src/prisma.service.ts': "import { Injectable } from '@nestjs/common';\nimport { PrismaClient } from '@prisma/client';\n@Injectable()\nexport class PrismaService extends PrismaClient {}\n",
   'src/user.ts': "import { createParamDecorator, ExecutionContext } from '@nestjs/common';\nexport const CurrentUser = createParamDecorator((field: string, context: ExecutionContext) => { const req = context.switchToHttp().getRequest(); return field ? req.user[field] : req.user; });\n",
   'src/auth.guard.ts': "import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';\nimport { JwtService } from '@nestjs/jwt';\n@Injectable()\nexport class AuthGuard implements CanActivate {\n  constructor(private readonly jwt: JwtService) {}\n  async canActivate(context: ExecutionContext) {\n    const req = context.switchToHttp().getRequest();\n    try { req.user = await this.jwt.verifyAsync(req.headers.authorization); } catch { throw new UnauthorizedException(); }\n    return true;\n  }\n}\n",
@@ -27,7 +27,7 @@ function app(method, service, more = {}) {
   const dir = join(ROOT, `${++n}`);
   const files = {
     ...BASE,
-    'src/notes.controller.ts': `import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';\nimport { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';\nimport { AuthGuard } from './auth.guard';\nimport { OddGuard } from './odd.guard';\nimport { CurrentUser } from './user';\nimport { NoteDto } from './dto';\nimport { NotesService } from './notes.service';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${method}\n}\n`,
+    'src/notes.controller.ts': `import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';\nimport { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';\nimport { AuthGuard } from './auth.guard';\nimport { OddGuard } from './odd.guard';\nimport { CurrentUser } from './user';\nimport { NoteDto } from './dto';\nimport { NotesService } from './notes.service';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${method}\n}\n`,
     'src/notes.service.ts': `import { Injectable } from '@nestjs/common';\nimport { PrismaService } from './prisma.service';\n@Injectable()\nexport class NotesService {\n  constructor(private readonly prisma: PrismaService) {}\n  ${service}\n}\n`,
     ...more,
   };
@@ -64,6 +64,12 @@ says('the whole body, through a service', 'mass-assignment', 'look', '@UseGuards
 says('one field of it', 'mass-assignment', null, '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
 says('the whole of a body that a pipe cuts to its class', 'mass-assignment', null, '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', 'add(dto: NoteDto) { return this.prisma.note.create({ data: dto }); }', { 'src/main.ts': BASE['src/main.ts'].replace('await app.listen', "app.useGlobalPipes(new ValidationPipe({ whitelist: true })); await app.listen").replace("import { NestFactory }", "import { ValidationPipe } from '@nestjs/common';\nimport { NestFactory }") });
 
+const WHOLE = ['@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', 'add(dto: NoteDto) { return this.prisma.note.create({ data: dto }); }'];
+const PIPE = (more) => BASE['src/main.ts'].replace('await app.listen', `${more} await app.listen`);
+says('a pipe that cuts bodies in a test only', 'mass-assignment', 'look', ...WHOLE, { 'src/app.spec.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));') });
+says('a pipe that is made and given to nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('const pipe = new ValidationPipe({ whitelist: true });') });
+says('a second app beside it that cuts nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));'), 'src/worker.ts': BASE['src/main.ts'] });
+
 const LOAD = 'load(url: string) { return fetch(url); }';
 says('an address from the query, fetched', 'ssrf', 'error', "@UseGuards(AuthGuard) @Get('load') load(@Query('url') url: string) { return this.notes.load(url); }", LOAD);
 says('an address of its own', 'ssrf', null, "@UseGuards(AuthGuard) @Get('load') load(@Query('url') url: string) { return this.notes.load('https://example.com/a'); }", LOAD);
@@ -73,6 +79,10 @@ const AT = "@Post('auth/login') login(@Body('email') email: string, @Body('passw
 says('a sign-in with no limit', 'auth-rate-limit', 'error', AT, LOGIN);
 says('a sign-in behind the throttler', 'auth-rate-limit', null, `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('one that skips it', 'auth-rate-limit', 'look', `@SkipThrottle() @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
+
+says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
+says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
+says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
 
 const RAW = 'find(q: string) { return this.prisma.$queryRawUnsafe(`select * from note where title = \'${q}\'`); }';
 says('a query built from what was sent', 'sql-concat', 'look', "@UseGuards(AuthGuard) @Get('find') find(@Query('q') q: string) { return this.notes.find(q); }", RAW);
@@ -101,6 +111,7 @@ left('says so where it does not judge them', 'csrf', 'none', PLAIN);
 left('names a route that is given what was not read', 'ssrf', 'some', "@UseGuards(AuthGuard) @Post() add(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }");
 
 left('names a route that reads the caller on the way', 'object-ownership', 'some', "@UseGuards(AuthGuard) @StaffOnly() @Delete(':id') drop(@Param('id') id: string) { return this.prisma.note.delete({ where: { id } }); }");
+left('names a route whose path was not read', 'ssrf', 'some', `${PLAIN} @Get(pathOf('x')) one() { return 1; }`);
 left('names a route whose body goes to what was not found', 'mass-assignment', 'some', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.elsewhere.add(dto); }');
 
 if (!process.env.KEEP) rmSync(ROOT, { recursive: true, force: true });

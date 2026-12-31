@@ -37,6 +37,7 @@ const backFrom = (tokens, i) => {
 const REQUEST = /^(?:req|request)$/;
 const READS = /^(?:getSession|jwtVerify|verifyAsync|verify(?:Access|Id|Session|Jwt|JWT|Auth|Bearer)?Token|verify(?:Session|Jwt|JWT))$/;
 const JWT = /^(?:jwt|jose|jsonwebtoken|jwtService|tokenService|jwtVerifier)$/i;
+const sets = (t) => ['=', '??=', '||=', '&&='].some((p) => isPunct(t, p));
 const valuesOf = (all, name) => {
   const out = [];
   for (let k = 0; k < all.length; k++) {
@@ -47,7 +48,7 @@ const valuesOf = (all, name) => {
       while (eq < all.length && !isPunct(all[eq], '=') && !isPunct(all[eq], ';') && all[eq].line === all[end].line) eq++;
       // let user; holds nothing until something is put in it.
       if (isPunct(all[eq], '=')) out.push(all.slice(eq + 1, expressionEnd(all, eq + 1) + 1));
-    } else if (isName(all[k], name) && !dot(all[k - 1]) && isPunct(all[k + 1], '=') && !isName(all[k - 1], ['const', 'let', 'var'])) out.push(all.slice(k + 2, expressionEnd(all, k + 2) + 1));
+    } else if (isName(all[k], name) && !dot(all[k - 1]) && sets(all[k + 1]) && !isName(all[k - 1], ['const', 'let', 'var'])) out.push(all.slice(k + 2, expressionEnd(all, k + 2) + 1));
   }
   return out;
 };
@@ -140,8 +141,14 @@ const mayBeOther = (all, at, end, seen = new Set()) => {
   if (!isPunct(all[lo], '=')) return false;
   // request.user = ..., or request[KEY] = ...: kept on the request, and read
   // again where it is asked for.
-  if (isPunct(all[lo - 1], ']')) return false;
-  if (dot(all[lo - 2])) return all.some((t, i) => i !== lo - 1 && t.type === 'name' && t.value === all[lo - 1].value && dot(all[i - 1]) && (isPunct(all[i + 1], '=') && !vouched(all, all.slice(i + 2, expressionEnd(all, i + 2) + 1)) || isPunct(all[i + 1], '??') || isPunct(all[i + 1], '||')));
+  const other = (from) => !vouched(all, all.slice(from, expressionEnd(all, from) + 1));
+  if (isPunct(all[lo - 1], ']')) {
+    let open = lo - 2;
+    while (open > 0 && !isPunct(all[open], '[')) open--;
+    const key = all.slice(open, lo).map((t) => t.value).join(' ');
+    return all.some((t, i) => i !== open && isPunct(t, '[') && all.slice(i, i + lo - open).map((x) => x.value).join(' ') === key && (sets(all[i + lo - open]) && other(i + lo - open + 1) || isPunct(all[i + lo - open], '??') || isPunct(all[i + lo - open], '||')));
+  }
+  if (dot(all[lo - 2])) return all.some((t, i) => i !== lo - 1 && t.type === 'name' && t.value === all[lo - 1].value && dot(all[i - 1]) && (sets(all[i + 1]) && other(i + 2) || isPunct(all[i + 1], '??') || isPunct(all[i + 1], '||')));
   // The name that keeps it: const user: User = ..., { user } = ..., user = ...
   let k = lo - 1;
   while (k > 0 && all[k].line >= all[lo].line - 6 && !isName(all[k], ['const', 'let', 'var']) && !isPunct(all[k], ';')) k--;
@@ -154,7 +161,7 @@ const mayBeOther = (all, at, end, seen = new Set()) => {
     seen.add(name);
     const values = valuesOf(all, name);
     if (values.length > 1 && values.some((v) => !(v.length === 1 && NOTHING(v, 0)) && !traced(all, v))) return true;
-    return all.some((t, i) => isName(t, name) && i !== first && i !== lo - 1 && !dot(all[i - 1]) && !isPunct(all[i + 1], '=') && !isPunct(all[i + 1], ':') && mayBeOther(all, i, i, seen));
+    return all.some((t, i) => isName(t, name) && i !== first && i !== lo - 1 && !dot(all[i - 1]) && !sets(all[i + 1]) && !isPunct(all[i + 1], ':') && mayBeOther(all, i, i, seen));
   });
 };
 const CLAIMED = ['headers', 'header', 'query', 'body', 'params', 'cookies'];
@@ -339,7 +346,7 @@ class Nest {
     const words = (from) => from.flatMap((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).flatMap((t) => (['name', 'str', 'num'].includes(t.type) ? [String(t.value)] : t.type === 'tpl' ? [t.value, ...t.holes.flat().map((h) => h.value)] : [])));
     const throws = (range) => ctx.tokens.slice(range[0], range[1] + 1).some((t) => isName(t, 'throw'));
     if (base && handle && !throws(handle.range)) return { is: 'other' };
-    if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked, limit: base.limit } : { is: 'unknown' };
+    if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked, limit: base.limit && cls.methods.length ? 'maybe' : base.limit } : { is: 'unknown' };
     const bodies = this.follow.reach(ctx, can.range, def).bodies;
     const said = words(bodies).filter((w) => typeof w === 'string');
     const own = ctx.tokens.slice(can.body[0], can.body[1] + 1);
@@ -741,7 +748,7 @@ class Nest {
                 const words = [...m.marks, ...cls.marks].filter((d) => !ofNest.test(d.chain.at(-1))).flatMap((d) => (d.chain.at(-1) === 'UseGuards' ? d.args.flatMap(([x, y]) => d.ctx.tokens.slice(x, y + 1).filter((t) => t.type === 'name').map((t) => t.value)) : [d.chain.at(-1)]))
                   .filter((w) => !stands.some((g) => g.is === 'caller' && g.name === w));
                 const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
-                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
+                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(limit === 'sure' ? { throttle: [m.marks, cls.marks].map((l) => l.filter((d) => d.chain.at(-1) === 'Throttle')).find((l) => l.length) ?? null } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
               }
             }
           }

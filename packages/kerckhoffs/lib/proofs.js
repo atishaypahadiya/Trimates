@@ -559,9 +559,33 @@ function holdsBack(c) {
   const by = key ? flat(tokens, ...key).filter((t) => t.type === 'name').map((t) => t.value) : ['ip'];
   return most > 0 && most / (value('windowMs', 60_000) / 60_000) <= MANY && by.some((x) => /^(?:ip|ipKeyGenerator|remoteAddress|user|userId|session|auth|jwtPayload|account|email|username|phone)$/.test(x)) && !by.some((x) => /random|uuid|nanoid|^(?:Date|performance|now|hrtime)$/i.test(x));
 }
+// ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }]), and @Throttle() on a
+// route in its place. A ttl below a second was meant in seconds, as before v5,
+// or holds nobody back: which of the two is not told from here.
+const UNIT = { seconds: 1000, minutes: 60_000, hours: 3_600_000 };
+function heldTo(ctx, [open, close]) {
+  const { tokens } = ctx;
+  const ms = (a, b) => (UNIT[tokens[a].value] && isPunct(tokens[a + 1], '(') ? UNIT[tokens[a].value] * numberIn(ctx, a + 2, b - 1) : numberIn(ctx, a, b));
+  for (let i = open; i <= close; i++) {
+    if (!isPunct(tokens[i], '{')) continue;
+    const own = parts(tokens, i, closing(tokens, i));
+    const value = (name, read) => { const p = own.find(([a]) => isName(tokens[a], name) && isPunct(tokens[a + 1], ':')); return p ? read(p[0] + 2, p[1]) : NaN; };
+    const ttl = value('ttl', ms);
+    const most = value('limit', (a, b) => numberIn(ctx, a, b));
+    if (ttl >= 1000 && most > 0 && most / (ttl / 60_000) <= MANY) return true;
+  }
+  return false;
+}
+function throttles(follow, home, marks) {
+  if (marks) return marks.some((d) => d.args.some(([a, b]) => heldTo(d.ctx, [a, b])));
+  const project = projectOf(follow.root, home.file) ?? '.';
+  const made = textsOf(follow, project).filter(({ text }) => /ThrottlerModule/.test(text)).map(({ file }) => follow.at(file)).filter(Boolean)
+    .flatMap((ctx) => callsIn(ctx.tokens, 0, ctx.tokens.length - 1).filter((c) => c.chain[0] === 'ThrottlerModule' && c.args).map((c) => heldTo(ctx, c.args)));
+  return made.length > 0 && made.every(Boolean);
+}
 // Whether tries are counted and turned away in front of a route.
 export function limitFor(follow, { r, home, uses }) {
-  if (r.guard?.limit) { const at = { file: home.file, line: r.line }; return r.guard.limit === 'sure' ? { proof: true, at, says: '@nestjs/throttler counts the requests in front of it and refuses more' } : seems(at, 'a guard in front of it looks like a limit, and that it counts and refuses was not followed'); }
+  if (r.guard?.limit) { const at = { file: home.file, line: r.line }; return r.guard.limit === 'sure' && r.guard.throttle.every((marks) => throttles(follow, home, marks)) ? { proof: true, at, says: '@nestjs/throttler counts the requests in front of it and refuses more' } : seems(at, 'a guard in front of it looks like a limit, and that it counts and refuses was not followed'); }
   const layers = layersOf(follow, home, r, uses);
   const front = byLayers(follow, { r, home, uses }, (l) => { const p = alone(l) && l.packages.find((c) => COUNTER.test(c.spec ?? '') && holdsBack(c)); return p ? { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} counts the requests in front of it` } : null; });
   if (front) return front;

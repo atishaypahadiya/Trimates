@@ -170,7 +170,7 @@ export function notReadFindings(root, check, meta, says) {
       if (routes) return finding({
         specialist: 'kerckhoffs', check, severity: 'info',
         fingerprint: fingerprint(check, 'not-read', u.project, u.id),
-        message: `${left.length} of ${routes} NestJS routes in ${u.project === '.' ? 'this project' : u.project} are given something that was not read: ${check} may not have judged ${says} for ${left.slice(0, 3).map((r) => `${r.method} ${r.path} (${r.file}:${r.line})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
+        message: `NestJS routes in ${u.project === '.' ? 'this project' : u.project} that were not read, or not all they are given: ${left.length}, beside ${routes} that were found: ${check} may not have judged ${says} for ${left.slice(0, 3).map((r) => `${r.method} ${r.path} (${r.file}:${r.line})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
         floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations: [...left.slice(0, 20).map((r) => ({ file: r.file, line: r.line }))] },
         extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
       });
