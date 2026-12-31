@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hider, plainWords, valuesIn } from './hide.mjs';
 
@@ -225,6 +225,22 @@ export function needFrom(log, services, hide = plainWords) {
   }
   const err = [...lines].reverse().find((l) => /\b(?:\w{0,60}error|fatal|exception|failed)\b/i.test(l) && ownLine(l));
   return err && hide(err);
+}
+
+// next start finds no server in what output: 'export' builds. When the export has a folder of its own name, Next says
+// only that no build is there, though one ran: its own record of the export names that folder.
+const EXPORTED = "the project's build writes a static export (output: 'export' in its Next config), which has no server, so next start has nothing to serve; if another of its commands builds and starts a server, give that one as the start command";
+export function staticExport(log, dir, recordOf) {
+  const text = logLines(log).join('\n');
+  if (/"next start" does not work with "output: export" configuration/.test(text)) return EXPORTED;
+  const at = /Could not find a production build in the '([^'\n]{1,200})' directory/.exec(text)?.[1];
+  if (!at) return undefined;
+  try {
+    const record = JSON.parse(recordOf());
+    return record.success === true && record.outDirectory === resolve(dir, at) ? EXPORTED : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // The address a listening socket can be asked at, from ss's local address column.
@@ -602,7 +618,7 @@ export async function main(recipePath, resultPath, secretsPath) {
     return answer(recipe);
   }, journal);
   if (result.state !== 'up') {
-    const said = needFrom(log, recipe.services ?? [], hide);
+    const said = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout) ?? needFrom(log, recipe.services ?? [], hide);
     const with_ = (s) => (said ? `${s}: ${said}` : s);
     const need =
       result.state === 'failing' ? with_(`it started on port ${result.at.port} but answered every request with ${result.status}`)

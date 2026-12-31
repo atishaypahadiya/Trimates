@@ -5,9 +5,24 @@ import { join } from 'node:path';
 import { createECDH, createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, staticExport, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
+
+describe('a Next build that made a static export', () => {
+  const none = "Started trimates-app.service\nError: Could not find a production build in the '.next-static' directory. Try building your app with 'next build' before starting the production server.";
+  const record = (o: object) => () => JSON.stringify({ version: 1, outDirectory: '/srv/app/web/.next-static', success: true, ...o });
+
+  it('is said to have no server, by the words of next start or by the record of an export to a folder of its own', () => {
+    expect(staticExport('Error: "next start" does not work with "output: export" configuration. Use "npx serve@latest out" instead.', '/srv/app', () => '')).toContain('a static export');
+    expect(staticExport(none, '/srv/app/web', record({}))).toContain('a static export');
+  });
+
+  it('is not said of a build that is missing for another reason, nor of a standalone one, which next start serves', () => {
+    for (const r of [record({ outDirectory: '/srv/app/web/out' }), record({ success: false }), () => '', () => 'null']) expect(staticExport(none, '/srv/app/web', r)).toBeUndefined();
+    expect(staticExport('"next start" does not work with "output: standalone" configuration. Use "node .next/standalone/server.js" instead.', '/srv/app', record({}))).toBeUndefined();
+  });
+});
 
 describe('when the app in the VM counts as up', () => {
   it('is up on any answer under 500, a 404 included, failing when every answer is a server error, and silent with none', () => {
