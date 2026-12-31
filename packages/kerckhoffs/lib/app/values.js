@@ -15,6 +15,8 @@
 //         error), why (what could not be followed)
 // A framework's reader adds kinds of its own (app, ctx).
 
+import { noRoom, CHECKING, NoRoom } from '../room.js';
+
 // Packages that serve sign-in themselves.
 export const SIGN_IN = /^(?:better-auth|next-auth|@supabase\/.*|@clerk\/.*|@hono\/auth-js|@auth\/.*|firebase.*|@workos-inc\/.*|@auth0\/.*|auth0|@kinde-oss\/.*|@stytch\/.*|stytch|@openauthjs\/.*)(?:\/.*)?$/;
 
@@ -28,7 +30,7 @@ export const idOf = (v) => (v.k === 'c' ? `c${typeof v.v}:${v.v}` : (v.id ??= ne
 // each question, millions of values were mostly work for the collector. A copy
 // ({ ...v }) brings this along from what it was made of, and of tells.
 class About { constructor(of) { this.of = of; this.no = 0; this.no2 = 0; this.yes = 0; this.yes2 = 0; this.said = null; this.known = null; this.sought = null; this.found = null; this.near = null; this.clean = 0; this.hot = 0; this.hot2 = 0; this.proof = undefined; this.barren = false; } }
-export const about = (v) => (v.about?.of === v ? v.about : (v.about = new About(v)));
+export const about = (v) => { if (v.about?.of !== v) { guard(); v.about = new About(v); if (resting) fresh.push(v.about); } return v.about; };
 
 // Kept on a value by the number of the question that asked, one after another in
 // a short list: most values are asked a few of the hundreds there are, and an
@@ -44,9 +46,20 @@ const kept = (list, n) => { const i = placeOf(list, n, 2); return i < 0 ? undefi
 // stays, since it may have been written to since it was asked.
 const BOOKS = 200_000;
 let books = [];
+export const forget = () => { for (const b of books) { b.sought = null; b.found = null; b.near = null; } books = []; };
+// Once every route is followed, a check that finds no room stops, and what it
+// first asked of a value goes with it: the checks after it need the room. Never
+// before, since an answer can depend on when it was asked.
+let resting = false;
+let fresh = [];
+export const rest = (on) => { resting = on; fresh = []; };
+export const letGo = () => { forget(); for (const a of fresh) if (a.of.about === a) a.of.about = undefined; fresh = []; };
+let made = 0;
+const guard = () => { if (resting && ++made % 512 === 0 && noRoom(CHECKING, forget)) throw new NoRoom('it ran out of memory'); };
 const booked = (a) => {
+  guard();
   if (a.sought || a.found || a.near) return;
-  if (books.length >= BOOKS) { for (const b of books) { b.sought = null; b.found = null; b.near = null; } books = []; }
+  if (books.length >= BOOKS) forget();
   books.push(a);
 };
 // A list is made anew when it grows: push() leaves room for sixteen more, and
@@ -626,7 +639,7 @@ export function walked(stop) {
     first(v, (w) => { all.push(w); w.stood = true; if (w.props) w.props.stood = true; return false; }, stop);
     const over = cut.times > before;
     cut.times = before;
-    if (held > ROOM) { for (const a of walks) keep(a, 'near', n, undefined); walks = []; held = 0; }
+    if (held > ROOM) { for (const a of walks) if (a.near) keep(a, 'near', n, undefined); walks = []; held = 0; }
     held += all.length;
     const a = about(v);
     walks.push(a);
