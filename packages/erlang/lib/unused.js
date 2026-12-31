@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { resolver } from './aliases.js';
+import { namedIn, SETTINGS } from './named.js';
 import { excluded } from './scope.js';
 import { OUTPUT_DIRS } from './sources.js';
 import { started } from './tests.js';
@@ -41,24 +42,28 @@ export function importersOf(files) {
 
 // The texts that may name a file and are not read as source.
 function namers(root, tests) {
-  const out = [];
+  const out = [], packages = [], settings = [];
   let starts = false;
   const visit = (dir) => {
     let entries;
     try { entries = readdirSync(join(root, dir), { withFileTypes: true }); } catch { return; }
+    const home = entries.some((e) => e.name === 'package.json');
     for (const e of entries) {
       const rel = dir ? `${dir}/${e.name}` : e.name;
       if (e.isSymbolicLink() || excluded(join(root, rel))) continue;
-      if (e.isDirectory()) { if (!OUTPUT_DIRS.has(e.name)) visit(rel); } else if (MANIFEST.test(e.name) || tests.includes(rel)) {
+      if (e.isDirectory()) { if (!OUTPUT_DIRS.has(e.name)) visit(rel); continue; }
+      if (home && e.isFile() && SETTINGS(e.name)) { try { settings.push(readFileSync(join(root, rel), 'utf8')); } catch { /* its names are not known */ } }
+      if (MANIFEST.test(e.name) || tests.includes(rel)) {
         let text;
         try { text = readFileSync(join(root, rel), 'utf8'); } catch { continue; }
         out.push(text);
+        if (e.name === 'package.json') { try { packages.push(JSON.parse(text)); } catch { /* it starts nothing */ } }
         starts ||= START.test(e.name) || e.name === 'package.json' && /"(?:start|serve|dev)[\w:-]*"\s*:/.test(text);
       }
     }
   };
   visit('');
-  return { named: out, starts };
+  return { named: out, starts, packages, settings };
 }
 
 // Why no request waits for what is in a file, as a function of its path, or null.
@@ -72,6 +77,7 @@ export function unused(root, files, tests = []) {
   let about = null;
   const dead = (file) => {
     about ??= { ...namers(root, tests), free: [...files.values()].some((t) => FREE.test(t)), folders: [...files.values()].filter((t) => WHOLE_FOLDER.test(t)) };
+    about.loads ??= namedIn({ texts: files, settings: about.settings, packages: about.packages });
     // Where the project does not say how it starts, that nothing starts a file is not shown.
     if (about.free || !about.starts) return false;
     const seen = new Set([file]);
@@ -81,6 +87,7 @@ export function unused(root, files, tests = []) {
       const name = new RegExp(`(?<![\\w-])${quoted(posix.basename(stem(f)))}(?![\\w-])`);
       if (BY_PLACE.test(f) || BY_HAND.test(f) || /^#!/.test(text) || /\bexport\s+default\b/.test(text)) return false;
       if (about.named.some((t) => name.test(t) || t.includes(`${dir}/*`)) || about.folders.some((t) => new RegExp(`['"\`/]${quoted(dir)}['"\`/]`).test(t))) return false;
+      if (about.loads(f)) return false;
       const by = known.by.get(f);
       if (!by.size && !/\bexports?\b/.test(text) && !LISTENS.test(text)) return false;
       for (const g of by) seen.add(g);

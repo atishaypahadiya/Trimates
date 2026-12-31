@@ -290,6 +290,31 @@ CASES.push(['ssrf', 'the same file, which the readme says to start', started({ '
 CASES.push(['ssrf', 'the same file, imported by the server', started({ 'index.js': "import './store/backup.js';\n" }), 'a problem']);
 CASES.push(['ssrf', 'the same file, loaded by a path that is made as it runs', started({ 'index.js': 'await import(process.env.APP);\n' }), 'a problem']);
 CASES.push(['secret-in-repo', 'a key in a file that nothing starts or imports', started({ 'store/backup.js': `${OLD}const key = 'sk_live_${'4eC39HqLyjWDarjtT1zdp7dc'}';\n` }), 'a problem']);
+// Files that a library loads by a folder, a pattern or a name in a string.
+const BY_NAME = [
+  ['express-openapi, a folder of nested paths', 'src/routers/users/orders/{id}.js', { 'src/index.js': "const { initialize } = require('express-openapi');\ninitialize({ app, apiDoc: './doc.yml', paths: './src/routers' });\napp.listen(3000);\n" }],
+  ['@fastify/autoload, two folders down', 'src/routes/users/orders/list.js', { 'src/index.js': "const { join } = require('node:path');\napp.register(require('@fastify/autoload'), { dir: join(__dirname, 'routes') });\napp.listen({ port: 3000 });\n" }],
+  ['tsoa, a pattern in its settings', 'src/users/usersController.js', { 'tsoa.json': '{"entryFile":"src/index.ts","controllerPathGlobs":["src/**/*Controller.js"],"routes":{"routesDir":"build"}}' }],
+  ['awilix, loadModules', 'src/services/mail/send.js', { 'src/index.js': "container.loadModules(['services/**/*.js'], { cwd: __dirname });\napp.listen(3000);\n" }],
+  ['awilix, a pattern under the folder of the file', 'src/mail/send.service.js', { 'src/index.js': 'container.loadModules([`${__dirname}/**/*.service.js`]);\napp.listen(3000);\n' }],
+  ['moleculer, loadServices', 'src/services/mail/send.js', { 'src/index.js': "broker.loadServices('./src/services');\nbroker.start();\n" }],
+  ['moleculer, loadServices with its own folder', 'services/mail.js', { 'src/index.js': 'broker.loadServices();\nbroker.start();\n' }],
+  ['moleculer-runner in the start script', 'services/mail/send.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"moleculer-runner --hot services"}}' }],
+  ['umzug, a pattern', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { glob: 'db/steps/*.js' } }).up();\napp.listen(3000);\n" }],
+  ['umzug, a path put together', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { path: path.join(__dirname, '..', 'db', 'steps') } }).up();\napp.listen(3000);\n" }],
+  ['a queue, the file of its processor', 'src/jobs/mail.js', { 'src/index.js': "new Worker('mail', path.join(__dirname, './jobs/mail.js'));\napp.listen(3000);\n" }],
+  ['a queue, a processor named without its ending', 'src/jobs/mail.js', { 'src/index.js': "queue.process(`${__dirname}/jobs/mail`);\napp.listen(3000);\n" }],
+];
+// The same words where they load nothing.
+const NOT_BY_NAME = [
+  ['an import of the folder beside it', 'src/stock/old.js', { 'src/index.js': "const stock = require('./stock');\napp.listen(3000);\n", 'src/stock/index.js': 'module.exports = {};\n' }],
+  ['the folder a compiler reads', 'src/stock/old.js', { 'tsconfig.json': '{"include":["src/**/*.js"]}', 'tailwind.config.js': "module.exports = { content: ['./src/**/*.js'] };\n" }],
+  ['the folder a start script watches or goes to', 'src/stock/old.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"nodemon --watch src src/index.js"}}' }],
+];
+const askOld = "const { readFileSync } = require('node:fs');\nconst { clientSecret } = JSON.parse(readFileSync('k.json', 'utf8'));\nconst ask = () => fetch(`https://pay.example/a?client_secret=${clientSecret}`);\nmodule.exports = { ask };\n";
+const loadedBy = (file, more) => ({ 'src/index.js': "const express = require('express');\nexpress().listen(3000);\n", [file]: askOld, 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"node src/index.js"}}', ...more });
+for (const [name, file, more] of BY_NAME) CASES.push(['secret-in-url', `loaded by name: ${name}`, loadedBy(file, more), 'a problem', file]);
+for (const [name, file, more] of NOT_BY_NAME) CASES.push(['secret-in-url', `not loaded: ${name}`, loadedBy(file, more), 'by hand', file]);
 const BARE = '<!doctype html><html><head></head><body><div id="app"></div></body></html>';
 const hosted = (more, headers = []) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'X-A', value: '1' }, ...headers] }] }), 'index.html': BARE, ...more });
 const served = (more) => ({ 'server.js': "import express from 'express';\nconst app = express();\napp.use(express.static('public'));\napp.listen(3000);\n", 'public/index.html': BARE, ...more });
