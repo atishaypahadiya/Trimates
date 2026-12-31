@@ -47,6 +47,18 @@ describe('what the copy showed of a claim', () => {
     expect((await read(LIMIT, part, { files: files({ 'a.js': 'x\nif (process.env.LIMIT) app.use(rateLimit())' }) })).parts[0]).toMatchObject({ state: 'seen', said: expect.stringContaining('a.js:2') });
   });
 
+  it('says what became of a file, by its kind and never by the plan’s words', async () => {
+    const up = (id: string, file: 'png' | 'html' | { kind: 'png'; size: number }) => ({ id, by: 'A' as const, send: 'POST /notes', files: { photo: file } });
+    const of = (odd: Parameters<typeof up>[1]): Plan => ({ id: 'c9', claim: 'x', parts: [{ kind: 'takes', steps: [up('plain', 'png'), up('odd', odd)], ask: { plain: 'plain', odd: 'odd' } }] });
+    const said = async (plan: Plan, part: object) => (await read(plan, part)).parts[0]!.said;
+    expect(await said(of('html'), { state: 'refuted', facts: { status: 415, plain: 201 } })).toBe('an HTML page with a script was answered 415, under another type and name too, and a PNG was answered 201, on POST /notes');
+    expect(await said(of('html'), { state: 'seen', facts: { status: 201, plain: 201, disguised: true } })).toBe('an HTML page with a script was answered 201 under another type or name, on POST /notes; whether the app kept it is not known, and whether it should take it is for a person');
+    expect(await said(of({ kind: 'png', size: 900_000 }), { state: 'refuted', facts: { status: 413, plain: 201 } })).toBe('a PNG of 900000 bytes was answered 413, and a PNG of an ordinary size was answered 201, on POST /notes');
+    const page = (by: 'A' | 'B'): Plan => ({ id: 'c10', claim: 'x', parts: [{ kind: 'shows', steps: [up('up', 'html'), { id: 'x', by, send: 'GET /notes/1' }], ask: { step: 'x', page: true } }] });
+    expect(await said(page('B'), { state: 'seen', facts: { status: 200, page: true } })).toBe('a second account got the uploaded file back as a page whose script a browser would run, on GET /notes/:id');
+    expect(await said(page('A'), { state: 'refuted', facts: { status: 200 } })).toBe('the first account, who had sent it, got the uploaded file back in a way in which a browser runs no script of it, on GET /notes/:id');
+  });
+
   it('is whole only when every part of the claim is', async () => {
     const two = { ...READS, parts: [READS.parts[0]!, READS.parts[0]!] };
     const both = async (b: object) => (await readPlans(vm('c7', { state: 'refuted', facts: { status: 404 } }, b), { plans: [two], routes: ROUTES, held: free, files: files({}), say: (s) => s }))[0]!.state;

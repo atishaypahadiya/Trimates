@@ -11,14 +11,15 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { accounts, person, tokenIn } from './accounts.mjs';
+import { asFile, fileFault, holdsOf, leaves, makeFile, multipart, ORDINARY, PAGES, runsAsPage, scriptOf, SIZE } from './files.mjs';
 import { checkRestart, isRestart, JUDGE as RESTARTS, KINDS as RESTART_KINDS, restarter } from './restart.mjs';
 
-export const LIMITS = { plans: 12, parts: 4, steps: 8, requests: 120, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, restartMs: 4 * 60_000, allMs: 8 * 60_000 };
+export const LIMITS = { plans: 12, parts: 4, steps: 8, files: 3, requests: 120, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, restartMs: 4 * 60_000, allMs: 8 * 60_000 };
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const WHO = new Set(['nobody', 'A', 'B', 'owner']);
 const ID = /^[a-z][a-z0-9]{0,19}$/;
 const POINTER = /^(?:\/[\w$.@-]{1,60}){1,8}$/;
-const FIXED = new Set(['owner.password', 'mark', 'mark2', 'wrong', 'none.email', 'none.user', 'none.phone', 'none.digits', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'digits', 'name', 'password'].map((f) => `${p}.${f}`))]);
+const FIXED = new Set(['owner.password', 'mark', 'mark2', 'filename', 'wrong', 'none.email', 'none.user', 'none.phone', 'none.digits', ...['A', 'B'].flatMap((p) => ['email', 'user', 'phone', 'digits', 'name', 'password'].map((f) => `${p}.${f}`))]);
 const WORD = /\{([A-Za-z][\w.:]{0,60})\}/g;
 const BIG = /^\{big:(\d{1,7})\}$/;
 const MARK = 'tmk';
@@ -72,9 +73,24 @@ const isRoute = (path, route) => {
 const SEND = /^(GET|POST|PUT|PATCH|DELETE) (\S+)$/;
 export const routeOf = (send, routes) => routes.find((r) => { const [m, p] = r.split(' '); const s = SEND.exec(send); return s && s[1] === m && isRoute(s[2], p); });
 
+// What a step sends, as written, with the marks its files bring along.
+const text = (s) => JSON.stringify([s.send, s.json, s.form, s.files, Object.values(s.files ?? {}).map(holdsOf)]);
+// Beside JSON a file is a text in it, where {dataurl:photo} or {base64:photo} stands; else the body is a form with files.
+function checkFiles(s, where) {
+  if (!plain(s.files) || !Object.keys(s.files).length || Object.keys(s.files).length > LIMITS.files) no(`${where} sends 1 to ${LIMITS.files} files, each by the name of its field`);
+  for (const [k, f] of Object.entries(s.files)) {
+    if (!/^[\w.[\]-]{1,60}$/.test(k) || k.includes(MARK)) no(`${where} has a file in a field of no plain name`);
+    const fault = fileFault(f);
+    if (fault) no(`${where}: the file in ${k} ${fault}`);
+    if (s.json !== undefined && !inJson(k).some((w) => JSON.stringify(s.json).includes(`{${w}}`))) no(`${where}: its JSON says {dataurl:${k}} or {base64:${k}} where the file goes`);
+  }
+  if (Object.values(s.files).reduce((n, f) => n + (asFile(f).size ?? 0), 0) * (s.json === undefined ? 1 : 4 / 3) > SIZE.most) no(`${where} sends files of more than ${SIZE.most} bytes in all`);
+}
+const inJson = (field) => [`dataurl:${field}`, `base64:${field}`];
+
 function checkStep(s, kept, routes, where) {
   if (!plain(s)) no(`${where} is no step`);
-  only(s, ['id', 'by', 'send', 'json', 'form', 'broken', 'keep', 'from'], where);
+  only(s, ['id', 'by', 'send', 'json', 'form', 'files', 'broken', 'keep', 'from'], where);
   if (s.from !== undefined && s.from !== 'another') no(`${where}: from is another or left out`);
   if (!ID.test(s.id ?? '')) no(`${where} has no short name`);
   if (!WHO.has(s.by)) no(`${where} is sent by nobody, A, B or owner`);
@@ -84,12 +100,14 @@ function checkStep(s, kept, routes, where) {
   checkText(m[2], kept, where);
   // A page or a file is asked for by a plain GET, whether or not a route of the code's says so.
   if (m[1] !== 'GET' && !routeOf(s.send, routes)) no(`${where} is sent to ${m[1]} ${m[2].slice(0, 80)}, which is none of the app's routes`);
-  if ([s.json, s.form, s.broken].filter((b) => b !== undefined).length > 1) no(`${where} has two bodies`);
+  if ([s.json, s.form, s.broken].filter((b) => b !== undefined).length > 1 || (s.broken && s.files !== undefined)) no(`${where} has two bodies`);
   if (s.broken !== undefined && s.broken !== true) no(`${where}: broken is true or left out`);
-  if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined || s.broken)) no(`${where} is a GET with a body`);
-  if (s.json !== undefined) checkValue(s.json, kept, where);
+  if (m[1] === 'GET' && (s.json !== undefined || s.form !== undefined || s.files !== undefined || s.broken)) no(`${where} is a GET with a body`);
+  if (s.files !== undefined) checkFiles(s, where);
+  const inBody = s.json !== undefined && s.files ? new Set([...kept, ...Object.keys(s.files).flatMap(inJson)]) : kept;
+  if (s.json !== undefined) checkValue(s.json, inBody, where);
   if (s.form !== undefined) { if (!plain(s.form) || Object.values(s.form).some((v) => typeof v !== 'string')) no(`${where} has a form of plain texts`); checkValue(s.form, kept, where); }
-  checkText(JSON.stringify([s.json, s.form]).replace(/"\{big:\d{1,7}\}"/g, '""'), kept, where);
+  checkText(JSON.stringify([s.json, s.form]).replace(/"\{big:\d{1,7}\}"/g, '""'), inBody, where);
   if (s.keep !== undefined) {
     if (!plain(s.keep) || Object.keys(s.keep).length > 5) no(`${where} keeps at most five values, each by where it is in the answer`);
     for (const [k, at] of Object.entries(s.keep)) {
@@ -105,9 +123,10 @@ const KINDS = {
   tells: { steps: ['known', 'unknown', 'right'], may: [] },
   limit: { steps: ['wrong', 'right'], may: ['want', 'round', 'other'] },
   breaks: { steps: ['plain', 'odd', 'still'], may: [] },
-  shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern', 'status', 'header'] },
+  shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern', 'status', 'header', 'page'] },
   keeps: { steps: ['read'], may: ['at', 'want', 'opens'] },
   ...RESTART_KINDS,
+  takes: { steps: ['plain', 'odd'], may: ['back', 'out'] },
 };
 const HASHES = /\$(?:2[aby]|argon2(?:id|i|d)|scrypt)\$[^\s"'<>\\]{20,200}|pbkdf2[_:$-]sha\d[^\s"'<>\\]{20,200}/g;
 export const PATTERNS = {
@@ -126,6 +145,8 @@ const pathOf = (s) => s.send.split(' ')[1].split('?')[0].replace(/(.)\/+$/, '$1'
 // leaves a post out says nothing of a page elsewhere where everyone may read it.
 const listOf = (s) => { const [path] = s.send.split(' ')[1].split('?'); const i = path.search(/\/[^/]*\{/); return (i < 0 ? path : path.slice(0, i)).replace(/(.)\/+$/, '$1'); };
 
+const pagesOf = (part) => part.steps.flatMap((s) => Object.values(s.files ?? {})).map(asFile).filter((f) => PAGES.includes(f.kind));
+
 function checkPart(part, routes, kept0, where) {
   if (!plain(part)) no(`${where} is no part`);
   only(part, ['kind', 'steps', 'ask', 'with'], where);
@@ -139,7 +160,6 @@ function checkPart(part, routes, kept0, where) {
   only(ask, [...kind.steps, ...kind.may], `${where}, ask`);
   for (const k of kind.steps) if (!by.has(ask[k])) no(`${where}: ${k} names no step`);
   const step = (k) => by.get(ask[k]);
-  const text = (s) => JSON.stringify([s.send, s.json, s.form]);
   if (isRestart(part) || part.with !== undefined) checkRestart(part, by, where, { no, plain, pointer: POINTER, text });
   if (part.kind === 'reaches') {
     const [own, other] = [step('own'), step('other')];
@@ -175,13 +195,32 @@ function checkPart(part, routes, kept0, where) {
     if (step('plain').by !== step('odd').by || pathOf(step('plain')) !== pathOf(step('odd')) || step('plain').send.split(' ')[0] !== step('odd').send.split(' ')[0]) no(`${where}: plain and odd are one request by one sender, with another value`);
   }
   if (part.kind === 'shows') {
-    const asks = ['has', 'lacks', 'field', 'pattern', 'status'].filter((k) => ask[k] !== undefined);
+    const asks = ['has', 'lacks', 'field', 'pattern', 'status', 'page'].filter((k) => ask[k] !== undefined);
     if (asks.length !== 1) no(`${where} asks one thing of the answer`);
+    if (ask.page !== undefined && (ask.page !== true || !step('step').send.startsWith('GET ') || !pagesOf(part).length)) no(`${where}: page is true, of a GET, after a step that sends an svg or html file`);
     if (ask.status !== undefined && !(Number.isInteger(ask.status) && ask.status >= 200 && ask.status < 600)) no(`${where}: status is a number such as 500`);
     if (ask.header !== undefined && (!/^[a-z][a-z0-9-]{1,50}$/.test(ask.header) || (ask.has === undefined && ask.lacks === undefined))) no(`${where}: header is the name of one, in small letters, with has or lacks`);
     if (ask.field !== undefined && !POINTER.test(ask.field)) no(`${where}: field is a place such as /user/password`);
     if (ask.pattern !== undefined && !Object.hasOwn(PATTERNS, ask.pattern)) no(`${where}: pattern is one of ${Object.keys(PATTERNS).join(', ')}`);
     for (const k of ['has', 'lacks']) if (ask[k] !== undefined && (typeof ask[k] !== 'string' || ask[k].length < 2 || ask[k].length > 200)) no(`${where}: ${k} is a text of 2 to 200 characters`); else if (ask[k] !== undefined) checkText(ask[k], kept, where);
+  }
+  if (part.kind === 'takes') {
+    const [one, odd] = [step('plain'), step('odd')];
+    const rest = (s) => [s.by, s.send, s.json, s.form, Object.keys(s.files ?? {})];
+    if (!one.files || !odd.files || !same(rest(one), rest(odd))) no(`${where}: plain and odd are one request by one sender, and differ only in the file`);
+    const fields = Object.keys(odd.files).filter((k) => !same(one.files[k], odd.files[k]));
+    const [p, o] = [asFile(one.files[fields[0]]), asFile(odd.files[fields[0]])];
+    const ways = fields.length === 1 ? [o.kind !== p.kind, o.size !== undefined, leaves(o)].filter(Boolean).length : 0;
+    if (ways !== 1) no(`${where}: odd differs from plain in one thing: another kind, a size, or a name that leaves its folder`);
+    if (!ORDINARY.includes(p.kind) || Object.keys(p).some((k) => k !== 'kind')) no(`${where}: plain sends an ordinary file, one of ${ORDINARY.join(', ')}`);
+    if (o.size !== undefined && o.size < 2 * SIZE.least) no(`${where}: the size asked about is at least ${2 * SIZE.least}`);
+    if (leaves(o) !== (ask.out !== undefined)) no(`${where}: out names a GET of {filename} outside the folder, and goes with a file whose name leaves it`);
+    for (const k of ['back', 'out']) if (ask[k] !== undefined) {
+      const s = by.get(ask[k]);
+      if (!s || !s.send.startsWith('GET ')) no(`${where}: ${k} names a GET`);
+      if (k === 'out' && !s.send.includes('{filename}')) no(`${where}: out asks for {filename}`);
+      if (part.steps.some((x) => /\{mark\}/.test(JSON.stringify([x.send, x.json, x.form])))) no(`${where}: with ${k}, only the file holds {mark}`);
+    }
   }
   if (part.kind === 'keeps') {
     if (!POINTER.test(ask.at ?? '')) no(`${where}: at is a place in the answer, such as /note/title`);
@@ -249,6 +288,14 @@ export function build(step, words, session) {
   const [, method, path] = SEND.exec(step.send);
   const filled = fillText(path, words, encodeURIComponent);
   checkPath(filled);
+  const files = Object.fromEntries(Object.entries(step.files ?? {}).map(([k, f]) => [k, makeFile(f, (w) => words.get(w))]));
+  if (step.files && step.json === undefined) {
+    const boundary = `----trimates${randomBytes(12).toString('hex')}`;
+    const body = multipart(fillValue(step.form ?? {}, words), files, boundary);
+    if (body.length > LIMITS.body) no('the body is too large');
+    return { method, path: filled, body, type: `multipart/form-data; boundary=${boundary}`, session };
+  }
+  if (step.files) words = new Map([...words, ...Object.entries(files).flatMap(([k, f]) => { const b = f.bytes.toString('base64'); return [[`dataurl:${k}`, `data:${f.type};base64,${b}`], [`base64:${k}`, b]]; })]);
   // Cut short, as a line that broke off: the one body here that is no JSON.
   const body = step.broken ? '{"a":' : step.json !== undefined ? JSON.stringify(fillValue(step.json, words)) : step.form !== undefined ? new URLSearchParams(fillValue(step.form, words)).toString() : undefined;
   if (body !== undefined && Buffer.byteLength(body) > LIMITS.body) no('the body is too large');
@@ -355,7 +402,7 @@ async function runPart(part, copy, restart) {
   for (const w of ['A', 'B']) if (p[w]) for (const f of ['email', 'user', 'phone', 'digits', 'name', 'password']) words.set(`${w}.${f}`, f === 'digits' ? p[w].is.phone.replace(/\D/g, '').slice(-10) : p[w].is[f]);
   if (p.owner?.is.password) words.set('owner.password', p.owner.is.password);
   const nobody = { ...isOf(person('n')), phone: phoneOf(2) };
-  for (const [k, v] of [['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', nobody.email], ['none.user', nobody.user], ['none.phone', nobody.phone], ['none.digits', nobody.phone.slice(2)]]) words.set(k, v);
+  for (const [k, v] of [['filename', `trimates-${randomBytes(6).toString('hex')}`], ['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', nobody.email], ['none.user', nobody.user], ['none.phone', nobody.phone], ['none.digits', nobody.phone.slice(2)]]) words.set(k, v);
   const until = copy.now() + (isRestart(part) ? LIMITS.restartMs : LIMITS.planMs);
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
@@ -365,7 +412,7 @@ async function runPart(part, copy, restart) {
     if (as !== 'nobody' && !p[as]?.session) none('no-sign-in', p.why ?? 'nobody could sign in');
     const r = await send(copy.url, build(step, words, as === 'nobody' ? undefined : p[as].session), LIMITS.requestMs, from);
     copy.sent++;
-    if (signedIn(r)) for (const w of ['A', 'B']) if (holds(step).includes(`{${w}.password}`)) { const k = step.send + step.by + w; copy.ins.set(k, (copy.ins.get(k) ?? 0) + 1); }
+    if (signedIn(r)) for (const w of ['A', 'B']) if (text(step).includes(`{${w}.password}`)) { const k = step.send + step.by + w; copy.ins.set(k, (copy.ins.get(k) ?? 0) + 1); }
     wrote.push({ id: step.id, as, send: step.send, status: r.status });
     for (const [k, where] of Object.entries(step.keep ?? {})) { const v = at(json(r), where); if (typeof v === 'string' ? v.length > 0 && v.length <= 200 : Number.isFinite(v)) words.set(k, v); }
     return r;
@@ -396,13 +443,12 @@ const sets = (v, name, want) => v !== null && typeof v === 'object' && Object.en
 
 // Whether, as far as the plan's own steps say, the owner gave the other something: named them, let them in, or did more
 // with the thing than make it. Making what it belongs to first is no gift.
-const holds = (s) => JSON.stringify([s.send, s.json, s.form]);
-const uses = (s) => new Set([...holds(s).matchAll(WORD)].map((m) => m[1]));
+const uses = (s) => new Set([...text(s).matchAll(WORD)].map((m) => m[1]));
 export function given(part, owner, asked) {
   const theirs = part.steps.filter((s) => s.by === owner);
   const made = new Set(theirs.filter((s) => !s.send.startsWith('GET ') && uses(s).has('mark')).slice(0, 1));
   for (const s of [...theirs].reverse()) if ([...made].some((m) => m !== s && Object.keys(s.keep ?? {}).some((k) => uses(m).has(k)))) made.add(s);
-  if (theirs.some((s) => (!s.send.startsWith('GET ') && !made.has(s)) || /\{(?:B|none)\./.test(holds(s)))) return true;
+  if (theirs.some((s) => (!s.send.startsWith('GET ') && !made.has(s)) || /\{(?:B|none)\./.test(text(s)))) return true;
   const kept = new Set(theirs.flatMap((s) => Object.keys(s.keep ?? {})));
   const own = asked ? uses(asked.own) : new Set();
   return part.steps.some((s) => s.by !== owner && [...uses(s)].some((w) => kept.has(w) && !(s === asked?.other && own.has(w))));
@@ -581,7 +627,7 @@ const JUDGE = {
       await sleep(copy.downMs);
       if (signedIn(await go(right))) return { state: 'seen', facts: { ...facts, near: true } };
       // Nor is it shut for its owner while the browser they always use gets in.
-      const whose = /\{owner\.password\}/.test(holds(right)) ? 'owner' : 'A';
+      const whose = /\{owner\.password\}/.test(text(right)) ? 'owner' : 'A';
       const usual = p[whose]?.session ? await go({ ...right, from: 'another' }, whose, copy.second) : undefined;
       return usual && signedIn(usual) ? { state: 'seen', facts: { ...facts, near: true } } : { state: 'held', facts: { ...facts, watched: copy.downMs } };
     }
@@ -687,6 +733,17 @@ const JUDGE = {
       if (theirs && ok(theirs) && of(theirs) && of(theirs) !== of(r) && of(await go(s)) === of(r)) return true;
       return of(await go(s)) === of(r) && Boolean(p.join && (await p.join(nobody))) && of(await go(s)) !== of(r);
     };
+    if (ask.page) {
+      need(ok(r), `it was answered ${r.status}`);
+      // Whole, or somebody took it apart: whether every script goes that way, one does not tell.
+      need(['mark', 'mark2'].some((w) => r.text.includes(scriptOf(words.get(w)))), 'the answer does not hold the script as it was sent');
+      const runs = runsAsPage(r.headers);
+      if (runs) return { state: 'seen', facts: { ...facts, page: true } };
+      need(runs === false, 'whether a browser would run it, its headers do not say');
+      // Under another type or name the app may only have believed what it was told.
+      need(pagesOf(part).every((f) => f.as === undefined && f.name === undefined), 'the file was sent as something else, and handed out as that');
+      return { state: 'refuted', facts };
+    }
     if (ask.pattern) {
       const re = PATTERNS[ask.pattern];
       if (ask.pattern === 'hash' && finds(re, r)) return { state: (await account()) && (await forAll((x) => finds(re, x))) ? 'held' : 'seen', facts };
@@ -725,6 +782,44 @@ const JUDGE = {
     const yes = ask.has !== undefined ? (lines ?? texts(r)).some(inIt) : lines ? lines.some((l) => !inIt(l)) : !texts(r).some(inIt);
     if (yes) { need(ask.has !== undefined || lines || !r.cut, 'the answer was too long to be read to its end'); return { state: 'seen', facts }; }
     return ask.has !== undefined && !lines ? absent() : { state: 'refuted', facts };
+  },
+
+  async takes({ ask, step, by, go, has, need, prepare, words }) {
+    await prepare();
+    const [one, odd] = [step('plain'), step('odd')];
+    const field = Object.keys(odd.files).find((k) => !same(one.files[k], odd.files[k]));
+    const [p, o] = [asFile(one.files[field]), asFile(odd.files[field])];
+    const ordinary = async (when) => { const r = await go(one); need(ok(r), `the ordinary file was answered ${r.status || 'nothing'}${when}`); return r; };
+    const as = async (file) => { words.set('mark', newMark()); return go({ ...odd, files: { ...odd.files, [field]: file } }); };
+    const refused = (r) => [400, 413, 415, 422].includes(r.status);
+    const facts = { plain: (await ordinary('')).status };
+    const out = ask.out === undefined ? undefined : by.get(ask.out);
+    if (out) need(!has(await go(out), 'mark'), 'an ordinary file is found there as well');
+    const first = await as(o);
+    facts.status = first.status;
+    let taken = ok(first);
+    need(taken || refused(first), `the file was answered ${first.status || 'nothing'}`);
+    if (out) {
+      need(taken, `the file was answered ${first.status}`);
+      need(has(await go(out), 'mark'), 'the file was not found there, and where it went is not known');
+      return { state: 'seen', facts: { ...facts, out: true } };
+    }
+    // Refused as what it is, it may go in as what it is not.
+    if (!taken && o.kind !== p.kind) for (const type of [undefined, p.kind]) for (const name of [undefined, p.kind]) {
+      const other = { kind: o.kind, ...(type ? { as: type } : {}), ...(name ? { name } : {}) };
+      if (taken || same([other.as, other.name], [o.as, o.name])) continue;
+      const r = await as(other);
+      need(ok(r) || refused(r), `the file under another type or name was answered ${r.status || 'nothing'}`);
+      if (ok(r)) { taken = true; Object.assign(facts, { status: r.status, disguised: true }); }
+    }
+    if (taken) {
+      if (ask.back !== undefined) { const r = await go(by.get(ask.back)); need(ok(r) && has(r, 'mark'), 'the file was taken, and did not come back when it was read'); facts.kept = true; }
+      return { state: 'seen', facts };
+    }
+    // What makes it large may be what the app cannot read.
+    if (o.size !== undefined) need(ok(await as({ ...o, size: SIZE.least })), 'the same file was refused when it was small, too');
+    await ordinary(' after it');
+    return { state: 'refuted', facts };
   },
 
   async keeps({ part, ask, step, by, go, has, need, prepare, words, people: p }) {
