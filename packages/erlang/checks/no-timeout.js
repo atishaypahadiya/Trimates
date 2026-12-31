@@ -141,6 +141,7 @@ export function run(root, { handlers: brief = [] } = {}) {
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
   const waited = (node) => H.reach(node).length > 0;
+  const mayWait = (node) => waited(node) || H.handedOver(node);
   const inPages = pagesOnly(root, H);
   // fetch('/api/orders'): only a page has an address of its own to add.
   const asksItsOwn = (n) => { const a = ts.isCallExpression(n) ? unwrap(n.arguments[0]) : null; return !!a && (ts.isStringLiteralLike(a) ? a.text : ts.isTemplateExpression(a) ? a.head.text : '').match(/^\/(?!\/)/) !== null; };
@@ -585,8 +586,8 @@ export function run(root, { handlers: brief = [] } = {}) {
     const locations = list.map(locationOf);
     const key = (l) => `${l.file}#${l.symbol ?? '<module>'}`;
     const keyParts = [key(locations[0]), client, ...(extra.via ? [key(locations.at(-1))] : [])];
-    const where = list.some(waited) ? [] : list.map((n) => notServed(cx, fileOf(n), H));
-    const doubt = where.length && where.every(Boolean) ? `it is in ${where[0]}, so a slow answer holds up only the one who waits there` : list.some(waited) ? null : unwaited(list, client);
+    const where = list.some(mayWait) ? [] : list.map((n) => notServed(cx, fileOf(n), H));
+    const doubt = where.length && where.every(Boolean) ? `it is in ${where[0]}, so a slow answer holds up only the one who waits there` : list.some(mayWait) ? null : unwaited(list, client);
     return { severity, client, message, fix, locations, keyParts, extra, doubt };
   }
 

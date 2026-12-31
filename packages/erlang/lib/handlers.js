@@ -109,6 +109,8 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     });
   }
   const handlers = [];
+  // What answers a route and is no function of the app's own.
+  const answering = [];
   const add = (fn, framework, method, route, how) => {
     if (!fn || handlers.some((h) => h.fn === fn && h.method === method && h.route === route)) return;
     const endpoint = method && route ? { method, route } : undefined;
@@ -272,7 +274,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
     }
     if (name === 'use' && c.arguments.length) {
       const app = routedApp(callee.expression);
-      if (app?.kind === 'express' || app?.kind === 'hono') for (const a of c.arguments) if (!appOf(a)) for (const f of functionsOf(cx, a)) if (f.parameters.length < 4) add(f, app.kind, null, null, `${app.kind === 'hono' ? 'a Hono' : 'an Express'} middleware`);
+      if (app?.kind === 'express' || app?.kind === 'hono') for (const a of c.arguments) if (!appOf(a) && answering.push(a)) for (const f of functionsOf(cx, a)) if (f.parameters.length < 4) add(f, app.kind, null, null, `${app.kind === 'hono' ? 'a Hono' : 'an Express'} middleware`);
       continue;
     }
     if (name === 'on' && c.arguments.length > 2 && routedApp(callee.expression)?.kind === 'hono') {
@@ -342,6 +344,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
       for (const a of fns) if (ts.isObjectLiteralExpression(unwrap(a))) hooksIn(unwrap(a));
       add(fn ?? functionsOf(cx, last)[0], 'fastify', method, route, `a Fastify route for ${route}`);
     } else {
+      answering.push(...fns);
       for (const a of fns) for (const f of functionsOf(cx, a)) add(f, app.kind, method, route, `${app.kind === 'hono' ? 'a Hono' : 'an Express'} route for ${route}`);
     }
   }
@@ -372,6 +375,8 @@ export function findHandlers(cx, rels, gaps, brief = []) {
         const isDefault = ts.canHaveModifiers(st) && ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
         if (appRoute && exported && ts.isFunctionDeclaration(st) && st.name && NEXT_VERBS.has(st.name.text)) add(st, 'next', st.name.text, route, null);
         if (appRoute && exported && ts.isVariableStatement(st)) {
+          const verb = (n) => (ts.isIdentifier(n) ? NEXT_VERBS.has(n.text) : n.elements.some((x) => ts.isBindingElement(x) && verb(x.name)));
+          for (const d of st.declarationList.declarations) if (d.initializer && verb(d.name)) answering.push(d.initializer);
           for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && NEXT_VERBS.has(d.name.text)) for (const f of functionsOf(cx, d.initializer)) add(f, 'next', d.name.text, route, null);
         }
         // export { handler as GET }
@@ -384,6 +389,7 @@ export function findHandlers(cx, rels, gaps, brief = []) {
           }
         }
         if (pagesApi && isDefault && ts.isFunctionDeclaration(st)) add(st, 'next', null, null, `the Next.js API route ${route}`);
+        if (pagesApi && ts.isExportAssignment(st) && !st.isExportEquals) answering.push(st.expression);
         if (pagesApi && ts.isExportAssignment(st) && !st.isExportEquals) for (const f of functionsOf(cx, st.expression)) add(f, 'next', null, null, `the Next.js API route ${route}`);
       }
     });
@@ -422,10 +428,11 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   const reached = reachFrom(cx, handlers.filter((h) => !rendered.has(h)).map((h) => [h.fn, h]));
   // A component of the browser's is no part of what a page costs the server.
   for (const [fn, by] of reachFrom(cx, [...rendered].map((h) => [h.fn, h]), (fn) => !isClient(fn.getSourceFile()))) reached.set(fn, new Set([...(reached.get(fn) ?? []), ...by]));
-  const reach = (node) => {
+  const reach = (node) => runBy(node, reached);
+  const runBy = (node, runs) => {
     const out = new Set();
     for (let n = node; n; n = n.parent) {
-      if (reached.has(n)) for (const h of reached.get(n)) out.add(h);
+      if (runs.has(n)) for (const h of runs.get(n)) out.add(h);
       const by = ts.isFunctionLike(n) && n.parent;
       if (by && (ts.isCallExpression(by) || ts.isNewExpression(by)) && ON_A_CLOCK.test(by.expression.getText())) break;
     }
@@ -435,7 +442,59 @@ export function findHandlers(cx, rels, gaps, brief = []) {
   // Hono's one parameter holds more than the request: the bindings and what
   // middleware set are the app's own.
   const requestPart = (decl, name) => !handlers.some((h) => h.framework === 'hono' && h.fn.parameters?.[0] === decl) || name === 'req';
-  return { handlers, reach, requestParam, requestPart, notes };
+  let handed = null;
+  const handedOver = (node) => {
+    handed ??= reachFrom(cx, handedTo(cx, handlers, answering).map((fn) => [fn, fn]));
+    return runBy(node, handed).length > 0;
+  };
+  return { handlers, reach, handedOver, requestParam, requestPart, notes };
+}
+
+// The functions the app hands to code outside it that is given a request, or
+// that answers a route by itself: that code runs them while the request waits.
+// Code that is never given one, such as a queue's worker, is not among them.
+function handedTo(cx, handlers, answering) {
+  const out = new Set();
+  const seen = new Set();
+  const given = (e) => {
+    e = unwrap(e);
+    if (!e || seen.has(e)) return;
+    seen.add(e);
+    if (isFunction(e)) { out.add(e); return; }
+    if (ts.isObjectLiteralExpression(e)) {
+      for (const p of e.properties) {
+        if (isFunction(p)) out.add(p);
+        else if (ts.isShorthandPropertyAssignment(p)) named(p.name, cx.checker.getShorthandAssignmentValueSymbol(p)?.valueDeclaration);
+        else given(p.initializer ?? p.expression);
+      }
+    } else if (ts.isArrayLiteralExpression(e)) e.elements.forEach(given);
+    else if (ts.isSpreadElement(e) || ts.isAwaitExpression(e) || ts.isPropertyAccessExpression(e)) given(e.expression);
+    else if (ts.isConditionalExpression(e)) { given(e.whenTrue); given(e.whenFalse); }
+    else if (ts.isBinaryExpression(e)) { given(e.left); given(e.right); }
+    else if (ts.isIdentifier(e)) named(e);
+    else if ((ts.isCallExpression(e) || ts.isNewExpression(e)) && !ON_A_CLOCK.test(e.expression.getText())) {
+      const own = functionOf(cx, e.expression);
+      if (own) returned(own).forEach(given);
+      else given(e.expression);
+      (e.arguments ?? []).forEach(given);
+    }
+  };
+  const named = (name, decl = declOf(cx, name)?.decl) => {
+    if (!decl) return;
+    if (isFunction(decl)) out.add(decl);
+    else if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name)) given(decl.initializer);
+  };
+  answering.filter((e) => !functionOf(cx, e)).forEach(given);
+  for (const { fn } of handlers) {
+    const request = fn.parameters?.[0];
+    if (!fn.body || !request || !ts.isIdentifier(request.name)) continue;
+    const visit = (n) => {
+      if (ts.isCallExpression(n) && !functionOf(cx, n.expression) && n.arguments.some((a) => ts.isIdentifier(unwrap(a)) && declOf(cx, unwrap(a))?.decl === request)) given(n);
+      ts.forEachChild(n, visit);
+    };
+    visit(fn.body);
+  }
+  return [...out];
 }
 
 export const isClient = (sf) => sf.statements.some((st) => ts.isExpressionStatement(st) && ts.isStringLiteralLike(st.expression) && st.expression.text === 'use client');
