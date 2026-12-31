@@ -51,12 +51,42 @@ function setup(s: { answer?: Decision; mode?: SessionRules['mode']; same?: SameL
   return { check, ctx, git, project, home, asked, k, e, declined: () => declined, trimatesHome };
 }
 
+// Notes one problem in each look, says that all tell the same, and writes one request that would show it.
+class Noting extends FakeBrain {
+  looks = 0;
+  plans = 0;
+  heard: string[] = [];
+  constructor(private readonly file: string | undefined, private readonly route = 'GET /') {
+    super('openai', 'm');
+  }
+  override withModel() {
+    return this;
+  }
+  override async *stream(...args: Parameters<FakeBrain['stream']>): ReturnType<FakeBrain['stream']> {
+    const [, messages, , tools] = args;
+    const has = (name: string) => tools?.some((t) => t.name === name);
+    this.heard.push(JSON.stringify(messages));
+    const call = (name: string, input: Record<string, unknown>) => ({ type: 'tool_call' as const, call: { id: `c${this.heard.length}`, name, input } });
+    if (has('note')) {
+      this.looks++;
+      yield call('note', { problems: this.file ? [{ title: 'Secrets are told', wrong: `${this.route} tells the secret.`, follows: 'Anyone reads it.', fix: 'Leave it out.', sure: true, where: [{ file: this.file, from: 1 }] }] : [], done: true });
+    } else if (has('group')) yield call('group', { problems: [{ notes: [1, 2, 3], harm: 'exposed' }] });
+    else if (has('plan')) {
+      this.plans++;
+      yield call('plan', { plans: [{ problem: 1, fault: 1, claim: `${this.route} tells the secret`, partly: 'Nothing', parts: [{ kind: 'shows', steps: [{ id: 'a', by: 'nobody', send: this.route }], ask: { step: 'a', has: 'secret' } }] }], done: true });
+    } else yield { type: 'text', text: 'Done.' };
+  }
+}
+
 describe('check_app', { timeout: 30_000 }, () => {
   it('checks a folder without git after one question, and leaves nothing behind but the board', async () => {
-    const brain = new FakeBrain('openai', 'm', { replies: [[{ tool: 'read_file', input: { path: 'api/pay.js' } }], ['Done.'], [{ tool: 'tell_stories', input: { stories: [{ title: 'Paying can hang', harm: 'stops', wrong: [{ text: 'The call has no time limit.', entries: [1] }], means: { text: 'A customer waits.', entries: [1] }, fix: { text: 'Give it one.', entries: [1] } }] } }]] });
+    const brain = new Noting('api/pay.js');
     const s = setup({ same: { kind: 'brain', name: 'Model M', brain } });
     const { outcome } = await s.check({ leave_out: ['kerckhoffs', 'itten'] });
-    expect(outcome.output).toMatch(/^Likely: Paying can hang\nThe call has no time limit\.\nA customer waits\.\nFix: Give it one\.\nWhere: api\/pay\.js:1\nReported by: Erlang no-timeout/);
+    expect(outcome.output).toMatch(/^1 problem, the worst first[^\n]*\n\nMoney, data or accounts open to others\n\nLikely: Secrets are told\n/);
+    expect(outcome.output).toMatch(/What the checks report beside that, read in the code and not seen running: 1, in full in [^\n]*report\.txt\n- fetch has no timeout\. \(api\/pay\.js:1\)/);
+    expect(outcome.output).not.toContain('no-timeout');
+    expect(brain.heard[0]).toContain("Check this app's load.");
     expect(outcome.output).toContain('1 credential file that git does not track, there and not read: .env');
     expect(s.asked).toHaveLength(1);
     expect(s.asked[0]!.facts!.find(([l]) => l === 'Sends')![1]).toBe('code from the folder to Model M, the model you are talking with');
@@ -220,19 +250,9 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
   });
 
   it('runs only the proof on that answer, on the same board and stories, and all of it once the folder changed', async () => {
-    const told = { tool: 'tell_stories', input: { stories: [{ title: 'Pages can be framed', harm: 'exposed', wrong: [{ text: 'No policy is sent.', entries: [1] }], means: { text: 'Another site can show yours.', entries: [1] }, fix: { text: 'Send one.', entries: [1] } }] } };
-    // By what it is asked: working out how to start the app asks the same model.
-    class Telling extends FakeBrain {
-      reading = 0;
-      override async *stream(...[, , , tools]: Parameters<FakeBrain['stream']>): ReturnType<FakeBrain['stream']> {
-        if (tools?.length) this.reading++;
-        if (tools?.some((t) => t.name === 'tell_stories')) yield { type: 'tool_call', call: { id: `c${this.reading}`, name: told.tool, input: told.input } };
-        else yield { type: 'text', text: 'Done.' };
-      }
-    }
     for (const kind of ['same', 'none', 'committed later', 'edited', 'new file']) {
-      const brain = new Telling('openai', 'm');
-      const s = setup({ kerckhoffs: report1([POLICY]), same: { kind: 'brain', name: 'Model M', brain } });
+      const brain = new Noting('server.js');
+      const s = setup({ kerckhoffs: { ...report1([POLICY]), kerckhoffs: { routes: [{ method: 'GET', path: '/' }] } } as ReturnType<typeof report1>, same: { kind: 'brain', name: 'Model M', brain } });
       app(s);
       if (kind !== 'none') {
         s.git('init', '-q');
@@ -241,28 +261,29 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
         writeFileSync(join(s.project, 'notes.txt'), 'not committed\n');
       }
       copying(s, { appStarted: false, probeExit: null, start: { needs: ['it needs dist/main.js'] } });
-      expect((await s.check(only)).outcome.output).toMatch(/^Likely: Pages can be framed[\s\S]*What command starts your app\?$/);
-      const turns = brain.reading;
+      expect((await s.check(only)).outcome.output).toMatch(/^1 problem[\s\S]*Likely: Secrets are told[\s\S]*What command starts your app\?$/);
+      const turns = brain.looks;
+      expect([turns, brain.plans]).toEqual([3, 0]);
       if (kind === 'committed later') (s.git('add', '-A'), s.git('commit', '-q', '-m', 'd'));
       if (kind === 'edited') writeFileSync(join(s.project, 'server.js'), "require('http').createServer().listen(process.env.PORT || 1)\n");
       if (kind === 'new file') writeFileSync(join(s.project, 'b.js'), '1\n');
       const given = copying(s);
       const { outcome } = await s.check({ ...only, start: 'node server.js --port 3000' });
       const alone = kind === 'same' || kind === 'none';
-      expect([kind, s.k.calls().length, brain.reading > turns]).toEqual([kind, alone ? 1 : 2, !alone]);
-      expect([given.length, given[0]!.start]).toEqual([1, 'node server.js --port 3000']);
+      expect([kind, s.k.calls().length, brain.looks > turns]).toEqual([kind, alone ? 1 : 2, !alone]);
+      // One copy for the checks and one for what was noted.
+      expect([given.map((g) => g.start), brain.plans]).toEqual([['node server.js --port 3000', 'node server.js --port 3000'], 1]);
       expect(readdirSync(join(s.home, 'Library/Caches/Trimates/runs'))).toEqual([]);
       if (!alone) continue;
       expect(s.asked[1]!.title).toBe(`Start ${s.project}`);
       const fact = (label: string) => s.asked[1]!.facts!.find(([l]) => l === label)![1];
       expect(fact('Costs')).toMatch(/^no tokens for reading/);
-      expect(outcome.output).toMatch(/^Proved: Pages can be framed/);
+      expect(outcome.output).toMatch(/Likely: Secrets are told[\s\S]*Proved: No Content-Security-Policy\nOn a running copy of the app: seen on GET \//);
       expect(outcome.output).not.toMatch(/What command starts|could not be tried/);
       const runs = readdirSync(join(s.trimatesHome, 'runs')).filter((d) => existsSync(join(s.trimatesHome, 'runs', d, 'tried.json')));
       expect(runs).toHaveLength(1);
       const tried = JSON.parse(readFileSync(join(s.trimatesHome, 'runs', runs[0]!, 'tried.json'), 'utf8'));
       expect(tried.copies.map((c: { started: boolean }) => c.started)).toEqual([false, true]);
-      expect(tried.stories[0]).toMatchObject({ level: 'proved', tried: 'seen', reasons: [] });
       // It started, so the next time it is a check like any other.
       await s.check({ ...only, start: 'node server.js --port 3000' });
       expect(s.k.calls()).toHaveLength(2);
@@ -270,19 +291,8 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
   });
 
   it('starts the app a problem of the model’s is in, when the checks reported nothing, and says before that it may', async () => {
-    class Asking extends FakeBrain {
-      round = 0;
-      constructor(private readonly asks: boolean) {
-        super('openai', 'm');
-      }
-      override async *stream(...[, , , tools]: Parameters<FakeBrain['stream']>): ReturnType<FakeBrain['stream']> {
-        const says = [{ name: 'read_file', input: { path: 'apps/api/server.js' } }, { name: 'post', input: { kind: 'problem', says: 'GET /me can be posted to from another site.', rule: 'csrf', places: [{ file: 'apps/api/server.js', from: 1, to: 1, quote: 'createServer' }] } }, { name: 'try_on_copy', input: { entry: 1, route: 'GET /me' } }][this.asks && tools?.some((t) => t.name === 'try_on_copy') ? this.round++ : 9];
-        if (says) yield { type: 'tool_call', call: { id: `c${this.round}`, ...says } };
-        else yield { type: 'text', text: 'Done.' };
-      }
-    }
     for (const asks of [true, false]) {
-      const s = setup({ kerckhoffs: { ...report1([]), kerckhoffs: { routes: [{ method: 'GET', path: '/me' }] } } as ReturnType<typeof report1>, same: { kind: 'brain', name: 'Model M', brain: new Asking(asks) } });
+      const s = setup({ kerckhoffs: { ...report1([]), kerckhoffs: { routes: [{ method: 'GET', path: '/me' }] } } as ReturnType<typeof report1>, same: { kind: 'brain', name: 'Model M', brain: new Noting(asks ? 'apps/api/server.js' : undefined, 'GET /me') } });
       writeFileSync(join(s.project, 'package.json'), JSON.stringify({ name: 'all', private: true, workspaces: ['apps/*'] }));
       for (const name of ['web', 'api']) {
         mkdirSync(join(s.project, 'apps', name), { recursive: true });
@@ -294,13 +304,13 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
       s.ctx.inspectors!.prover!.run = async (r) => {
         started.push(r.recipe.appDir ?? '');
         const in64 = (text: string) => Buffer.from(text).toString('base64');
-        return { appStarted: true, probeExit: 0, report: JSON.stringify({ ...report1([]), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: [{ check: 'csrf', method: 'GET', route: '/me', outcome: 'not-seen' }] } } }), seen: readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: in64(`/srv/app/${r.recipe.appDir}`), argv: in64('node\0server.js\0') }] })! } as Awaited<ReturnType<Prover['run']>>;
+        return { appStarted: true, probeExit: 0, plans: JSON.stringify({ format: 'trimates-plans/1', plans: [{ id: 'p1.1', parts: [{ state: 'seen', facts: { status: 200, has: true }, sent: [{ id: 'a' }] }] }] }), report: JSON.stringify({ ...report1([]), kerckhoffs: { live: { target: 'http://127.0.0.1:3000', requests: 4, notes: [], probed: [{ check: 'csrf', method: 'GET', route: '/me', outcome: 'not-seen' }] } } }), seen: readSeen({ port: 3000, sockets: [{ port: 3000, pids: [20] }], procs: [{ pid: 20, ppid: 1, cwd: in64(`/srv/app/${r.recipe.appDir}`), argv: in64('node\0server.js\0') }] })! } as Awaited<ReturnType<Prover['run']>>;
       };
       const { output } = (await s.check(only)).outcome;
       expect([asks, started]).toEqual([asks, asks ? ['apps/api'] : []]);
-      expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once Kerckhoffs reports something, or later, when Model M asks to have a problem tried; with neither, none starts');
-      expect(output.includes('On a running copy of the app: tried and not seen on GET /me')).toBe(asks);
-      expect(output.includes('Nothing was run')).toBe(!asks);
+      expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once Kerckhoffs reports something, or later, when Model M has written requests that try what it noted, which go to at most 2 more VMs like it; with neither, none starts');
+      expect(output.includes('Tried on a running copy of the app: ')).toBe(asks);
+      expect(output.includes('1 fault it was asked about tried there')).toBe(asks);
     }
   });
 

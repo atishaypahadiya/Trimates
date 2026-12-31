@@ -2,7 +2,9 @@ import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRuns } from '../agents/runs.js';
 import { type CaseReport, LIMITS, runCase } from '../case/case.js';
-import { type Prove, proveAll } from '../case/prove.js';
+import { type Copies, type LooksCase, PLAN_LIMITS, runLooksCase } from '../case/looks-case.js';
+import { type CopyRun, type Prove, proveAll } from '../case/prove.js';
+import { COPIES } from '../case/try-plans.js';
 import { reportText } from '../case/report.js';
 import { standing, stateOf, takeSnapshot } from '../case/snapshot.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
@@ -17,7 +19,7 @@ import { vmMinutes } from '../run/vm-times.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { failed } from './fs.js';
 import { appName } from '../run/started-app.js';
-import { COMMAND, findStarts, type Starts, startsOf, vmSaid } from './on-copy.js';
+import { COMMAND, findStarts, type Starts, startsOf, tryPlans, vmSaid } from './on-copy.js';
 import { oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import { VM_SIZE } from './run.js';
 import type { Tool, ToolContext } from './types.js';
@@ -33,19 +35,20 @@ function looker(ctx: ToolContext) {
 }
 
 // How the app in this folder starts, as it stands, uncommitted work included; or why no copy of it can be.
-async function startsIn(target: string, scope: string, given: string | undefined, givenStarts: Record<string, string>, ctx: ToolContext): Promise<Pick<Starts, 'provings' | 'noProof'> | { error: string }> {
+async function startsIn(target: string, scope: string, given: string | undefined, givenStarts: Record<string, string>, ctx: ToolContext): Promise<(Pick<Starts, 'provings' | 'noProof'> & { rel?: string }) | { error: string }> {
   const adapter = inspectorOf('kerckhoffs')!;
   const found = await ctx.inspectors!.found(adapter.id);
   if (found?.status !== 'found') return { provings: [], noProof: notReady(adapter, found) };
   const at = await standing(target, { home: ctx.home, signal: ctx.signal });
   if ('error' in at) return at;
   const files = (at.files ?? commitFiles(at.root, at.head))?.files ?? [];
-  return findStarts({ ...at, target, project: realpathSync.native(projectRoot(target)), scope, binary: found.path!, ...(given !== undefined ? { given } : {}), givenStarts, mostlyUnread: unreadCode(files, at.rel)?.mostly === true }, ctx);
+  const starts = await findStarts({ ...at, target, project: realpathSync.native(projectRoot(target)), scope, binary: found.path!, ...(given !== undefined ? { given } : {}), givenStarts, mostlyUnread: unreadCode(files, at.rel)?.mostly === true }, ctx);
+  return 'error' in starts ? starts : { ...starts, rel: at.rel };
 }
 
 // A check whose app did not start, kept for as long as Trimates runs: the answer to what starts it needs only the
 // proof, on the board and the stories that are there. state: the folder as that check read it.
-type Kept = { report: CaseReport; state: string };
+type Kept = { copies: CopyRun[]; state: string } & ({ report: CaseReport } | { looks: LooksCase });
 const waiting = new WeakMap<AgentRuns, Map<string, Kept>>();
 
 export const checkApp: Tool = {
@@ -95,7 +98,7 @@ export const checkApp: Tool = {
     const kept = given !== undefined || Object.keys(givenStarts).length ? waiting.get(inspectors.runs)?.get(target) : undefined;
     const before = kept && kept.state === (await stateOf(target, { home: ctx.home, signal: ctx.signal })) ? kept : undefined;
     // Of several apps, those that answered the first time are not started again.
-    const did = new Set((before?.report.copy?.copies ?? []).flatMap((c) => (c.started && c.app ? [c.app] : [])));
+    const did = new Set((before?.copies ?? []).flatMap((c) => (c.started && c.app ? [c.app] : [])));
     const provings = starts.provings.filter((p) => !(p.app && did.has(appName(p.app.dir))));
     const vm = vmSaid(provings, RUN_MINUTES, 'the folder as it stands');
     const timed = vmMinutes(inspectors.trimatesHome);
@@ -109,6 +112,7 @@ export const checkApp: Tool = {
     const fills = rows ? "; there it fills the tables of the copy's own database with copies of their rows and counts what each request reads, or holds a table for a minute to see whether a request gives up" : '';
     const signs = "; where the app has a sign-up it makes two made-up accounts there, or uses a sign-in the project's seed has written down";
     const vmCosts = `${timed ? `about ${timed.minutes} minutes` : `at most ${RUN_MINUTES} minutes`} for ${provings.length > 1 ? 'each' : 'the'} VM${rows ? `, and at most ${COUNT_MINUTES} more to count rows` : ''}`;
+    const more = `, and as much for each of at most ${COPIES} more that try what was noted`;
     const decision = await permit.ask(before ? {
       title: `Start ${scope}`,
       command: vm.commands.join('\n'),
@@ -118,9 +122,9 @@ export const checkApp: Tool = {
         ['Reads', 'a copy of the folder, which has not changed since the check; what that check found is kept'],
         ['Runs', `${vm.runs}${vm.besides}${signs}${fills}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
-        ['Sends', provings.some((p) => p.model) && name ? `nothing to read; ${name} is only asked when it does not start, as said above` : 'nothing'],
+        ['Sends', name && before && 'looks' in before ? `what was noted, and the code that is about, to ${name}, which writes the requests that try it` : provings.some((p) => p.model) && name ? `nothing to read; ${name} is only asked when it does not start, as said above` : 'nothing'],
         ['Changes', 'nothing in your files; git records the copy in .git until it ends'],
-        ['Costs', [`no tokens for reading; ${vmCosts}, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])].join('; ')],
+        ['Costs', [`no tokens for reading; ${'looks' in before ? `at most ${PLAN_LIMITS.tokens.toLocaleString('en-US')} to write requests; ` : ''}${vmCosts}${'looks' in before ? more : ''}, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])].join('; ')],
       ],
       reason: vm.why,
     } : {
@@ -130,12 +134,12 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${signs}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} asks to have a problem tried; with neither, none starts` : ''}` : "; none of your app's own code"}`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${signs}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} has written requests that try what it noted, which go to at most ${COPIES} more VMs like it; with neither, none starts` : ''}` : "; none of your app's own code"}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
         ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
         ['Changes', 'nothing in your files; git records the copy in .git until the check ends'],
-        ['Costs', [name ? `at most ${LIMITS.tokens.toLocaleString('en-US')} tokens and ${minutes} minutes of reading` : 'no tokens', ...(provings.length ? [`${vmCosts}, beside the reading, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])] : [])].join('; ')],
+        ['Costs', [name ? `at most ${LIMITS.tokens.toLocaleString('en-US')} tokens and ${minutes} minutes of reading${provings.length ? `, and ${PLAN_LIMITS.tokens.toLocaleString('en-US')} tokens to write requests` : ''}` : 'no tokens', ...(provings.length ? [`${vmCosts}${name ? more : ''}, beside the reading, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])] : [])].join('; ')],
       ],
       ...(provings.length ? { reason: vm.why } : {}),
     });
@@ -185,10 +189,10 @@ export const checkApp: Tool = {
           'checking the app',
         ).done;
       };
-      const prove: Prove = async (result, about, counting) => {
-        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [], ...(counting ? { counted: counting.findings.map((_, at) => ({ at, state: 'not-tried' as const, reason, on: [] })) } : {}) });
-        const at = await snapshot.commit!();
-        if ('error' in at) return none(at.error);
+      let made: ReturnType<NonNullable<typeof snapshot.commit>> | undefined;
+      const committed = async () => {
+        const at = await (made ??= snapshot.commit!());
+        if ('error' in at) return at;
         for (const p of provings) {
           p.base = at.wt.head;
           p.step = (step) => {
@@ -196,23 +200,45 @@ export const checkApp: Tool = {
             tell();
           };
         }
-        const all = proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting, result.routes ?? []);
-        copies = all.catch(() => {});
-        return all;
+        return at;
       };
+      const until = <T>(all: Promise<T>): Promise<T> => ((copies = Promise.allSettled([copies, all])), all);
+      const prove: Prove = async (result, about, counting) => {
+        const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [], ...(counting ? { counted: counting.findings.map((_, at) => ({ at, state: 'not-tried' as const, reason, on: [] })) } : {}) });
+        const at = await committed();
+        if ('error' in at) return none(at.error);
+        return until(proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting, result.routes ?? []));
+      };
+      const send: Copies['send'] = async (plans, routes, proving, name, checks) => {
+        const at = await committed();
+        if ('error' in at) throw new Error(at.error);
+        const r = await until(tryPlans(plans, routes, checks.flatMap((c) => c.result.located ?? []), proving, at.wt, join(at.wt.path, at.rel), at.rel, name, ctx));
+        return { ...r, ...(r.ask ? { ask: `What command starts ${proving.app?.label ?? 'your app'}?` } : {}) };
+      };
+      const how: Copies = { prove, at: snapshot.at, provings, rel: starts.rel ?? '', send };
       const request = str(input.request);
-      const report = before ? await before.report.again!(prove) : await runCase({ snapshot, inspect, prove: provings.length ? prove : { cannot: noCopy }, rows, ...(brain ? { brain } : { noBrain }), leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, boardFile: join(inspectors.trimatesHome, 'runs', id, 'board.jsonl'), said: (step) => {
+      const dir = join(inspectors.trimatesHome, 'runs', id);
+      const said = (step: string) => {
         reading = step;
         tell();
-      } });
+      };
+      const common = { snapshot, inspect, rows, leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, said };
+      const done: { looks: LooksCase } | { report: CaseReport } = before
+        ? 'looks' in before
+          ? { looks: await before.looks.again!(how) }
+          : { report: await before.report.again!(prove) }
+        : brain
+          ? { looks: await runLooksCase({ ...common, brain, name: name!, dir, copies: provings.length ? how : { cannot: noCopy }, shownAs: (path) => tidy(path, ctx.home) }) }
+          : { report: await runCase({ ...common, prove: provings.length ? prove : { cannot: noCopy }, noBrain: noBrain!, boardFile: join(dir, 'board.jsonl') }) };
+      const checks = 'looks' in done ? done.looks.checks : done.report;
       const keep = waiting.get(inspectors.runs) ?? new Map<string, Kept>();
       waiting.set(inspectors.runs, keep);
-      if (report.again && same) keep.set(target, { report, state: state! });
+      if (('looks' in done ? done.looks : done.report).again && same) keep.set(target, { ...done, copies: [...(checks.copy?.copies ?? []), ...('looks' in done ? done.looks.copies : [])], state: state! });
       else keep.delete(target);
-      const text = reportText(report);
+      const text = 'looks' in done ? done.looks.text : reportText(done.report);
       if (ctx.signal.aborted) return { ...fail('The check was stopped.'), detail: text.split('\n') };
-      const told = report.stories.length;
-      return { output: text, verb: 'Checked', target: scope, summary: report.noBrain ? 'by the checks alone' : `${told} ${told === 1 ? 'story' : 'stories'}, ${report.items.length - report.open.length} of ${report.items.length} places looked at`, detail: text.split('\n') };
+      const told = 'looks' in done ? done.looks.report.groups.length : 0;
+      return { output: text, verb: 'Checked', target: scope, summary: 'looks' in done ? `${told} ${told === 1 ? 'problem' : 'problems'}` : 'by the checks alone', detail: text.split('\n') };
     } finally {
       // Whatever broke off in between, the VM is gone before the copy it came from is.
       await copies;

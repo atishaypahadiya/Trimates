@@ -68,7 +68,8 @@ describe('one copy that tries plans', { timeout: 30_000 }, () => {
     const asked: VmRequest[] = [];
     const p = { prover: { unavailable: () => undefined, tool: () => undefined, run: async (r: VmRequest) => (asked.push(r), { appStarted: true, probeExit: 0, report: LIVE, ...result }) }, start: 'npm start', save: false, tool: { dir: '/opt/k', script: 'k.js' }, avoid: [], hosts: [], ...more } as unknown as Proving;
     try {
-      return { asked, got: await tryPlans([written(1).plan as unknown as Plan], ['GET /notes'], [], p, made.wt, join(made.wt.path, made.rel), made.rel, 'plans-1', ctx) };
+      const { results: got, ...how } = await tryPlans([written(1).plan as unknown as Plan], ['GET /notes'], [], p, made.wt, join(made.wt.path, made.rel), made.rel, 'plans-1', ctx);
+      return { asked, got, how, p };
     } finally {
       await snapshot.remove();
     }
@@ -87,6 +88,22 @@ describe('one copy that tries plans', { timeout: 30_000 }, () => {
     const { got } = await ask({ ...vm('refuted'), start: { needs: ['its database did not start'] } });
     expect(got[0]!.state).toBe('none');
     expect(got[0]!.parts[0]!.said).toContain('its database did not start');
+  });
+
+  it('refutes nothing on a copy a model got running, and names what it changed beside what was seen', async () => {
+    const changed = 'it ran with a recipe Model M worked out: started with node server.js; given API_URL';
+    const [no, yes] = [await ask(vm('refuted'), { changed }), await ask(vm('seen'), { changed })];
+    expect(no.got[0]).toMatchObject({ state: 'none' });
+    expect(no.got[0]!.parts[0]!.said).toContain(`but ${changed}, so that proves nothing`);
+    expect(yes.got[0]!.state).toBe('seen');
+    expect(yes.got[0]!.parts[0]!.said).toContain(`(${changed})`);
+  });
+
+  it('looks for how the app starts when no copy did before, and asks when it does not', async () => {
+    const { how, p, got } = await ask({ appStarted: false, probeExit: null, report: undefined, start: { needs: ['it needs dist/main.js'] } });
+    expect(how.started).toBe(false);
+    expect(how.ask).toContain('Ask the user how the app starts');
+    expect([p.notUp, got[0]!.parts[0]!.said].every((s) => s?.includes('it needs dist/main.js'))).toBe(true);
   });
 
   it('is not started for an app that did not start before', async () => {

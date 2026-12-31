@@ -66,6 +66,8 @@ export type CaseInput = {
   // The copy runs on a Postgres of its own, whose tables can be filled to count what a request reads.
   rows?: boolean;
   said?: (step: string) => void;
+  // The checks are done and the copy is not: what else reads the snapshot can begin, and hides what these hide.
+  ready?: (checks: Checked[], hide: (text: string) => string) => void;
 };
 
 export type Asked = { n: number; rule: string; route: string; state: 'seen' | 'not-seen' | 'not-tried'; reason?: string; copy?: number };
@@ -193,6 +195,7 @@ export async function runCase(o: CaseInput): Promise<CaseReport> {
   const hide = (t: string) => scrub(hidingShapes(values(t)), o.env);
   const board = new Board(hide, o.boardFile);
   board.addChecks(checks);
+  o.ready?.(checks, hide);
 
   const results = Object.fromEntries(checks.map((c) => [c.inspector, c.result])) as Partial<Record<Inspector, InspectorResult>>;
   const lists = taking.map((t) => coverageFor(t, files, results));

@@ -46,7 +46,7 @@ export type Problem = { notes: number[]; harm?: Harm; tries?: Try[]; unseen?: st
 // shown: it did happen on the copy, and whether it is meant is for the owner.
 export type Tried = { problem: number; claim?: string; state: TriedState; parts: { state: TriedState; said: string }[]; partly?: string };
 export type TriedState = 'held' | 'shown' | 'seen' | 'refuted' | 'none';
-export type LooksReport = { notes: Note[]; groups: Problem[]; looks: ({ ended: Ended; tokens?: number } & Partial<Omit<Progress, 'ended'>>)[]; grouping?: Ended; unread?: Unread; noCopy?: string; tried?: Tried[]; untried?: { problem: number; claim?: string; why: string }[] };
+export type LooksReport = { notes: Note[]; groups: Problem[]; looks: ({ ended: Ended; tokens?: number } & Partial<Omit<Progress, 'ended'>>)[]; grouping?: Ended; groupTokens?: number; unread?: Unread; noCopy?: string; tried?: Tried[]; untried?: { problem: number; claim?: string; why: string }[] };
 
 // same: three looks with the same words. orders: each begins with other files. told: one after the other, each with the
 // notes so far.
@@ -199,6 +199,11 @@ const talk = (o: LooksInput, t: Parameters<typeof converse>[0]) => converse(t).c
 
 // Into a folder that holds a run that was killed, it goes on where that one was.
 export async function runLooks(o: LooksInput): Promise<LooksReport> {
+  const { looks, unread } = await lookAll(o);
+  return { ...(await groupLooks(o, looks)), unread };
+}
+
+export async function lookAll(o: LooksInput): Promise<{ looks: LooksReport['looks']; unread: Unread }> {
   const limits = o.limits ?? LIMITS;
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
 
@@ -296,7 +301,7 @@ export async function runLooks(o: LooksInput): Promise<LooksReport> {
   else looks.push(...(await Promise.all(readers.map((_, i) => look(i + 1)))));
   const shown = (file: string) => Math.max(...readers.map((r) => r.shownOf(file)));
   const unread = { of: files.length, never: files.filter((s) => !shown(s.file)).map((s) => s.file), part: files.filter((s) => shown(s.file) && !readers.some((r) => r.sawLines(s.file, 1, s.lines.length - (s.lines.at(-1) ? 0 : 1)))).map((s) => s.file) };
-  return { ...(await groupLooks(o, looks)), unread };
+  return { looks, unread };
 }
 
 function beginning(how: How, order: string[], large: boolean, found: Note[]): string[] {
@@ -307,9 +312,11 @@ function beginning(how: How, order: string[], large: boolean, found: Note[]): st
   ];
 }
 
-export async function groupLooks(o: LooksInput, looks: LooksReport['looks']): Promise<LooksReport> {
+// shown: what the running copy showed by itself, numbered after the notes of the looks.
+export async function groupLooks(o: LooksInput, looks: LooksReport['looks'], shown: (after: number) => Note[] = () => []): Promise<LooksReport> {
   const limits = o.limits ?? LIMITS;
-  const notes = notesIn(o.dir);
+  const theirs = notesIn(o.dir);
+  const notes = [...theirs, ...shown(theirs.length)];
   if (o.signal.aborted || new Set(notes.map((x) => x.look)).size < 2) return { notes, groups: grouped([], notes), looks };
   let problems: unknown;
   const thread: Thread = { history: [], before: 0 };
@@ -327,7 +334,7 @@ export async function groupLooks(o: LooksInput, looks: LooksReport['looks']): Pr
     maxRounds: 2,
     signal: o.signal,
   });
-  return { notes, groups: grouped(problems, notes), looks, grouping: grouping.why === 'done' && problems === undefined ? { why: 'error', error: 'it named no groups' } : grouping };
+  return { notes, groups: grouped(problems, notes), looks, groupTokens: budget.spent, grouping: grouping.why === 'done' && problems === undefined ? { why: 'error', error: 'it named no groups' } : grouping };
 }
 
 // Of a run that was killed and does not go on: what its looks had noted, and how far each had come.
@@ -374,8 +381,8 @@ export function looksText(r: LooksReport, kept?: string): string {
     // The fullest of those that are sure speaks first; what the others say is printed after it and never put into other words.
     const lead = [...all].sort((a, b) => Number(b.sure) - Number(a.sure) || b.wrong.length + b.follows.length - a.wrong.length - a.follows.length)[0]!;
     const label = shown.length || held ? 'Proved' : lead.sure && !refuted ? 'Likely' : 'Worth a look';
-    const told = new Set<string>();
-    const once = (t: string) => (told.has(t) ? [] : (told.add(t), [t]));
+    const told = new Set([`${bare(lead.title)}.`]);
+    const once = (t: string) => (!t || told.has(t) ? [] : (told.add(t), [t]));
     const more = all.filter((x) => x !== lead);
     return {
       harm: g.harm,
@@ -408,7 +415,7 @@ export function looksText(r: LooksReport, kept?: string): string {
   const ordered = [...problems].sort((a, b) => worse(a.harm, b.harm) || Number(a.refuted) - Number(b.refuted) || Number(b.proved) - Number(a.proved) || Number(b.seen) - Number(a.seen) || Number(b.sure) - Number(a.sure) || b.looks - a.looks);
   const kinds = [...HARMS, undefined].map((h) => ordered.filter((p) => p.harm === h));
   const headed = kinds.filter((k) => k.length).map((k) => ({ said: HARM_SAID[k[0]!.harm ?? 'none'], k }));
-  const out = headed.length ? [`${ordered.length} problems, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => {
+  const out = headed.length ? [`${count(ordered.length, 'problem')}, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => {
     if (k[0]!.harm !== 'rough') return [said[0], ...k.map((p) => p.text)];
     const head = `${said[0]}: ${k.length}`;
     return kept ? [`${head}, in full in ${kept}`, k.map((p) => p.short).join('\n')] : [head, ...k.map((p) => p.text)];

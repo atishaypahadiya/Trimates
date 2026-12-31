@@ -5,6 +5,7 @@ import { INSPECTORS } from '../ui/theme.js';
 import { type Entry, type Level, levelOf, reportedAt, rulesOf } from './board.js';
 import type { CaseReport } from './case.js';
 import type { Ended } from './converse.js';
+import type { CopyRun } from './prove.js';
 import { HARNESSES } from './harness.js';
 import { type Aside, isAdvice, type Said, saidLevel, type Story } from './stories.js';
 
@@ -110,6 +111,17 @@ function untriedText(r: CaseReport): string[] {
   return why.length ? [`${count(r.untried.length, 'report')} could not be tried on the running copy: ${why.slice(0, SHOWN).join('; ')}${why.length > SHOWN ? `; and ${why.length - SHOWN} more reasons` : ''}`] : [];
 }
 
+// What the checks could not judge or were not shown.
+export const gaps = (r: CaseReport): string[] => [
+  ...r.away.map((a) => `${INSPECTORS[a.inspector].name}: ${a.why}`),
+  ...r.checks.flatMap((c) => (c.result.error ? [`${INSPECTORS[c.inspector].name} judged nothing: ${c.result.error}`] : c.result.partial ? [`${INSPECTORS[c.inspector].name} could not judge everything: ${c.result.partial}`] : [])),
+  ...(r.credentials.length ? [`${count(r.credentials.length, 'credential file')} that git does not track, there and not read: ${some(r.credentials, 10)}`] : []),
+  ...(r.skipped ? [`${count(r.skipped, 'link or nested repository', 'links or nested repositories')} left out`] : []),
+];
+export const copyGaps = (r: CaseReport): string[] => [...untriedText(r), ...(r.copy?.partial ?? []).map((p) => `On the running copy: ${p}`)];
+export const startedText = (copies: CopyRun[]): string[] =>
+  copies.map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${c.plans === undefined ? `${count(c.reports.length, 'report')} of Kerckhoffs` : `${count(c.plans, 'fault')} it was asked about`} tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`);
+
 export function reportText(r: CaseReport): string {
   const out: string[] = [];
   const add = (heading: string, lines: string[]) => lines.length && out.push(`${heading}\n${lines.join('\n')}`);
@@ -135,22 +147,18 @@ export function reportText(r: CaseReport): string {
   add('Not looked at', [
     ...(r.open.length ? [`${r.open.length} of ${count(r.items.length, 'place')} on the list: ${some(r.open.map((i) => `${i.what} (${HARNESSES[i.trade].trade.toLowerCase()})`), OPEN_SHOWN)}`] : []),
     ...(r.notListed ? [`${count(r.notListed, 'more place')} did not fit on the list`] : []),
-    ...r.away.map((a) => `${INSPECTORS[a.inspector].name}: ${a.why}`),
-    ...r.checks.flatMap((c) => (c.result.error ? [`${INSPECTORS[c.inspector].name} judged nothing: ${c.result.error}`] : c.result.partial ? [`${INSPECTORS[c.inspector].name} could not judge everything: ${c.result.partial}`] : [])),
-    ...(r.credentials.length ? [`${count(r.credentials.length, 'credential file')} that git does not track, there and not read: ${some(r.credentials, 10)}`] : []),
-    ...(r.skipped ? [`${count(r.skipped, 'link or nested repository', 'links or nested repositories')} left out`] : []),
+    ...gaps(r),
     ...r.conversations.flatMap((c) => (endedSaid(c.ended) ? [`The look at ${trades(c.trades)} ${endedSaid(c.ended)}`] : [])),
     ...(r.storyEnd && endedSaid(r.storyEnd) ? [`The writing of the stories ${endedSaid(r.storyEnd)}`] : []),
     ...(r.noCopy ? [`No copy of the app was started, so nothing is proved: ${r.noCopy}`] : []),
-    ...untriedText(r),
-    ...(r.copy?.partial ?? []).map((p) => `On the running copy: ${p}`),
+    ...copyGaps(r),
     ...(r.noBrain ? [`No model looked through the code: ${r.noBrain}`] : []),
   ]);
   const checks = r.checks.filter((c) => !c.result.error).map((c) => `${INSPECTORS[c.inspector].name} ${countsText(c.result.counts)}`);
   const looked = r.items.length - r.open.length;
   add('How it was checked', [
     `Read: ${r.base}.${r.copy?.copies.length ? '' : ' Nothing was run, so nothing is proved.'}`,
-    ...(r.copy?.copies ?? []).map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${count(c.reports.length, 'report')} of Kerckhoffs tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`),
+    ...startedText(r.copy?.copies ?? []),
     ...(r.copy?.said ?? []),
     ...(checks.length ? [`Checks: ${checks.join('; ')}`] : []),
     ...(r.noBrain ? [] : [`The model looked at ${looked} of ${count(r.items.length, 'place')}; ${count(r.refusedPosts, 'claim')} and ${count(r.refusedSentences, 'sentence')} of its own did not stand and were refused`, `${r.tokensGuessed ? 'About ' : ''}${r.tokens.toLocaleString('en-US')} tokens, ${(r.ms / 60_000).toFixed(1)} minutes`]),

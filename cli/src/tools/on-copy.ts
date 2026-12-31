@@ -37,7 +37,7 @@ import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
 import { type AccountsInput, type AccountsMade, readAccounts } from '../run/accounts.js';
 import { type Counted, type CountInput, readCount } from '../run/count.js';
 import { needsMail, recipeForPlans } from '../run/mail.js';
-import { type Plan, type PlanResult, type PlansInput, readPlans } from '../run/plan.js';
+import { type Plan, type PlanResult, type PlansInput, checkedPlans, readPlans } from '../run/plan.js';
 
 export const names = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
@@ -73,8 +73,9 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
+// changed: what a model changed to get the copy running, so that what it does not show is not ruled out.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { changed?: string; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -351,6 +352,14 @@ function answerOf(p: Proving, files: CommitFiles | undefined, folder: string, re
 // Once the first way did not start the app: the project's own Dockerfile, and then the recipes a model works out from
 // what the project says, each in a VM made fresh from the same commit. The way that worked is the proving's from then on.
 type OtherWays = { out: string; wt: RunWorktree; head: string; folder: string; rel: string; ctx: ToolContext; hide: (s: string) => string };
+function changesOf(now: AppRecipe, rules: AppRecipe): string {
+  const saved = toSaved(now, rules);
+  if (!('recipe' in saved)) return `started with ${now.start}`;
+  const r = saved.recipe;
+  const set = Object.keys(r.settings);
+  const some = (list: string[]) => `${list.slice(0, 8).join(', ')}${list.length > 8 ? ` and ${list.length - 8} more` : ''}`;
+  return [`started with ${r.start}`, ...(set.length ? [`given ${some(set)}`] : []), ...(r.without.length ? [`without ${some(r.without)}`] : []), ...(r.steps.length ? [`after ${some(r.steps.map((s) => s.run))}`] : [])].join('; ');
+}
 async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (recipe: AppRecipe, out: string) => Promise<VmResult | VmFailure>, o: OtherWays): Promise<{ r?: VmResult; tried: string[] }> {
   const { ctx, folder, rel } = o;
   const tried: string[] = [];
@@ -424,6 +433,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
     const spent = `${t.tokens === undefined ? '' : `${t.tokens.toLocaleString('en-US')} tokens and `}${Math.max(1, Math.round(t.ms / 60_000))} min`;
     const n = `${t.tries.length} ${t.tries.length === 1 ? 'try' : 'tries'}`;
     if (won) {
+      proving.changed = `it ran with a recipe ${proving.model.name} worked out: ${changesOf(proving.recipe!, rules)}`;
       const places = [...new Set((t.started?.cited ?? []).map((c) => `${c.file}:${c.line}`))];
       proving.said = `${name} did not ${startWord(won)} with ${was}, and did with a recipe ${proving.model.name} worked out from ${places.length ? names(places.slice(0, 6)) : 'what Trimates had read'}, in ${n} (${spent}).`;
       return { r: won, tried };
@@ -572,32 +582,45 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(count ? { count } : {}), ...(accounts ? { accounts } : {}), probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
-// Plans tried on a copy of their own, once a first copy has shown that and how the app starts: only that one looks for
-// other ways to start it.
-export async function tryPlans(plans: Plan[], routes: string[], located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext): Promise<PlanResult[]> {
+// Plans tried on a copy of their own. Only an app's first copy looks for other ways to start it, and that is this one
+// where the checks had nothing to try.
+export async function tryPlans(plans: Plan[], routes: string[], located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext): Promise<{ results: PlanResult[]; started: boolean; ask?: string }> {
   const dir = proving.app?.dir ?? rel;
   const committed = commitFiles(wt.path, wt.head);
-  const none = (why: string) => readPlans(undefined, { plans, routes, held: () => undefined, files: committed ?? { files: [], read: () => undefined }, say: (s) => s, notStarted: why });
+  const unasked = (why: string) => readPlans(undefined, { plans, routes, held: () => undefined, files: committed ?? { files: [], read: () => undefined }, say: (s) => s, notStarted: why });
+  const none = async (why: string, ask?: string) => ({ results: await unasked(why), started: false, ...(ask ? { ask } : {}) });
   if (proving.notUp) return none(proving.notUp);
   if (!committed) return none('git could not give the files of the app');
   const { ours } = doubtsAbout(proving, committed, dir);
   const { recipe, why: noMail } = recipeForPlans(proving.recipe ?? guessRecipe(folder, proving.start), ours, plans);
+  const { good, refused } = await checkedPlans(plans, routes, ours);
+  if (!good.length) return { results: (await unasked('')).map((r, i) => unsent(r, refused[i]!.why)), started: false };
   proving.made ??= [];
   const on = { ...proving, recipe };
-  const copy = await tryCopy(on, wt, folder, rel, name, ctx, located, undefined, undefined, undefined, undefined, { plans, routes });
-  if ('error' in copy) return none(copy.error);
+  const copy = await tryCopy(on, wt, folder, rel, proving.answered ? name : 'proof', ctx, located, undefined, undefined, undefined, undefined, { plans: good, routes });
+  if ('error' in copy) {
+    proving.notUp = copy.error;
+    return none(copy.error, copy.ask);
+  }
+  // How it came to start is worth keeping for the next copy, and the catcher of its mail is not.
+  if (!proving.answered) Object.assign(proving, on, on.recipe === recipe ? { recipe: proving.recipe } : {});
   const other = startedApp(on, folder, rel, copy.seen);
   if (other) return none(other);
-  const got = await readPlans(copy.plans, { plans, routes, held: heldOf(copy, on, wt, dir), files: ours, say: shownAsOnMac(folder, located, copy.report, ctx.env) });
-  return got.map((r, i): PlanResult => {
+  const got = await readPlans(copy.plans, { plans: good, routes, held: heldOf(copy, on, wt, dir), files: ours, say: shownAsOnMac(folder, located, copy.report, ctx.env) });
+  const results = got.map((r, i): PlanResult => {
     const parts = r.parts.map((p) => {
-      if (copy.lacking && p.state === 'refuted') return { ...p, state: 'none' as const, kind: 'not-started' as const, said: `${p.said}; but the app answered in the VM ${copy.lacking}, so that proves nothing` };
-      return noMail && p.state === 'none' && needsMail([plans[i]!]) ? { ...p, said: noMail } : p;
+      const doubt = copy.lacking ? `the app answered in the VM, but ${copy.lacking}` : on.changed;
+      if (doubt && p.state === 'refuted') return { ...p, state: 'none' as const, kind: 'setting' as const, said: `${p.said}; but ${doubt}, so that proves nothing` };
+      if (on.changed && p.state !== 'none') return { ...p, said: `${p.said} (${on.changed})` };
+      return noMail && p.state === 'none' && needsMail([good[i]!]) ? { ...p, said: noMail } : p;
     });
     const refuted = r.state === 'refuted' && parts.some((p) => p.state !== 'refuted');
     return { ...r, parts, ...(refuted ? { state: 'none' as const } : {}) };
   });
+  const left = (await unasked('')).filter((r) => !results.some((x) => x.id === r.id));
+  return { results: [...results, ...left.map((r) => unsent(r, refused.find((x) => x.id === r.id)?.why ?? 'it was not sent'))], started: true };
 }
+const unsent = (r: PlanResult, why: string): PlanResult => ({ ...r, parts: r.parts.map((p) => ({ ...p, kind: 'not-expressible' as const, said: why })) });
 
 // Where to look for how the apps start: the commit head of the repository at root, or files that stand in for it, the
 // folder asked about in it (rel), and what the person gave. binary: the Kerckhoffs that goes into the VM.

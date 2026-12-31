@@ -15,8 +15,9 @@ import { behindSignIn, type Counted, judgeCount, routesToAsk, waitsForQueries } 
 // something only the running copy showed. on: the routes it was seen on. copy: which copy it was tried on.
 export type Tried = { at?: number; copy?: number; finding: Finding; state: 'seen' | 'not-seen' | 'not-tried'; reason?: string; on: string[] };
 // One copy of the app: how it was started, whether it answered, and how long it took from first to last.
+// plans: with a copy that was started to try what the model noted, how many faults it was asked about.
 // signedIn: who could sign in to it, and what was tried as them; accounts: the same as numbers, for tried.json.
-export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[] };
+export type CopyRun = { signedIn?: string; accounts?: AccountsMade; app?: string; start: string; started: boolean; ms: number; why?: string; reports: number[]; plans?: number };
 // What the probe did on one copy. gap, lacking: why its not seeing something there proves nothing. elsewhere: why a
 // file is not of the app that was started. held: why a setting of the copy may be all that an answer there shows. copy: its place among the copies.
 export type ProbeRun = { dir: string; rows: ProbeRow[]; gap?: string; lacking?: string; elsewhere?: (file: string) => string | undefined; held?: Held; copy?: number };

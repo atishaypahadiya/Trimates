@@ -1,3 +1,4 @@
+import type { Finding } from '../inspectors/types.js';
 import type { LooksReport, Note, Problem } from './looks.js';
 import { atRoute } from './board.js';
 import { type CopyProof, onRoute, probeSaid } from './prove.js';
@@ -8,9 +9,11 @@ const words = (x: Note) => `${x.title}\n${x.wrong}\n${x.follows}`;
 const sentence = (t: string) => (/^(.+?[.!?])(?:\s|$)/.exec(t)?.[1] ?? t).replace(/[.]$/, '');
 
 // What the copy showed, each a note beside those of the looks: it may be the same as one of theirs, or told by none.
-export function seenNotes(copy: CopyProof, after: number): Note[] {
+// counted: Erlang's reports that rows could show, by their place among those that were counted.
+export function seenNotes(copy: CopyProof, after: number, counted: readonly Finding[] = []): Note[] {
+  const rows = (copy.counted ?? []).flatMap((c) => (c.state === 'seen' && counted[c.at] ? [{ says: `${counted[c.at]!.message} ${c.reason}`, on: c.on, file: counted[c.at]!.file, line: counted[c.at]!.line ?? 1 }] : []));
   const tried = copy.tried.filter((t) => t.state === 'seen' && t.finding.severity !== 'info').map((t) => ({ says: t.finding.message, on: [...new Set([...t.on, ...(t.on.length ? [] : (t.finding.routes ?? []))])], file: onRoute(t.finding) === t.finding.file && !/ \//.test(t.finding.file) ? t.finding.file : undefined, line: t.finding.line ?? 1 }));
-  return tried.map(({ says, on, file, line }, i) => ({ n: after + i + 1, look: 0, title: sentence(says), wrong: says, follows: '', fix: '', sure: true, where: file ? [{ file, from: line, to: line }] : [], on }));
+  return [...tried, ...rows].map(({ says, on, file, line }, i) => ({ n: after + i + 1, look: 0, title: sentence(says), wrong: says, follows: '', fix: '', sure: true, where: file ? [{ file, from: line, to: line }] : [], on }));
 }
 
 // The model says which notes tell the same problem; that a proof is about one is settled here, by its route or its lines.

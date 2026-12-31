@@ -7,7 +7,7 @@ import { HARMS } from './stories.js';
 
 // What the VM takes in one copy, and how many copies one check may start for them.
 const IN_ONE = 12;
-const COPIES = 2;
+export const COPIES = 2;
 
 export type TryInput = {
   written: readonly Written[];
