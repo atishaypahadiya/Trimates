@@ -94,7 +94,7 @@ const quoted = (text) => text.replace(/"/g, '%22').replace(/\r/g, '%0D').replace
 export function multipart(form, files, boundary) {
   // The texts first: some apps read no field that comes after the file.
   const parts = [
-    ...Object.entries(form).map(([k, v]) => [`name="${quoted(k)}"\r\n`, Buffer.from(String(v))]),
+    ...(Array.isArray(form) ? form : Object.entries(form)).map(([k, v]) => [`name="${quoted(k)}"\r\n`, Buffer.from(String(v))]),
     ...Object.entries(files).map(([k, f]) => [`name="${quoted(k)}"; filename="${quoted(f.name)}"\r\nContent-Type: ${f.type}\r\n`, f.bytes]),
   ];
   return Buffer.concat([...parts.flatMap(([head, body]) => [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; ${head}\r\n`), body, Buffer.from('\r\n')]), Buffer.from(`--${boundary}--\r\n`)]);

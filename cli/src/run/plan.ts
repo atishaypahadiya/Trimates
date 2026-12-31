@@ -12,10 +12,10 @@ import type { Files } from './shipped-settings.js';
 
 type FileKind = keyof typeof FILES;
 // The last of these are for a socket (vmrun/guest/socket.mjs).
-export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; files?: Record<string, FileKind | { kind: FileKind; as?: FileKind; name?: string; holds?: string; size?: number }>; broken?: true; keep?: Record<string, string>; signed?: string; io?: { auth?: Record<string, unknown>; space?: string }; on?: string; args?: unknown[]; ack?: true; text?: string };
-export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps' | 'starts' | 'again' | 'takes' | 'hears';
+export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; files?: Record<string, FileKind | { kind: FileKind; as?: FileKind; name?: string; holds?: string; size?: number }>; broken?: true; keep?: Record<string, string>; signed?: string; io?: { auth?: Record<string, unknown>; space?: string }; on?: string; args?: unknown[]; ack?: true; text?: string; press?: string };
+export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps' | 'starts' | 'again' | 'takes' | 'lasts' | 'hears';
 export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown>; with?: Record<string, string | null> };
-export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
+export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string>; press?: string }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
 
 // held: the copy did it, and the app draws a line that says it should not. seen: the copy did it, and whether it should
@@ -83,6 +83,7 @@ export async function checkedPlans(plans: unknown[], routes: string[], files?: F
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
+const FORM = /^FORM (\S+)$/;
 const LINK = /^GET \{(?:me|A|B)\.link\}$/;
 const answered = (v: unknown) => (num(v) ? `answered ${num(v)}` : 'got no answer');
 
@@ -123,7 +124,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const did = f.how === 'change' ? ['changed', 'change'] : f.how === 'delete' ? ['deleted', 'delete'] : ['read', 'read'];
       const at = route(ask.other);
       if (!yes) return `${who} could not ${did[1]} what ${own} had written, on ${at} (${answered(f.status)}), and ${own} could`;
-      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
+      const why = f.open === true ? '; someone with no account may read it as well, so the app may mean to show it' : f.linked === true ? '; its address cannot be guessed, so whoever holds it may be meant to' : f.shared === true ? '; it says of itself that others may have it, or its owner gave it to them' : f.line !== true ? `; ${f.list === true ? `${route(ask.line)} does not show it to them, and` : 'Trimates saw'} nothing${f.list === true ? ' else says' : ' that says'} that they should not` : f.form === true ? '; what else its page had filled in, as whether others may have it, is not known' : f.alone === true ? '; it may have gone by itself, as another thing did that nobody had touched' : f.added === true ? '; it was put beside what was there, which stayed' : f.beside === true ? `; ${route(ask.own)} is shut to them, and this one may be made for others` : `; ${route(ask.own)} is shut to them`;
       return `${who} ${did[0]} what ${own} had written, on ${at}${why}`;
     }
     case 'tells': return f.own === true ? `the answers for two addresses differ, but not by whether someone has an account with them, on ${route(ask.known)}` : f.time === true ? `the answer for one of two addresses took clearly longer, on ${route(ask.known)}` : f.after !== undefined ? `the answers for an account that exists and for one that does not differ from about the ${num(f.after)}th wrong try on, on ${route(ask.known)}` : yes ? `the answers for an account that exists and for one that does not differ${f.words === true ? ` in words (both ${num(f.known)})` : ` (${num(f.known)} and ${num(f.unknown)})`}, on ${route(ask.known)}` : `the answers for an account that exists and for one that does not were the same, on ${route(ask.known)}`;
@@ -167,6 +168,13 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
     }
     case 'again': return yes ? `${route(ask.list)} held ${num(f.more)} more of what the claim names after each of two starts, with nothing sent that adds one` : `${route(ask.list)} held no more of what the claim names after two more starts, and showed what a request added`;
     case 'keeps': return `${f.other === true ? 'what was read back is not as sent' : yes ? 'what was read back is' : 'what was read back is not'}${f.other === true ? '' : ' what the claim says'}, at ${asData(String(ask.at))} on ${route(ask.read)}${f.opened === true ? `, and ${route(ask.opens)} opened, which was shut before` : ''}`;
+    case 'lasts': {
+      const whose = f.all !== true || f.only === true ? 'the session it was sent from' : 'another session from before it';
+      if (!yes) return `after ${route(ask.ends)} ${f.all === true ? 'both sessions from before it were' : 'the session it was sent from was'} turned away (${answered(f.status)}), on ${route(ask.door)}, and a new sign-in got in`;
+      const minutes = Math.round(num(f.left) / 60);
+      const token = f.left === undefined ? '' : `; it is a token that names its own end, ${minutes} min from then, and the app may mean it to last until then`;
+      return `after ${route(ask.ends)} ${whose} ${f.back === true ? 'was turned away, and once the person had signed in anew it opened' : 'still opened'} ${route(ask.door)}${f.back === true ? '' : `, ${seconds(f.ms)} s later`}, which is shut to someone with no account${f.only === true ? '; only the session it was sent from did, and another was ended' : ''}${f.dropped === true ? '; it is a token that the page itself is to forget' : ''}${token}`;
+    }
     case 'hears': {
       const whose = (id: unknown) => { const s = part.steps.find((x) => x.id === id); return `the open socket of ${s?.signed ? `an account signed in on ${route(s.signed)}` : WHO[s?.by ?? 'nobody']}`; };
       const what = `what ${WHO[part.steps.find((s) => s.id === ask.does)?.by ?? 'nobody']} had sent, on ${route(ask.does)},`;
@@ -217,6 +225,8 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       const r = record(Array.isArray(got.parts) ? got.parts[i] : undefined);
       const name = (send: string) => {
         const e = eventOf(send);
+        const page = FORM.exec(send)?.[1];
+        if (page) return `the form of ${asData(routeOf(`GET ${page}`, c.routes)?.slice(4) ?? page.split('?')[0]!)}`;
         return LINK.test(send) ? 'the link in its mail' : send === 'MESSAGE' ? 'a message on its socket' : e !== undefined && !known(e) ? 'an event' : asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
       };
       const by = new Map(part.steps.map((s) => [s.id, name(s.send)]));
@@ -228,12 +238,12 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (r.state === 'none') return none(NONE.find((k) => k === r.kind) ?? 'stopped', asData(c.say(String(r.why ?? 'no reason was given')), 240));
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
       const startsAgain = part.kind === 'starts' || part.kind === 'again';
-      const state = startsAgain && r.state === 'held' ? 'seen' : r.state;
+      const state = (startsAgain || part.kind === 'lasts') && r.state === 'held' ? 'seen' : r.state;
       const said = sentence(part, state, record(r.facts), route, typeof part.ask.event === 'string' && known(part.ask.event) ? `, as ${asData(part.ask.event)}` : '');
       // That a mail came is known from the copy, whatever the code reads like.
       const standIn = mailed(part) || people.confirm ? 'a stand-in for its mail server, run by Trimates, had a part in it' : undefined;
       if (state === 'seen') return { state: 'seen', said: `${said}${standIn ? `; ${standIn}` : ''}${part.kind === 'limit' && part.ask.want === 'none' && limiter ? `. The code speaks of a limit, at ${limiter}` : ''}`, routes };
-      if (state === 'refuted' && part.kind === 'breaks' && num(record(r.facts).status) < 300 && putsOff(c.files)) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
+      if (state === 'refuted' && part.kind === 'breaks' && num(record(r.facts).status) < 400 && putsOff(c.files)) return none('control-failed', `${said}; but the code does some work later, and only a few seconds were watched`);
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
       const entered = [...how, ...(went ?? [])].map(name);
@@ -242,7 +252,9 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       // Code of any route may run as the app starts, so there every setting counts, but the one the copy was started without.
       // Nor is it known here which route a link leads to.
       const byLink = [...part.steps, ...Object.values(people)].some((s) => LINK.test(s.send));
-      const on = startsAgain || unsaid || byLink ? [] : [...new Set([...routes, ...entered])];
+      // Nor what a page's form calls.
+      const byForm = [...part.steps, ...Object.values(people)].some((s) => FORM.test(s.send));
+      const on = startsAgain || unsaid || byLink || byForm ? [] : [...new Set([...routes, ...entered])];
       const others = c.held.names?.(rule, on, state === 'held').filter((n) => !Object.hasOwn(part.with ?? {}, n));
       const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, state === 'held') ?? standIn;
       if (why) return state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);

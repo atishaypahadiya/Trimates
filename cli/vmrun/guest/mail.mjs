@@ -191,7 +191,7 @@ function partsOf(raw, depth = 0) {
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const point = (n) => (n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '');
-const entities = (s) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : point(d ? Number(d) : Number.parseInt(h, 16))));
+export const entities = (s) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (_, d, h, n) => (n ? NAMED[n.toLowerCase()] : point(d ? Number(d) : Number.parseInt(h, 16))));
 const shown = (html) => entities(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/\s+/g, ' ').replace(/<br\b[^>]*>|<\/?(?:p|div|tr|table|h\d|li|ul|ol|section|blockquote|pre|center|hr)\b[^>]*>/gi, '\n').replace(/<\/t[dh]\s*>/gi, ' ').replace(/<[^>]*>/g, ''));
 export function readMail(raw) {
   const { subject, parts } = partsOf(raw.toString('latin1'));
