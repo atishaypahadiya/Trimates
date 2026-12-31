@@ -77,6 +77,13 @@ const built = (file) => { const hit = file.split('/').slice(0, -1).filter((p) =>
 const output = (root, file) => built(file) && built(asDeployed(root, file));
 const isTest = (root, file) => TEST.test(file) && TEST.test(asDeployed(root, file));
 
+// NestJS runs on the framework itself: its own files name the types of a request
+// and register plugins, and make no app. One that is handed an app may add routes.
+const NEST = /from\s*['"]@nestjs\//;
+const MAKES_APP = /import\s+(?!type\b)(?:\w+\b[^'";]*|\{[^}]*\b(?:fastify|Hono)\b[^}]*\}\s*)from\s*['"](?:fastify|hono)['"]|(?:require|import)\s*\(\s*['"](?:fastify|hono)['"]|\bFastify(?:Instance|Plugin)\w*/;
+const PLUGIN = /(?:from|require\s*\()\s*['"]@fastify\//;
+const ofNest = (text) => !MAKES_APP.test(text) && (NEST.test(text) || !PLUGIN.test(text));
+
 // Files that import one of the frameworks: [{ file, text, frameworks }].
 // A file is read whole only when its bytes hold a framework's name.
 function mentions(root, modules = new Modules(root)) {
@@ -326,9 +333,11 @@ function read(root) {
   };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
-  // A file that uses the framework and gave no route is not an empty app.
+  // A file that uses the framework and gave no route is not an empty app, but
+  // for one of NestJS's, whose routes are read at its controllers.
   for (const f of used) if (!result.routes.some((r) => r.framework === f.name) && !unread.some((u) => u.framework === f.name)) {
-    const { file } = own.find((o) => o.frameworks.includes(f));
+    const { file } = own.find((o) => o.frameworks.includes(f) && !(ofNest(o.text) && web.modules.version(o.file, '@nestjs/core'))) ?? {};
+    if (!file) continue;
     miss(f.name, { file, line: 1, why: `it imports ${f.id}, and no route was found`, whole: true });
   }
   result.unread.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));

@@ -123,6 +123,17 @@ left('names a route that reads the caller on the way', 'object-ownership', 'some
 left('names a route whose path was not read', 'ssrf', 'some', `${PLAIN} @Get(pathOf('x')) one() { return 1; }`);
 left('names a route whose body goes to what was not found', 'mass-assignment', 'some', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.elsewhere.add(dto); }');
 
+{
+  const speaksOf = (guard) => app(PLAIN, '', { 'src/reply.guard.ts': guard }).filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify').length;
+  const types = "import { CanActivate } from '@nestjs/common';\nimport { FastifyRequest } from 'fastify';\nexport class ReplyGuard implements CanActivate { canActivate(req: FastifyRequest) { return true; } }\n";
+  const own = "import { Injectable } from '@nestjs/common';\nimport fastify from 'fastify';\nconst routes = process.env.ROUTES;\nexport const other = fastify();\nother.route(routes);\n";
+  const handed = "import type { FastifyInstance } from 'fastify';\nexport const add = (app: FastifyInstance) => app.route(JSON.parse(process.env.ROUTE!));\n";
+  const got = [speaksOf(types), speaksOf("import type { FastifyRequest } from 'fastify';\nexport const idOf = (req: FastifyRequest) => req.id;\n"), speaksOf(own), speaksOf(handed)];
+  const ok = !got[0] && !got[1] && got[2] > 0 && got[3] > 0;
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} routes-not-judged: the framework NestJS runs on is no app beside it, and one made or handed on there is${ok ? '' : `, got ${got}`}`);
+}
+
 if (!process.env.KEEP) rmSync(ROOT, { recursive: true, force: true });
 if (process.env.KEEP) console.log(ROOT);
 console.log(failed ? `nest-test: ${failed} failed` : `nest-test: ${n} passed`);
