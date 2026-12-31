@@ -222,3 +222,21 @@ export function level({ code, classIn, setters }, steps, rows) {
     return written(code, at) > 1 ? none(manyTimes(written(code, at))) : { edit: tokenEdit(at.spot, 'items-end', 'items-start') };
   }));
 }
+
+// ------------------------------------------------- checkboxes in the app's colour
+const rgb = (value) => {
+  const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value)?.[1], n = /^(?:rgb\(\s*)?(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)?$/.exec(value);
+  return h ? (h.length === 3 ? [...h].map((c) => parseInt(c + c, 16)) : [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))) : n ? n.slice(1).map(Number) : null;
+};
+export function accentColour({ code }, accent, hexed) {
+  if (code.all.some((f) => /\btype=["']range["']|<progress\b/.test(f.text))) return none('your sliders and progress bars would change colour with them');
+  const tokens = code.roots().filter((d) => rgb(d.value)?.join() === accent.slice(0, 3).join());
+  const decl = tokens.find((d) => /brand|accent|primary/.test(d.prop)) ?? tokens[0];
+  if (decl) {
+    const before = decl.text.slice(decl.text.lastIndexOf('\n', decl.at) + 1, decl.at), nl = decl.text.includes('\r\n') ? '\r\n' : '\n';
+    const value = /^\d/.test(decl.value) ? `rgb(var(${decl.prop}))` : `var(${decl.prop})`;
+    return { edits: [replaceAt(decl, decl.to, 0, `;${/^[ \t]*$/.test(before) ? nl + before : ' '}accent-color: ${value}`)] };
+  }
+  const sheet = code.entry();
+  return sheet && takesRules(code, sheet) ? { edits: [added(sheet, `:root {\n  accent-color: ${hexed};\n}`)] } : none('the app names its colour nowhere');
+}

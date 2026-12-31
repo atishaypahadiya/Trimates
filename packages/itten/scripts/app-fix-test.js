@@ -29,6 +29,8 @@ const FIXED = [
   ['app-ready', 'head-wrap', '[data-head]', ['Head.jsx:2'], true],
   ['app', 'head-wrap', '.head', ['style.css:36'], true],
   ['app', 'row-offset', '.pair', ['style.css:24'], true],
+  ['app-ready', 'checkbox-blue', '[type=checkbox]', ['site.css:8'], false],
+  ['app', 'checkbox-blue', '[type=checkbox]', ['style.css:2'], false],
 ];
 // Findings that must bring no edit, or only an offer, and what the reason must say.
 const HELD = [

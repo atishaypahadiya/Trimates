@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -361,7 +361,7 @@ export function judge(pages, code = null) {
     const cause = causeOf(code, dead, dead ? 'accent-color' : 'accent colour', blue[0].classes);
     say('checkbox-blue', 58, { head: 'Your checkboxes turn browser blue, not your own colour.', count: blue.length, pages: pagesOf(blue), elements: elements(blue), cause: cause.file ? cause : undefined,
       message: `${blue.length === checks.length ? (checks.length === 1 ? 'The one checkbox' : `All ${checks.length} checkboxes`) : `${blue.length} of ${checks.length} checkboxes`} turn${blue.length === 1 ? 's' : ''} the browser's blue when checked, ${where(blue)}, while the app's colour is ${hex(accent)}.`,
-      change: `Set accent-color to ${hex(accent)} once, on the page's root.` });
+      change: `Set accent-color to ${hex(accent)} once, on the page's root.`, fix: code && accentColour(tools, accent, hex(accent)) });
   }
 
   // --- the head of a card: its button beside the title, or fallen under it
