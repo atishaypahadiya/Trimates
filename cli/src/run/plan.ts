@@ -7,8 +7,9 @@ import type { Files } from './shipped-settings.js';
 // made, and says afterwards what was seen in sentences of Trimates' own. The model's claim stands beside them and is
 // never what is said to be proved.
 
-export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string> };
-export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps';
+// The last of these are for a socket (vmrun/guest/socket.mjs).
+export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string>; signed?: string; io?: { auth?: Record<string, unknown>; space?: string }; on?: string; args?: unknown[]; ack?: true; text?: string };
+export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps' | 'hears';
 export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown> };
 export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
@@ -25,13 +26,32 @@ type Guest = { checkPlan: (plan: unknown, routes: string[]) => string | undefine
 // The VM's own file, so that both sides refuse the same.
 const guest = (): Promise<Guest> => import(new URL('../../vmrun/guest/plan.mjs', import.meta.url).href) as Promise<Guest>;
 
-export async function checkedPlans(plans: unknown[], routes: string[]): Promise<{ good: Plan[]; refused: { id?: string; why: string }[] }> {
+// An event has to stand in the app's code as it is written in the plan.
+const inCode = (files: Files) => {
+  let code: string[] | undefined;
+  return (event: string) => {
+    if (!code) {
+      const sources = sourcesOf(files);
+      files.load?.(sources);
+      code = sources.map((f) => files.read(f) ?? '');
+    }
+    return code.some((text) => ["'", '"', '`'].some((q) => text.includes(`${q}${event}${q}`)));
+  };
+};
+const eventOf = (send: unknown) => /^EMIT (.+)$/.exec(String(send))?.[1];
+
+// files: the app's code, to refuse an event it never names.
+export async function checkedPlans(plans: unknown[], routes: string[], files?: Files): Promise<{ good: Plan[]; refused: { id?: string; why: string }[] }> {
   const { checkPlan, LIMITS } = await guest();
   const good: Plan[] = [];
   const refused: { id?: string; why: string }[] = [];
+  const known = files ? inCode(files) : () => true;
+  const unknown = (p: Plan) => p.parts.flatMap((x) => [...x.steps.map((s) => eventOf(s.send)), x.kind === 'hears' ? (x.ask.event as string | undefined) : undefined]).find((e) => e !== undefined && !known(e));
   for (const p of plans) {
     const id = typeof (p as Plan | undefined)?.id === 'string' ? (p as Plan).id.slice(0, 40) : undefined;
-    const why = checkPlan(p, routes) ?? (good.some((g) => g.id === id) ? 'another plan has the same id' : good.length >= LIMITS.plans ? `one copy takes ${LIMITS.plans} plans` : undefined);
+    const refusal = checkPlan(p, routes);
+    const event = refusal ? undefined : unknown(p as Plan);
+    const why = refusal ?? (event ? `the event ${event} stands nowhere in the app's code` : good.some((g) => g.id === id) ? 'another plan has the same id' : good.length >= LIMITS.plans ? `one copy takes ${LIMITS.plans} plans` : undefined);
     if (why) refused.push({ ...(id ? { id } : {}), why });
     else good.push(p as Plan);
   }
@@ -59,7 +79,7 @@ const WHO: Record<string, string> = { A: 'the first account', B: 'a second accou
 const seconds = (ms: unknown) => Math.max(1, Math.round(num(ms) / 1000));
 
 // What was seen, from the kind, the facts read field by field and the app's own routes: no word of the model's or the app's.
-function sentence(part: PlanPart, state: PartState, facts: Record<string, unknown>, route: (step: unknown) => string): string {
+function sentence(part: PlanPart, state: PartState, facts: Record<string, unknown>, route: (step: unknown) => string, event: string): string {
   const { ask } = part;
   const f = facts;
   const who = WHO[part.steps.find((s) => s.id === ask.other)?.by ?? 'nobody'];
@@ -80,7 +100,13 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (ask.want === 'round') return yes ? `after ${sent} the right password was turned away, and worked when the same account was written another way, on ${route(ask.wrong)}` : `after ${sent} the right password was turned away, written another way too, on ${route(ask.wrong)}`;
       return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}${f.slower === true ? '; each took longer than the one before' : ''}; whether more would be stopped is not known` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
     }
-    case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
+    case 'breaks': {
+      if (part.steps.some((s) => s.id === ask.odd && /^(?:OPEN|EMIT|MESSAGE)/.test(s.send))) {
+        const odd = `one odd message, ${route(ask.odd)},`;
+        return !yes ? `the app answered ${odd} or closed its socket for it, and went on answering others` : f.down === true && f.up !== true ? `${odd} ended the app, which did not come back` : f.down === true ? `${odd} ended the app, and something started it again` : f.silent === true ? `after ${odd} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `${odd} got no answer or an error, and the app went on answering others`;
+      }
+      return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
+    }
     case 'shows': {
       if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
       const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
@@ -88,6 +114,20 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       return `the answer to ${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} ${has ? 'holds' : 'does not hold'} ${what}, on ${route(ask.step)}`;
     }
     case 'keeps': return `${yes ? 'what was read back is' : 'what was read back is not'} what the claim says, at ${asData(String(ask.at))} on ${route(ask.read)}${f.opened === true ? `, and ${route(ask.opens)} opened, which was shut before` : ''}`;
+    case 'hears': {
+      const whose = (id: unknown) => { const s = part.steps.find((x) => x.id === id); return `the open socket of ${s?.signed ? `an account signed in on ${route(s.signed)}` : WHO[s?.by ?? 'nobody']}`; };
+      const what = `what ${WHO[part.steps.find((s) => s.id === ask.does)?.by ?? 'nobody']} had sent, on ${route(ask.does)},`;
+      const to = `${whose(ask.heard)}${event}`;
+      const all = f.open === true ? '; someone with no account received it as well, so the app may mean it for all' : '';
+      const closed = f.refused === true ? '; the app did not let its socket in' : f.closed === true ? '; the app had closed it' : '';
+      if (ask.many === true) return yes ? `${num(f.times)} messages in ${seconds(f.ms)} s, ${route(ask.does)}, each arrived at ${to}; whether more would be stopped is not known` : `${f.closed === true ? 'the app closed the socket that sent them' : 'the app stopped passing them on'} after ${num(f.got)} of ${num(f.times)} messages, ${route(ask.does)}`;
+      if (ask.ends !== undefined) {
+        const after = `${seconds(f.ms)} s after ${route(ask.ends)}`;
+        return yes ? `${what} still arrived at ${to}, ${after}${f.shut === true ? `; ${route(ask.door)} was shut to them by then` : '; that the app had ended their session was not seen'}${all}` : `${what} arrived at ${to} before, and not ${after}, when another socket received it${closed}`;
+      }
+      if (ask.want === 'nothing') return yes ? `${what} arrived at ${whose(ask.may)} and not at ${to}; whether it should is for a person` : `${what} arrived at ${to}`;
+      return yes ? `${what} arrived at ${to}${f.renamed === true ? ', but under another name' : ''}${all}` : `${what} arrived at ${whose(ask.may)} and not at ${to}${closed}`;
+    }
   }
 }
 
@@ -110,11 +150,15 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     if (o.format === 'trimates-plans/1' && Array.isArray(o.plans)) all = o.plans;
   } catch {}
   const limiter = c.plans.some((p) => p.parts.some((x) => x.kind === 'limit')) ? limiterIn(c.files) : undefined;
+  const known = inCode(c.files);
   return c.plans.map((plan) => {
     const got = record(all.find((x) => record(x).id === plan.id));
     const parts = plan.parts.map((part, i): PartResult => {
       const r = record(Array.isArray(got.parts) ? got.parts[i] : undefined);
-      const name = (send: string) => asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
+      const name = (send: string) => {
+        const e = eventOf(send);
+        return send === 'MESSAGE' ? 'a message on its socket' : e !== undefined && !known(e) ? 'an event' : asData(routeOf(send, c.routes) ?? send.split('?')[0]!);
+      };
       const by = new Map(part.steps.map((s) => [s.id, name(s.send)]));
       const route = (id: unknown) => by.get(String(id)) ?? 'the route asked';
       const sent = Array.isArray(r.sent) ? r.sent.slice(0, 200).map((x) => String(record(x).id)) : [];
@@ -123,7 +167,7 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (c.notStarted) return none('not-started', c.notStarted);
       if (r.state === 'none') return none(NONE.find((k) => k === r.kind) ?? 'stopped', asData(c.say(String(r.why ?? 'no reason was given')), 240));
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
-      const said = sentence(part, r.state, record(r.facts), route);
+      const said = sentence(part, r.state, record(r.facts), route, typeof part.ask.event === 'string' && known(part.ask.event) ? `, as ${asData(part.ask.event)}` : '');
       if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.

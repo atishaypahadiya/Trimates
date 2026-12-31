@@ -65,7 +65,7 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/hidden_json \/srv\/probe\/plans\.json "\$OUT\/plans\.json"/);
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('.plans == null or (.control == null and ((.checks // []) | length) == 0');
-    for (const f of ['accounts', 'count', 'plan']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
+    for (const f of ['accounts', 'count', 'plan', 'socket']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {
