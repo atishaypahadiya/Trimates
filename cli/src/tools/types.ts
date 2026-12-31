@@ -54,7 +54,8 @@ export type Inspectors = {
   // Waits for the look under way, as Agents.path does.
   found: (id: string) => Promise<InspectorFound | undefined>;
   runs: AgentRuns;
-  timeoutMs: number;
+  // Left out, each inspector's own limit.
+  timeoutMs?: number;
   trimatesHome: string;
   // How a run proves findings on a copy of the app; without it, none are.
   prover?: Prover;

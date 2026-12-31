@@ -7,7 +7,6 @@ import { AGENT_TIMEOUT_MS } from '../agents/runner.js';
 import { AGENTS, type AgentId, isAgentId } from '../agents/agents.js';
 import { type Detected, detectAgents } from '../agents/detect.js';
 import { detectInspectors, type InspectorFound, inspectorOf } from '../inspectors/index.js';
-import { INSPECT_TIMEOUT_MS } from '../inspectors/runner.js';
 import { Ambient } from '../agent/ambient.js';
 import { describeReferences, MentionIndex, references } from './mentions.js';
 import { MAX_ROUNDS, specsFor, type Workspace } from '../agent/loop.js';
@@ -206,7 +205,6 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         return (await inspectorLook.current).find((f) => f.id === id);
       },
       runs: agentRuns,
-      timeoutMs: INSPECT_TIMEOUT_MS,
       trimatesHome: services.trimatesHome,
       prover: VM_PROVER,
     },
