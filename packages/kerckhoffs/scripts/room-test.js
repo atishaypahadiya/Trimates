@@ -1,0 +1,40 @@
+// A scan that is about to run out of memory says what it left out, and goes on
+// with the rest, where the process would end with no report at all.
+//
+// Usage: node scripts/room-test.js      exit 0 only when everything passes
+
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { scan } from '../bin/kerckhoffs.js';
+import { NoRoom } from '../lib/room.js';
+
+let failed = 0;
+const is = (name, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${more}`}`); };
+
+const dir = mkdtempSync(join(tmpdir(), 'room-'));
+try {
+  const ran = [];
+  const fine = (CHECK) => ({ CHECK, run: () => { ran.push(CHECK); return { findings: [], run: {}, incomplete: [] }; } });
+  const r = scan(dir, { modules: [fine('one'), { CHECK: 'two', run: () => { throw new NoRoom('it ran out of memory'); } }, fine('three')] });
+  is('a check that runs out of memory does not stop the others', ran.join() === 'one,three', ran.join());
+  is('it is named, and the report is partial', r.status === 'partial' && /two: [^"]*ran out of memory/.test(JSON.stringify(r)), JSON.stringify(r).slice(0, 600));
+
+  writeFileSync(join(dir, 'package.json'), '{"name":"notes","dependencies":{"fastify":"5.0.0"}}');
+  const step = (i) => `  const a${i} = await load(req.body.f${i}); if (!a${i}) return reply.code(404).send({ no: ${i} }); if (a${i}.kind === req.query.k${i}) list.push({ a: a${i}, by: req.headers.h${i} }); else all[req.params.id + ${i}] = { ...a${i}, list };`;
+  const route = (n) => `app.post('/notes${n}/:id', async (req, reply) => {\n  const list = []; const all = {};\n${Array.from({ length: 24 }, (_, i) => step(i)).join('\n')}\n  await db.query('update notes set body = $1 where id = $2', [list, all]);\n  return { list, all };\n});`;
+  const parts = Array.from({ length: 50 }, (_, p) => p);
+  for (const p of parts) writeFileSync(join(dir, `part${p}.js`), `import { db, load } from './db.js';\nexport default async (app) => {\n${Array.from({ length: 6 }, (_, n) => route(p * 6 + n)).join('\n')}\n};\n`);
+  writeFileSync(join(dir, 'app.js'), `import Fastify from 'fastify';\n${parts.map((p) => `import part${p} from './part${p}.js';`).join('\n')}\nconst app = Fastify();\n${parts.map((p) => `app.register(part${p});`).join('\n')}\napp.listen({ port: 3000 });\n`);
+  writeFileSync(join(dir, 'db.js'), "import pg from 'pg';\nexport const db = new pg.Pool();\nexport const load = async (id) => (await db.query('select * from notes where id = $1', [id])).rows[0];\n");
+  const go = `import { scan } from ${JSON.stringify(new URL('../bin/kerckhoffs.js', import.meta.url).href)}; const r = scan(${JSON.stringify(dir)}, { only: ['object-ownership'] }); console.log(JSON.stringify(r));`;
+  const run = (most) => spawnSync(process.execPath, [`--max-old-space-size=${most}`, '--input-type=module', '-e', go], { encoding: 'utf8', timeout: 300000, maxBuffer: 1e9 });
+  const [small, large] = [run(200), run(4000)];
+  is('routes that there is no memory to follow are left, and the scan ends', small.status === 0, `${small.status} ${small.signal} ${small.stderr.slice(0, 300)}`);
+  is('which the report says', /past the memory there is/.test(small.stdout));
+  is('with memory enough nothing is left', large.status === 0 && !/memory/.test(large.stdout));
+} finally { rmSync(dir, { recursive: true, force: true }); }
+
+if (failed) { console.error(`room-test: ${failed} failed`); process.exit(1); }
+console.log('room-test: all passed');

@@ -17,13 +17,14 @@ import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
-import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf } from '../run/full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
 import { emptySubmodules, submoduleNamed } from '../run/repo.js';
 import { type Answered, answeredBy, isServer } from '../run/answered.js';
 import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved.js';
+import { withFirstAdmin } from '../run/accounts.js';
 import { recipeForPlans } from '../run/mail.js';
 import type { PlansInput } from '../run/plan.js';
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
@@ -218,9 +219,11 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
   const usual = proving.recipe ?? guessRecipe(folder, proving.start);
-  const forPlans = plans && recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans.plans);
+  const forPlans = plans && recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans.plans, Boolean(plans.accounts?.codes));
   if (forPlans?.why) return { error: `the app cannot be given the mail they need: ${forPlans.why}` };
-  const guessed = forPlans?.recipe ?? usual;
+  const before = forPlans?.recipe ?? usual;
+  // Both the app and what signs in on it read these.
+  const guessed = withFirstAdmin(before, plans?.accounts?.admin);
   // Only what the question named: a fix can change the lockfile.
   const named = (recipe: AppRecipe): AppRecipe => {
     const { github: all, ...rest } = recipe;
@@ -287,7 +290,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   }
   if (r.fonts) proving.fonts = true;
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
-  proving.invented = inventedIn(proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
+  proving.invented = inventedIn(plans?.accounts?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
   if (!r.report && r.probeExit === 134) return { error: `the app answered, but Kerckhoffs ran out of memory reading the project in the VM` };
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
@@ -302,7 +305,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
 // The address of a database of the VM's own is no such value.
 function inventedIn(recipe: AppRecipe, added: string[] = [], chosen: string[] = []): string[] {
   const services = recipe.services ?? [];
-  const made = Object.entries(recipe.env).filter(([n, v]) => v === madeUpValue(n, services) && v === madeUpValue(n, []));
+  const made = Object.entries(recipe.env).filter(([n, v]) => v.startsWith(MADE_UP) || (v === madeUpValue(n, services) && v === madeUpValue(n, [])));
   return [...new Set([...made.map(([n]) => n), ...Object.keys(recipe.shapes ?? {}), ...chosen.filter((n) => Object.hasOwn(recipe.env, n)), ...added])].sort();
 }
 

@@ -31,9 +31,11 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
+import { CHECKING, NoRoom, noRoom } from '../lib/room.js';
+import { letGo } from '../lib/app/values.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
-import { heed } from '../lib/word.js';
+import { atEach, heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
@@ -152,9 +154,12 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    const table = routeTable(root, [], known);
+    const lost = [];
+    const apart = [];
+    const table = routeTable(root, [], known, lost, apart);
+    atEach(findings, known);
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
-    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     followed = apps(root).used.length > 0;
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
@@ -167,6 +172,19 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
+    // Written in the code beside those: at an address that was not worked out,
+    // or for any method or path, so there is no one address to list.
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...apart, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    if (rest) run.routesApart = rest;
+    // Only where an app is followed is it known where the reading of a route stopped.
+    const ends = new Map();
+    for (const r of apps(root).routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }
+    const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
+    if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
+    // Written in the code, and at no address a caller could ask.
+    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
+    if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;
   } finally { leave(); }
@@ -364,7 +382,11 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 function runChecks(root, { only, modules, findings, incomplete, run, started }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
-    try { r = c.run(root, { started, only }); } catch (e) {
+    try {
+      if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
+      r = c.run(root, { started, only });
+    } catch (e) {
+      if (e instanceof NoRoom) letGo();
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }

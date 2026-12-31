@@ -74,13 +74,13 @@ app.register(async (orders) => {
   });
   orders.delete('/:id(^\\d+$)', async (request, reply) => {
     const { changes } = db.prepare('delete from orders where id = ? and user_id = ?').run(Number(request.params.id), request.user.id);
-    return changes ? { ok: true } : reply.code(404).send({ error: 'no such order' });
+    return { deleted: changes };
   });
 }, { prefix: '/api/orders' });
 
 app.delete('/api/products/:id', async (request, reply) => {
   const { changes } = db.prepare('delete from products where id = ?').run(Number(request.params.id));
-  return changes ? { ok: true } : reply.code(404).send({ error: 'no such product' });
+  return { deleted: changes };
 });
 
 app.post('/api/products/:id/notes', { onRequest: signedIn }, async (request, reply) => {

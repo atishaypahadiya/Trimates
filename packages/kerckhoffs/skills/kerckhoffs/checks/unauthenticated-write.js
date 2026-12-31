@@ -238,6 +238,9 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
 // A visitor with no account is the one these are for.
 const FOR_VISITORS = /(?:sign|log)[_ -]?(?:up|in|out|on|off)\b|regist(?:er|ration)|contact|newsletter|subscribe|waitlist|webhook|forgot|reset|verif|otp|oauth|\bsso\b|callback|refresh|\bauth\b/i;
 const INTAKE = /lead|feedback|review|rating|comment|message|enquir|inquir|appointment|booking|reserv|order|checkout|cart|donat|apply|application|submission|survey|vote|event|track|analytic|view|visit|click|log|report|rsvp|guest|webhook|hook|callback|cron|session|verification|(?:sign|log)_?-?(?:in|up|out|on)|register|registr|password|otp|oauth|sso|setup|onboard|install|seed|public/i;
+// Of a route that a probe found open (checks/live.js): its name alone may lower
+// what is said of it, never settle it.
+export const forVisitors = (r) => { const words = r.path.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' '); return FOR_VISITORS.test(words) || /\bpublic\b/i.test(words) || r.method === 'POST' && (INTAKE.test(words) || /\b(?:join|accept|invit\w*|rsvp)\b/i.test(words)); };
 const SAID = /^(?:message|comment|feedback|rating|subject|enquiry|inquiry)$/i;
 const ACCOUNT = /\b(?:users?|accounts?|admins?)\b/i;
 // Where a sign-in is under way and nobody is signed in yet.
@@ -252,7 +255,7 @@ function meant(follow, home, { r, ctx, uses, layers, project }, at, sent) {
   const { from, to } = r.handler;
   const about = aboutWrite(at.ctx, at.from, at.w);
   const words = `${r.path} ${r.kind === 'action' ? r.handler.name : ''} ${about} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/([a-z])([A-Z])/g, '$1 $2');
-  if (!signsPeopleIn(follow, project)) return 'nothing in the project signs anyone in, so it may be meant to be open, or to run where only its owner gets to it';
+  if (!signsPeopleIn(follow, project)) return 'no sign-in was found in the project, so it may be meant to be open, or to run where only its owner gets to it';
   if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'it looks like something a visitor with no account is meant to send';
   if (/supabase/i.test(about)) return CLIENT_POLICY;
   if ([follow.reach(ctx, [from, to]), ...layers].some(limits)) return 'it counts how often it is called, as a route that is open on purpose does';
@@ -425,5 +428,7 @@ export function run(root) {
     if (f.asks === 'maybe') byHand(said, 'it hands the request to a function in another file, which may ask who is calling');
     else if (FOR_VISITORS.test(words) || INTAKE.test(words)) byHand(said, 'its name says that a visitor with no account, or another service, is meant to call it');
   });
+  // What is left to a person may have been asked in a way that was not followed: a password, a signature.
+  for (const f of findings) if (f.kerckhoffs.byHand) f.message = f.message.replace(`with no authentication: ${NEVER_ASKS}`, 'and no check of who is calling was found on the way to it').replace('Anyone, signed in or not, can make this change. Refuse', 'If there is none, anyone can make this change: refuse');
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }
