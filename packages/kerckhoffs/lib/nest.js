@@ -25,6 +25,11 @@ const DEEP = 8;
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 const opens = (t) => t?.type === 'punct' && ['(', '[', '{'].includes(t.value);
 const idOf = (def) => `${def.ctx.file}:${def.range[0]}`;
+const backFrom = (tokens, i) => {
+  const chain = [];
+  for (let k = i; tokens[k]?.type === 'name'; k -= 2) { chain.unshift(tokens[k].value); if (!dot(tokens[k - 1])) break; }
+  return chain;
+};
 const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 
 // The decorators, classes and methods of a file.
@@ -204,36 +209,68 @@ class Nest {
     const marks = this.marksRead(ctx, can.body);
     const onSuper = own.some((t, k) => isName(t, 'super') && isName(own[k + 2], 'canActivate'));
     const refuses = bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => isName(t, 'throw'))) || !always;
-    // Who is calling: a session, or a token that is verified. The secret it is
-    // verified with is no sign that the guard asks for a shared key instead.
-    const person = said.some((w) => /^(?:session|currentUser|getSession|isAuthenticated|authenticate|passport)$/i.test(w) || /jwt|session|verify_?(?:async|token|access|id_?token)|(?:decode|validate|check|get)\w*(?:user|token)/i.test(w))
-      || bodies.some((b) => { const all = b.ctx.tokens.slice(b.range[0], b.range[1] + 1); return all.some((t, k) => isPunct(t, '!') && this.nameAt({ tokens: all }, k + 1).some((w) => /^(?:user|cookies?|payload)$/i.test(w))); });
+    // Who is calling: a session or a signed token, or no user and a refusal. The
+    // secret a token is verified with is no sign of a shared key, and what a
+    // helper is called (getToken, checkUser) is no sign of either.
+    const pieces = bodies.map((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1));
+    const SECRET = /secret|api_?-?key|shared_?key|(?:^|_)token$/i;
+    const shared = pieces.some((all) => all.some((t, k) => isName(t, 'timingSafeEqual') || t.type === 'punct' && ['===', '!==', '==', '!='].includes(t.value) && [this.nameAt({ tokens: all }, k + 1), backFrom(all, k - 1)].some((c) => c.length > 1 && (c.includes('env') || c[0] === 'this') && SECRET.test(c.at(-1)))));
+    const person = said.some((w) => /^(?:session|currentUser|getSession|isAuthenticated|authenticate|passport)$/i.test(w) || /jwt|session/i.test(w) || /^verify(?:Async|(?:Id|Access|User|Session|Auth)?Token)$/.test(w) && !shared)
+      || pieces.some((all) => all.some((t, k) => isPunct(t, '!') && this.nameAt({ tokens: all }, k + 1).some((w) => /^(?:user|cookies?|payload|userId)$/i.test(w))));
     // Asks for proof of something else than who it is: a person at a screen, a form of our own.
     const other = said.some((w) => /captcha|turnstile|csrf|xsrf/i.test(w));
     const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
     const key = said.some((w) => /secret|api_?-?key|shared_?key|_token$|token$|timingSafeEqual/i.test(w));
     const limits = said.some((w) => /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(w));
-    const is = onSuper && base ? base.is : !refuses || this.letsNobodyBy(ctx, can.body) ? 'other' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
+    const by = this.letsNobodyBy(ctx, can.body);
+    const is = onSuper && base ? base.is : !refuses || by === true ? 'other' : by === null ? 'unknown' : shared && !said.some((w) => /jwt|session/i.test(w)) ? 'key' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
     return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked };
   }
 
   // const token = req.cookies.token; if (!token) return true: whoever sends
-  // nothing goes by, and only a wrong token is refused.
+  // nothing goes by, and only a wrong token is refused. null where what is
+  // missing was not read, so it could be that.
   letsNobodyBy(ctx, [a, b]) {
     const { tokens } = ctx;
+    const SENT = /^(?:cookies?|headers?|authorization|session|signedCookies|query|body|user)$/;
+    // What each name here is made from: { from, to, whole: it is the request }.
+    const made = new Map();
     for (let i = a; i < b; i++) {
-      if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i + 2], '!') || tokens[i + 3]?.type !== 'name') continue;
+      if (!isName(tokens[i], ['const', 'let', 'var'])) continue;
+      const end = opens(tokens[i + 1]) ? closing(tokens, i + 1) : i + 1;
+      let eq = end + 1;
+      while (eq < b && !isPunct(tokens[eq], '=') && !isPunct(tokens[eq], ';')) eq++;
+      if (!isPunct(tokens[eq], '=')) continue;
+      let to = eq;
+      for (let d = 0; to < b && !(d === 0 && isPunct(tokens[to], ';')); to++) { if (opens(tokens[to])) d++; else if (tokens[to].type === 'punct' && [')', ']', '}'].includes(tokens[to].value)) d--; }
+      const whole = end === i + 1 && tokens.slice(eq, to).some((t) => isName(t, ['getRequest', 'switchToHttp', 'getArgByIndex'])) && !tokens.slice(eq, to).some((t) => t.type === 'name' && SENT.test(t.value));
+      for (let k = i + 1; k <= end; k++) if (tokens[k].type === 'name') made.set(tokens[k].value, { from: eq, to, whole });
+    }
+    const sent = (from, to, depth = 0) => tokens.slice(from, to).some((t, k, all) => {
+      if (t.type !== 'name') return false;
+      if (dot(all[k - 1])) return SENT.test(t.value);
+      const m = made.get(t.value);
+      return !!m && (m.whole || depth < DEEP && m.from !== from && sent(m.from, m.to, depth + 1));
+    });
+    let unsure = false;
+    for (let i = a; i < b; i++) {
+      if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(')) continue;
       const shut = closing(tokens, i + 1);
       const k = isPunct(tokens[shut + 1], '{') ? shut + 2 : shut + 1;
       if (!isName(tokens[k], 'return') || !isName(tokens[k + 1], 'true')) continue;
-      const held = tokens[i + 3].value;
-      const at = held === 'this' ? -1 : tokens.findIndex((t, q) => q > a && q < i && isName(t, held) && isName(tokens[q - 1], ['const', 'let', 'var']));
-      if (at < 0) continue;
-      let end = at;
-      while (end < i && !isPunct(tokens[end], ';')) end++;
-      if (tokens.slice(at, end).some((t) => isName(t, ['cookies', 'headers', 'authorization', 'session', 'signedCookies']))) return true;
+      for (let q = i + 2; q < shut; q++) {
+        if (!isPunct(tokens[q], '!')) continue;
+        const chain = this.nameAt(ctx, q + 1);
+        const m = made.get(chain[0]);
+        if (m?.whole && chain.length === 1 || chain[0] === 'this' && !isPunct(tokens[q + 2 * chain.length], '(')) continue;
+        const end = isPunct(tokens[q + 2 * chain.length], '(') ? closing(tokens, q + 2 * chain.length) : q + 2 * Math.max(chain.length, 1);
+        if (sent(q + 1, end + 1) || chain.slice(1).some((n) => SENT.test(n))) return true;
+        // A mark on the route, which marksRead() follows.
+        const from = m ?? { from: q + 1, to: end };
+        if (!tokens.slice(from.from, from.to + 1).some((t) => t.type === 'name' && /reflector/i.test(t.value))) unsure = true;
+      }
     }
-    return false;
+    return unsure ? null : false;
   }
 
   // The marks a guard looks for on a route: if (isPublic) return true lets
