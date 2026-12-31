@@ -27,7 +27,7 @@ import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, filters, judgeApps, opens, found, opaque, place, find } from '../lib/app/judge.js';
 import { routedByHost } from '../lib/app/hosts.js';
-import { alts, any, chain, keepEither, reaches, settled, shape, isStr, unfold } from '../lib/app/values.js';
+import { alts, any, chain, keepEither, reaches, seeks, settled, shape, isStr, unfold } from '../lib/app/values.js';
 import { specOf } from '../lib/app/known.js';
 import { apps } from '../lib/app/index.js';
 import { oneServer } from '../lib/app/left.js';
@@ -318,14 +318,17 @@ const namesElse = reaches((w) => ELSEWHERE.test(w.name ?? ''), opens);
 const hostRow = (v) => { const op = v?.k === 'x' && !!v.call && dataOp(v); return (!!op && !op.write || v?.name === 'get' && !!v.recv?.recv?.env) && [...(op ? filters(op) : []), ...(v.name === 'get' ? v.args ?? [] : [])].map(settled).filter(namesHost); };
 const asksRow = reaches((v) => (hostRow(v) || []).length > 0, opens);
 const ofTheirs = (v, near) => (hostRow(v) || []).some(near);
+const nearBy = (holds) => (q) => !!q && isSent(q) && !cutOff(q) && (partHost(q) || !namesElse(q)) && holds(q);
+const nearSent = nearBy(sendsIt);
+// Asked of every fact that two ways do not share, on every route.
+const asksTheirs = seeks((w) => ofTheirs(w, nearSent), opens, true);
 // Whether a fact holds the host of what about() names to one the app wrote.
 function holdsHost(f, about, edge = true) {
   if (f.is === 'host') return f.ways.every((w) => holdsHost(w.fact, about, edge));
   const onHost = namesHost;
-  const holds = about === sent ? sendsIt : (q) => !!find(q, about);
-  const near = (q) => !!q && isSent(q) && !cutOff(q) && (partHost(q) || !namesElse(q)) && holds(q);
+  const near = about === sent ? nearSent : nearBy((q) => !!find(q, about));
   const row = f.eq ? !f.t && f.eq.some((q) => q.k === 'c' && (q.v === null || q.v === undefined)) && f.eq.find((q) => q.k !== 'c') : f.t && f.v;
-  if (row && asksRow(row) && find(row, (w) => ofTheirs(w, near))) return true;
+  if (row && asksRow(row) && (about === sent ? asksTheirs(row) : find(row, (w) => ofTheirs(w, near)))) return true;
   const place = found(f);
   if (place?.recv) return !isSent(place.recv) && (place.args ?? []).some(near);
   if (f.eq) return f.t && [f.eq, [f.eq[1], f.eq[0]]].some(([p, q]) => near(p) && !PARTLY.test(p.name ?? '') && !isSent(q) && (edge || !find(q, (w) => ['url', 'host'].includes(w.src?.in))) && !(q.k === 'c' && !q.v) && (onHost(p) || p.k === 'x' && (!!p.src || !!p.url)));

@@ -58,7 +58,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { accesses, dataOp, judgeApps, opens, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
 import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
@@ -355,6 +355,7 @@ keepEither('csrf', (f) => (stops(f) ? { key: f.key, fact: f } : absent(f) ? { ke
 const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && e.name?.v?.toLowerCase?.() === name);
 const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some(namesSite) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && ![...a.facts].some(namesSite); }));
 const letsAny = (facts, trace) => facts.some((f) => f.is === 'cors' && f.reflects) || echoes(trace);
+const ofBody = reaches((w) => w.src?.in === 'body', opens);
 // The fact or the event that shows it, or null.
 function refusesOthers(facts, trace) {
   // An app that answers any site's preflight lets it add what header it likes,
@@ -364,7 +365,7 @@ function refusesOthers(facts, trace) {
   if (held) return held;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
-  const read = !open && trace.events.find((e) => find(e.v, (w) => w.src?.in === 'body' && trace.bodies?.has(w) && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
+  const read = !open && trace.events.find((e) => ofBody(e.v) && find(e.v, (w) => w.src?.in === 'body' && trace.bodies?.has(w) && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
   if (read) return read;
   // Fastify reads JSON and plain text unless it is given another parser, and
   // plain text has no fields: what another site sends leaves each one unset.

@@ -605,11 +605,13 @@ const bears = (body, row, depth = 0) => depth < 4 && alts(settled(body)).some(({
 // Each call some test of the route turns on. Kept, for it is asked of every call
 // after every query, and a route may make thousands of either.
 const askedOf = new WeakMap();
+// The routes of an app share the tests that stand before them all.
+const callsHeld = gathered((w, out) => { if (w.call) out.push(w); }, opens);
 function askedIn(trace) {
   if (askedOf.has(trace)) return askedOf.get(trace);
   const out = new Set();
   const been = new Set();
-  for (const q of trace.events) for (const f of q.facts) if (!been.has(f)) { been.add(f); for (const v of f.eq ?? [f.v]) if (v) find(v, (w) => { if (w.call) out.add(w); return false; }); }
+  for (const q of trace.events) for (const f of q.facts) if (!been.has(f)) { been.add(f); for (const v of f.eq ?? [f.v]) if (v) for (const w of callsHeld(v)) out.add(w); }
   askedOf.set(trace, out);
   return out;
 }
