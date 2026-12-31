@@ -251,4 +251,47 @@ describe('two accounts, where the app has no plain sign-up', () => {
     const one = await serve({ 'POST /api/user': () => ({ status: 200, json: { token: 'the-only-session-there-is' } }), 'GET /mine': mine(new Set(['the-only-session-there-is'])) });
     expect((await accounts({ url: one.url, dir, signUp: ['/api/user'], asks: ['/mine'] })).said).toMatchObject({ people: 1, probe: false });
   });
+
+  it('are not the first one, whom the app lets run the place, where it makes a third', async () => {
+    const on = new Set<string | undefined>();
+    let n = 0;
+    const strangers = (most: number) => ({
+      'POST /api/user': ({ body }: { body: Body }) => { if (Object.keys(body).length) return { status: 400 }; if (n >= most) return { status: 403 }; const t = `opens-the-door-${++n}`; on.add(t); return { status: 201, json: { role: n === 1 ? 'ADMIN' : 'USER', authToken: t } }; },
+      'GET /mine': mine(on),
+    });
+    const o = { dir, signUp: ['/api/user'], asks: ['/mine'] };
+    const got = await accounts({ url: (await serve(strangers(3))).url, ...o });
+    expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'sign-up', probe: true });
+    expect(got.two.map((t: { session: { bearer: string } }) => t.session.bearer)).toEqual(['opens-the-door-2', 'opens-the-door-3']);
+    n = 0;
+    expect((await accounts({ url: (await serve(strangers(2))).url, ...o })).said).toMatchObject({ people: 2, rights: ['a'] });
+
+    const users = new Map<string, unknown>();
+    const app = await serve({
+      'POST /register': ({ body }) => (users.set(String(body.email), body.password), { status: 201 }),
+      'POST /login': ({ body }) => (users.get(String(body.email)) === body.password && body.password ? (on.add(`s${body.email}`), { status: 200, cookie: `sid=s${body.email}`, json: { user: { isAdmin: [...users.keys()][0] === body.email } } }) : { status: 401 }),
+      'GET /mine': mine(on),
+    });
+    const two = await accounts({ url: app.url, ...DOORS, asks: ['/mine'] });
+    expect(two.said.rights).toBeUndefined();
+    expect(two.two.map((t: { p: { email: string } }) => t.p.email)).not.toContain([...users.keys()][0]);
+    expect(users.size).toBe(3);
+  });
+
+  it('are the seed’s where its addresses are in one file and the password in another, and no words are mixed otherwise', async () => {
+    writeFileSync(join(dir, 'users.ts'), "export const users = [{ email: 'admin@house.example', password: '' }, { email: 'one@house.example', password: '' }, { email: 'two@house.example', password: '' }];\n");
+    writeFileSync(join(dir, 'main.ts'), 'for (const u of users) u.password = await hashPassword("test1234");\n');
+    writeFileSync(join(dir, 'both.ts'), "const own = { email: 'own@house.example', password: 'own-word-1' };\n");
+    const tried: string[] = [];
+    const app = await serve({
+      'POST /login': ({ body }) => (body.email && tried.push(`${body.email} ${body.password}`), body.password === 'test1234' ? { status: 200, cookie: `sid=${body.email}` } : { status: 401 }),
+      'GET /mine': mine(new Set(['admin@house.example', 'one@house.example', 'two@house.example'])),
+    });
+    const o = { url: app.url, dir, signIn: ['/login'], asks: ['/mine'] };
+    expect((await accounts({ ...o, seeds: ['users.ts', 'main.ts'] })).said).toMatchObject({ people: 2, way: 'seed' });
+    expect(tried.join()).not.toContain('admin@');
+    tried.length = 0;
+    expect((await accounts({ ...o, seeds: ['users.ts', 'main.ts', 'both.ts'] })).said).toMatchObject({ people: 0 });
+    expect(new Set(tried)).toEqual(new Set(['own@house.example own-word-1']));
+  });
 });

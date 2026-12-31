@@ -406,4 +406,17 @@ describe('two people of the copy, where the app wants a mail answered', () => {
     const same = await app({ 'POST /auth/request-login-code': say, 'POST /auth/verify-login-code': (_b, { session }) => ({ status: 200, cookie: (one ||= session('all')) }) });
     expect((await with_(same.url, { codes })).said).toMatchObject({ people: 1 });
   }, 30_000);
+
+  it('are those of a plan too, where the code makes the place they come into', async () => {
+    const held = new Map<string, string>();
+    const a = await app({
+      'POST /auth/request-creation-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your code is ${c}`); return { status: 200, json: { ok: true } }; },
+      'POST /projects': (b) => (held.get(String(b.email)) === b.code && b.code && b.name ? { status: 201, json: { project: { slug: `of-${b.email as string}` }, token: `opens-only-${b.email as string}` } } : { status: 400 }),
+    });
+    const how = { signUp: { send: 'POST /auth/request-creation-code', json: { email: '{me.email}' } }, confirm: { send: 'POST /projects', json: { name: 'House', email: '{me.email}', code: '{me.code}' } } };
+    const who = await peopleOf(a.url, how, undefined, {}, mailbox(path, 1500));
+    expect(who.A.session.bearer).toBe(`opens-only-${who.A.is.email}`);
+    expect(who.B.session.bearer).toBe(`opens-only-${who.B.is.email}`);
+    expect(who.A.is.email).not.toBe(who.B.is.email);
+  }, 30_000);
 });

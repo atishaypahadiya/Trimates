@@ -20,7 +20,7 @@ type Way = (typeof WAYS)[number];
 const UP = /(?:^|[/_-])(?:sign-?up|register|registration|create-?account)(?:$|\/email$)/i;
 const USERS = /\/(?:users?|accounts?)$/i;
 const IN = /(?:^|[/_-])(?:log-?in|sign-?in|authenticate|sessions?|auth)(?:$|\/(?:email|password|credentials|local)$)/i;
-const NOT = /admin|staff|webhook|callback|refresh|reset|forgot|google|github|facebook|apple|magic|otp|invite|[:*]/i;
+const NOT = /admin|staff|checkout|payment|billing|stripe|subscri|webhook|callback|refresh|reset|forgot|google|github|facebook|apple|magic|otp|invite|[:*]/i;
 const MAKES = /\/(?:users?|accounts?|members?)(?:\/(?:create|new|add))?$/i;
 // A code or a link for a password forgotten, for a phone or for a second step is none of these.
 const OTHER_CODE = /passw|reset|forgot|recover|phone|sms|mobile|2fa|mfa|two-?factor|totp|invit|coupon|promo|discount|webhook|oauth|callback|admin|[:*]/i;

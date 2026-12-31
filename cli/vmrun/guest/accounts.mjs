@@ -183,6 +183,13 @@ export function tokenIn(json) {
   return undefined;
 }
 
+// Whether an answer says that this one runs the place: the first to sign up often does, and what they may do says
+// nothing of what a person may.
+export function ranks(json, depth = 0) {
+  if (!json || typeof json !== 'object' || depth > 3) return false;
+  return Object.entries(json).slice(0, 50).some(([k, v]) => (/^(?:user_?)?roles?$/i.test(k) ? /admin|owner|super|root/i.test(JSON.stringify(v ?? '')) : /^is_?(?:super_?(?:admin|user)|admin|owner)$/i.test(k) ? v === true : ranks(v, depth + 1)));
+}
+
 // Whether a route that turned a stranger away lets this session in. Not found, or a bad id, is past the door.
 async function opens(base, shut, session) {
   for (const path of shut) {
@@ -212,7 +219,7 @@ async function enter(base, paths, p, names, shut, went, origins) {
         if (!session || !(await opens(base, shut, session))) continue;
         // What a brief can say: every field one of the two, and the token at the top of the answer.
         const live = fixed && (session.cookie || token.field) ? { method: 'POST', path, body, ...(session.bearer ? { token: token.field } : {}) } : undefined;
-        return { session, live, username: valuesFor(whos[0], p)[0] };
+        return { session, live, username: valuesFor(whos[0], p)[0], rank: ranks(got.r.json) };
       }
       why = `signing in at ${path} answered ${got.r.status}, and what it gave opened no route that wants a sign-in`;
     }
@@ -236,7 +243,7 @@ async function byMail(base, box, take, p, shut, went, { origins, since, asked })
   const cookies = asked?.cookies ?? [];
   const tried = async (r) => {
     const all = [...new Map([...cookies, ...r.cookies].map((c) => [c.split('=')[0], c])).values()];
-    for (const session of [all.length ? { cookie: all.join('; ') } : undefined, ...tokensIn(r.json).map((t) => ({ bearer: t.value }))]) if (session && (await opens(base, shut, session))) return { session };
+    for (const session of [all.length ? { cookie: all.join('; ') } : undefined, ...tokensIn(r.json).map((t) => ({ bearer: t.value }))]) if (session && (await opens(base, shut, session))) return { session, rank: ranks(r.json) };
     return undefined;
   };
   let took = false;
@@ -270,30 +277,35 @@ async function byMail(base, box, take, p, shut, went, { origins, since, asked })
   return { took: took || r.status < 400, why: 'the link the app mailed gave no session' };
 }
 
+// Two of them, without the one that runs the place where there are enough.
+const plainFirst = (people) => (people.length > 2 ? [...people].sort((a, b) => Number(Boolean(a.rank)) - Number(Boolean(b.rank))).slice(0, 2) : people);
+
 // Where people are made, a stranger may be given a session with the account, and nothing to sign in with later.
 async function atOnce(base, path, shut) {
   const people = [];
   let field;
-  for (const which of ['a', 'b']) {
+  for (const which of ['a', 'b', 'c']) {
+    if (people.filter((q) => !q.rank).length === 2) break;
     const r = await send(base, { method: 'POST', path, body: {} });
-    if (!ok(r)) return undefined;
+    if (!ok(r)) break;
     for (const s of [r.cookies.length ? { session: { cookie: r.cookies.join('; ') } } : undefined, ...tokensIn(r.json).map((t) => ({ session: { bearer: t.value }, field: t.field }))]) {
       if (!s || (field && s.field !== field) || !(await opens(base, shut, s.session))) continue;
       // The same session twice is one person.
       if (people.some((q) => JSON.stringify(q.session) === JSON.stringify(s.session))) break;
       field ??= s.field;
-      people.push({ p: person(which), session: s.session, live: { method: 'POST', path, body: {}, ...(s.field ? { token: s.field } : {}) }, username: 'none', none: true });
+      people.push({ p: person(which), session: s.session, live: { method: 'POST', path, body: {}, ...(s.field ? { token: s.field } : {}) }, username: 'none', none: true, rank: ranks(r.json) });
       break;
     }
   }
-  return people.length ? people : undefined;
+  return people.length ? plainFirst(people) : undefined;
 }
 
 const EMAIL = /['"`]([\w.+-]{1,60}@[\w-]{1,60}(?:\.[\w-]{1,30}){1,3})['"`]/g;
 const PASSWORD = /(?:hash(?:Sync|Password)?\s*\(\s*|(?:password|senha|pwd|pass)\w*["'`]?\s*[:=]\s*(?:await\s+)?(?:[\w.]+\(\s*)?)['"`]([^'"`\s$]{3,72})['"`]/gi;
+const runs = (email) => /admin|root|owner/i.test(email.split('@')[0]);
 // The sign-ins a seed has written down, those that sound like an administrator's last.
 export function seeded(text) {
-  const emails = [...new Set([...text.matchAll(EMAIL)].map((m) => m[1]))].sort((a, b) => /admin|root|owner/i.test(a) - /admin|root|owner/i.test(b));
+  const emails = [...new Set([...text.matchAll(EMAIL)].map((m) => m[1]))].sort((a, b) => runs(a) - runs(b));
   const passwords = [...new Set([...text.matchAll(PASSWORD)].map((m) => m[1]))].filter((p) => !/@/.test(p));
   return emails.slice(0, 4).flatMap((email) => passwords.slice(0, 2).map((password) => ({ email, user: email, password })));
 }
@@ -412,7 +424,11 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       [found, way] = [t.got, 'sign-up'];
       another = async (p) => ((await fits(url, path, fields, p, { origins })).r?.status ? (await enter(url, signIn, p, fields, doors, went, origins)).session : undefined);
     }
-    if (found.length === 2) break;
+    if (found.length === 2) {
+      const c = person('c');
+      if (found.some((f) => f.rank) && (await fits(url, path, fields, c, { origins })).r?.status) found = plainFirst([...found, ...(await two([c], fields, path)).got]);
+      break;
+    }
     why ??= t.why ?? `signing up twice at ${path}: ${second.why}`;
   }
   if (mailed && found.length) {
@@ -432,13 +448,12 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     if (got.length > found.length) [found, way, another] = [got, 'mail', async (p) => (await coded(p)).session];
     else if (no) why = no;
   }
-  let rights;
   if (found.length < 2 && !signIn.length) {
     for (const path of signUp) {
       const got = await atOnce(url, path, doors);
       if (got && got.length > found.length) {
         [found, way] = [got, 'sign-up'];
-        another = async () => (await atOnce(url, path, doors))?.[0].session;
+        another = async () => (await atOnce(url, path, doors))?.at(-1).session;
       }
     }
   }
@@ -457,19 +472,23 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       another = async (p) => ((await fits(url, path, first.fields, p, o)).r?.status ? (await enter(url, signIn, p, first.fields, doors, went, origins)).session : undefined);
       break;
     }
-    if (!found.length) [found, way, rights] = [[{ p: chief, ...boss }], 'admin', ['a']];
+    if (!found.length) [found, way] = [[{ p: chief, ...boss, rank: true }], 'admin'];
   }
   if (found.length < 2) {
-    const written = seeds.filter((s) => !isAbsolute(s) && !s.split('/').includes('..')).flatMap((s) => {
+    const texts = seeds.filter((s) => !isAbsolute(s) && !s.split('/').includes('..')).flatMap((s) => {
       try {
-        return seeded(readFileSync(join(dir, s), 'utf8').slice(0, 200_000));
+        return [readFileSync(join(dir, s), 'utf8').slice(0, 200_000)];
       } catch {
         return [];
       }
     });
+    // The addresses may stand in one file and the password in the one that writes them down.
+    const apart = texts.flatMap(seeded);
+    const written = apart.length ? apart : seeded(texts.join('\n'));
     const t = await two(written.slice(0, MAX_SEED_TRIES), []);
     const each = t.got.filter((g, i) => t.got.findIndex((o) => o.p.email === g.p.email) === i);
-    if (each.length > found.length) [found, way, rights] = [each, 'seed', undefined];
+    for (const g of each) g.rank ||= runs(g.p.email);
+    if (each.length > found.length) [found, way] = [each, 'seed'];
   }
   if (!found.length) return { said: { ...out, why }, entered: [...went] };
   if (at !== undefined) await sleep(rest);
@@ -481,9 +500,10 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       if (!out.given.length && last.p.email !== last.username) out.given = give(db, last.p.email);
     } catch {}
   }
+  const rights = ['a', 'b'].filter((_, i) => found[i]?.rank);
   const live = found.length === 2 && found[0].live && found[1].live ? found[1].live : undefined;
   return {
-    said: { ...out, way, people: found.length, ...(rights ? { rights } : {}), probe: Boolean(live) },
+    said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live) },
     session: last.session,
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),

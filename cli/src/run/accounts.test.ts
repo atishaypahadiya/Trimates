@@ -43,6 +43,10 @@ describe('two people in the copy', () => {
     expect(accountsFor(['POST /user', 'GET /me'], [])).toMatchObject({ signUp: ['/user'], signIn: [] });
   });
 
+  it('take no route that pays for one that signs in, so an app that makes people at once is asked', () => {
+    expect(accountsFor(['POST /api/user', 'POST /api/subscription/stripe/checkout-session', 'GET /me'], [])).toMatchObject({ signUp: ['/api/user'], signIn: [] });
+    expect(accountsFor(['POST /register', 'POST /session', 'GET /me'], [])).toMatchObject({ signIn: ['/session'] });
+  });
   it('are looked for where the app mails a code, and not at one for a password, a phone or a second step', () => {
     const at = (posts: string[]) => accountsFor([...posts.map((p) => `POST ${p}`), 'GET /me'], [])?.codes;
     expect(at(['/api/auth/request-login-code', '/api/auth/verify-login-code'])).toEqual({ ask: ['/api/auth/request-login-code'], take: ['/api/auth/verify-login-code'] });
