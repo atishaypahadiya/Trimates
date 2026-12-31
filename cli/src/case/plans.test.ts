@@ -56,7 +56,7 @@ describe('the plans written after the grouping', () => {
   it('takes a plan for its problem, in words of the program, and says what is still open', async () => {
     let told = '';
     const r = await run(scripted((t) => (t.round === 0 ? plan({ problem: 2, parts: [PART], partly: 'whether it can be changed' }) : ((told ||= t.last), 'done'))));
-    expect(r.plans).toEqual([{ problem: 2, plan: { id: 'p2', claim: 'Problem 2', partly: 'whether it can be changed', parts: [PART] } }]);
+    expect(r.plans).toEqual([{ problem: 2, plan: { id: 'p2.1', claim: 'Problem 2', partly: 'whether it can be changed', parts: [PART] } }]);
     expect(told).toContain('Without a plan or a reason: 1, 3.');
     expect(JSON.parse(readFileSync(join(r.dir, 'plans.jsonl'), 'utf8'))).toEqual(r.plans[0]);
   });
@@ -74,6 +74,19 @@ describe('the plans written after the grouping', () => {
     expect(heard[4]).toContain('was refused 3 times');
     expect(r.plans).toEqual([]);
     expect(r.refused).toEqual([{ problem: 1, why: BAD }]);
+  });
+
+  it('takes a plan for each fault of a problem, and the fault no request can try beside them', async () => {
+    const wrong = { ...PART, steps: [{ id: 'a', by: 'nobody', send: 'GET /nowhere' }] };
+    const heard: string[] = [];
+    const r = await run(scripted((t) => (heard.push(t.last), t.round === 0
+      ? [{ name: 'plan', input: { plans: [{ problem: 2, fault: 1, claim: 'Anyone reads it.', parts: [PART] }, { problem: 2, fault: 2, claim: 'Anyone deletes it.', parts: [wrong] }], left: [{ problem: 2, fault: 3, claim: 'The page shows it twice.', why: 'only a page shows it' }, { problem: 1, why: 'only a build' }, { problem: 3, why: 'only a build' }], done: true } }]
+      : t.round === 1 ? plan({ problem: 2, fault: 2, claim: 'Anyone deletes it.', parts: [PART] }) : 'done')));
+    expect(heard[1]).toContain(`Problem 2, fault 2 refused: ${BAD}.`);
+    expect(heard[1]).toContain('Without a plan or a reason: 2.');
+    expect(r.plans.map((p) => [p.problem, p.plan.id, p.plan.claim])).toEqual([[2, 'p2.1', 'Anyone reads it.'], [2, 'p2.2', 'Anyone deletes it.']]);
+    expect(r.left[0]).toEqual({ problem: 2, claim: 'The page shows it twice.', why: 'only a page shows it' });
+    expect(r.refused).toEqual([]);
   });
 
   it('gives every plan the way in, also those written before it was right', async () => {

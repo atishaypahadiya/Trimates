@@ -315,7 +315,7 @@ describe('the smaller things on the screen', () => {
 describe('what came of the requests that were sent to a copy', () => {
   const list = [1, 2, 3, 4].map((n) => ({ ...problem(1, n), look: 1, n }));
   const groups = grouped([1, 2, 3, 4].map((n) => ({ notes: [n], harm: 'exposed' })), list);
-  const part = (state: 'held' | 'seen' | 'refuted' | 'none', said: string) => ({ state, said });
+  const part = (state: 'held' | 'shown' | 'seen' | 'refuted' | 'none', said: string) => ({ state, said });
   const told = (...tried: Tried[]) => looksText({ notes: list, groups, looks: [], tried });
   const order = (text: string) => [...text.matchAll(/^(Proved|Likely|Worth a look): Problem (\d)/gm)].map((m) => `${m[1]} ${m[2]}`);
 
@@ -337,6 +337,23 @@ describe('what came of the requests that were sent to a copy', () => {
     const text = told({ problem: 1, state: 'seen', parts: [part('seen', 'B read it'), part('refuted', 'B could not change it')] });
     expect(order(text)[0]).toBe('Likely 1');
     expect(text).toContain('it did not happen: B could not change it.');
+  });
+
+  it('calls a problem of several faults proved only when each was tried and held, and names each', () => {
+    const one = { problem: 2, claim: 'Anyone reads it.', state: 'held' as const, parts: [part('held', 'nobody read it')] };
+    const two = { problem: 2, claim: 'Anyone deletes it.', state: 'held' as const, parts: [part('held', 'nobody deleted it')] };
+    expect(order(told(one, two))[0]).toBe('Proved 2');
+    expect(told(one, two)).toContain('Tried on a running copy of the app: Anyone deletes it. What came of it: nobody deleted it.');
+    for (const other of [{ ...two, state: 'none' as const, parts: [] }, { ...two, state: 'shown' as const, parts: [part('shown', 'it went away')] }]) expect(order(told(one, other))[0]).toBe('Likely 2');
+    const text = looksText({ notes: list, groups, looks: [], tried: [one], untried: [{ problem: 2, claim: 'The page shows it twice.', why: 'only a page shows it' }] });
+    expect(order(text)[0]).toBe('Likely 2');
+    expect(text).toContain('Not tried: The page shows it twice (only a page shows it).');
+  });
+
+  it('puts a problem down only when every fault of it was refuted', () => {
+    const no = (claim: string) => ({ problem: 1, claim, state: 'refuted' as const, parts: [part('refuted', 'B was turned away')] });
+    expect(order(told(no('One.'), no('Two.')))[3]).toBe('Worth a look 1');
+    expect(order(told(no('One.'), { ...no('Two.'), state: 'none', parts: [part('none', 'it did not start')] }))[0]).toBe('Likely 1');
   });
 
   it('says of a plan without an answer only that there was none, and nothing beside the problem', () => {

@@ -42,10 +42,11 @@ export type Unread = { of: number; never: string[]; part: string[] };
 // tries: what the probe may have done about it. unseen: the routes on which it looked and saw nothing.
 export type Try = { rule: string; route: string };
 export type Problem = { notes: number[]; harm?: Harm; tries?: Try[]; unseen?: string[] };
-// What came of the plan for a problem, by the number of its group. partly: what the plan did not try.
-export type Tried = { problem: number; state: TriedState; parts: { state: TriedState; said: string }[]; partly?: string };
-export type TriedState = 'held' | 'seen' | 'refuted' | 'none';
-export type LooksReport = { notes: Note[]; groups: Problem[]; looks: ({ ended: Ended; tokens?: number } & Partial<Omit<Progress, 'ended'>>)[]; grouping?: Ended; unread?: Unread; noCopy?: string; tried?: Tried[] };
+// What came of the plan for one fault of a problem, by the number of its group. partly: what of it the plan did not try.
+// shown: it did happen on the copy, and whether it is meant is for the owner.
+export type Tried = { problem: number; claim?: string; state: TriedState; parts: { state: TriedState; said: string }[]; partly?: string };
+export type TriedState = 'held' | 'shown' | 'seen' | 'refuted' | 'none';
+export type LooksReport = { notes: Note[]; groups: Problem[]; looks: ({ ended: Ended; tokens?: number } & Partial<Omit<Progress, 'ended'>>)[]; grouping?: Ended; unread?: Unread; noCopy?: string; tried?: Tried[]; untried?: { problem: number; claim?: string; why: string }[] };
 
 // same: three looks with the same words. orders: each begins with other files. told: one after the other, each with the
 // notes so far.
@@ -340,6 +341,7 @@ const HARM_SAID: Record<Harm | 'none', [string, string]> = {
 
 const placesSaid = (where: readonly At[]) => [...new Set(where.map((w) => `${w.file}:${w.from}${w.to > w.from ? `-${w.to}` : ''}`))].join(', ') || 'no place was named';
 const STOPPED: Record<Exclude<Ended['why'], 'done' | 'error'>, string> = { tokens: 'at its token limit', minutes: 'at the time limit', rounds: 'at the limit on rounds', stopped: 'because the run was stopped' };
+const bare = (s: string) => s.replace(/\.$/, '');
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const far = (l: LooksReport['looks'][number]) => (l.turns === undefined ? '' : !l.turns ? ': it had not begun to read' : `: it had taken ${count(l.turns, 'turn')} and asked for ${count(l.files ?? 0, 'file')}`);
 const why = (e: Ended) => (e.why === 'error' ? `because of an error: ${e.error}` : e.why === 'done' ? '' : STOPPED[e.why]);
@@ -348,11 +350,13 @@ const why = (e: Ended) => (e.why === 'error' ? `because of an error: ${e.error}`
 export function looksText(r: LooksReport, kept?: string): string {
   const by = new Map(r.notes.map((x) => [x.n, x]));
   const problems = r.groups.map((g, i) => {
-    const tried = r.tried?.find((t) => t.problem === i + 1);
-    const parts = tried?.parts.filter((p) => p.state !== 'none') ?? [];
-    const held = tried?.state === 'held';
+    const tries = r.tried?.filter((t) => t.problem === i + 1) ?? [];
+    const parts = tries.flatMap((t) => t.parts.filter((p) => p.state !== 'none'));
+    const untried = tries.length ? (r.untried?.filter((u) => u.problem === i + 1) ?? []) : [];
+    const every = (state: TriedState) => tries.length > 0 && !untried.length && tries.every((t) => t.state === state);
+    const held = every('held');
     // The plan tried what it could think of, and the problem may be wider: it goes down, and stays.
-    const refuted = parts.length > 0 && parts.every((p) => p.state === 'refuted');
+    const refuted = every('refuted');
     const shown = g.notes.map((n) => by.get(n)!).filter((x) => !x.look);
     const looks = g.notes.map((n) => by.get(n)!).filter((x) => x.look);
     const all = looks.length ? looks : shown;
@@ -375,7 +379,11 @@ export function looksText(r: LooksReport, kept?: string): string {
         ...once(lead.wrong),
         ...once(lead.follows),
         ...shown.map((x) => `On a running copy of the app: ${told.has(x.wrong) ? 'seen' : `${x.wrong} Seen`}${x.on?.length ? ` on ${x.on.slice(0, SEEN_ON).join(', ')}` : ''}.`),
-        ...(parts.length ? [[...parts.map((p) => `Tried on a running copy of the app${p.state === 'refuted' ? ', and it did not happen' : ''}: ${p.said}.`), ...(tried?.partly ? [`Not tried: ${tried.partly.replace(/\.$/, '')}.`] : [])].join(' ')] : []),
+        ...tries.flatMap((t) => {
+          const came = t.parts.filter((p) => p.state !== 'none').map((p) => `Tried on a running copy of the app${p.state === 'refuted' ? ', and it did not happen' : ''}: ${tries.length > 1 && t.claim ? `${bare(t.claim)}. What came of it: ` : ''}${p.said}.`);
+          return came.length ? [[...came, ...(t.partly ? [`Not tried: ${bare(t.partly)}.`] : [])].join(' ')] : [];
+        }),
+        ...(parts.length ? untried.map((u) => `Not tried: ${bare(u.claim ?? 'another part of it')} (${bare(u.why)}).`) : []),
         ...(g.unseen ? [`The probe did not see it on ${g.unseen.slice(0, SEEN_ON).join(', ')} of a running copy. That alone does not refute it.`] : []),
         ...more.flatMap((x) => {
           const own = [...once(x.wrong), ...once(x.follows)];
@@ -395,7 +403,8 @@ export function looksText(r: LooksReport, kept?: string): string {
     return kept ? [`${head}, in full in ${kept}`, k.map((p) => p.short).join('\n')] : [head, ...k.map((p) => p.text)];
   })] : [];
   if (!out.length) out.push('Nothing was noted. That is not a promise that nothing is there.');
-  const silent = r.tried?.filter((t) => t.parts.every((p) => p.state === 'none')).length;
+  const answered = new Set(r.tried?.filter((t) => t.parts.some((p) => p.state !== 'none')).map((t) => t.problem));
+  const silent = new Set(r.tried?.map((t) => t.problem).filter((n) => !answered.has(n))).size;
   const ends = [
     ...(problems.length ? [`${problems.some((p) => p.proved) ? 'Proved means seen on a running copy of the app. ' : ''}${r.tried?.length ? 'Likely means read in the code; where it was also tried on a running copy, the problem says what came of it.' : 'Likely means read in the code, and not seen running.'}`] : []),
     ...(silent ? [`For ${count(silent, 'problem')} requests were sent to a running copy and gave no answer.`] : []),
