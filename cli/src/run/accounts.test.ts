@@ -43,6 +43,13 @@ describe('two people in the copy', () => {
     expect(accountsFor(['POST /user', 'GET /me'], [])).toMatchObject({ signUp: ['/user'], signIn: [] });
   });
 
+  it('are looked for where the app mails a code, and not at one for a password, a phone or a second step', () => {
+    const at = (posts: string[]) => accountsFor([...posts.map((p) => `POST ${p}`), 'GET /me'], [])?.codes;
+    expect(at(['/api/auth/request-login-code', '/api/auth/verify-login-code'])).toEqual({ ask: ['/api/auth/request-login-code'], take: ['/api/auth/verify-login-code'] });
+    expect(at(['/auth/magic-link', '/auth/magic-link/verify'])).toEqual({ ask: ['/auth/magic-link'], take: ['/auth/magic-link/verify'] });
+    expect(at(['/register', '/login', '/verify-email', '/resend-verification-email'])).toEqual({ ask: ['/resend-verification-email'], take: ['/verify-email'] });
+    for (const p of ['/auth/send-reset-link', '/auth/send-phone-code', '/auth/2fa/send-code', '/invites/send-link', '/orders/send-email/:id']) expect(at([p, '/register', '/login']), p).toBeUndefined();
+  });
   it('are given values of Trimates for the administrator the app makes, in place of any the project has', () => {
     const admin = { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' };
     const recipe: { env: Record<string, string>; shapes: Record<string, number>; start: string } = { env: { PORT: '1', ADMIN_EMAIL: 'root@house.test' }, shapes: { ADMIN_PASSWORD: 1, JWT_SECRET: 2 }, start: 'x' };
@@ -68,7 +75,7 @@ describe('two people in the copy', () => {
     const made = { people: 2, shut: 4, way: 'sign-up' as const, probe: true, given: ['notes'] };
     const row = (rule: string, route: string, outcome: string) => ({ rule, route, outcome });
     expect(accountsSaid(made, [row('object-ownership', 'GET /notes/:id', 'seen'), row('object-ownership', 'GET /letters/:id', 'not-seen'), row('nosniff', 'GET /', 'seen'), row('csrf', 'POST /x', 'skipped')])).toBe("signed in with two accounts made in the copy by the app's own sign-up. Tried with them: object-ownership seen on GET /notes/:id, not seen on GET /letters/:id");
-    expect(accountsSaid({ people: 0, shut: 4, probe: false, given: [], why: 'the app wants the account confirmed by a mail or a code first, and none reaches the VM' }, [])).toBe('nobody could sign in: the app wants the account confirmed by a mail or a code first, and none reaches the VM. 4 of the routes asked want a sign-in, and what is behind them was not tried');
+    expect(accountsSaid({ people: 0, shut: 4, probe: false, given: [], why: 'the app wants the account confirmed by a mail or a code first, and Trimates could not do that' }, [])).toBe('nobody could sign in: the app wants the account confirmed by a mail or a code first, and Trimates could not do that. 4 of the routes asked want a sign-in, and what is behind them was not tried');
     expect(accountsSaid({ ...made, probe: false }, [])).toContain('for counting rows only');
     expect(accountsSaid(undefined, [])).toContain('nobody signed in');
   });

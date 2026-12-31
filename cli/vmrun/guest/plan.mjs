@@ -1562,7 +1562,7 @@ export async function peopleOf(url, how, input, env = {}, mail = undefined) {
     }
   }
   if (!out.A && input) {
-    const got = await accounts({ url, dir: '/srv/app', ...input, env, origins: originsIn(url, env) });
+    const got = await accounts({ url, dir: '/srv/app', ...input, env, box: mail, origins: originsIn(url, env) });
     out.way = got.said.way;
     out.entered = got.entered;
     if (got.join) out.join = got.join;

@@ -219,7 +219,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
   const usual = proving.recipe ?? guessRecipe(folder, proving.start);
-  const forPlans = plans && recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans.plans);
+  const forPlans = plans && recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans.plans, Boolean(plans.accounts?.codes));
   if (forPlans?.why) return { error: `the app cannot be given the mail they need: ${forPlans.why}` };
   const before = forPlans?.recipe ?? usual;
   // Both the app and what signs in on it read these.

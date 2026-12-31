@@ -87,7 +87,7 @@ describe('two accounts made in the copy', () => {
 
   it('are none when the app wants something from outside, or something nobody can make up, and it says which', async () => {
     const mail = await app({ up: keep, in: () => ({ status: 403, json: { message: 'Please verify your email first' } }) });
-    expect((await accounts({ url: mail.url, ...DOORS })).said).toMatchObject({ people: 0, shut: 1, why: 'the app wants the account confirmed by a mail or a code first, and none reaches the VM' });
+    expect((await accounts({ url: mail.url, ...DOORS })).said).toMatchObject({ people: 0, shut: 1, why: 'the app wants the account confirmed by a mail or a code first, and Trimates could not do that' });
     const code = await app({ up: () => ({ status: 400, json: { message: ["body must have required property 'inviteCode'"] } }), in: check });
     expect((await accounts({ url: code.url, ...DOORS })).said).toMatchObject({ people: 0, why: 'signing up at /register: it wants inviteCode, which Trimates does not make up' });
     // A sign-in that says yes and opens nothing is no sign-in.
