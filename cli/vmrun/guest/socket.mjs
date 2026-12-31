@@ -10,6 +10,7 @@ const LIMITS = { sockets: 8, message: 1024 * 1024, messages: 2000, bytes: 8 * 10
 const TIMES = { openMs: 5000, ackMs: 5000, settleMs: 1000, hearMs: 5000 };
 const LOOPBACK = new Set(['127.0.0.1', '::1']);
 const OPEN = /^OPEN (\S+)$/;
+const SLASHES = '//';
 const EVENT = /^[A-Za-z][\w:./@-]{0,79}$/;
 // Socket.IO's own, which no app sends.
 const RESERVED = new Set(['connect', 'connect_error', 'disconnect', 'disconnecting', 'newListener', 'removeListener']);
@@ -176,7 +177,7 @@ export function checkSocketStep(s, before, kept, where, { no, only, plain, check
   const open = OPEN.exec(s.send);
   if (open) {
     if (['on', 'args', 'ack', 'json', 'text', 'broken'].some((k) => s[k] !== undefined)) no(`${where} opens a socket and says nothing yet`);
-    checkPath(open[1].replace(WORD, 'x'));
+    if (open[1] !== SLASHES) checkPath(open[1].replace(WORD, 'x'));
     if (/[?&](?:EIO|transport|sid)=/i.test(open[1])) no(`${where}: what Socket.IO itself asks for is added by the program`);
     if (s.signed !== undefined) { const f = before.find((x) => x.id === s.signed); if (s.by !== 'nobody' || f?.by !== 'nobody' || !f.send.startsWith('POST ')) no(`${where}: signed names an earlier sign-in, a POST by nobody, and the socket is by nobody too`); }
     if (s.io !== undefined) {
@@ -258,7 +259,7 @@ export function socketsOf(base, given, { fillText, fillValue, checkPath, no, max
       const path = OPEN.exec(step.send)?.[1];
       if (path) {
         const filled = fillText(path, words, encodeURIComponent);
-        checkPath(filled);
+        if (path !== SLASHES) checkPath(filled);
         all.get(step.id)?.end();
         if (all.size >= LIMITS.sockets && !all.has(step.id)) no('too many sockets');
         const { socket, status, to } = await openSocket(base, { path: filled, session, ...(step.io ? { io: { space: step.io.space, auth: step.io.auth && fillValue(step.io.auth, words) } } : {}) }, times);
@@ -308,7 +309,7 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
   };
   if (word !== 'mark') need(String(words.get(word) ?? '').length >= 6, 'what it is known by is too short to be told from another');
   await sleep(times.settleMs);
-  const ear = sockets.get(heard.id);
+  let ear = sockets.get(heard.id);
   const other = may && sockets.get(may.id);
   let anyone;
   const arrived = (s, from, w, named = true) => Boolean(s?.got.slice(from).some((m) => (!named || m.event === ask.event) && (w === word && word !== 'mark' ? leaf(m.args, words.get(w)) : JSON.stringify(m.args).includes(words.get(w)))));
@@ -401,7 +402,20 @@ export async function hears({ part, ask, by, go, need, went, words, sockets, cop
     if (await comes([w])) return { state: 'seen', facts: arrived(ear, 0, word) ? {} : { renamed: true } };
     need(!ear?.got.some((m) => JSON.stringify(m.args).includes(w.slice(0, 8))), 'a part of it arrived');
     const facts = gone();
-    if (heard.by !== 'nobody') need(await hearsOwn(), 'the listener did not hear of a thing of its own either');
+    if (heard.by !== 'nobody') {
+      const had = new Map(words);
+      need(await hearsOwn(), 'the listener did not hear of a thing of its own either');
+      // What it did for that, such as accepting the terms, may be all that it lacked.
+      for (const [k, v] of had) words.set(k, v);
+      if (word === 'mark') words.set('mark', newMark());
+      const r = await go(heard);
+      if (ok(r)) for (const s of part.steps) if (s.on === heard.id) await go(s);
+      await sleep(times.settleMs);
+      ear = sockets.get(heard.id);
+      const again = await act(does);
+      if (again.it) return { state: 'seen', facts: {} };
+      need(again.may, 'it did not arrive a second time at the one who may have it');
+    }
     return { state: 'refuted', facts };
   }
 

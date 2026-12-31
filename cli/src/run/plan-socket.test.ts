@@ -174,18 +174,19 @@ const OWNED = (() => {
   const into = (id: string, by: string) => sock(id, by, { io: { auth: { token: '{my.token}', room: '{room}' } } });
   return { ...HEARS, steps: [{ id: 'made', by: 'A', send: 'POST /rooms', json: {}, keep: { room: '/id' } }, into('mine', 'A'), into('ear', 'B'), { ...write, json: { text: '{mark}', room: '{room}' } }] };
 })();
-const owned = (how: 'silent' | 'refuses' | 'closes'): App => {
+const owned = (how: 'silent' | 'refuses' | 'closes' | 'terms'): App => {
   const of = new Map<string, string>();
+  const makers = new Set<string>();
   return {
     enter: (p) => {
       p.who = String(p.auth!.token);
       const room = String(p.auth!.room);
-      if (of.get(room) === p.who) p.rooms.add(room);
+      if (of.get(room) === p.who || (how === 'terms' && makers.has(p.who))) p.rooms.add(room);
       else if (how === 'closes') setTimeout(() => p.close(1008), 10);
       return how !== 'refuses' || p.rooms.size > 0;
     },
     http: ({ path, me, b, say, peers }) => {
-      if (path === '/rooms') { const id = `room-${of.size + 1}`; of.set(id, me!); return say(201, { id }); }
+      if (path === '/rooms') { const id = `room-${of.size + 1}`; of.set(id, me!); makers.add(me!); return say(201, { id }); }
       for (const p of peers) if (p.rooms.has(b.room)) p.emit('note:new', { text: b.text });
       return say(201);
     },
@@ -203,6 +204,8 @@ describe('what arrives at a socket', () => {
     expect(await tried(owned('silent'), OWNED)).toMatchObject({ state: 'refuted', facts: {} });
     expect(await tried(owned('refuses'), OWNED)).toMatchObject({ state: 'refuted', facts: { refused: true } });
     expect(await tried(owned('closes'), OWNED)).toMatchObject({ state: 'refuted', facts: { closed: true } });
+    // Whoever has done one thing in the app may listen to everybody's.
+    expect(await tried(owned('terms'), OWNED)).toMatchObject({ state: 'seen' });
   });
 
   it('is no answer where the listener hears of nothing of its own either, and may not have been let in at all yet', async () => {
@@ -326,7 +329,8 @@ describe('a message sent again and again', () => {
 describe('an odd message', () => {
   const says = (id: string, args: unknown[], ack = true) => ({ id, by: 'A', on: 's', send: 'EMIT join:order', args, ...(ack ? { ack: true } : {}) });
   const still = { id: 'still', by: 'nobody', send: 'GET /' };
-  const breaks = (ack = true) => ({ kind: 'breaks', steps: [sock('s', 'A'), says('plain', ['x'], ack), says('odd', [{ a: 1 }], ack), still], ask: { plain: 'plain', odd: 'odd', still: 'still' } });
+  const other = { ...says('other', ['x']), by: 'B', on: 'theirs' };
+  const breaks = (ack = true) => ({ kind: 'breaks', steps: [sock('s', 'A'), sock('theirs', 'B'), says('plain', ['x'], ack), says('odd', [{ a: 1 }], ack), other, still], ask: { plain: 'plain', odd: 'odd', still: 'still', other: 'other' } });
   const takes = (odd: (p: Peer, ack: (...a: unknown[]) => void, server: Server) => void, plain: unknown = { ok: true }): App => ({ on: (p, _e, args, ack, { server }) => (typeof args[0] === 'string' ? ack(plain) : odd(p, ack, server)) });
   const dies = takes((p, _a, server) => { server.close(); server.closeAllConnections(); for (const w of [p]) w.wire.destroy(); });
   it('is proof when it ends the app, answered or not', async () => {
@@ -340,6 +344,14 @@ describe('an odd message', () => {
     const seen = (a: App): App => ({ ...a, enter: (p) => void wires.add(p.wire) });
     expect(await tried(seen(back(9)), breaks(false), {}, [], 1500)).toMatchObject({ state: 'held', facts: { down: true, up: true } });
     expect(await tried(seen(back(1)), breaks(false), {}, [], 1500)).toMatchObject({ state: 'seen' });
+  });
+
+  it('is seen where others are no longer served, and no answer where nobody asked', async () => {
+    let dead = false;
+    const spoils: App = { on: (_p, _e, args, ack) => { dead ||= typeof args[0] !== 'string'; if (typeof args[0] !== 'string') ack({ error: 'no such column' }); else ack(dead ? { error: 'broken' } : { ok: true }); } };
+    expect(await tried(spoils, breaks())).toMatchObject({ state: 'seen', facts: { others: true } });
+    const { other: _, ...ask } = breaks().ask;
+    expect(await tried(takes((_p, ack) => ack({ error: 'bad order' })), { ...breaks(), ask })).toMatchObject({ state: 'none' });
   });
 
   it('refutes only when the app showed that it had read it', async () => {

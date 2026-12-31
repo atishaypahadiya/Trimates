@@ -102,6 +102,29 @@ async function tried(part: Part, holes?: Holes, copy = {}, who = {}): Promise<Se
   return (await runPlans([p], copyOf({ url: app.url, people: { ...people, ...who }, watchMs: 300, downMs: 300, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', ...copy })))[0].parts[0];
 }
 
+describe('an address written in an unusual way', () => {
+  it('two slashes alone may end an app that reads them as an address, and go to no other host', async () => {
+    const part = { kind: 'breaks', steps: [{ id: 'plain', by: 'nobody', send: 'GET /' }, { id: 'odd', by: 'nobody', send: 'GET //' }, { id: 'still', by: 'nobody', send: 'GET /' }], ask: { plain: 'plain', odd: 'odd', still: 'still' } };
+    expect(checkPlan(plan(part), ROUTES)).toBeUndefined();
+    const asked: string[] = [];
+    const run = async (falls: boolean) => {
+      const app = await listen((q, s) => { asked.push(`${q.headers.host} ${q.url}`); if (falls && q.url === '//') { app.server.close(); app.server.closeAllConnections(); return; } s.writeHead(q.url === '//' ? 404 : 200).end(); });
+      const [{ parts }] = await runPlans([plan(part)], copyOf({ url: app.url, people: {}, watchMs: 100, downMs: 100, procs: () => ['1:1'] }));
+      return [parts[0].state, app.url.slice(7)];
+    };
+    const [held, host] = await run(true);
+    expect(held).toBe('held');
+    expect(asked).toContain(`${host} //`);
+    expect((await run(false))[0]).toBe('refuted');
+  });
+
+  it('a letter may be encoded, for a guard that compares the address as it came, and nothing that leaves the route', () => {
+    const at = (send: string) => checkPlan(plan({ kind: 'shows', steps: [{ id: 'x', by: 'nobody', send, json: {} }], ask: { step: 'x', status: 401 } }), ROUTES);
+    expect(at('POST /%6eotes')).toBeUndefined();
+    for (const send of ['POST /notes%2f1', 'POST /%2e%2e/notes', 'POST /n%5cotes', 'POST /%6eope', 'POST /%256eotes']) expect(at(send), send).toEqual(expect.any(String));
+  });
+});
+
 describe('a claim that changes an account', () => {
   const by = (send: string, json?: object): Part => ({ kind: 'shows', steps: [{ id: 'x', by: 'A', send, ...(json ? { json } : {}) }], ask: { step: 'x', status: 500 } });
   it.each([
@@ -124,6 +147,8 @@ describe('a plan a model wrote', () => {
   it.each([
     ['another host', { send: 'GET http://example.com/me' }],
     ['a host after two slashes', { send: 'GET //example.com/me' }],
+    ['two slashes, but for the odd request that may end the app', { send: 'GET //' }],
+    ['two slashes and a question', { send: 'GET //?x=1' }],
     ['a file address', { send: 'GET file:///etc/passwd' }],
     ['a backslash', { send: 'GET /\\example.com' }],
     ['an address in the path', { send: 'GET /me?next=http://evil.com' }],

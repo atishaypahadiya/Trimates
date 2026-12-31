@@ -36,6 +36,8 @@ const loose = (text) => { try { return decodeURIComponent(text); } catch { retur
 const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const only = (o, keys, where) => { for (const k of Object.keys(o)) if (!keys.includes(k)) no(`${where} holds ${JSON.stringify(k.slice(0, 40))}, which no plan has`); };
 
+// Two slashes and nothing else name no host. Many an app ends on them, where it reads the address of a request.
+export const SLASHES = '//';
 // The path as it will be sent: before the words are filled, and again after.
 export function checkPath(path) {
   if (typeof path !== 'string' || path.length > 500 || !/^\/(?!\/)[\x21-\x7e]*$/.test(path)) no('a path starts with one slash and holds only plain characters');
@@ -67,8 +69,10 @@ function checkValue(v, kept, where, depth = 0) {
 }
 
 // A path of the plan against a route as the app writes it: /notes/:id, /notes/{id}, /notes/[id], /files/*.
+// An app decodes a letter in a path before it looks for the route, and what guards the route may not.
+const lettersOf = (path) => path.replace(/%([0-9a-f]{2})/gi, (all, h) => { const c = String.fromCharCode(Number.parseInt(h, 16)); return /[\w-]/.test(c) ? c : all; });
 const isRoute = (path, route) => {
-  const [p, r] = [path.split('?')[0], route].map((x) => x.replace(/(.)\/+$/, '$1').split('/'));
+  const [p, r] = [lettersOf(path.split('?')[0]), route].map((x) => x.replace(/(.)\/+$/, '$1').split('/'));
   for (const [i, seg] of r.entries()) {
     if (/^\*|^\[\.\.\.|^:\w+\*$/.test(seg)) return p.length >= i;
     if (p[i] === undefined || !(/^[:{[]/.test(seg) || seg === p[i])) return false;
@@ -106,7 +110,7 @@ function checkStep(s, kept, routes, where, before = []) {
   if (!WHO.has(s.by)) no(`${where} is sent by nobody, A, B or owner`);
   const m = SEND.exec(s.send ?? '');
   if (!m || !METHODS.has(m[1])) no(`${where} sends one of ${[...METHODS].join(', ')} and a path`);
-  checkPath(m[2].replace(LINK, '/x').replace(WORD, 'x'));
+  if (m[2] !== SLASHES || m[1] !== 'GET') checkPath(m[2].replace(LINK, '/x').replace(WORD, 'x'));
   checkText(m[2], kept, where);
   // A page or a file is asked for by a plain GET, whether or not a route of the code's says so.
   if (m[1] !== 'GET' && !routeOf(s.send, routes)) no(`${where} is sent to ${m[1]} ${m[2].slice(0, 80)}, which is none of the app's routes`);
@@ -134,7 +138,7 @@ const KINDS = {
   reaches: { steps: ['own', 'other'], may: ['line'] },
   tells: { steps: ['known', 'unknown', 'right'], may: [] },
   limit: { steps: ['wrong', 'right'], may: ['want', 'round', 'other'] },
-  breaks: { steps: ['plain', 'odd', 'still'], may: [] },
+  breaks: { steps: ['plain', 'odd', 'still'], may: ['other'] },
   shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern', 'status', 'header', 'page'] },
   keeps: { steps: ['read'], may: ['at', 'want', 'opens'] },
   ...RESTART_KINDS,
@@ -209,10 +213,14 @@ function checkPart(part, routes, kept0, where) {
     if (ask.want === 'round' && whose(by.get(ask.round)) !== whose(step('right'))) no(`${where}: round is for the same account as right`);
     if (same([step('wrong').send, step('wrong').json, step('wrong').form], [step('right').send, step('right').json, step('right').form])) no(`${where}: wrong and right are two requests`);
   }
+  const bare = (s) => /^(?:GET|OPEN) \/\/$/.test(s.send);
+  if (part.steps.some((s) => bare(s) && !(part.kind === 'breaks' && s === step('odd')))) no(`${where}: a path starts with one slash; two alone are for odd in breaks`);
   if (part.kind === 'breaks') {
     // An app may have a way to stop it that is meant for its owner.
-    if (step('plain').by !== step('odd').by || pathOf(step('plain')) !== pathOf(step('odd')) || step('plain').send.split(' ')[0] !== step('odd').send.split(' ')[0]) no(`${where}: plain and odd are one request by one sender, with another value`);
+    if (step('plain').by !== step('odd').by || (pathOf(step('plain')) !== pathOf(step('odd')) && !bare(step('odd'))) || step('plain').send.split(' ')[0] !== step('odd').send.split(' ')[0]) no(`${where}: plain and odd are one request by one sender, with another value`);
     if (onSocket(step('still')) || onForm(step('still')) || step('plain').on !== step('odd').on) no(`${where}: plain and odd are said on one socket, and still is a request`);
+    const other = by.get(ask.other);
+    if (ask.other !== undefined && (!other || !onSocket(step('odd')) || !/^(?:EMIT|MESSAGE)/.test(other.send) || other.on === step('odd').on)) no(`${where}: other is a message on another socket than odd, whose answer shows that the app still serves others`);
   }
   if (part.kind === 'hears') checkHears(part, kept, by, where, { no });
   if (part.kind === 'shows') {
@@ -316,7 +324,7 @@ const fillValue = (v, words) => {
 export function build(step, words, session) {
   const [, method, path] = SEND.exec(step.send);
   const filled = LINK.test(path) && words.has(path.slice(1, -1)) ? words.get(path.slice(1, -1)) : fillText(path, words, encodeURIComponent);
-  checkPath(filled);
+  if (path !== SLASHES) checkPath(filled);
   const files = Object.fromEntries(Object.entries(step.files ?? {}).map(([k, f]) => [k, makeFile(f, (w) => words.get(w))]));
   if (step.files && step.json === undefined) {
     const boundary = `----trimates${randomBytes(12).toString('hex')}`;
@@ -852,7 +860,7 @@ const JUDGE = {
   },
 
   async breaks({ part, step, go, need, prepare, words, copy }) {
-    const [plainOne, odd, still] = [step('plain'), step('odd'), step('still')];
+    const [plainOne, odd, still, other] = [step('plain'), step('odd'), step('still'), step('other')];
     await prepare();
     const watch = async (was, procs) => {
       let down = false;
@@ -866,12 +874,14 @@ const JUDGE = {
     // An ordinary one may end it as well, a moment later, as with a mail that finds no server here.
     const calm = await watch(...began);
     need(!calm.down && !calm.worker, 'the ordinary request ended it too');
+    const usually = other && (await go(other));
+    need(!other || usually.replied, 'the message on the other socket was not answered before');
     // A message need not be answered: that it was sent says nothing of whether it was read.
     const answered = (x) => (onSocket(odd) ? x.replied : x.status);
     // Another thing asked of the app altogether: it may be the one that is there to end it.
     const op = (s) => [s.json, s.form, s.args].flat().flatMap((v) => (v !== null && typeof v === 'object' ? ['op', 'type', 'event', 'action', 'cmd', 'command', 'method'].filter((k) => typeof v[k] === 'string').map((k) => `${k} ${v[k]}`) : []));
     const held = op(odd).every((x) => op(plainOne).includes(x)) ? 'held' : 'seen';
-    const own = uses(odd).has('mark') && !part.steps.some((s) => ![plainOne, odd, still].includes(s) && uses(s).has('mark'));
+    const own = uses(odd).has('mark') && !part.steps.some((s) => ![plainOne, odd, still, other].includes(s) && uses(s).has('mark'));
     const once = async () => {
       const before = await go(still);
       need(before.status && before.status < 500, 'the app did not answer before');
@@ -913,15 +923,22 @@ const JUDGE = {
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
     if (first.waited > 700) return { state: 'seen', facts: { ...facts, waited: first.waited } };
     if (r.status >= 500 || !r.status) return { state: 'seen', facts };
-    need(!stopped(r) && !turnedAway(r) && r.status !== 409, `the odd request was answered ${r.status}`);
+    need(!stopped(r) && (!turnedAway(r) || (r.status === 404 && odd.send === `GET ${SLASHES}`)) && r.status !== 409, `the odd request was answered ${r.status}`);
     need(answered(r), 'nothing showed that the app had read the odd message');
     if (onSocket(odd)) {
       need(told(r, words) !== told(usual, words), 'the app answered the odd message as it does an ordinary one, and may not have looked at it');
-      // Its pages may stand while what the sockets share is broken.
-      for (const s of part.steps) if (odd.on && (s.id === odd.on || (s.on === odd.on && s !== odd && s !== plainOne))) await go(s);
+      const anew = async (it) => { for (const s of part.steps) if (it.on && (s.id === it.on || (s.on === it.on && ![plainOne, odd, other].includes(s)))) await go(s); };
+      // Its pages may stand while what the sockets share is broken, and the ordinary message may mend it: so another asks first.
+      if (other) {
+        await anew(other);
+        const now = await go(other);
+        if (!now.replied || told(now, words) !== told(usually, words)) return { state: 'seen', facts: { ...facts, others: true } };
+      }
+      await anew(odd);
       if (own) words.set('mark', newMark());
       const again = await go(plainOne);
       need(Boolean(answered(again)) === Boolean(answered(usual)) && told(again, words) === told(usual, words), 'the ordinary message was not answered as before after it');
+      need(other, 'the app went on answering, and whether its sockets still serve others was not asked');
     }
     // One worker of many may have ended while the others answered.
     need(first.looked, `the odd request was answered ${r.status || 'by nothing'} and the app went on answering, but which of its processes ran could not be read`);
