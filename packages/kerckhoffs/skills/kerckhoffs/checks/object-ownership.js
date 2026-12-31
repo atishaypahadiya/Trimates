@@ -1346,7 +1346,7 @@ export function run(root) {
     report(r, { read: { field: id.src.path.at(-1), ...at }, verb, table: op.table, column: cols?.find((c) => OWNER.test(c)) }, e, [place(e), ...(at.line === e.line && at.file === e.file ? [] : [at])]);
     return true;
   }, null, REASONS));
-  findings.push(...untoldFindings(CHECK, meta, untold, 'reach a record by an id from the request, and read who is calling or ask for a role on the way: whether that holds the record to its owner was not followed to the end'));
+  findings.push(...untoldFindings(root, CHECK, meta, untold, 'reach a record by an id from the request, and read who is calling or ask for a role on the way: whether that holds the record to its owner was not followed to the end', 'it reaches a record by an id from the request, and whether what it reads of the caller holds the record to its owner was not followed to the end'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

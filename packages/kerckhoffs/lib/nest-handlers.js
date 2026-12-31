@@ -153,6 +153,11 @@ function requestIn(follow, ctx, i) {
   return fields;
 }
 
+const boundAgain = (tokens, open, end, name) => tokens.slice(open + 1, end).some((t, k, l) => isName(t, name) && !dot(l[k - 1]) && (isName(l[k - 1], ['const', 'let', 'var']) || isPunct(l[k + 1], '=') || isPunct(l[k + 1], '=>')));
+
+// { a: 1, b } as a map: a to its value's tokens, b to itself.
+const propsOf = (given) => new Map(parts(given, 0, given.length - 1).flatMap(([p, q]) => (given[p]?.type !== 'name' ? [] : isPunct(given[p + 1], ':') ? [[given[p].value, given.slice(p + 2, q + 1)]] : p === q ? [[given[p].value, [given[p]]]] : [])));
+
 function rewritten(tokens, from, to, names, req, fields = new Set()) {
   const out = [];
   const around = [];
@@ -271,11 +276,16 @@ export function stagesOf(follow, ctx, r) {
         const [x, y] = args[n];
         const given = tokens.slice(x, y + 1);
         while (isName(own[a], ['private', 'public', 'readonly'])) a++;
+        // { url } given { url: req.body.url }: each name is what was given for it, and is followed on under that.
+        const taken = isPunct(own[a], '{') && isPunct(given[0], '{') ? parts(own, a, closing(own, a)) : [];
+        if (taken.length && taken.every(([p, q]) => p === q && own[p].type === 'name' && !boundAgain(own, open, def.range[1], own[p].value))) {
+          const all = propsOf(given);
+          if (taken.every(([p]) => all.has(own[p].value))) { for (const [p] of taken) names.set(own[p].value, { tokens: all.get(own[p].value) }); return; }
+        }
         if (isPunct(own[a], '{')) { const like = own[a]; first.push(tok(like, 'name', 'const'), ...own.slice(a, closing(own, a) + 1), tok(like, 'punct', '='), ...given.map((t) => ({ ...t, line: like.line, column: like.column })), tok(like, 'punct', ';')); return; }
         if (own[a]?.type !== 'name') return;
-        const again = own.slice(open + 1, def.range[1]).some((t, k, l) => isName(t, own[a].value) && !dot(l[k - 1]) && (isName(l[k - 1], ['const', 'let', 'var']) || isPunct(l[k + 1], '=') || isPunct(l[k + 1], '=>')));
-        if (again) return;
-        const props = isPunct(given[0], '{') ? new Map(parts(given, 0, given.length - 1).flatMap(([p, q]) => (given[p]?.type !== 'name' ? [] : isPunct(given[p + 1], ':') ? [[given[p].value, given.slice(p + 2, q + 1)]] : p === q ? [[given[p].value, [given[p]]]] : []))) : null;
+        if (boundAgain(own, open, def.range[1], own[a].value)) return;
+        const props = isPunct(given[0], '{') ? propsOf(given) : null;
         names.set(own[a].value, { tokens: given, props });
       });
       const written = (size += args.reduce((n, [a, b]) => n + b - a, 0)) > MOST ? null : rewritten(own, open + 1, def.range[1] - 1, names, req, requestIn(follow, def.ctx, open));
@@ -306,8 +316,8 @@ export function nestLeft(root, project) {
   const { lost, gaps } = nestOf(root);
   const here = (x) => (projectOf(root, x.file) ?? '.') === project;
   const unmade = lost.filter(here);
-  left.push(...unmade, ...gaps.filter(here).map(({ file, line }) => ({ method: 'the routes of', path: 'an app', file, line })));
-  return { routes: rows.length + unmade.length, left };
+  left.push(...unmade);
+  return { routes: rows.length + unmade.length, left, gaps: gaps.filter(here) };
 }
 
 const ROLE = /staff|admin|role|permi|polic|owner|member|abilit|scope|access|only|can(?=[A-Z])/i;

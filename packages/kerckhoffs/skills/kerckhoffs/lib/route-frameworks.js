@@ -13,7 +13,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk } from './env.js';
-import { OUTPUT_DIRS } from './refs.js';
+import { OUTPUT_DIRS, projectOf } from './refs.js';
 import { decode } from './isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from './extension.js';
@@ -143,16 +143,17 @@ export function unreadFrameworks(root) {
   return out;
 }
 
-// One note for the NestJS routes, [{ r, file }], that a check gave up on.
-export function untoldFindings(check, meta, untold, why) {
-  if (!untold.length) return [];
-  return [finding({
+const told = (r, file, why) => ({ method: r.method, path: r.path, file, line: r.line, why });
+
+// One note a project for the NestJS routes, [{ r, file }], that a check gave up on. why, one: the reason, of all and of one.
+export function untoldFindings(root, check, meta, all, why, one) {
+  return [...Map.groupBy(all, ({ file }) => projectOf(root, file) ?? '.')].map(([project, untold]) => finding({
     specialist: 'kerckhoffs', check, severity: 'info', floor: 'security', detection: ['static'], rules: [meta.rule],
-    fingerprint: fingerprint(check, 'not-told', 'nestjs'),
+    fingerprint: fingerprint(check, 'not-told', project, 'nestjs'),
     message: `NestJS routes that ${check} did not judge: ${untold.length}. They ${why}: ${untold.slice(0, 3).map(({ r, file }) => `${r.method} ${r.path} (${file}:${r.line})`).join(', ')}${untold.length > 3 ? ` and ${untold.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
     where: { locations: untold.slice(0, 20).map(({ r, file }) => ({ file, line: r.line })) },
-    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: 'NestJS' } }, untold[0].file),
-  })];
+    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: 'NestJS', routes: untold.map(({ r, file }) => told(r, file, one)) } }, untold[0].file),
+  }));
 }
 
 // Info findings for one check: one per project and framework it does not
@@ -165,14 +166,15 @@ export function notReadFindings(root, check, meta, says) {
   return unreadFrameworks(root).flatMap((u) => {
     const locations = [{ file: u.file, line: u.line }];
     if (u.id === 'nestjs' && JUDGES_NEST.has(check)) {
-      const { routes, left } = nestLeft(root, u.project);
-      if (routes && !left.length) return [];
+      const { routes, left, gaps } = nestLeft(root, u.project);
+      if (routes && !left.length && !gaps.length) return [];
+      const where = u.project === '.' ? 'this project' : u.project;
       if (routes) return finding({
         specialist: 'kerckhoffs', check, severity: 'info',
         fingerprint: fingerprint(check, 'not-read', u.project, u.id),
-        message: `NestJS routes in ${u.project === '.' ? 'this project' : u.project} that were not read, or not all they are given: ${left.length}, beside ${routes} that were found: ${check} may not have judged ${says} for ${left.slice(0, 3).map((r) => `${r.method} ${r.path} (${r.file}:${r.line})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
-        floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations: [...left.slice(0, 20).map((r) => ({ file: r.file, line: r.line }))] },
-        extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
+        message: `${left.length ? `Of the ${routes} NestJS routes in ${where}, ${left.length} ${left.length === 1 ? 'was' : 'were'} not read whole, so ${check} may not have judged ${says} for ${left.slice(0, 3).map((r) => `${r.method} ${r.path} (${r.file}:${r.line})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}.` : ''}${gaps.length ? `${left.length ? ' ' : ''}NestJS in ${where}: ${gaps[0].why} (${gaps[0].file}:${gaps[0].line})${gaps.length > 1 ? `, and ${gaps.length - 1} more like it` : ''}.` : ''} Nothing here says they are safe: check them by hand.`,
+        floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations: [...left, ...gaps].slice(0, 20).map((r) => ({ file: r.file, line: r.line })) },
+        extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name, routes: left.map((r) => told(r, r.file, r.why ?? 'what it is given was not read whole')), ...(gaps.length ? { gaps: gaps.map(({ file, line, why }) => ({ file, line, why })) } : {}) } }, u.file),
       });
     }
     return finding({

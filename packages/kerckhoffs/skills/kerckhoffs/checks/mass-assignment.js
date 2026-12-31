@@ -411,7 +411,7 @@ export function run(root) {
   });
   const meta = { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether the request body is written whole', (r, unknown, on) => judge(r, on, push), null, REASONS));
-  findings.push(...untoldFindings(CHECK, meta, untold, 'hand the whole body to something whose code was not found'));
+  findings.push(...untoldFindings(root, CHECK, meta, untold, 'hand the whole body to something whose code was not found', 'it hands the whole body to something whose code was not found'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes write the request body whole'));
   return { findings, run: { notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

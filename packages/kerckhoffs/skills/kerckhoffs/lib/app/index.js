@@ -83,7 +83,8 @@ const isTest = (root, file) => TEST.test(file) && TEST.test(asDeployed(root, fil
 const NEST = /from\s*['"]@nestjs\//;
 const MAKES_APP = /import\s+(?!type\b)(?:\w+\b[^'";]*|\{[^}]*\b(?:fastify|Hono)\b[^}]*\}\s*)from\s*['"](?:fastify|hono)['"]|(?:require|import)\s*\(\s*['"](?:fastify|hono)['"]|\bFastify(?:Instance|Plugin)\w*/;
 const PLUGIN = /(?:from|require\s*\()\s*['"]@fastify\//;
-const ofNest = (text) => !MAKES_APP.test(text) && (NEST.test(text) || !PLUGIN.test(text));
+const ADDS = /\bfastify\s*\(|\bnew\s+Hono\b|\.\s*route\s*\(|\.\s*(?:get|post|put|patch|delete|all|head|options)\s*(?:<[^()]*>\s*)?\(\s*['"`]\//i;
+const ofNest = (text) => !MAKES_APP.test(text) && (NEST.test(text) || !PLUGIN.test(text)) || !ADDS.test(text);
 
 // Files that import one of the frameworks: [{ file, text, frameworks }].
 // A file is read whole only when its bytes hold a framework's name.

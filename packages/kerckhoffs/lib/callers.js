@@ -153,6 +153,12 @@ function firstHolding(ctx, from, w, test) {
   return { file: ctx.file, line: ctx.tokens[last].line };
 }
 
+const KEY = /^(?:\w*(?:token|password|secret|signature)|credential|assertion)$/i;
+function sentKey({ tokens }, from, to, req) {
+  for (let i = from; i <= to; i++) if (tokens[i].type === 'name' && KEY.test(tokens[i].value) && dot(tokens[i - 1]) && req && tokens.slice(Math.max(from, i - 6), i).some((t) => isName(t, req))) return tokens[i].value;
+  return null;
+}
+
 // The first thing tokens a..b do with a store, past asking who is calling.
 function workOf(follow, ctx, a, b) {
   const own = usesAt(ctx, [a, b])?.at ?? null;
@@ -296,6 +302,9 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const seen = closed === false ? placeOf(follow, own, from, w, h.fn.body.end, ctx, r, uses) : refusedAt(follow, own, from, w, to);
   if (seen) return answer({ says: 'checked', seen });
   if (guard) return answer(guard);
+  // Something it is sent may be what lets the caller in, and the refusal another's to throw.
+  const key = r.kind === 'nest' && closed === null ? sentKey(own, from, to, r.handler.req) : null;
+  if (key) return answer({ says: 'unsure', why: `it is sent ${/^[aeiou]/i.test(key) ? 'an' : 'a'} ${key}, and whether a wrong one is refused was not followed` });
   if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }

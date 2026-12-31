@@ -266,7 +266,7 @@ export function run(root) {
         const route = { file, line: r.line };
         const at = { file: best.as.f.file, line: node.loc.start.line };
         const f = made(r, file, [route, at], `${named(r)} (${file}:${r.line}) never asks who is calling: it hands ${linksOf(node).links.at(-1).name} a ${who.param} that is written in the code (${at.file}:${at.line}), and answers anyone with what that ${who.param} may see. Take the ${who.param} from the session, and refuse whoever has none.`);
-        findings.push(quiet.tell(closed || !signed ? byHand(f, closed ?? 'nothing in the project signs anyone in, so it may be a demonstration with one user') : f));
+        findings.push(quiet.tell(closed || !signed ? byHand(f, closed ?? 'no sign-in was found in the project, so it may be a demonstration with one user') : f));
         continue;
       }
       const { op, kinds, picked } = best;
@@ -280,7 +280,7 @@ export function run(root) {
         ?? (kinds.size === 1 && kinds.get('contact')?.every((c) => mayBeShown(c.table)) ? 'staff, members and profiles may be shown to everyone on purpose' : null)
         ?? (kinds.size === 1 && kinds.get('contact')?.every((c) => c.inside && !c.whole) && !holdsPeople(op.table) ? 'the columns were picked by name to go with something else, and may be meant to be seen, as the phone of a seller is' : null)
         ?? ([...kinds.values()].flat().some((c) => c.unclear) ? 'which columns come back is worked out as the code runs' : null)
-        ?? (!signed && !(picked.how === 'all' && !local() && (kinds.has('health') || kinds.has('identity') || kinds.get('contact')?.some((c) => ofSomeone(c.col.name)))) ? 'nothing in the project signs anyone in, so it may run where only its owner reaches it' : null);
+        ?? (!signed && !(picked.how === 'all' && !local() && (kinds.has('health') || kinds.has('identity') || kinds.get('contact')?.some((c) => ofSomeone(c.col.name)))) ? 'no sign-in was found in the project, so it may run where only its owner reaches it' : null);
       const said = [...kinds].map(([k, list]) => (k === 'accounts' ? `the login names and roles of accounts (${list.map((c) => `${c.table.name}.${c.col.name}`).join(', ')})` : `${WHAT[k]} (${[...new Set(list.map((c) => `${c.table.name}.${c.col.name}`))].slice(0, 5).join(', ')})`)).join(' and ');
       const route = { file, line: r.line };
       const at = { file: op.f.file, line: op.node.loc.start.line };
