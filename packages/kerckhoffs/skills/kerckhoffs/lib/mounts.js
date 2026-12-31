@@ -13,9 +13,11 @@ import { closing, isName, isPunct, parts } from './js.js';
 import { isRouterValue, madeBy } from './registers.js';
 import { authMiddleware, jsFiles } from './routes.js';
 import { currentScan } from './scope.js';
+import { Stranger } from './stranger.js';
 
 const DEEP = 8;
 const MOST = 60;
+const MUCH = 20_000;
 const WORK = 2000;
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 export const joined = (a, b) => (`${a}/${b}`.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') || '/');
@@ -176,7 +178,7 @@ class Mounts {
         if (!to) return;
         const under = (q) => q.paths.some((p) => u.paths.every((x) => p === '' || p === '/' || x === p || x.startsWith(p.endsWith('/') ? p : `${p}/`)));
         const before = [...uses.slice(0, n).filter((q) => q.on === u.on && !q.lost && under(q)), { ...u, args: u.args.slice(0, k), brings: u.brings.slice(0, k) }];
-        const asks = before.some((q) => q.args.some((p, j) => j >= q.first && !q.brings[j] && this.names(ctx, p).some(authMiddleware)));
+        const asks = before.some((q) => q.args.some((p, j) => j >= q.first && !q.brings[j] && this.asksThere(ctx, p)));
         this.found.push({ ctx, at: u.at, on: u.on, paths: u.lost ? null : u.paths, to, asks });
       }));
     }
@@ -197,9 +199,24 @@ class Mounts {
     return !!def && (!!def.ext || !!def.range && !['str', 'tpl'].includes(def.ctx.tokens[def.range[0]].type));
   }
 
+  // Whether what is put in front of a router asks for a sign-in: by its name,
+  // where its code does not say that it lets a stranger by.
+  asksThere(ctx, p) {
+    if (!this.names(ctx, p).some(authMiddleware)) return false;
+    const { tokens } = ctx;
+    const chain = [];
+    for (let k = p[0]; tokens[k]?.type === 'name' && k <= p[1]; k += 2) { chain.push(tokens[k].value); if (!isPunct(tokens[k + 1], '.')) break; }
+    if (/^(?:optional|maybe)|optional$/i.test(chain.at(-1) ?? '')) return false;
+    const def = chain.length && p[1] === p[0] + 2 * (chain.length - 1) ? this.follow.target(ctx, { chain }) : null;
+    this.stranger ??= new Stranger(this.follow, { keyOf: () => null, baseOf: () => null });
+    return !def?.range || def.cls || this.stranger.middleware(def).is !== 'in';
+  }
+
   // [{ path, asks }] for what is put on the router a name holds at token i,
   // or { why }.
   of(file, on, i, depth = 0, way = new Set()) {
+    if (!depth) this.left = MUCH;
+    if (this.left-- <= 0) return { why: 'it is mounted in more ways than were followed' };
     const ctx = this.follow.at(file);
     const id = `${file}:${on}:${i}`;
     if (!ctx || depth > DEEP || way.has(id)) return { why: 'the routers it stands in were not followed to an app' };
@@ -210,9 +227,13 @@ class Mounts {
     const mine = this.all.filter((m) => m.to.ctx.file === file && (m.to.name ? m.to.name === held : m.to.within[0] <= i && i <= m.to.within[1] && !this.given(ctx, on, i)));
     if (mine.length) {
       const out = [];
+      const done = new Set();
       let why = null;
       for (const m of mine) {
         if (!m.paths) { why = `the path it is mounted on at ${m.ctx.file}:${m.ctx.tokens[m.at].line} was not read`; continue; }
+        const same = `${m.ctx.file}:${m.on}:${m.paths}:${m.asks}`;
+        if (done.has(same) && !this.given(m.ctx, m.on, m.at)) continue;
+        done.add(same);
         const up = this.of(m.ctx.file, m.on, m.at, depth + 1, way);
         if (up.why) { why = up.why; continue; }
         for (const u of up) for (const p of m.paths) out.push({ path: joined(u.path, p), asks: u.asks || m.asks });

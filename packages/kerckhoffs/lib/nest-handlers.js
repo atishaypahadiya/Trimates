@@ -7,7 +7,7 @@
 
 import { closing, isName, isPunct, parts } from './js.js';
 import { isAside } from './aside.js';
-import { callsIn, expressionEnd, follower } from './follow.js';
+import { callsIn, expressionEnd, follower, underIf } from './follow.js';
 import { texts } from './mounts.js';
 import { nestOf } from './nest.js';
 import { projectOf } from './refs.js';
@@ -15,6 +15,8 @@ import { jsFiles } from './routes.js';
 
 const FROM_NEST = /^@nestjs\//;
 const SENT = { Body: 'body', Param: 'params', Query: 'query', Headers: 'headers', Session: 'session', UploadedFile: 'file', UploadedFiles: 'files', Ip: 'ip', HostParam: 'hosts' };
+// Tokens written out for one method, past which it is said to be unread.
+const MOST = 60_000;
 const PLAIN = /^[A-Za-z_$][\w$]*$/;
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 const tok = (like, type, value) => ({ ...like, type, value });
@@ -77,7 +79,8 @@ function givenTo(follow, ctx, [a, b]) {
     // createParamDecorator((field, context) => context...getRequest().user)
     if (def?.range && isName(def.ctx.tokens[def.range[0]], 'createParamDecorator')) {
       const all = def.ctx.tokens.slice(def.range[0], def.range[1] + 1);
-      from = all.some((t, i) => isName(t, 'user') && (dot(all[i - 1]) || isPunct(all[i - 1], '{'))) ? { chain: ['user', ...said] } : { unread: true };
+      // The user of a body or a header is whoever the sender says.
+      from = !all.some((t) => isName(t, Object.values(SENT)) && !isName(t, 'session')) && all.some((t, i) => isName(t, 'user') && (dot(all[i - 1]) || isPunct(all[i - 1], '{'))) ? { chain: ['user', ...said] } : { unread: true };
     } else from ??= { unread: true };
   }
   while (isName(tokens[k], ['private', 'public', 'readonly'])) k++;
@@ -117,7 +120,7 @@ function whitelists(follow, files, file) {
     if (makes) {
       made += makes;
       // Of two apps made in one file, which is given it is not told.
-      if (makes === 1 && calls.some((c) => c.name === 'useGlobalPipes' && parts(tokens, ...c.args).some(([a, b]) => {
+      if (makes === 1 && calls.some((c) => c.name === 'useGlobalPipes' && !underIf(tokens, c.at) && parts(tokens, ...c.args).some(([a, b]) => {
         if (a !== b) return cuts(tokens, a, b);
         const at = tokens.findIndex((t, i) => isName(t, tokens[a].value) && isName(tokens[i - 1], 'const') && isPunct(tokens[i + 1], '='));
         return at > 0 && cuts(tokens, at + 2, expressionEnd(tokens, at + 2));
@@ -154,6 +157,7 @@ function rewritten(tokens, from, to, names, req, fields = new Set()) {
   const out = [];
   const around = [];
   for (let i = from; i <= to; i++) {
+    if (out.length > MOST) return null;
     const t = tokens[i];
     if (opens(t)) around.push(t.value); else if (closes(t)) around.pop();
     if (fields.size && isName(t, 'this') && dot(tokens[i + 1]) && fields.has(tokens[i + 2]?.value)) { out.push(tok(t, 'name', req)); i += 2; continue; }
@@ -165,7 +169,7 @@ function rewritten(tokens, from, to, names, req, fields = new Set()) {
     if (as.tokens) {
       const prop = as.props && dot(tokens[i + 1]) ? as.props.get(tokens[i + 2]?.value) : undefined;
       // Where it was written says nothing here: it stands where it is used.
-      out.push(...(prop ?? as.tokens).map((x) => ({ ...x, line: t.line, column: t.column })));
+      for (const x of prop ?? as.tokens) out.push({ ...x, line: t.line, column: t.column });
       if (prop) i += 2;
       continue;
     }
@@ -216,7 +220,9 @@ export function readNest(root, file, tokens, files) {
         if (shaped && !fields) unread = true;
         names.set(g.name, { chain: g.chain, fields: fields?.size ? fields : null });
       }
-      const body = [...first, ...rewritten(tokens, from, to, names, req, requestIn(follow, own, m.at))];
+      const written = rewritten(tokens, from, to, names, req, requestIn(follow, own, m.at));
+      if (!written) unread = true;
+      const body = [...first, ...written ?? tokens.slice(from, to + 1)];
       const shift = body.length - (to - from + 1);
       toks = [...toks.slice(0, from), ...body, ...toks.slice(to + 1)];
       for (const r of routes) { r.call += shift; r.handler.from += shift; r.handler.to += shift; }
@@ -241,6 +247,7 @@ export function stagesOf(follow, ctx, r) {
   const out = [first];
   const { req } = r.handler;
   const seen = new Set();
+  let size = 0;
   const visit = (at, from, to, depth) => {
     const { tokens } = at.ctx;
     for (const c of callsIn(tokens, from, to)) {
@@ -271,7 +278,9 @@ export function stagesOf(follow, ctx, r) {
         const props = isPunct(given[0], '{') ? new Map(parts(given, 0, given.length - 1).flatMap(([p, q]) => (given[p]?.type !== 'name' ? [] : isPunct(given[p + 1], ':') ? [[given[p].value, given.slice(p + 2, q + 1)]] : p === q ? [[given[p].value, [given[p]]]] : []))) : null;
         names.set(own[a].value, { tokens: given, props });
       });
-      const body = [...first, ...rewritten(own, open + 1, def.range[1] - 1, names, req, requestIn(follow, def.ctx, open))];
+      const written = (size += args.reduce((n, [a, b]) => n + b - a, 0)) > MOST ? null : rewritten(own, open + 1, def.range[1] - 1, names, req, requestIn(follow, def.ctx, open));
+      if (!written || (size += written.length) > MOST) { out[0].r.handler = { ...out[0].r.handler, unread: true }; continue; }
+      const body = [...first, ...written];
       const all = [...own.slice(0, open + 1), ...body, ...own.slice(def.range[1])];
       const next = { ...def.ctx, tokens: all, had: new Map(), names: undefined, links: def.ctx.links, classes: undefined, mounted: undefined };
       const to = open + body.length;

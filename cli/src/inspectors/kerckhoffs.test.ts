@@ -54,6 +54,10 @@ describe('how many routes Kerckhoffs saw', () => {
     expect(seen({ routes: [] })).toBe(0);
     expect(seen({})).toBeUndefined();
   });
+  it('and those with no address to ask it at', () => {
+    const apart = (routesApart: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routes: [], routesApart } })) }).routesApart;
+    expect([apart(3), apart(0), apart('3'), apart(undefined)]).toEqual([3, undefined, undefined, undefined]);
+  });
   it('and how many it followed to the end, or nothing where the numbers cannot be so', () => {
     const followed = (routesFollowed: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routesFollowed } })) }).routesFollowed;
     expect(followed({ of: 9, toTheEnd: 7, withDoubt: 2 })).toEqual({ of: 9, toTheEnd: 7, withDoubt: 2 });

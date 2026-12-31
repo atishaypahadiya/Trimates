@@ -12,189 +12,24 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isAside } from './aside.js';
-import { callsIn, expressionEnd, follower } from './follow.js';
+import { callsIn, follower, underIf } from './follow.js';
 import { decode } from './isolate.js';
 import { closing, isName, isPunct, parts } from './js.js';
 import { joined, texts } from './mounts.js';
 import { jsFiles } from './routes.js';
 import { currentScan } from './scope.js';
+import { Stranger } from './stranger.js';
 
 const VERBS = { Get: 'GET', Post: 'POST', Put: 'PUT', Patch: 'PATCH', Delete: 'DELETE', Head: 'HEAD', Options: 'OPTIONS', All: 'ALL', Sse: 'GET' };
 const FROM_NEST = /^@nestjs\//;
 const DEEP = 8;
+const MANY = 2000;
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 const opens = (t) => t?.type === 'punct' && ['(', '[', '{'].includes(t.value);
 const idOf = (def) => `${def.ctx.file}:${def.range[0]}`;
-const backFrom = (tokens, i) => {
-  const chain = [];
-  for (let k = i; tokens[k]?.type === 'name'; k -= 2) { chain.unshift(tokens[k].value); if (!dot(tokens[k - 1])) break; }
-  return chain;
-};
-// Whether a name holds whoever is signed in: the request's own user, or one
-// that every value behind it traces back to a verified token or session. What
-// a header, the body or the address says is whoever the sender claims to be,
-// and a value that was not read here may be that, so neither counts.
-const REQUEST = /^(?:req|request)$/;
-const READS = /^(?:getSession|jwtVerify|verifyAsync|verify(?:Access|Id|Session|Jwt|JWT|Auth|Bearer)?Token|verify(?:Session|Jwt|JWT))$/;
-const JWT = /^(?:jwt|jose|jsonwebtoken|jwtService|tokenService|jwtVerifier)$/i;
-const sets = (t) => ['=', '??=', '||=', '&&='].some((p) => isPunct(t, p));
-const valuesOf = (all, name) => {
-  const out = [];
-  for (let k = 0; k < all.length; k++) {
-    if (isName(all[k], ['const', 'let', 'var'])) {
-      const end = opens(all[k + 1]) ? closing(all, k + 1) : k + 1;
-      if (!all.slice(k + 1, end + 1).some((t) => isName(t, name))) continue;
-      let eq = end + 1;
-      while (eq < all.length && !isPunct(all[eq], '=') && !isPunct(all[eq], ';') && all[eq].line === all[end].line) eq++;
-      // let user; holds nothing until something is put in it.
-      if (isPunct(all[eq], '=')) out.push(all.slice(eq + 1, expressionEnd(all, eq + 1) + 1));
-    } else if (isName(all[k], name) && !dot(all[k - 1]) && sets(all[k + 1]) && !isName(all[k - 1], ['const', 'let', 'var'])) out.push(all.slice(k + 2, expressionEnd(all, k + 2) + 1));
-  }
-  return out;
-};
-const traced = (all, value) => {
-  let v = value;
-  while (isName(v[0], 'await') || isPunct(v[0], '(') && closing(v, 0) === v.length - 1) v = isName(v[0], 'await') ? v.slice(1) : v.slice(1, -1);
-  const chain = [];
-  let k = 0;
-  for (; v[k]?.type === 'name'; k += 2) { chain.push(v[k].value); if (!dot(v[k + 1])) break; }
-  if (!chain.length) return false;
-  if (k >= v.length - 1) return isUser(all, chain) || valuesOf(all, chain[0]).length > 0 && heldBy(all, chain[0]);
-  if (!isPunct(v[k + 1], '(')) return false;
-  const last = chain.at(-1);
-  // What follows the call may take a part of its answer; an ?? or a catch may
-  // put something else in its place.
-  const end = closing(v, k + 1);
-  if (end < 0 || !v.slice(end + 1).every((t, i) => (i % 2 ? t.type === 'name' : dot(t)))) return false;
-  if (READS.test(last) || last === 'verify' && JWT.test(chain.at(-2) ?? '')) return true;
-  // A lookup, by nothing but what was traced.
-  if (end !== v.length - 1) return false;
-  const by = v.slice(k + 2, -1);
-  if (by.some((t) => isPunct(t, '=>') || isPunct(t, '...') || isName(t, 'function'))) return false;
-  const roots = by.flatMap((t, i) => (t.type === 'name' && !dot(by[i - 1]) && !isPunct(by[i + 1], ':') && !isName(t, ['true', 'false', 'null', 'undefined']) ? [i] : []));
-  return roots.length > 0 && roots.every((i) => { const c = [by[i].value]; for (let q = i + 1; dot(by[q]); q += 2) c.push(by[q + 1]?.value); return isUser(all, c) || heldBy(all, c[0]); });
-};
-// Each name is settled once, and one that is still being settled is not held:
-// names made from each other would otherwise be followed along every path.
-const HELD = new WeakMap();
-const heldBy = (all, name) => {
-  if (!HELD.has(all)) HELD.set(all, new Map());
-  const known = HELD.get(all);
-  if (!known.has(name)) {
-    known.set(name, false);
-    const values = valuesOf(all, name);
-    known.set(name, values.length > 0 && values.every((v) => traced(all, v)));
-  }
-  return known.get(name);
-};
-// Whether something else may stand where the value of tokens at..end was: an
-// ?? or || after it, the other side of a ?:, what a catch or a then gives
-// back, or the same for the name that keeps it.
-const NOTHING = (all, i) => isName(all[i], ['null', 'undefined', 'false']) && !dot(all[i + 1]);
-// token.name, where token = await this.keys.verifyApiToken(bearer): a second way
-// in beside the one that was traced, and one that verifies what it is sent.
-// request.user and request['user'] are one place: [its key, the token after it],
-// for the name or the bracket at i. The key is null where it is worked out.
-const placeAt = (all, i) => {
-  if (all[i]?.type === 'name' && dot(all[i - 1])) return [all[i].value, i + 1];
-  if (!isPunct(all[i], '[') || !(['name', 'str'].includes(all[i - 1]?.type) || isPunct(all[i - 1], ']') || isPunct(all[i - 1], ')') || isPunct(all[i - 1], '?.'))) return null;
-  const shut = closing(all, i);
-  return shut < 0 ? null : [shut === i + 2 && all[i + 1].type === 'str' ? all[i + 1].value : null, shut + 1, all.slice(i + 1, shut).map((t) => t.value).join(' ')];
-};
+const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 // What a decorator of the project's own gives @Throttle() was not worked out.
 const UNTOLD = { args: [] };
-const VERIFIES = /^verify(?:\w*(?:Token|Key|Session))?$/;
-const vouched = (all, v) => {
-  if (traced(all, v)) return true;
-  if (v[0]?.type !== 'name' || !v.every((t, i) => (i % 2 ? dot(t) : t.type === 'name'))) return false;
-  const values = valuesOf(all, v[0].value).filter((x) => !(x.length === 1 && NOTHING(x, 0)));
-  return values.length > 0 && values.every((x) => {
-    const open = x.findIndex((t) => isPunct(t, '('));
-    return open > 0 && isName(x[0], 'await') && closing(x, open) === x.length - 1 && VERIFIES.test(x[open - 1].value) && !/csrf|xsrf|captcha|otp|code|hook|hmac|signature/i.test(x.slice(1, open).map((t) => t.value).join(''));
-  });
-};
-const mayBeOther = (all, at, end, seen = new Set()) => {
-  let lo = at;
-  while (dot(all[lo - 1])) lo -= 2;
-  lo--;
-  let q = end + 1;
-  for (;;) {
-    if (isName(all[lo], 'await')) { lo--; continue; }
-    if (dot(all[q]) && all[q + 1]?.type === 'name') {
-      if (isPunct(all[q + 2], '(')) {
-        const shut = closing(all, q + 2);
-        if (shut < 0) return true;
-        if (!isName(all[q + 1], ['catch', 'then'])) return true;
-        const ways = parts(all, q + 2, shut).slice(isName(all[q + 1], 'then') ? 1 : 0);
-        // .catch(() => null) and .catch(() => { throw ... }) let nobody by.
-        if (ways.some(([a, b]) => { const k = all.findIndex((t, i) => i >= a && i <= b && isPunct(t, '=>')); return k < 0 || !NOTHING(all, k + 1) && !(isPunct(all[k + 1], '{') && !all.slice(k + 2, b).some((t, i, w) => isName(t, 'return') && !NOTHING(w, i + 1))); })) return true;
-        if (isName(all[q + 1], 'then')) return true;
-        q = shut + 1;
-      } else q += 2;
-      continue;
-    }
-    if (isPunct(all[q], '[') || isPunct(all[q], '?.') && isPunct(all[q + 1], '[')) { q = closing(all, isPunct(all[q], '[') ? q : q + 1) + 1; if (!q) return true; continue; }
-    if (isPunct(all[q], '!') && !isPunct(all[q + 1], '=')) { q++; continue; }
-    // !verify(token) || ... is a condition, and puts nothing in its place.
-    // With && beside it, the other condition alone may let somebody by.
-    if (isPunct(all[lo], '!')) {
-      lo--;
-      while (isPunct(all[lo], '(') && isPunct(all[q], ')') && all[lo - 1]?.type !== 'name') { lo--; q++; }
-      return isPunct(all[lo], '&&') || isPunct(all[q], '&&');
-    }
-    if (isPunct(all[lo], '(') && isPunct(all[q], ')') && (all[lo - 1]?.type !== 'name' || isName(all[lo - 1], ['await', 'return']))) { lo--; q++; continue; }
-    break;
-  }
-  if (['??', '||'].some((p) => isPunct(all[q], p))) return !NOTHING(all, q + 1);
-  if (isPunct(all[q], ':') && isPunct(all[lo], '?') && !NOTHING(all, q + 1)) return true;
-  if (isPunct(all[lo], ':') && !isPunct(all[q], ',') && !isPunct(all[q], '}')) { let k = lo; while (k > 0 && !isPunct(all[k], '?') && !isPunct(all[k], ';')) k--; if (isPunct(all[k], '?') && !NOTHING(all, k + 1)) return true; }
-  if (!isPunct(all[lo], '=')) return false;
-  // request.user = ..., or request[KEY] = ...: kept on the request, and read
-  // again where it is asked for.
-  const other = (from) => !vouched(all, all.slice(from, expressionEnd(all, from) + 1));
-  if (isPunct(all[lo - 1], ']') || dot(all[lo - 2])) {
-    let here = lo - 1;
-    if (isPunct(all[here], ']')) while (here > 0 && closing(all, here) !== lo - 1) here--;
-    const [key, , said] = placeAt(all, here) ?? [];
-    return all.some((t, i) => {
-      const at = i !== here && placeAt(all, i);
-      if (!at) return false;
-      const [k, next, as] = at;
-      // Under a key that is worked out, it may be the same place.
-      const same = k !== null && key !== null ? k === key : k === null && key === null && as === said;
-      if (sets(all[next])) return (same || k === null || key === null) && other(next + 1) && !(k !== null && key === null && !/^(?:user|auth|session|account|principal)$/i.test(k));
-      return same && (isPunct(all[next], '??') || isPunct(all[next], '||'));
-    });
-  }
-  // The name that keeps it: const user: User = ..., { user } = ..., user = ...
-  let k = lo - 1;
-  while (k > 0 && all[k].line >= all[lo].line - 6 && !isName(all[k], ['const', 'let', 'var']) && !isPunct(all[k], ';')) k--;
-  const [first] = isName(all[k], ['const', 'let', 'var']) ? [k + 1] : [lo - 1];
-  const names = opens(all[first]) ? parts(all, first, closing(all, first)).map(([, b]) => all[b]) : [all[first]];
-  if (names.some((n) => n?.type !== 'name')) return true;
-  return names.some(({ value: name }) => {
-    if (seen.has(name)) return false;
-    if (seen.size > 20) return true;
-    seen.add(name);
-    const values = valuesOf(all, name);
-    if (values.length > 1 && values.some((v) => !(v.length === 1 && NOTHING(v, 0)) && !traced(all, v))) return true;
-    return all.some((t, i) => isName(t, name) && i !== first && i !== lo - 1 && !dot(all[i - 1]) && !sets(all[i + 1]) && !isPunct(all[i + 1], ':') && mayBeOther(all, i, i, seen));
-  });
-};
-const CLAIMED = ['headers', 'header', 'query', 'body', 'params', 'cookies'];
-const isRequest = (all, name) => { const values = valuesOf(all, name); return values.length ? values.every((v) => v.length === 1 && REQUEST.test(v[0].value) || isPunct(v.at(-1), ')') && isPunct(v.at(-2), '(') && isName(v.at(-3), 'getRequest')) : REQUEST.test(name); };
-export const isUser = (all, chain) => {
-  const at = chain.findIndex((w) => /^(?:user|currentUser)$/i.test(w));
-  if (at < 0) return false;
-  if (at === 1) return isRequest(all, chain[0]) || heldBy(all, chain[0]);
-  if (at > 1) return false;
-  // const { user } = req, or of context.switchToHttp().getRequest().
-  const values = valuesOf(all, chain[0]);
-  const taken = all.some((t, k) => isName(t, ['const', 'let', 'var']) && isPunct(all[k + 1], '{') && parts(all, k + 1, closing(all, k + 1)).some(([a, b]) => a === b && isName(all[a], chain[0])));
-  if (taken && values.length === 1 && (values[0].length === 1 && isRequest(all, values[0][0].value) || isPunct(values[0].at(-1), ')') && isPunct(values[0].at(-2), '(') && isName(values[0].at(-3), 'getRequest'))) return true;
-  return heldBy(all, chain[0]);
-};
-const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 
 // The decorators, classes and methods of a file.
 function classesOf(follow, ctx) {
@@ -258,6 +93,7 @@ class Nest {
     this.root = root;
     this.follow = follower(root);
     this.guards = new Map();
+    this.stranger = new Stranger(this.follow, { keyOf: (ctx, range) => this.keyOf(ctx, range), baseOf: (cls) => { const of = this.classAt(cls); return of?.base ? { ...this.guard(of.ctx, [of.base, of.range[0] - 1]), cls: this.follow.target(of.ctx, { chain: this.nameAt(of.ctx, of.base) })?.cls ? this.follow.target(of.ctx, { chain: this.nameAt(of.ctx, of.base) }) : null } : null; } });
     this.gaps = [];
   }
 
@@ -274,9 +110,11 @@ class Nest {
 
   // The decorators a class or a method carries, the project's own taken
   // apart into the ones they put together: [{ name, ctx, args }].
-  marks(list, depth = 0) {
+  marks(list, depth = 0, within = null) {
     const out = [];
     for (const d of list) {
+      const left = within ?? { n: MANY };
+      if (left.n-- <= 0) { if (!left.said) this.gaps.push({ file: d.ctx.file, line: d.ctx.tokens[d.at].line, why: 'the decorators there were too many to read' }); left.said = true; break; }
       const def = d.chain.length ? this.follow.target(d.ctx, d) : null;
       if (def?.ext) { if (FROM_NEST.test(def.ext)) out.push({ name: def.name === '*' ? d.chain.at(-1) : def.name, ctx: d.ctx, args: d.args, at: d.at }); continue; }
       if (!def?.range || def.cls || depth > DEEP) continue;
@@ -296,7 +134,7 @@ class Nest {
         const to = this.follow.target(def.ctx, c);
         if (to?.ext ? FROM_NEST.test(to.ext) : to?.range && !to.cls && idOf(to) !== idOf(def)) inner.push({ ctx: home, chain: c.chain, args: parts(tokens, ...c.args), at: c.at });
       }
-      out.push(...this.marks(inner, depth + 1));
+      out.push(...this.marks(inner, depth + 1, left));
     }
     return out;
   }
@@ -319,8 +157,8 @@ class Nest {
   }
 
   // What a guard asks for: { is: 'caller', 'key' for a key that is shared, 'other'
-  // where it turns no stranger away for being one, or 'unknown', opened: keys
-  // that let a route past it, asked: keys it does nothing without, name }.
+  // where it turns no stranger away for being one, or 'unknown', at: the
+  // same for the marks a route carries, name }.
   guard(ctx, range, depth = 0) {
     const { tokens } = ctx;
     const given = ctx.bind?.get(tokens[range[0]].value);
@@ -330,7 +168,7 @@ class Nest {
     const chain = this.nameAt(ctx, a);
     const name = chain.join('.') || 'a guard written in place';
     const def = chain.length ? this.follow.target(ctx, { chain }) : null;
-    const plain = { name, opened: [], asked: [] };
+    const plain = { name };
     if (def?.ext === '@nestjs/passport') return { ...plain, is: range[1] > a && tokens.slice(a, range[1] + 1).some((t) => t.type === 'str' && ['anonymous', 'local'].includes(t.value)) ? 'other' : 'caller' };
     if (def?.ext === '@nestjs/throttler') return { ...plain, is: 'other', limit: 'sure' };
     if (!def?.range || depth > DEEP) return { ...plain, is: 'unknown' };
@@ -358,131 +196,25 @@ class Nest {
     }
     const { ctx } = cls;
     const base = cls.base ? this.guard(ctx, [cls.base, cls.range[0] - 1], depth + 1) : null;
-    const can = cls.methods.find((m) => m.name === 'canActivate');
-    const handle = cls.methods.find((m) => m.name === 'handleRequest');
-    const words = (from) => from.flatMap((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).flatMap((t) => (['name', 'str', 'num'].includes(t.type) ? [String(t.value)] : t.type === 'tpl' ? [t.value, ...t.holes.flat().map((h) => h.value)] : [])));
-    const throws = (range) => ctx.tokens.slice(range[0], range[1] + 1).some((t) => isName(t, 'throw'));
-    if (base && handle && !throws(handle.range)) return { is: 'other' };
-    if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked, limit: base.limit && cls.methods.length ? 'maybe' : base.limit } : { is: 'unknown' };
-    const bodies = this.follow.reach(ctx, can.range, def).bodies;
-    const said = words(bodies).filter((w) => typeof w === 'string');
-    const own = ctx.tokens.slice(can.body[0], can.body[1] + 1);
-    // It only ever says yes: a guard that reads who is calling, if anyone is.
-    const returns = own.map((t, k) => (isName(t, 'return') ? own[k + 1] : null)).filter(Boolean);
-    const always = !own.some((t) => isName(t, 'throw')) && returns.every((t) => isName(t, 'true')) && !bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => isName(t, 'throw')));
-    const marks = this.marksRead(ctx, can.body);
-    const onSuper = own.some((t, k) => isName(t, 'super') && isName(own[k + 2], 'canActivate'));
-    const refuses = bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => isName(t, 'throw'))) || !always;
-    // Who is calling: a session or a signed token, or no user and a refusal. The
-    // secret a token is verified with is no sign of a shared key, and what a
-    // helper is called (getToken, checkUser) is no sign of either.
-    const pieces = bodies.map((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1));
-    const SECRET = /secret|api_?-?key|shared_?key|(?:^|_)token$/i;
-    const shared = pieces.some((all) => all.some((t, k) => isName(t, 'timingSafeEqual') || t.type === 'punct' && ['===', '!==', '==', '!='].includes(t.value) && [this.nameAt({ tokens: all }, k + 1), backFrom(all, k - 1)].some((c) => c.length > 1 && (c.includes('env') || c[0] === 'this') && SECRET.test(c.at(-1)))));
-    // req.session, or a call on something that keeps sessions or reads tokens:
-    // the word in a header's name, or in a name of our own, says nothing.
-    const session = pieces.some((all) => all.some((t, k) => {
-      if (t.type !== 'name') return false;
-      if (/^session$/i.test(t.value) && dot(all[k - 1])) return isRequest(all, all[k - 2]?.value);
-      let q = k;
-      while (dot(all[q + 1]) && all[q + 2]?.type === 'name') q += 2;
-      return isPunct(all[q + 1], '(') && (/jwt|session/i.test(t.value) || /^(?:isAuthenticated|authenticate|passport)$/i.test(t.value));
-    }));
-    // auth.verify(req.cookies.sid): the cookie or the token itself is verified.
-    const verified = pieces.some((all) => all.some((t, k) => isName(t, 'verify') && isPunct(all[k + 1], '(') && !/csrf|xsrf|captcha|otp|code|key|secret|signature|hmac|hook/i.test(all[k - 2]?.value ?? '') && all.slice(k + 2, closing(all, k + 1)).some((x, i, w) => isName(x, ['cookies', 'authorization']) && dot(w[i - 1]))));
-    const person = session || !shared && (verified || said.some((w) => /^verify(?:Async|(?:Id|Access|User|Session|Auth)?Token)$/.test(w)))
-      || pieces.some((all) => all.some((t, k) => isPunct(t, '!') && isUser(all, this.nameAt({ tokens: all }, k + 1))));
-    // Asks for proof of something else than who it is: a person at a screen, a form of our own.
-    const other = said.some((w) => /captcha|turnstile|csrf|xsrf/i.test(w));
-    const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
-    const key = said.some((w) => /secret|api_?-?key|shared_?key|_token$|token$|timingSafeEqual/i.test(w));
-    const limits = said.some((w) => /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(w));
-    const replaced = pieces.some((all) => all.some((t, k) => t.type === 'name' && (READS.test(t.value) || t.value === 'verify') && isPunct(all[k + 1], '(') && mayBeOther(all, k, closing(all, k + 1))));
-    const by = replaced ? null : this.letsNobodyBy(ctx, can.body);
-    const is = onSuper && base ? base.is : !refuses || by === true ? 'other' : by === null ? 'unknown' : shared && !session ? 'key' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
-    return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked, limit: onSuper && base?.limit || (limits ? 'maybe' : undefined) };
-  }
-
-  // const token = req.cookies.token; if (!token) return true: whoever sends
-  // nothing goes by, and only a wrong token is refused. null where what is
-  // missing was not read, so it could be that.
-  letsNobodyBy(ctx, [a, b]) {
-    const { tokens } = ctx;
-    const SENT = /^(?:cookies?|headers?|authorization|session|signedCookies|query|body|user)$/;
-    // What each name here is made from: { from, to, whole: it is the request }.
-    const made = new Map();
-    for (let i = a; i < b; i++) {
-      if (!isName(tokens[i], ['const', 'let', 'var'])) continue;
-      const end = opens(tokens[i + 1]) ? closing(tokens, i + 1) : i + 1;
-      let eq = end + 1;
-      while (eq < b && !isPunct(tokens[eq], '=') && !isPunct(tokens[eq], ';')) eq++;
-      if (!isPunct(tokens[eq], '=')) continue;
-      let to = eq;
-      for (let d = 0; to < b && !(d === 0 && isPunct(tokens[to], ';')); to++) { if (opens(tokens[to])) d++; else if (tokens[to].type === 'punct' && [')', ']', '}'].includes(tokens[to].value)) d--; }
-      // context.switchToHttp().getRequest() itself, and nothing taken out of it.
-      const said = tokens.slice(eq + 1, to).filter((t) => t.type === 'name').map((t) => t.value);
-      const last = said.indexOf('getRequest');
-      const whole = end === i + 1 && last > 0 && !isPunct(tokens[to - 1], ']') && isPunct(tokens[to - 1], ')') && said[0] !== 'await' && said.slice(0, last).every((w) => w === 'switchToHttp' || w === said[0]) && !tokens.slice(eq + 1, to).some((t, k, all) => isPunct(t, '(') && isName(all[k + 1], said[0]));
-      for (let k = i + 1; k <= end; k++) if (tokens[k].type === 'name') made.set(tokens[k].value, { from: eq, to, whole });
-    }
-    const sent = (from, to, depth = 0) => tokens.slice(from, to).some((t, k, all) => {
-      if (t.type !== 'name') return false;
-      if (dot(all[k - 1])) return SENT.test(t.value) || t.value === 'getRequest';
-      const m = made.get(t.value);
-      return !!m && (m.whole || depth < DEEP && m.from !== from && sent(m.from, m.to, depth + 1));
-    });
-    let unsure = false;
-    for (let i = a; i < b; i++) {
-      if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(')) continue;
-      const shut = closing(tokens, i + 1);
-      const k = isPunct(tokens[shut + 1], '{') ? shut + 2 : shut + 1;
-      if (!isName(tokens[k], 'return') || !isName(tokens[k + 1], 'true')) continue;
-      // A mark on the route, which marksRead() follows.
-      const cond = tokens.slice(i + 2, shut);
-      const from = (name) => { const m = made.get(name); return m ? tokens.slice(m.from, m.to) : []; };
-      if ([...cond, ...cond.flatMap((t) => (t.type === 'name' ? from(t.value) : []))].some((t) => t.type === 'name' && /reflector/i.test(t.value))) continue;
-      const chain = this.nameAt(ctx, i + 2 + (isPunct(cond[0], '!') ? 1 : 0));
-      const alone = cond.length === 2 * chain.length - 1 + (isPunct(cond[0], '!') ? 1 : 0);
-      if (isPunct(cond[0], '!') && alone && chain.length === 1 && made.get(chain[0])?.whole) continue;
-      const missing = cond.some((t, k) => isPunct(t, '!') || t.type === 'punct' && ['==', '==='].includes(t.value) && (isName(cond[k + 1], ['null', 'undefined']) || cond[k + 1]?.type === 'str' && cond[k + 1].value === '' || cond[k + 1]?.type === 'num' && String(cond[k + 1].value) === '0'));
-      if (missing && sent(i + 2, shut)) return true;
-      // if (session) return true: the one it was looking for is there.
-      if (!missing && alone && (isUser(tokens.slice(a, b), chain) || from(chain[0]).some((t) => t.type === 'name' && /^(?:getSession|verify(?:Async|\w*Token))$/.test(t.value)))) continue;
-      unsure = true;
-    }
-    return unsure ? null : false;
-  }
-
-  // The marks a guard looks for on a route: if (isPublic) return true lets
-  // it past, if (!roles) return true leaves every route without one alone.
-  marksRead(ctx, [a, b]) {
-    const { tokens } = ctx;
-    const opened = [];
-    const asked = [];
-    const yes = (i) => { let k = i; if (isPunct(tokens[k], '{')) k++; return isName(tokens[k], 'return') && isName(tokens[k + 1], 'true'); };
-    for (const c of callsIn(tokens, a, b)) {
-      if (!/^get(?:AllAndOverride|AllAndMerge|All)?$/.test(c.name) || !c.chain.some((n) => /reflector/i.test(n ?? ''))) continue;
-      const [first] = parts(tokens, ...c.args);
-      const key = first ? this.keyOf(ctx, first) : null;
-      if (!key) continue;
-      let start = c.start;
-      if (isName(tokens[start - 1], 'await')) start--;
-      // if (this.reflector.get(KEY, ...)) return true
-      if (isPunct(tokens[start - 1], '(') && isName(tokens[start - 2], 'if')) { if (yes(closing(tokens, start - 1) + 1)) opened.push(key); continue; }
-      if (isPunct(tokens[start - 1], '!') && isPunct(tokens[start - 2], '(') && isName(tokens[start - 3], 'if')) { if (yes(closing(tokens, start - 2) + 1)) asked.push(key); continue; }
-      if (!isPunct(tokens[start - 1], '=')) continue;
-      let n = start - 2;
-      if (tokens[n]?.type !== 'name') continue;
-      while (n > a && !isName(tokens[n - 1], ['const', 'let', 'var']) && n > start - 12) n--;
-      const held = tokens[n].value;
-      for (let k = c.args[1]; k < b; k++) {
-        if (!isName(tokens[k], 'if') || !isPunct(tokens[k + 1], '(')) continue;
-        const shut = closing(tokens, k + 1);
-        if (!yes(shut + 1)) continue;
-        for (let q = k + 2; q < shut; q++) if (isName(tokens[q], held) && !dot(tokens[q - 1])) { (isPunct(tokens[q - 1], '!') && !isPunct(tokens[q - 2], '!') ? asked : opened).push(key); break; }
+    const said = this.follow.reach(ctx, cls.range, def).bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => ['name', 'str', 'num'].includes(t.type) && /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(t.value)));
+    // What a stranger meets there, for the marks a route carries.
+    const met = new Map();
+    let seen = new Set();
+    const at = (keys) => {
+      const on = [...seen].filter((k) => keys.has(k)).sort();
+      const id = on.join('\0');
+      if (!met.has(id)) {
+        const got = this.stranger.guard(cls, new Set(on));
+        met.set(id, got);
+        // A mark that is only looked for once another one was found.
+        const more = [...got.seen].some((k) => !seen.has(k));
+        seen = new Set([...seen, ...got.seen]);
+        if (more) return at(keys);
       }
-    }
-    return { opened, asked };
+      const { is, by } = met.get(id);
+      return { is: is === 'in' || is === 'unsure' && said && !by.size ? 'other' : is === 'unsure' ? 'unknown' : by.has('person') ? 'caller' : by.has('key') ? 'key' : 'unknown', stands: is !== 'in' || !seen.size };
+    };
+    return { is: at(new Set()).is, at, limit: base?.limit && (cls.methods.length ? 'maybe' : base.limit) || (said ? 'maybe' : undefined) };
   }
 
   // The part an object literal gives a name, as a range, or null.
@@ -539,7 +271,7 @@ class Nest {
       const ranges = [];
       const module = this.isMarked(cls, 'Module');
       if (module?.args[0]) ranges.push(module.args[0]);
-      for (const m of cls.methods) if (m.fixed) ranges.push(m.body); else if (m.name === 'configure') out.middleware.push({ ctx, range: m.body });
+      for (const m of cls.methods) if (m.fixed) { if (this.calledOn(cls, m)) ranges.push(m.body); } else if (m.name === 'configure') out.middleware.push({ ctx, range: m.body });
       for (const range of ranges) {
         for (const c of this.named(ctx, range, new Set())) {
           if (this.isMarked(c, 'Module')) queue.push(c);
@@ -550,13 +282,24 @@ class Nest {
             let q = k;
             for (let d = 0; q > range[0]; q--) { if (isPunct(ctx.tokens[q], '}')) d++; else if (isPunct(ctx.tokens[q], '{') && d-- === 0) break; }
             const use = this.part(ctx, [q], 'useClass') ?? this.part(ctx, [q], 'useExisting') ?? this.part(ctx, [q], 'useValue');
-            out.guards.push(use ? this.guard(ctx, use) : { name: `the guard given at ${whereOf(ctx, k)}`, is: 'unknown', opened: [], asked: [] });
+            out.guards.push(use ? this.guard(ctx, use) : { name: `the guard given at ${whereOf(ctx, k)}`, is: 'unknown' });
           }
           if (isName(ctx.tokens[k], 'RouterModule') && isName(ctx.tokens[k + 2], ['register', 'forRoutes']) && isPunct(ctx.tokens[k + 3], '(')) this.placed(ctx, k + 4, '', out.paths);
         }
       }
     }
     return out;
+  }
+
+  // A static method that nothing calls lists nothing: static forTest() {...}.
+  calledOn({ name }, m) {
+    const asked = (this.asked ??= new Map());
+    const key = `${name}.${m.name}`;
+    if (!asked.has(key)) asked.set(key, !name || jsFiles(this.root).some((file) => {
+      const { tokens } = (!isAside(file) && this.follow.at(file)) || { tokens: [] };
+      return tokens.some((t, i) => isName(t, m.name) && dot(tokens[i - 1]) && isName(tokens[i - 2], [name, 'this', 'super']));
+    }));
+    return asked.get(key);
   }
 
   // RouterModule.register([{ path, module, children }]).
@@ -590,16 +333,32 @@ class Nest {
         if (c.name !== 'create' || c.chain.at(-2) !== 'NestFactory') continue;
         const [first] = parts(tokens, ...c.args);
         if (!first) continue;
-        const setup = [{ ctx, range: [0, tokens.length - 1] }];
+        const setup = this.setsUp(ctx, c, tokens);
+        const listens = /\.\s*listen\s*\(/.test(text);
         const direct = this.moduleAt(ctx, first);
-        if (direct) { out.push({ file, module: direct, setup }); continue; }
+        if (direct) { out.push({ file, module: direct, setup, listens }); continue; }
         // createApp(module, configure): the module is what each caller gives.
         const from = this.callers(ctx, c.at, first);
-        for (const f of from) out.push({ file: f.ctx.file, module: f.module, setup: [...setup, { ctx: f.ctx, range: [0, f.ctx.tokens.length - 1] }] });
+        for (const f of from) out.push({ file: f.ctx.file, module: f.module, setup: [...setup, { ctx: f.ctx, range: [0, f.ctx.tokens.length - 1] }], listens: listens || /\.\s*listen\s*\(/.test(f.ctx.text) });
         if (!from.length) this.gaps.push({ file, line: tokens[c.at].line, why: 'the module this app is made from was not found' });
       }
     }
     return out;
+  }
+
+  // The code that sets up the app made at a call: the whole file, or where it
+  // makes several, the calls on this one or that are given it.
+  setsUp(ctx, c, tokens) {
+    const nameOf = (x) => { let k = x.start - 1; while (isName(tokens[k], 'await') || isPunct(tokens[k], '(')) k--; if (!isPunct(tokens[k], '=')) return null; for (k--; k > 0 && !isName(tokens[k - 1], ['const', 'let', 'var']) && !isPunct(tokens[k], ';') && !isPunct(tokens[k], '{'); k--); return tokens[k]?.type === 'name' ? tokens[k].value : null; };
+    const calls = callsIn(tokens, 0, tokens.length - 1);
+    const made = calls.filter((x) => x.name === 'create' && x.chain.at(-2) === 'NestFactory');
+    const name = nameOf(c);
+    if (made.length < 2 || !name) return [{ ctx, range: [0, tokens.length - 1] }];
+    // Two functions may each make one and call it app.
+    this.follow.define(ctx, '');
+    const [around] = [...ctx.names.values()].filter((d) => d.range[0] < c.at && c.at < d.range[1]).sort((x, y) => y.range[0] - x.range[0]);
+    const [a, b] = made.filter((x) => nameOf(x) === name).length > 1 && around ? around.range : [0, tokens.length - 1];
+    return calls.filter((x) => a <= x.at && x.at <= b && (x.chain[0] === name || parts(tokens, ...x.args).some(([p, q]) => p === q && isName(tokens[p], name)))).map((x) => ({ ctx, range: [x.start, x.args[1]] }));
   }
 
   moduleAt(ctx, range) {
@@ -641,10 +400,13 @@ class Nest {
       const { tokens } = ctx;
       for (const c of callsIn(tokens, ...range)) {
         const id = whereOf(ctx, c.at) + tokens[c.at].column;
-        if (!['setGlobalPrefix', 'enableVersioning', 'useGlobalGuards'].includes(c.name) || seen.has(id)) continue;
+        if (!['setGlobalPrefix', 'enableVersioning', 'useGlobalGuards', 'use'].includes(c.name) || seen.has(id)) continue;
         seen.add(id);
         const args = parts(tokens, ...c.args);
-        if (c.name === 'useGlobalGuards') out.guards.push(...args.map((a) => this.guard(ctx, a)));
+        // One set only in some cases is not said to stand there.
+        const set = (g) => out.guards.push(underIf(tokens, c.at) && g.is !== 'other' ? { name: `${g.name}, set under a condition`, is: 'unknown' } : g);
+        if (c.name === 'useGlobalGuards') args.map((a) => this.guard(ctx, a)).forEach(set);
+        else if (c.name === 'use') { for (const a of args) { const met = this.layer(ctx, a); if (met) set({ name: this.nameAt(ctx, a[0]).join('.'), is: met.is === 'out' ? 'caller' : 'unknown' }); else if (tokens[a[0]].type === 'str') break; } }
         else if (c.name === 'setGlobalPrefix') {
           out.prefix = args[0] ? this.texts(ctx, args[0]) : [''];
           if (!out.prefix) out.why = `the prefix set at ${whereOf(ctx, c.at)} was not read`;
@@ -668,6 +430,22 @@ class Nest {
     return out;
   }
 
+  // What a middleware does with a stranger where it is about who is calling,
+  // or null.
+  layer(ctx, [a]) {
+    const def = this.follow.target(ctx, { chain: this.nameAt(ctx, isName(ctx.tokens[a], 'new') ? a + 1 : a) });
+    const use = def?.cls ? this.follow.member(def, 'use') : def?.range ? def : null;
+    const met = use && this.stranger.middleware(use);
+    return met && met.is !== 'in' && met.by.has('person') ? met : null;
+  }
+
+  // The decorators of a class and of those it extends, which Nest reads through
+  // to: a guard on the base class stands before the routes of both.
+  heads(cls, depth = 0) {
+    const base = cls.base && depth < DEEP ? this.classAt(this.follow.target(cls.ctx, { chain: this.nameAt(cls.ctx, cls.base) })) : null;
+    return [...cls.marks, ...(base ? this.heads(base, depth + 1).filter((d) => !['Controller', 'Module', 'Injectable'].includes(d.chain.at(-1))) : [])];
+  }
+
   // The routes a controller's class writes, its base classes' with them.
   methods(cls, depth = 0) {
     const out = cls.methods.map((m) => ({ cls, m }));
@@ -686,15 +464,9 @@ class Nest {
       const { tokens } = ctx;
       for (const c of callsIn(tokens, ...range)) {
         if (c.name !== 'apply') continue;
-        const asks = parts(tokens, ...c.args).some((p) => {
-          const cls = this.classAt(this.follow.target(ctx, { chain: this.nameAt(ctx, p[0]) }));
-          const use = cls?.methods.find((m) => m.name === 'use');
-          if (!use) return false;
-          const bodies = this.follow.reach(cls.ctx, use.range, { ctx: cls.ctx, range: cls.range, cls: true }).bodies.map((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1)).flat();
-          return bodies.some((t) => isName(t, 'throw') || t.type === 'num' && ['401', '403'].includes(String(t.value))) && bodies.some((t) => ['name', 'str'].includes(t.type) && /^(?:authorization|cookies?|session|getSession|verifyAsync)$|jwt/i.test(t.value));
-        });
-        if (!asks) continue;
-        const rule = { not: [], on: [], classes: [], unread: null };
+        const met = parts(tokens, ...c.args).map((p) => this.layer(ctx, p)).filter(Boolean);
+        if (!met.length) continue;
+        const rule = { not: [], on: [], classes: [], unread: met.some((x) => x.is === 'out') && !underIf(tokens, c.at) ? null : `the middleware at ${whereOf(ctx, c.at)}` };
         for (let end = c.args[1]; dot(tokens[end + 1]) && isPunct(tokens[end + 3], '(');) {
           const verb = tokens[end + 2].value;
           const open = end + 3;
@@ -723,12 +495,14 @@ class Nest {
     if (this.found) return this.found;
     const routes = new Map();
     const lost = new Map();
+    const heard = new Set();
     for (const app of this.apps()) {
       const tree = this.tree(app.module);
       const set = this.settings(app);
       const before = this.middleware(tree.middleware);
       for (const [id, { cls, module }] of tree.controllers) {
-        const marks = this.marks(cls.marks);
+        const heads = this.heads(cls);
+        const marks = this.marks(heads);
         const own = marks.find((m) => m.name === 'Controller');
         const opts = own.args[0] && isPunct(own.ctx.tokens[own.args[0][0]], '{') ? own.args[0] : null;
         const at = opts ? this.part(own.ctx, opts, 'path') : own.args[0];
@@ -751,7 +525,7 @@ class Nest {
             const versions = set.uri ? (version ?? set.uri.first ?? ['']).map((v) => (v === '' ? '' : `${set.uri.lead}${v}`)) : [''];
             const guards = [...set.guards, ...tree.guards, ...[...marks, ...on].filter((x) => x.name === 'UseGuards').flatMap((x) => x.args.flatMap((a) => this.each(x.ctx, a)).map((g) => this.guard(g.ctx, g.range)))];
             const keys = this.keys([...marks, ...on]);
-            const stands = guards.filter((g) => !g.opened.some((k) => keys.has(k)) && (!g.asked.length || g.asked.some((k) => keys.has(k))));
+            const stands = guards.map((g) => (g.at ? { ...g, ...g.at(keys) } : g)).filter((g) => g.stands !== false);
             for (const b of bases) for (const p of paths) for (const v of versions) {
               const plain = joined('', joined(under, joined(b, p)));
               const out = set.exclude.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && matches(x.path, plain));
@@ -760,12 +534,19 @@ class Nest {
                 const behind = before.filter((r) => !r.not.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q))) && (r.classes.includes(id) || r.on.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q)))));
                 const signedIn = behind.some((r) => !r.unread) || stands.some((g) => g.is === 'caller');
                 const limit = !on.concat(marks).some((x) => x.name === 'SkipThrottle') && stands.some((g) => g.limit === 'sure') ? 'sure' : stands.some((g) => g.limit) ? 'maybe' : null;
-                const asksAdmin = [...m.marks, ...cls.marks].some((d) => d.args.some(([x, y]) => d.ctx.tokens.slice(x, y + 1).some((t) => ['name', 'str'].includes(t.type) && /admin|staff/i.test(t.value))) && !d.chain.some((w) => /^(?:Controller|Api|Get|Post|Put|Patch|Delete)/.test(w)));
+                const asksAdmin = [...m.marks, ...heads].some((d) => d.args.some(([x, y]) => d.ctx.tokens.slice(x, y + 1).some((t) => ['name', 'str'].includes(t.type) && /admin|staff/i.test(t.value))) && !d.chain.some((w) => /^(?:Controller|Api|Get|Post|Put|Patch|Delete)/.test(w)));
                 const ofNest = /^(?:Controller|Api|Get|Post|Put|Patch|Delete|All|Head|Options|Http|Header|Version|Render|Redirect|Sse|Use(?:Pipes|Interceptors|Filters))/;
-                const words = [...m.marks, ...cls.marks].filter((d) => !ofNest.test(d.chain.at(-1))).flatMap((d) => (d.chain.at(-1) === 'UseGuards' ? d.args.flatMap(([x, y]) => d.ctx.tokens.slice(x, y + 1).filter((t) => t.type === 'name').map((t) => t.value)) : [d.chain.at(-1)]))
+                const words = [...m.marks, ...heads].filter((d) => !ofNest.test(d.chain.at(-1))).flatMap((d) => (d.chain.at(-1) === 'UseGuards' ? d.args.flatMap(([x, y]) => d.ctx.tokens.slice(x, y + 1).filter((t) => t.type === 'name').map((t) => t.value)) : [d.chain.at(-1)]))
                   .filter((w) => !stands.some((g) => g.is === 'caller' && g.name === w));
                 const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
-                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(limit === 'sure' ? { throttle: [[on, m.marks], [marks, cls.marks]].map(([l, own]) => { const of = l.filter((d) => d.name === 'Throttle'); return of.length > own.filter((d) => d.chain.at(-1) === 'Throttle').length ? [UNTOLD] : of; }).find((l) => l.length) ?? null } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
+                const got = { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(limit ? { limit } : {}), ...(asksAdmin ? { admin: true } : {}), ...(limit === 'sure' ? { throttle: [[on, m.marks], [marks, heads]].map(([l, own]) => { const of = l.filter((d) => d.name === 'Throttle'); return of.length > own.filter((d) => d.chain.at(-1) === 'Throttle').length ? [UNTOLD] : of; }).find((l) => l.length) ?? null } : {}), ...(words.length ? { marks: words } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) };
+                // Two apps may serve it at one address: the door that is less shut
+                // counts, of those that listen where any does.
+                const key = `${file}:${line}:${row.method} ${path}`;
+                const was = routes.get(key);
+                const open = (r) => (r.signedIn ? 3 : r.behind === 'key' ? 2 : r.behind ? 1 : 0);
+                if (!was || app.listens && !heard.has(key) || app.listens === heard.has(key) && open(got) < open(was)) routes.set(key, got);
+                if (app.listens) heard.add(key);
               }
             }
           }

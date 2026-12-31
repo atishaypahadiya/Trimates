@@ -138,6 +138,27 @@ export function callsIn(tokens, a, b) {
   return out;
 }
 
+// Whether the call at token i stands under an if, an else, an && or a ?:, up
+// to the function it is written in: it may never run.
+export function underIf(tokens, i) {
+  const word = (k) => {
+    if (isName(tokens[k], 'else') || ['&&', '||', '??', '?'].some((p) => isPunct(tokens[k], p))) return true;
+    if (!isPunct(tokens[k], ')')) return false;
+    let open = k;
+    for (let d = 0; open >= 0; open--) { if (isPunct(tokens[open], ')')) d++; else if (isPunct(tokens[open], '(') && --d === 0) break; }
+    return isName(tokens[open - 1], ['if', 'while', 'switch']);
+  };
+  let k = i;
+  while (dot(tokens[k - 1]) && tokens[k - 2]?.type === 'name') k -= 2;
+  while (isName(tokens[k - 1], ['await', 'void'])) k--;
+  if (word(k - 1)) return true;
+  for (let d = 0, q = k - 1; q > 0; q--) {
+    if (isPunct(tokens[q], '}')) d++;
+    else if (isPunct(tokens[q], '{') && d-- === 0) { if (word(q - 1)) return true; if (isPunct(tokens[q - 1], '=>') || isPunct(tokens[q - 1], ')')) return false; d = 0; }
+  }
+  return false;
+}
+
 class Follow {
   constructor(root) {
     this.root = root;

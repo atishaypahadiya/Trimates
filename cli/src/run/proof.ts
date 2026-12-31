@@ -24,5 +24,6 @@ export function partResult(inspector: Inspector, result: InspectorResult): PartR
   if (result.partial) part.partial = result.partial;
   if (result.routesSeen !== undefined) part.routesSeen = result.routesSeen;
   if (result.routesFollowed) part.routesFollowed = result.routesFollowed;
+  if (result.routesApart) part.routesApart = result.routesApart;
   return part;
 }

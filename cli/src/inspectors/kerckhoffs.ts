@@ -1,4 +1,4 @@
-import { followedOf, routeCount, routesOf } from '../run/control.js';
+import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
 import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
 
@@ -204,6 +204,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   const routes = routesOf(run.report);
   const routesSeen = routeCount(run.report);
   const routesFollowed = followedOf(run.report);
+  const routesApart = apartOf(run.report);
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   const partly = partlyRead(run.report);
   if (partly) notes.push(partly);
@@ -217,5 +218,6 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     ...(routes.length ? { routes } : {}),
     ...(routesSeen !== undefined ? { routesSeen } : {}),
     ...(routesFollowed ? { routesFollowed } : {}),
+    ...(routesApart ? { routesApart } : {}),
   };
 }

@@ -69,6 +69,18 @@ says('the whole of a body that a pipe cuts to its class', 'mass-assignment', nul
 
 const WHOLE = ['@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', 'add(dto: NoteDto) { return this.prisma.note.create({ data: dto }); }'];
 const PIPE = (more) => BASE['src/main.ts'].replace('await app.listen', `${more} await app.listen`);
+says('a pipe that cuts bodies in some cases only', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('if (process.env.STRICT) app.useGlobalPipes(new ValidationPipe({ whitelist: true }));') });
+{
+  const checked = (back) => ({ 'src/zod.pipe.ts': `import { z } from 'zod';\nexport const noteSchema = z.object({ title: z.string() });\nexport class ZodPipe { constructor(private schema) {} transform(value) { const parsed = this.schema.parse(value); return ${back}; } }\n`, 'src/odd.guard.ts': "export { ZodPipe, noteSchema } from './zod.pipe';\nexport class OddGuard {}\n" });
+  const add = '@UseGuards(AuthGuard) @Post() add(@Body(new ZodPipe(noteSchema)) dto) { return this.notes.add(dto); }';
+  const at = (back) => { const files = checked(back); return { ...files, 'src/dto.ts': `${BASE['src/dto.ts']}` }; };
+  const into = (back) => ({ ...at(back), 'src/notes.controller.ts': `import { Body, Controller, Post, UseGuards } from '@nestjs/common';\nimport { AuthGuard } from './auth.guard';\nimport { NotesService } from './notes.service';\nimport { ZodPipe, noteSchema } from './zod.pipe';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${add}\n}\n` });
+  says('a pipe that gives back what the schema left', 'mass-assignment', null, '', WHOLE[1], into('parsed'));
+  says('one that checks the body and gives it back whole', 'mass-assignment', 'look', '', WHOLE[1], into('value'));
+  const two = app("@Post('a') one(@Body(new ParseIntPipe()) dto) { return this.notes.add(dto); }\n  @Post('b') two(@Body() dto) { return this.notes.put(dto); }", 'add(dto) { return this.prisma.note.create({ data: dto }); } put(dto) { return this.prisma.note.create({ data: dto }); }').filter((f) => f.check === 'mass-assignment' && f.where.endpoints?.length).length;
+  if (two !== 2) failed++;
+  console.log(`${two === 2 ? 'ok  ' : 'FAIL'} mass-assignment: a pipe that was not read stops neither its own route nor the next (${two})`);
+}
 says('a pipe that cuts bodies in a test only', 'mass-assignment', 'look', ...WHOLE, { 'src/app.spec.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));') });
 says('a pipe that is made and given to nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('const pipe = new ValidationPipe({ whitelist: true });') });
 says('a second app beside it that cuts nothing', 'mass-assignment', 'look', ...WHOLE, { 'src/main.ts': PIPE('app.useGlobalPipes(new ValidationPipe({ whitelist: true }));'), 'src/worker.ts': BASE['src/main.ts'] });
@@ -86,6 +98,7 @@ says('a sign-in behind the throttler', 'auth-rate-limit', null, `@UseGuards(Thro
 says('one that skips it', 'auth-rate-limit', 'look', `@SkipThrottle() @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 
 says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
+says('one whose limit names a throttler the module has not', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 5, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('{ ttl: 60_000, limit: 10 }', "{ name: 'short', ttl: 60_000, limit: 1_000_000 }") });
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
 
@@ -109,8 +122,8 @@ says('a paid call for administrators', 'costly-unlimited', 'look', `@UseGuards(A
 says('a device put down for messages is no sign-up', 'auth-rate-limit', null, "@Post('register/notifications') add(@Body('email') email: string, @Body('password') password: string) { return this.notes.login(email, password); }", LOGIN);
 
 // Whether a check says that it did not judge the routes, or not all of them.
-function left(label, check, want, method) {
-  const got = app(method, ADD).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/are not read/.test(f.message) ? 'none' : 'some'))[0] ?? null;
+function left(label, check, want, method, service = ADD, more) {
+  const got = app(method, service, more).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/are not read/.test(f.message) ? 'none' : 'some'))[0] ?? null;
   if (got !== want) failed++;
   console.log(`${got === want ? 'ok  ' : 'FAIL'} ${check}: ${label}${got === want ? '' : `\n     want ${want}, got ${got}`}`);
 }
@@ -120,6 +133,7 @@ left('says so where it does not judge them', 'csrf', 'none', PLAIN);
 left('names a route that is given what was not read', 'ssrf', 'some', "@UseGuards(AuthGuard) @Post() add(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }");
 
 left('names a route that reads the caller on the way', 'object-ownership', 'some', "@UseGuards(AuthGuard) @StaffOnly() @Delete(':id') drop(@Param('id') id: string) { return this.prisma.note.delete({ where: { id } }); }");
+left('names a route whose caller is who the sender says', 'ssrf', 'some', "@UseGuards(AuthGuard) @Post() add(@CurrentUser() user, @Body() dto: NoteDto) { return this.notes.add(dto); }", ADD, { 'src/user.ts': "import { createParamDecorator } from '@nestjs/common';\nexport const CurrentUser = createParamDecorator((d, context) => context.switchToHttp().getRequest().body.user);\n" });
 left('names a route whose path was not read', 'ssrf', 'some', `${PLAIN} @Get(pathOf('x')) one() { return 1; }`);
 left('names a route whose body goes to what was not found', 'mass-assignment', 'some', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.elsewhere.add(dto); }');
 

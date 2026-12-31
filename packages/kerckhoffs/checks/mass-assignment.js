@@ -280,8 +280,22 @@ function wholeIn(follow, ctx, [from, to], given, seen = new Set()) {
   }
   return lost;
 }
+// Whether a pipe of the project gives back what it was handed: it checks the
+// body, and drops nothing of it.
+function handsBack(follow, ctx, range) {
+  for (let i = range[0]; i <= range[1]; i++) {
+    const def = ctx.tokens[i].type === 'name' && !isPunct(ctx.tokens[i - 1], '.') ? follow.define(ctx, ctx.tokens[i].value) : null;
+    const fn = def?.cls ? follow.member(def, 'transform') : null;
+    if (!fn) continue;
+    const { tokens } = fn.ctx;
+    const name = tokens.slice(fn.range[0] + 1).find((t) => t.type === 'name')?.value;
+    for (let k = fn.range[0]; k < fn.range[1]; k++) if (isName(tokens[k], 'return') && isName(tokens[k + 1], name) && !['.', '(', '['].some((p) => isPunct(tokens[k + 2], p))) return true;
+  }
+  return false;
+}
 // What a pipe on @Body() leaves: 'named' for a zod object that drops the rest.
 function leftByPipe(follow, checked) {
+  if (checked.some(({ ctx, range }) => handsBack(follow, ctx, range))) return UNREAD;
   for (const { ctx, range } of checked) for (let i = range[0]; i <= range[1]; i++) {
     if (ctx.tokens[i].type !== 'name' || isPunct(ctx.tokens[i - 1], '.')) continue;
     const def = follow.define(ctx, ctx.tokens[i].value);
@@ -313,7 +327,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const untold = [];
-  const push = (file, fp, locations, where, message, framework = null) => findings.push(weigh(framework, finding({
+  const push = (file, fp, locations, where, message, framework = null) => findings[findings.push(weigh(framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -330,7 +344,7 @@ export function run(root) {
       top10: ['A08:2025'],
       fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
     }, file),
-  })));
+  }))) - 1];
   const describe = (w) => (w.rest ? `the body minus a block-list (${w.name})` : w.name ? `the whole body (${w.name})` : 'the whole body');
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

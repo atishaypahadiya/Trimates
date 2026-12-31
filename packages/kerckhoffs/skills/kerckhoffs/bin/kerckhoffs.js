@@ -167,6 +167,10 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
+    // Written in the code beside those: at an address that was not worked out,
+    // or for any method or path, so there is no one address to list.
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...apart, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    if (rest) run.routesApart = rest;
     // Only where an app is followed is it known where the reading of a route stopped.
     const ends = new Map();
     for (const r of apps(root).routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }

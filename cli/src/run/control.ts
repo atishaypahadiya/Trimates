@@ -125,6 +125,16 @@ export function routeCount(report: string | undefined): number | undefined {
   }
 }
 
+// The routes written in the code with no one address to ask, 0 where the report names none.
+export function apartOf(report: string | undefined): number {
+  try {
+    const { routesApart } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    return Number.isSafeInteger(routesApart) && (routesApart as number) > 0 ? (routesApart as number) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function followedOf(report: string | undefined): RoutesFollowed | undefined {
   try {
     const { of, toTheEnd, withDoubt } = record(record(record(JSON.parse(report ?? '')).kerckhoffs).routesFollowed) as RoutesFollowed;
@@ -136,10 +146,11 @@ export function followedOf(report: string | undefined): RoutesFollowed | undefin
 
 // The top of a report says how much of the app was looked at: no problem on no routes is not a good result, and
 // neither is none on routes that were not followed.
-export function routesSaid(n: number, followed?: RoutesFollowed): string {
+export function routesSaid(n: number, followed?: RoutesFollowed, apart = 0): string {
+  if (!n && apart) return `It saw ${apart} route${apart === 1 ? '' : 's'} in the code, and no address it could ask ${apart === 1 ? 'it' : 'them'} at. There may be more that it can’t see.`;
   if (!n) return 'It saw no routes in the code, so if this app answers requests, none of them was checked.';
   const seen = `It saw ${n} route${n === 1 ? '' : 's'} in the code`;
-  const more = 'There may be more that it can’t see.';
+  const more = `${apart ? `${apart} more ${apart === 1 ? 'has' : 'have'} no address it could ask. ` : ''}There may be more that it can’t see.`;
   if (!followed?.of) return `${seen}. How far it could follow ${n === 1 ? 'it' : 'them'} isn’t known. ${more}`;
   const { of, toTheEnd, withDoubt } = followed;
   const doubt = withDoubt ? `, ${withDoubt === toTheEnd ? (withDoubt === 1 ? '' : 'each ') : `${withDoubt} of those `}with a step it couldn’t read in full` : '';

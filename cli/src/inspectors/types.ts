@@ -56,6 +56,7 @@ export type InspectorResult = {
   // How many it lists, 0 included: routes is cut at what a fix run can compare.
   routesSeen?: number;
   routesFollowed?: RoutesFollowed;
+  routesApart?: number;
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.

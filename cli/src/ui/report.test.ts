@@ -269,6 +269,11 @@ describe("a run's report", () => {
       '  Read the code at 1a2b3c4. It saw 9 routes in the code and followed all of them to the end, 2 of those with a step it couldn’t read in full. There may be more that it can’t see.',
       '  Read the code at 1a2b3c4. It saw 4 routes in the code and followed none to the end. There may be more that it can’t see.',
     ]);
+    expect(second([[0, 2], [0, 1], [4, 1]].map(([routesSeen, routesApart]) => ({ inspector: 'kerckhoffs' as const, findings: [], routesSeen: routesSeen!, routesApart: routesApart! })))).toEqual([
+      '  Read the code at 1a2b3c4. It saw 2 routes in the code, and no address it could ask them at. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 1 route in the code, and no address it could ask it at. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 4 routes in the code. How far it could follow them isn’t known. 1 more has no address it could ask. There may be more that it can’t see.',
+    ]);
     expect(text(reportLines({ parts: [{ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true }], plan }, 120))[0]).toBe('● Itten · this project has no page to look at');
   });
 

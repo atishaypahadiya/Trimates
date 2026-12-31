@@ -17,9 +17,9 @@ import { decode } from './isolate.js';
 import { closing, isName, isPunct, parts } from './js.js';
 import { asksWho } from './guards.js';
 import { joined, mountsOf, texts } from './mounts.js';
-import { isUser } from './nest.js';
 import { authMiddleware, jsFiles } from './routes.js';
 import { currentScan } from './scope.js';
+import { Stranger } from './stranger.js';
 
 const METHODS = { DELETE: 'DELETE', GET: 'GET', HEAD: 'HEAD', OPTIONS: 'OPTIONS', PATCH: 'PATCH', POST: 'POST', PUT: 'PUT', del: 'DELETE', delete: 'DELETE', get: 'GET', head: 'HEAD', options: 'OPTIONS', patch: 'PATCH', post: 'POST', put: 'PUT' };
 const DEEP = 8;
@@ -31,12 +31,21 @@ const chainAt = (tokens, i, to = tokens.length) => {
   for (; tokens[k]?.type === 'name'; k += 2) { chain.push(tokens[k].value); if (!dot(tokens[k + 1]) || k + 2 > to) break; }
   return { chain, end: k };
 };
+// What pathsIgnore: /ignored/ leaves off, or null for a pattern that is more
+// than plain text: the project's own patterns are not run.
+const said = ({ ctx, range: [a, b] }) => {
+  const m = a === b && ctx.tokens[a].type === 'regex' ? /^\/(\^?)((?:[\w-]|\\[/.])+)(\$?)\/$/.exec(ctx.tokens[a].value) : null;
+  if (!m) return null;
+  const text = m[2].replaceAll('\\', '');
+  return (path) => (m[1] ? m[3] ? path === text : path.startsWith(text) : m[3] ? path.endsWith(text) : path.includes(text));
+};
 const asExpress = (path) => path.replace(/\{([^{}]+)\}/g, ':$1');
 
 class Openapi {
   constructor(root) {
     this.root = root;
     this.follow = follower(root);
+    this.stranger = new Stranger(this.follow, { keyOf: () => null, baseOf: () => null });
     this.gaps = [];
   }
 
@@ -315,6 +324,8 @@ class Openapi {
     const at = handlers ? this.part(handlers, name) : null;
     if (!at) return false;
     const v = this.value(at.ctx, at.range);
+    const met = this.stranger.handler(v);
+    if (met.is !== 'unsure') return met.is === 'out';
     const { bodies } = this.follow.reach(v.ctx, v.range);
     const all = bodies.map((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1));
     // .catch(() => true), or a try that ends in return true: it lets by.
@@ -329,10 +340,12 @@ class Openapi {
     const layer = this.follow.layer(ctx, range);
     const v = this.value(ctx, range);
     const all = [ctx.tokens.slice(range[0], range[1] + 1), v.ctx.tokens.slice(v.range[0], v.range[1] + 1), ...layer.bodies.map((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1))];
-    // { required: false }, or if (!user) return next(): whoever has no session goes on.
-    const soft = all.some((ts) => ts.some((t, k) => isName(t, ['required', 'credentialsRequired']) && isPunct(ts[k + 1], ':') && isName(ts[k + 2], 'false') || isName(t, 'optional') && isPunct(ts[k + 1], ':') && isName(ts[k + 2], 'true')
-      || isPunct(t, '!') && isUser(ts, chainAt(ts, k + 1).chain) && ts.slice(k, k + 10).some((x, q, w) => isName(x, 'next') && isPunct(w[q + 1], '(') && isPunct(w[q + 2], ')'))));
-    const refuses = asksWho(layer) || all.some((ts) => ts.some((t, k) => isPunct(t, '!') && isUser(ts, chainAt(ts, k + 1).chain) && ts.slice(k, k + 14).some((x) => x.type === 'num' && ['401', '403'].includes(String(x.value)) || isName(x, 'throw'))));
+    const met = this.stranger.middleware(v);
+    if (met.is === 'out' && met.by.has('person')) return 'caller';
+    if (met.is === 'in') return met.by.has('person') ? 'unread' : null;
+    // { required: false }: whoever has no session goes on.
+    const soft = all.some((ts) => ts.some((t, k) => isName(t, ['required', 'credentialsRequired']) && isPunct(ts[k + 1], ':') && isName(ts[k + 2], 'false') || isName(t, 'optional') && isPunct(ts[k + 1], ':') && isName(ts[k + 2], 'true')));
+    const refuses = asksWho(layer);
     if (refuses && !soft) return 'caller';
     return refuses || soft || authMiddleware(chainAt(ctx.tokens, range[0], range[1]).chain.at(-1)) ? 'unread' : null;
   }
@@ -367,6 +380,9 @@ class Openapi {
         if (!paths || !app) { gap('the paths or the app given to initialize() were not read'); continue; }
         const mods = this.modules(paths.ctx, paths.range, { file });
         if (!mods) { gap('the list of paths was not read'); continue; }
+        const ignore = this.part(opts, 'pathsIgnore');
+        const off = ignore ? said(ignore) : null;
+        if (ignore && !off) gap('which paths it leaves off was not read');
         if (mods.includes(null)) gap(`${mods.filter((m) => !m).length} entries of the list of paths were not read`);
         const doc = this.part(opts, 'apiDoc');
         const bases = doc ? this.bases(doc.ctx, doc.range, file) : null;
@@ -377,7 +393,7 @@ class Openapi {
         const root = doc && given ? this.part(this.value(doc.ctx, doc.range), 'security') : null;
         const uses = callsIn(tokens, 0, c.at - 1).filter((u) => u.name === 'use' && u.chain.slice(0, -1).join('.') === chain.join('.'));
         const why = up.why ?? (!bases ? `the base path of its document at ${this.at(ctx, c.at)} was not read` : null);
-        for (const m of mods.filter(Boolean)) for (const op of this.operations(m.def)) {
+        for (const m of mods.filter((m) => m && !off?.(m.path))) for (const op of this.operations(m.def)) {
           const { layers, handler } = this.steps(op);
           const row = { method: op.method, file: op.ctx.file, line: op.ctx.tokens[op.at].line, op, layers, handler, home: { ctx, uses, file } };
           const path = joined('', asExpress(m.path));

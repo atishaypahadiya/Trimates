@@ -7,8 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
 import { routeTable } from '../checks/live.js';
-import { isUser, matches } from '../lib/nest.js';
-import { tokenize } from '../lib/js.js';
+import { matches } from '../lib/nest.js';
 import { enter, leave } from '../lib/scope.js';
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'kerckhoffs-routes-')));
@@ -302,7 +301,52 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('a puzzle for people is not a sign-in, and is named', "if (!(await this.captcha.verifyToken(req.headers['x-captcha-token']))) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('one that refuses for a reason of its own is named', "if (this.config.get('closed')) throw new ForbiddenException(); return true;", false, 'unread');
   asks('one that only notes the user does not', "req.act = await this.acts.find(req.headers['x-act'], req.user); if (req.act?.gone) throw new ForbiddenException(); return true;", false, 'unread');
+  asks('a token that is only looked at when it is sent', "const token = req.headers.authorization; if (token) { try { req.user = await this.jwt.verifyAsync(token); } catch { throw new UnauthorizedException(); } } return true;", false);
+  asks('a word in the log before the way out', "const token = req.headers.authorization; if (!token) { console.log('guest'); return true; } try { req.user = await this.jwt.verifyAsync(token); } catch { throw new UnauthorizedException(); } return true;", false);
+  asks('the same in a ternary', "const token = req.headers.authorization; return token ? !!(await this.jwt.verifyAsync(token)) : true;", false);
+  asks('a guest made in the other half', "const token = req.headers.authorization; if (token) { try { req.user = await this.jwt.verifyAsync(token); } catch { throw new UnauthorizedException(); } } else { req.user = { guest: true }; } return true;", false);
+  asks('a header beside the call, before it', "const token = req.headers.authorization; return req.headers['x-internal'] === '1' || Boolean(await this.jwt.verifyAsync(token));", false, 'unread');
+  asks('a token that is read and never verified', "const token = req.headers.authorization; const user = this.jwt.decode(token); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a session, which every visitor has', "if (!req.session) throw new UnauthorizedException(); return true;", false);
+  asks('the user of that session is one', "if (!req.session.user) throw new UnauthorizedException(); return true;", true);
+  asks('a call that throws by itself', "const token = req.headers.authorization; req.user = await this.jwt.verifyAsync(token); return true;", true);
+  asks('one of a package, which may', "await this.auth.protect(req); return true;", false, 'unread');
+  asks('a promise that settles elsewhere', "return new Promise((yes, no) => { this.store.get(req.cookies.sid, (e, s) => (s ? yes(true) : no(e))); });", false, 'unread');
+  asks('a mark it asks for that the route has not', "const needs = this.reflector.get('needsLogin', context.getHandler()); if (needs && !req.user) throw new UnauthorizedException(); return true;", false);
+  asks('the same, where the mark is missing', "const roles = this.reflector.get('roles', context.getHandler()); if (roles === undefined) return true; if (!req.user) throw new UnauthorizedException(); return true;", false);
   asks('one that counts does not', "if (await this.hits.over(req.ip)) throw new HttpException('slow down', 429); return true;", false);
+}
+{
+  const GUARD = "import { UnauthorizedException } from '@nestjs/common';\nimport { AuthGuard } from '@nestjs/passport';\nexport class G { canActivate(context) { if (!context.switchToHttp().getRequest().user) throw new UnauthorizedException(); return true; } }\n";
+  const main = (inner, more = '') => `import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nimport { G } from './g';\n${more}async function start() { const app = await NestFactory.create(AppModule); ${inner} await app.listen(3000); }\nstart();\n`;
+  const ONE = "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { G } from './g';\n@Controller()\nexport class One { @Get('x') x() {} }\n";
+  const app = { ...NEST, 'src/app.module.ts': module('One'), 'src/g.ts': GUARD, 'src/c.ts': ONE };
+  const guarded = (cls) => ({ ...app, 'src/g.ts': `import { AuthGuard } from '@nestjs/passport';\nexport class G extends AuthGuard('jwt') { ${cls} }\n`, 'src/c.ts': ONE.replace("@Get('x')", "@UseGuards(G) @Get('x')") });
+  reads('nest: passport turns a stranger away', guarded('handleRequest(err, user, info) { console.log(info); return super.handleRequest(err, user, info); }'), ['GET /x!']);
+  reads('nest: until its handler throws for an error alone', guarded('handleRequest(err, user) { if (err) throw err; return user; }'), ['GET /x']);
+  reads('nest: or its no is caught', guarded('async canActivate(context) { try { return await super.canActivate(context); } catch { return true; } }'), ['GET /x']);
+  reads('nest: a guard on the class a controller extends', { ...app, 'src/c.ts': ONE.replace("@Controller()\nexport class One", '@UseGuards(G)\nclass Base {}\n@Controller()\nexport class One extends Base') }, ['GET /x!']);
+  reads('nest: a guard for the whole app', { ...app, 'src/main.ts': main('app.useGlobalGuards(new G());') }, ['GET /x!']);
+  reads('nest: is not said to stand there where it is set in some cases only', { ...app, 'src/main.ts': main('if (process.env.AUTH) app.useGlobalGuards(new G());') }, ['GET /x']);
+  reads('nest: nor where another app that serves the same has none', { ...app, 'src/main.ts': main('app.useGlobalGuards(new G());'), 'src/second.ts': main('') }, ['GET /x']);
+  reads('nest: but one that never listens says nothing against it', { ...app, 'src/main.ts': main('app.useGlobalGuards(new G());'), 'src/docs.ts': main('').replace('await app.listen(3000);', '') }, ['GET /x!']);
+  reads('nest: what one app of a file is set to is not the other\'s', {
+    ...app,
+    'src/main.ts': main("const back = await NestFactory.create(BackModule); back.setGlobalPrefix('back'); back.useGlobalGuards(new G()); await back.listen(3001);", "import { BackModule } from './back.module';\n"),
+    'src/back.module.ts': module('Two').replace("'./c'", "'./two'").replace('AppModule', 'BackModule'),
+    'src/two.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller()\nexport class Two { @Get('y') y() {} }\n",
+  }, ['GET /x', 'GET /back/y!']);
+  const before = (body) => ({ ...app, 'src/app.module.ts': module('One').replace('AppModule {}', "AppModule { configure(consumer) { consumer.apply(who).forRoutes('*'); } }\nimport { who } from './who';"), 'src/who.ts': `export function who(req, res, next) { ${body} }\n` });
+  reads('nest: a function put in front of the routes', before('if (!req.user) return res.status(401).end(); next();'), ['GET /x!']);
+  reads('nest: lets by whoever sends nothing', before("if (!req.headers.authorization) return next(); if (!verifyToken(req.headers.authorization)) return res.status(401).end(); next();"), ['GET /x']);
+  reads('nest: and one given to the app itself', { ...app, 'src/main.ts': main('app.use(who);', "import { who } from './who';\n"), 'src/who.ts': 'export const who = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };\n' }, ['GET /x!']);
+  reads('nest: a list of controllers in a static method that nothing calls', { ...app, 'src/app.module.ts': module('One').replace('AppModule {}', "AppModule { static forTest() { return { module: AppModule, controllers: [Debug] }; } }\nimport { Debug } from './debug';"), 'src/debug.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('debug')\nexport class Debug { @Get() x() {} }\n" }, ['GET /x']);
+  const began = Date.now();
+  const names = Array.from({ length: 60 }, (_, i) => `const a${i} = await f(a${i + 1}, a${i + 1}, a${i + 2});`).join(' ');
+  reads('nest: a guard with ways past counting is not read', { ...guarded(''), 'src/g.ts': `export class G { async canActivate(context) { ${names} ${Array.from({ length: 60 }, (_, i) => `if (a${i}) await f(a${i});`).join(' ')} return a0; } }\n` }, ['GET /x']);
+  const many = (name, n) => Array(10).fill(`${name}${n}()`).join(', ');
+  reads('nest: nor decorators made of decorators without end', { ...app, 'src/d.ts': `import { applyDecorators } from '@nestjs/common';\n${Array.from({ length: 9 }, (_, i) => `export const D${i} = () => applyDecorators(${many('D', i + 1)});`).join('\n')}\nexport const D9 = () => applyDecorators();\n`, 'src/c.ts': ONE.replace("@Get('x') x", "@Get('x') x").replace("export class One {", "export class One { @D0() @Get('y') y() {}").replace("import { G }", "import { D0 } from './d';\nimport { G }") }, ['GET /x', 'GET /y']);
+  say('nest: and soon', Date.now() - began < 5000, `${Date.now() - began} ms`);
 }
 reads('nest: middleware whose exceptions were not read says nothing of who is signed in', {
   ...NEST,
@@ -342,6 +386,22 @@ export class AppModule { configure(consumer) { consumer.apply(SessionMiddleware)
   say('all of them said to be public does', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]) === '', found([{ route: 'DELETE /v1/orders/:id' }, { route: 'DELETE /v2/orders/:id' }]));
 }
 
+{
+  const R = `import { Router } from 'express';\nconst r = Router();\nr.get('/x', ${END});\nexport default r;\n`;
+  reads('a layer in front of a router, by what it does and not its name', {
+    'index.js': `${EXPRESS}import r from './r.js';\nimport { requireAuth, authenticate } from './who.js';\napp.use('/a', requireAuth, r);\napp.use('/b', authenticate, r);\napp.use('/c', optionalAuth, r);\n`,
+    'r.js': R,
+    'who.js': 'export const requireAuth = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };\nexport const authenticate = (req, res, next) => { if (!req.headers.authorization) return next(); if (!verifyToken(req.headers.authorization)) return res.status(401).end(); next(); };\n',
+  }, ['GET /a/x!', 'GET /b/x', 'GET /c/x']);
+  reads('a route put on what a function is given, whatever it is called', {
+    'index.js': `${EXPRESS}import add from './add.js';\nadd(app);\n`,
+    'add.js': "const login = async (req, res) => res.end();\nexport default (http) => { http.post('/login', login); http.post('/remote', payload); };\n",
+  }, ['POST /login']);
+  const began = Date.now();
+  table({ 'index.js': `${EXPRESS}import { Router } from 'express';\n${Array.from({ length: 9 }, (_, i) => `const r${i} = Router();`).join('\n')}\napp.use('/a', r0);\n${Array.from({ length: 8 }, (_, i) => Array.from({ length: 12 }, (_x, k) => `r${i}.use('/p${k}', r${i + 1});`).join('\n')).join('\n')}\nr8.get('/x', ${END});\n` });
+  say('routers mounted in each other many times over end soon', Date.now() - began < 10_000, `${Date.now() - began} ms`);
+}
+
 // express-openapi, by the rules of openapi-framework 12.
 const SET = (paths, doc, more = '') => `import express from 'express';\nimport { initialize } from 'express-openapi';\nimport { requireUser } from './auth.js';\nconst app = express();\ninitialize({ app, apiDoc: ${doc}, paths: ${paths}${more} });\n`;
 const OPENAPI = {
@@ -368,12 +428,18 @@ reads('openapi: a list made with map, on an app another file mounts, and operati
 }, ['GET /v1/pets', 'POST /v1/pets!', 'DELETE /v1/pets/:petId', 'GET /v1/ranks!']);
 reads('openapi: security of the document, of one operation, and a scheme that lets strangers by', {
   ...OPENAPI,
-  'src/index.js': SET("[{ path: '/a', module: a }, { path: '/b', module: b }, { path: '/c', module: c }]", "{ ...base, security: [{ Bearer: [] }] }", ", securityHandlers: { Bearer: async (req) => { if (!req.headers.authorization) throw new Error('no'); return true; }, Maybe: async (req) => check(req).catch(() => true) }").replace('const app', "import * as a from './a.js';\nimport * as b from './b.js';\nimport * as c from './c.js';\nimport { base } from './base.js';\nconst app"),
+  'src/index.js': SET("[{ path: '/a', module: a }, { path: '/b', module: b }, { path: '/c', module: c }]", "{ ...base, security: [{ Bearer: [] }] }", ", securityHandlers: { Bearer: async (req) => { if (!verifyToken(req.headers.authorization)) throw new Error('no'); return true; }, Maybe: async (req) => check(req).catch(() => true) }").replace('const app', "import * as a from './a.js';\nimport * as b from './b.js';\nimport * as c from './c.js';\nimport { base } from './base.js';\nconst app"),
   'src/base.js': "export const base = { openapi: '3.0.0', servers: [{ url: 'http://localhost:1/x' }, { url: 'https://example.com/y/' }] };\n",
   'src/a.js': 'export const GET = (req, res) => res.end();\n',
   'src/b.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [] };\n',
   'src/c.js': 'export const GET = (req, res) => res.end();\nGET.apiDoc = { security: [{ Maybe: [] }] };\n',
 }, ['GET /x/a!', 'GET /y/a!', 'GET /x/b', 'GET /y/b', 'GET /x/c', 'GET /y/c']);
+reads('openapi: a scheme that lets by whoever sends nothing, and paths that are left off', {
+  ...OPENAPI,
+  'src/index.js': SET("'./src/paths'", "{ swagger: '2.0', security: [{ Bearer: [] }], paths: {} }", ", pathsIgnore: /ignored/, securityHandlers: { Bearer(req) { if (!req.headers.authorization) return true; if (!verifyToken(req.headers.authorization)) throw new Error('no'); return true; } }"),
+  'src/paths/a.js': 'export const get = (req, res) => res.end();\n',
+  'src/paths/ignored/b.js': 'export const get = (req, res) => res.end();\n',
+}, ['GET /a']);
 reads('openapi: a user the sender names, security that was not read, and a document outside the project', {
   ...OPENAPI,
   'src/index.js': SET("[{ path: '/a', module: a }, { path: '/b', module: b }]", "{ swagger: '2.0', security: [{ Bearer: [] }] }", ", securityHandlers: { Bearer: async (req) => { if (!req.headers.authorization) throw new Error('no'); return true; } }").replace('const app', "import * as a from './a.js';\nimport * as b from './b.js';\nconst app"),
@@ -393,13 +459,6 @@ reads('openapi: a document in a file of its own, and one whose servers the code 
   'other/index.js': SET("'./paths'", 'doc()') + "function doc() { const d = load(readFileSync('api.yml', 'utf8')); d.servers = config.servers; return d; }\n",
   'other/paths/b.js': 'export const get = (req, res) => res.end();\n',
 }, ['GET /yaml/a']);
-
-{
-  const names = Array.from({ length: 60 }, (_, i) => `const a${i} = await f(a${i + 1}, a${i + 1}, a${i + 2});`).join(' ');
-  const began = Date.now();
-  isUser(tokenize(`${names} const user = await f(a0);`), ['user']);
-  say('nest: names made from each other end', Date.now() - began < 2000, `${Date.now() - began} ms`);
-}
 
 rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `routes-test: ${failed} failed` : `routes-test: ${n} passed`);

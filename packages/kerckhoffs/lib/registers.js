@@ -51,6 +51,11 @@ export function registers(tokens, i, args, handler, home) {
   if (made || handler) return true;
   const [a, b] = args.at(-1);
   if (['str', 'tpl', 'num'].includes(tokens[a].type) || isPunct(tokens[a], '{') || isName(tokens[a], ['await', 'new', 'null', 'undefined', 'true', 'false'])) return false;
+  // http.post('/login', login) with login = (req, res) => ..., where http is
+  // what the function was given: a client is sent data, never a function.
+  const answers = a === b && tokens[a].type === 'name' && home ? define(home, tokens[a].value) : null;
+  const at = answers?.range ? answers.ctx.tokens.slice(answers.range[0], answers.range[0] + 3).filter((t) => !isName(t, 'async')) : [];
+  if (isPunct(at[0], '(') && isName(at[1], ['req', '_req', 'request', '_request'])) return true;
   if (name === 'this' || !APPISH.test(name) && CLIENTISH.test(name)) return false;
   if (APPISH.test(name)) return true;
   const end = closing(tokens, i + 3);

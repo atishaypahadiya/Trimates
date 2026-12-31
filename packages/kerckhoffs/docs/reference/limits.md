@@ -104,12 +104,14 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `DEEP` | `8` |  |
 | `MOST` | `60` |  |
+| `MUCH` | `20000` (`20_000`) |  |
 | `WORK` | `2000` |  |
 
 ## lib/nest-handlers.js
 
 | Constant | Value | Comment in the source |
 |---|---|---|
+| `MOST` | `60000` (`60_000`) | Tokens written out for one method, past which it is said to be unread. |
 | `FAR` | `5` | The handler of a route and the methods of the project it hands something of the request to, each written as if that were read there: [{ r, ctx }]. notes.drop(req.params.id) with drop(id) { ... delete({ where: { id } }) } is judged as ... delete({ where: { id: req.params.id } }). |
 
 ## lib/nest.js
@@ -117,6 +119,7 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `DEEP` | `8` |  |
+| `MANY` | `2000` |  |
 
 ## lib/oapi.js
 
@@ -152,6 +155,14 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `DEEP` | `40` |  |
 | `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
+
+## lib/stranger.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `RUNS` | `300` |  |
+| `STEPS` | `6000` |  |
+| `DEEP` | `10` |  |
 
 ## lib/yaml.js
 

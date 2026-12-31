@@ -578,11 +578,28 @@ function heldTo(ctx, [open, close]) {
   }
   return false;
 }
+// The names a module's throttlers have, default where one has none.
+const named = (ctx, [open, close]) => {
+  const { tokens } = ctx;
+  const out = new Set();
+  for (let i = open; i <= close; i++) if (isName(tokens[i], 'ttl') && isPunct(tokens[i + 1], ':')) {
+    let a = i;
+    for (let d = 0; a > open; a--) { if (isPunct(tokens[a], '}')) d++; else if (isPunct(tokens[a], '{') && d-- === 0) break; }
+    const at = parts(tokens, a, closing(tokens, a)).find(([x]) => isName(tokens[x], 'name'));
+    out.add(at ? tokens[at[1]].value : 'default');
+  }
+  return out;
+};
 function throttles(follow, home, marks) {
+  const calls = textsOf(follow, projectOf(follow.root, home.file) ?? '.').filter(({ text }) => /ThrottlerModule/.test(text)).map(({ file }) => follow.at(file)).filter(Boolean)
+    .flatMap((ctx) => callsIn(ctx.tokens, 0, ctx.tokens.length - 1).filter((c) => c.chain[0] === 'ThrottlerModule' && c.args).map((c) => ({ ctx, args: c.args })));
+  const known = new Set(calls.flatMap((c) => [...named(c.ctx, c.args)]));
+  // @Throttle({ default: ... }) changes the throttler of that name, and none
+  // where the module has only one that is called something else.
+  const mine = marks?.filter((d) => !known.size || !d.args[0] || !isPunct(d.ctx.tokens[d.args[0][0]], '{') || parts(d.ctx.tokens, d.args[0][0], closing(d.ctx.tokens, d.args[0][0])).some(([a]) => known.has(d.ctx.tokens[a].value)));
+  if (mine?.length || marks && !marks.length) marks = mine; else marks = null;
   if (marks) return marks.some((d) => d.args.some(([a, b]) => heldTo(d.ctx, [a, b])));
-  const project = projectOf(follow.root, home.file) ?? '.';
-  const made = textsOf(follow, project).filter(({ text }) => /ThrottlerModule/.test(text)).map(({ file }) => follow.at(file)).filter(Boolean)
-    .flatMap((ctx) => callsIn(ctx.tokens, 0, ctx.tokens.length - 1).filter((c) => c.chain[0] === 'ThrottlerModule' && c.args).map((c) => heldTo(ctx, c.args)));
+  const made = calls.map((c) => heldTo(c.ctx, c.args));
   return made.length > 0 && made.every(Boolean);
 }
 // Whether tries are counted and turned away in front of a route.
