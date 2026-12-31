@@ -2293,7 +2293,7 @@ describe('start_run fixing what it proves', () => {
     // What two copies made up apart is no fault of the fix.
     expect(same.fix?.state).toBe('fixed');
     expect([same.first, same.sent]).toEqual([undefined, [{ sha: same.head, routes: ['GET /'] }]]);
-    expect(same.costs).toContain('a longer VM where a fix must leave an answer as it was, since the app of before it is built and started there too');
+    expect(same.costs).toContain('a few minutes more in a VM where a fix must not change an answer, since the app is started there as it was before, too');
     const not = await at('n-plus-one', { ready: false, needs: 'schema' });
     expect(not.fix?.state).toBe('open');
     expect((not.fix as { attempts: number }).attempts).toBeGreaterThan(0);

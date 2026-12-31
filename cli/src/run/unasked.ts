@@ -30,8 +30,9 @@ export function answerUnseen(f: Finding, before: Baselines | undefined): string 
 // says other things in each copy with no fault. Only a GET: another request writes, and the second asked finds it done.
 export const askedOnOne = (findings: Finding[]) => [...new Set(findings.filter((f) => SAME_ANSWER.has(f.rule)).flatMap((f) => (f.routes ?? []).filter((r) => r.startsWith('GET '))))];
 
-// Why a VM with the change does not bear out that the answers stayed as they were. The same from two copies is good as it
-// is, and other values there may be each copy's own: only those asked on one database tell.
+// Why a VM with the change does not bear out that the answers stayed as they were. Other values from two copies may be each
+// copy's own: only those asked on one database tell. The same from two is good only where the old code never ran on the
+// new one's database, since it can have kept its answer there.
 export function answerOther(f: Finding, changes: Changes | undefined, carried: Carried | undefined): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!SAME_ANSWER.has(f.rule)) return undefined;
   for (const route of f.routes ?? []) {
@@ -42,9 +43,13 @@ export function answerOther(f: Finding, changes: Changes | undefined, carried: C
     if (one && seen) continue;
     const c = changes?.[route];
     if (!c || 'unreachable' in c || !c.values) return { state: carried ? 'unsure' : 'broken', reason: `nothing showed whether ${route} still answers with the same values` };
-    if (c.values === 'same') continue;
-    if (!carried) return other;
-    const why = !carried.ready ? carried.needs : route.startsWith('GET ') ? 'it gave no answer there that could tell' : 'asking it writes';
+    if (!carried && c.values === 'other') return other;
+    const get = route.startsWith('GET ');
+    const why = !carried || carried.ready ? (get ? 'it gave no answer there that could tell' : 'asking it writes') : carried.needs;
+    if (c.values === 'same') {
+      if (!carried || (carried.ready ? !get : !carried.ran)) continue;
+      return { state: 'unsure', reason: `nothing showed that the values ${route} answers with stay the same: the code of before the fix ran on the same database, where an answer of its own could be kept, and the two were not compared there, since ${why}` };
+    }
     return { state: 'unsure', reason: `the values ${route} answers with were not shown to stay the same: another copy of the app gave others, which it may make up as it starts, and Trimates could not ask the code of before and after the fix on one database, since ${why}` };
   }
   return undefined;

@@ -170,6 +170,50 @@ describe('what the old code wrote as it ran, carried over to the new tree', () =
   });
 });
 
+describe('what asking wrote', () => {
+  // Each database's own count of writes, as its server in the VM would print it.
+  const read = (o: { recipe?: object; says?: Record<string, string>; tree?: string } = {}) => {
+    const d = temp();
+    put(d, { 'recipe.json': JSON.stringify(o.recipe ?? {}), ...Object.fromEntries(Object.entries({ runuser: 'exit 1', mysql: 'exit 1', ...o.says }).map(([f, line]) => [`bin/${f}`, `#!/bin/bash\n${line}\n`])) });
+    for (const f of readdirSync(join(d, 'bin'))) chmodSync(join(d, 'bin', f), 0o755);
+    const tree = o.tree ?? temp();
+    const out = join(d, 'out.json');
+    const done = spawnSync(process.execPath, [CARRY, 'read', join(d, 'recipe.json'), tree, out], { encoding: 'utf8', env: { PATH: `${join(d, 'bin')}:/usr/bin:/bin`, TRIMATES_SETTLE_MS: '20' } });
+    expect(done.status, done.stderr).toBe(0);
+    return out;
+  };
+  const none = () => (temp(), writeFileSync(join(made.at(-1)!, 'l'), '{"files":{},"dirs":[]}'), join(made.at(-1)!, 'l'));
+  const wrote = (a: string, b: string, tree = temp()) => carry('wrote', a, b, tree, none(), none()).stdout.trim();
+
+  it.each([
+    ['postgres', 'runuser', '740 ', '741 ', 'ERROR'],
+    ['mysql', 'mysql', '4,1,0 ["binlog.000002", 157]', '4,1,0 ["binlog.000002", 390]', '4,1,0 ["", 0]'],
+  ])('is told by %s itself, and counts as written when it does not say', (service, program, before, after, unread) => {
+    const at = (said: string) => read({ recipe: { services: [service] }, says: { [program]: `echo '${said}'` } });
+    expect([wrote(at(before), at(before)), wrote(at(before), at(after)), wrote(at(before), at(unread)), wrote(at(unread), at(before))]).toEqual(['', 'writes', 'unread', 'unread']);
+    // It never settles: something writes on its own, so nothing tells what the asking wrote.
+    const n = join(temp(), 'n');
+    const line = before.replace(/^(\d)/, '$1$(wc -l < ' + n + " | tr -d ' ')").replaceAll('"', '\\"');
+    expect(wrote(at(before), read({ recipe: { services: [service] }, says: { [program]: `echo x >> ${n}; echo "${line}"` } }))).toBe('writes');
+  });
+
+  it('is told by the files too, without what a SQLite reader leaves beside its database', () => {
+    const tree = temp();
+    const db = 'SQLite format 3\0x';
+    put(tree, { 'shop.db': db, 'a.txt': 'x' });
+    const a = read({ tree });
+    put(tree, { 'shop.db-shm': 'index', 'shop.db-wal': '' });
+    expect(wrote(a, read({ tree }), tree)).toBe('');
+    put(tree, { 'shop.db-wal': 'rows' });
+    expect(wrote(a, read({ tree }), tree)).toBe('writes');
+    const outside = temp();
+    const recipe = { folders: [outside] };
+    const b = read({ tree, recipe });
+    writeFileSync(join(outside, 'kept.html'), 'x');
+    expect(wrote(b, read({ tree, recipe }), tree)).toBe('writes');
+  });
+});
+
 describe('what goes back of it', () => {
   const say = (old: unknown, now: unknown, which: [string, string] = ['old', 'new']) => {
     const d = temp();
@@ -195,9 +239,11 @@ function vm(o: { recipe?: Record<string, unknown>; body: string; uptime?: number
   const recipe = join(root, 'recipe.json');
   writeFileSync(recipe, JSON.stringify({ port: 3000, carry: { sha: r.old, routes: ['GET /api/items'] }, control: { mode: 'compare', salt: 's', requests: [{ method: 'GET', path: '/' }, { method: 'GET', path: '/api/items' }] }, ...o.recipe }));
   const script = `set -euo pipefail
-WORK=${work}; OUT=${out}; R=${recipe}; PAIR=${root}/carry; KEPT=${r.kept}; SECRETS=x; APP_USER=app; PROBE_USER=probe; PROBED=${root}/probe; HEAP=A=1
+WORK=${work}; OUT=${out}; R=${recipe}; PAIR=${root}/carry; KEPT=${r.kept}; SECRETS=x; APP_USER=$(id -un); TEMPS=(${root}/temp ${root}/shm); PROBE_USER=probe; PROBED=${root}/probe; HEAP=A=1
 LOG=${root}/log
 recipe() { jq -r "$1" "$R"; }
+export TRIMATES_SETTLE_MS=20
+sleep() { :; }
 since_boot() { echo ${o.uptime ?? 100}; }
 now_ms() { echo 0; }
 as_app() { "$@"; }
@@ -210,7 +256,8 @@ cp() { local a=(); local x; for x in "$@"; do [[ $x == --reflink=auto ]] || a+=(
 building() { shift 3; "$@"; }
 carry() { ${process.execPath} ${CARRY} "$@"; }
 as_carry() { carry "$@"; }
-${['carrying', 'not_carried', 'carry_in', 'carry_copy', 'carry_build', 'old_build', 'image_steps', 'build_or_go_on', 'build_app', 'carry_old', 'carry_new', 'carried_said'].map(fn).join('\n')}
+read_before() { carry read "$R" "$WORK" "$PAIR/state.json.before"; }
+${['carrying', 'not_carried', 'carry_in', 'carry_copy', 'carry_build', 'old_build', 'image_steps', 'build_or_go_on', 'build_app', 'carry_clean', 'carry_old', 'carry_new', 'carried_said'].map(fn).join('\n')}
 ${o.stubs ?? ''}
 ${o.body}`;
   const done = spawnSync('bash', ['-c', script], { encoding: 'utf8' });
@@ -252,7 +299,7 @@ describe('the two trees in the VM', () => {
 as_probe() { echo "ask $3 $(cat "$WORK/dist/server.js") $(jq -c '[.control.requests[].path]' "$4")" >> "$LOG"; [[ $3 == baseline ]] && echo '{"answers":{"GET /api/items":{"status":200,"values":"${'a'.repeat(16)}","rows":2}}}' > "$5" || echo '{"answers":{"GET /api/items":{"status":[200,200],"changed":[],"values":"same"}}}' > "$5"; }`,
     body: `carry_copy; build_app "$WORK"; carry_build "$WORK"; ${pre}; carry_old; ${more}`,
   });
-  const UP = `echo '{"ready":true,"url":"http://127.0.0.1:3000","port":3000,"attempts":1,"added":[]}' > "$OUT/.start"; [[ $1 != old ]] || { echo '{"needs":[],"added":{}}' > "$2"; echo row > "$WORK/data/rows.txt"; }`;
+  const UP = `echo '{"ready":true,"url":"http://127.0.0.1:3000","port":3000,"attempts":1,"added":[]}' > "$OUT/.start"; [[ $1 != old ]] || { echo '{"needs":[],"added":{}}' > "$2"; echo row > "$WORK/data/rows.txt"; read_before; }`;
   const THEN = 'start_app new "$PAIR/state.json"; cp "$R" "$OUT/live"; carry_new "$OUT/live"; carrying && carry say "$KEPT/old.json" "$KEPT/new.json" "$KEPT/which"';
 
   it('asks the old code first, stops all of it, and asks the new code on what the old one left', () => {
@@ -276,6 +323,24 @@ as_probe() { echo "ask $3 $(cat "$WORK/dist/server.js") $(jq -c '[.control.reque
     // Both the same by mistake: they would always agree.
     expect(ask(UP, ':', 'cp "$WORK/server.js" "$PAIR/old/server.js"').why).toBe('not-its-code');
     expect(ask(UP, ':', 'cp "$PAIR/old/server.js" "$WORK/server.js"').why).toBe('not-its-code');
+  });
+
+  it('shows nothing when asking the old code wrote something, or that could not be read, and says that it ran', () => {
+    const wrote = (line: string, more = ':') => ask(UP, more, `eval "asked_$(declare -f as_probe)"; as_probe() { asked_as_probe "$@"; ${line}; }`);
+    const r = wrote('echo kept > "$WORK/data/list.txt"', 'echo "{}" > "$OUT/control.json"; carried_said');
+    expect([r.done.status, r.why]).toEqual([0, 'writes']);
+    expect(JSON.parse(r.at('out/control.json')!)).toEqual({ carried: { ready: false, needs: 'writes', ran: true } });
+    // A cache and a build's output are each tree's own, and reach no other.
+    expect(wrote('mkdir -p "$WORK/.next/cache" && echo x > "$WORK/.next/cache/a"; echo x > "$WORK/dist/seen.txt"').why).toBeUndefined();
+    expect(wrote('rm "$PAIR/state.json.before"').why).toBe('unread');
+  });
+
+  it('takes away what the old code left in the temporary folders, and only that, before the new code starts', () => {
+    const setup = 'mkdir -p "${TEMPS[@]}" "$PAIR/../far"; echo x > "$PAIR/../far/keep"; echo x > "${TEMPS[0]}/ours"; command sleep 1.1; carry_copy; build_app "$WORK"; carry_build "$WORK"';
+    const r = vm({ recipe: build, stubs: `start_app() { ${UP}; mkdir -p "\${TEMPS[1]}/a/b"; echo x > "\${TEMPS[1]}/a/b/kept"; echo x > "\${TEMPS[0]}/kept"; ln -s "$PAIR/../far" "\${TEMPS[0]}/link"; }\nas_probe() { echo '{"answers":{}}' > "$5"; }`, body: `${setup}; carry_old; find "$PAIR/../temp" "$PAIR/../shm" -mindepth 1 | sed 's/.*temp/temp/'` });
+    expect([r.done.status, r.done.stdout.trim(), r.at('far/keep'), r.why]).toEqual([0, 'temp/ours', 'x\n', undefined]);
+    const stuck = vm({ recipe: build, stubs: `start_app() { ${UP}; mkdir -p "$TEMPS"; echo x > "$TEMPS/kept"; }\nas_probe() { echo '{"answers":{}}' > "$5"; }\nas_app() { [[ $1 == find ]] || "$@"; }`, body: `carry_copy; build_app "$WORK"; command sleep 1.1; carry_build "$WORK"; carry_old` });
+    expect(stuck.why).toBe('left');
   });
 
   it('shows nothing when something of the old code outlives its stop', () => {
@@ -303,6 +368,15 @@ describe('one setup for both starts', () => {
     return { done, lines: (at('log') ?? '').split('\n').filter(Boolean), state: at('state'), out: JSON.parse(at('out')!) as { needs: string[]; added: string[]; attempts: number } };
   }
 
+  // Asked whether it is up, the old code could keep an answer before anyone had looked.
+  it('looks at what is written before the first request of any kind, and only for the old code', () => {
+    const main = readFileSync(join(GUEST, 'start.mjs'), 'utf8');
+    const answer = main.slice(main.indexOf('export async function answer('));
+    expect(answer.indexOf('await first?.()')).toBeGreaterThan(-1);
+    expect(answer.indexOf('await first?.()')).toBeLessThan(answer.indexOf('await get(at, p)'));
+    expect(main).toContain("['/opt/vmrun/carry.mjs', 'read', recipePath, '/srv/app', `${at}.before`]");
+  });
+
   it('leaves what the old code was set up with, and starts the new one with it at once, with no migration or seed again', () => {
     const plain = start();
     expect([plain.lines.filter((l) => l.startsWith('step')).length, plain.state]).toEqual([2, undefined]);
@@ -322,6 +396,7 @@ describe('one setup for both starts', () => {
 describe('an app with ids of its own making, before a change and after it', () => {
   const app = (list: string) => `
 const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const keep = (make) => { if (!existsSync('list.json')) writeFileSync('list.json', JSON.stringify(make())); return JSON.parse(readFileSync('list.json', 'utf8')); };
 const { randomUUID } = require('node:crypto');
 if (!existsSync('db.json')) {
   const people = ['Ada', 'Bo'].map((name) => ({ id: randomUUID(), name }));
@@ -336,13 +411,13 @@ s.listen(0, '127.0.0.1', () => writeFileSync(process.argv[2], String(s.address()
 `;
   const ONE_BY_ONE = '() => db.orders.map((o) => ({ ...o, name: db.people.find((p) => p.id === o.by).name }))';
   const joined = (then: string) => `() => { const by = new Map(db.people.map((p) => [p.id, p.name])); return db.orders.map((o) => ({ ...o, name: by.get(o.by) }))${then}; }`;
-  const judged = (list: string) => {
+  const judged = (list: string, before = ONE_BY_ONE, values: 'same' | 'other' = 'other') => {
     const r = vm({
-      before: { ...BASE, 'server.js': app(ONE_BY_ONE) },
+      before: { ...BASE, 'server.js': app(before) },
       change: { 'server.js': app(list) },
       stubs: `start_app() { rm -f "$KEPT/port"; (cd "$WORK" && exec ${process.execPath} server.js "$KEPT/port") </dev/null >/dev/null 2>&1 & PID=$!
-for _ in $(seq 100); do [[ -s $KEPT/port ]] && break; sleep 0.1; done
-jq -n --argjson p "$(cat "$KEPT/port")" '{ ready: true, url: "http://127.0.0.1:3000", port: $p, attempts: 1, added: [] }' > "$OUT/.start"; [[ $1 != old ]] || echo '{"needs":[],"added":{}}' > "$2"; }
+for _ in $(seq 100); do [[ -s $KEPT/port ]] && break; command sleep 0.1; done
+jq -n --argjson p "$(cat "$KEPT/port")" '{ ready: true, url: "http://127.0.0.1:3000", port: $p, attempts: 1, added: [] }' > "$OUT/.start"; [[ $1 != old ]] || { echo '{"needs":[],"added":{}}' > "$2"; read_before; }; }
 systemctl() { kill $PID; wait $PID 2>/dev/null || true; }
 as_probe() { jq --argjson p "$(cat "$KEPT/port")" '.url = "http://127.0.0.1:\\($p)"' "$4" > "$4.x"; ${process.execPath} ${join(GUEST, 'control.mjs')} "$3" "$4.x" "$5"; }
 trap 'kill $PID 2>/dev/null || true' EXIT`,
@@ -351,14 +426,19 @@ echo '{"format":"trimates-control/1","mode":"compare","answers":{}}' > "$OUT/con
     });
     expect(r.done.status, r.done.stderr).toBe(0);
     const carried = readCarried(r.at('out/control.json'));
-    expect(carried, r.why).toMatchObject({ ready: true });
+    expect(carried, r.why).toMatchObject(before === ONE_BY_ONE ? { ready: true } : { ready: false, ran: true, needs: 'asking it writes' });
     const f = { rule: 'n-plus-one', severity: 'high' as const, file: 'server.js', message: 'm', routes: ['GET /api/items'] };
-    return answerOther(f, { 'GET /api/items': { status: [200, 200], changed: [], values: 'other' } }, carried)?.state;
+    return answerOther(f, { 'GET /api/items': { status: [200, 200], changed: [], values } }, carried)?.state;
   };
   it('holds a right edit, and neither a wrong number nor swapped rows', () => {
     expect(judged(joined(''))).toBeUndefined();
     expect(judged(joined('.map((o, i) => (i === 1 ? { ...o, total: o.total + 1 } : o))'))).toBe('broken');
     expect(judged(joined('.reverse()'))).toBe('broken');
+  });
+
+  it('is not led on by an answer the old code kept, on which every comparison in that VM agrees', () => {
+    const kept = (list: string) => `() => keep(${list})`;
+    expect(judged(kept(joined('.map((o, i) => (i === 1 ? { ...o, total: o.total + 1 } : o))')), kept(ONE_BY_ONE), 'same')).toBe('unsure');
   });
 });
 
@@ -384,7 +464,7 @@ describe('where it stands in the run', () => {
     writeFileSync(join(d, '.not-carried'), 'schema\n');
     const go = spawnSync('bash', ['-c', `set -euo pipefail; OUT=${d}; KEPT=${d}/none; cp ${d}/p/control.json ${d}/control.json\nrecipe() { echo true; }\n${fn('carrying')}\n${fn('not_carried')}\n${fn('carried_said')}\ncarried_said`], { encoding: 'utf8' });
     expect(go.status, go.stderr).toBe(0);
-    expect(JSON.parse(readFileSync(join(d, 'control.json'), 'utf8'))).toEqual({ format: 'trimates-control/1', mode: 'compare', answers: {}, carried: { ready: false, needs: 'schema' } });
+    expect(JSON.parse(readFileSync(join(d, 'control.json'), 'utf8'))).toEqual({ format: 'trimates-control/1', mode: 'compare', answers: {}, carried: { ready: false, needs: 'schema', ran: false } });
     expect(lines.length + Number(run.includes('carried_said'))).toBeGreaterThan(0);
   });
 

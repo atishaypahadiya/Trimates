@@ -32,6 +32,7 @@ SECRETS=/opt/vmrun/secrets.json
 PAIR=/srv/carry
 KEPT=/opt/vmrun/carry
 PROBED=/srv/probe
+TEMPS=(/tmp /var/tmp /dev/shm /home/app/.cache)
 
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
@@ -621,6 +622,7 @@ carry_build() {
   carrying || { rm -rf "$PAIR/old"; return 0; }
   # A build can leave a helper that still watches this folder.
   pkill -KILL -u "$APP_USER" || true
+  : > "$KEPT/began"
   carry_in old new
   local code=0
   # In a shell of its own and under no condition, or its first failing step would not end it. Silent: the Mac reads what
@@ -911,6 +913,20 @@ start_app() {
   jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
 }
 
+# What the old code, or its build, left where any program of the app's user finds it: as that user, so a link leads
+# nowhere it could not write, and none is followed. ctime, since that user can set a file's other times.
+carry_clean() {
+  local p; local -a at=()
+  for p in "${TEMPS[@]}"; do
+    [[ ! -L $p ]] || { not_carried left; continue; }
+    [[ ! -d $p ]] || at+=("$p")
+  done
+  (( ${#at[@]} )) || return 0
+  as_app find "${at[@]}" -xdev -mindepth 1 -user "$APP_USER" -cnewer "$KEPT/began" ! -type d -delete 2>/dev/null || true
+  as_app find "${at[@]}" -xdev -mindepth 1 -depth -user "$APP_USER" -type d -empty -cnewer "$KEPT/began" -delete 2>/dev/null || true
+  [[ -z $(find "${at[@]}" -xdev -mindepth 1 -user "$APP_USER" -cnewer "$KEPT/began" ! -type d -print -quit) ]] || not_carried left
+}
+
 carry_old() {
   (( $(since_boot) < 720 )) || { not_carried time; return 0; }
   carry_in old new
@@ -918,6 +934,7 @@ carry_old() {
   carry which "$KEPT" "$WORK" > "$KEPT/which" || true
   [[ $(cat "$KEPT/which") == old ]] || not_carried not-its-code
   # Even with nothing to show any more: its tree and the database go on together.
+  : > "$KEPT/ran"
   start_app old "$PAIR/state.json"
   mv "$OUT/.start" "$OUT/.start-old"
   if jq -e '.ready == true and (.url | test("^http://(127[.]0[.]0[.]1|\\[::1\\]):[0-9]+$"))' "$OUT/.start-old" >/dev/null 2>&1; then
@@ -927,6 +944,8 @@ carry_old() {
       chmod 0644 "$KEPT/live.json"
       as_probe 120 /opt/vmrun/control.mjs baseline "$KEPT/live.json" "$PROBED/old.json" || not_carried asked
       cp "$PROBED/old.json" "$KEPT/old.json" || not_carried asked
+      # What is written once the answer is out counts too, and what is written as it stops.
+      sleep 2
     fi
   else not_carried start; fi
   systemctl stop trimates-app 2>/dev/null || true
@@ -934,6 +953,13 @@ carry_old() {
   for _ in 1 2 3 4 5; do pgrep -u "$APP_USER" >/dev/null || break; sleep 1; done
   if pgrep -u "$APP_USER" >/dev/null; then not_carried still-running; fi
   local why=""
+  # An answer kept in the database would be given by the new code too, and so would be called the same.
+  if carrying; then
+    carry read "$R" "$WORK" "$PAIR/after.json" || true
+    why=$(carry wrote "$PAIR/state.json.before" "$PAIR/after.json" "$WORK" "$KEPT/unbuilt.json" "$KEPT/started.json") || why=unread
+    if [[ -n $why ]]; then not_carried "$why"; fi
+  fi
+  carry_clean
   why=$(as_carry over "$WORK" "$PAIR/new" "$KEPT/unbuilt.json" "$KEPT/started.json" "$KEPT") || why=not-carried-over
   if [[ -n $why ]]; then not_carried "$why"; fi
   # Its setup is not repeated for the new code, so what it kept in files and did not reach the new tree is a lack.
@@ -957,7 +983,7 @@ carried_said() {
   [[ $(recipe '.carry != null') == true ]] || return 0
   if ! carrying || ! carry say "$KEPT/old.json" "$KEPT/new.json" "$KEPT/which" > "$OUT/.carried"; then
     not_carried failed 2>/dev/null
-    jq -R '{ ready: false, needs: . }' "$OUT/.not-carried" > "$OUT/.carried"
+    jq -R --argjson ran "$([[ -e $KEPT/ran ]] && echo true || echo false)" '{ ready: false, needs: ., ran: $ran }' "$OUT/.not-carried" > "$OUT/.carried"
   fi
   jq --slurpfile c "$OUT/.carried" '. + { carried: $c[0] }' "$OUT/control.json" > "$OUT/.with" && mv "$OUT/.with" "$OUT/control.json"
   rm -f "$OUT/.carried" "$OUT/.with"

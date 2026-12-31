@@ -223,8 +223,8 @@ export function readChanges(json: string | undefined): Changes | undefined {
 }
 
 // What the code of before the fix and the code with it answered on one database (vmrun/guest/carry.mjs), or why both were
-// not asked there. An account made on the old code and asked for again on the new one has its place beside answers.
-export type Carried = { ready: true; answers: Record<string, { status: [number, number]; values: 'same' | 'other'; rows?: number }> } | { ready: false; needs: string };
+// not asked there. ran: the old code started on that database all the same, and may have kept an answer there. An account made on the old code and asked for again on the new one has its place beside answers.
+export type Carried = { ready: true; answers: Record<string, { status: [number, number]; values: 'same' | 'other'; rows?: number }> } | { ready: false; needs: string; ran: boolean };
 const NOT_CARRIED: Record<string, string> = {
   nothing: 'the fix changes no file',
   'no-commit': 'the code of before the fix was not in the copy',
@@ -233,6 +233,9 @@ const NOT_CARRIED: Record<string, string> = {
   schema: 'the fix changes a schema, a migration or a seed',
   link: 'the fix changes a link or a submodule',
   'kept-answers': 'the app uses Redis, which could give an answer of the old code again',
+  writes: 'asking it writes',
+  unread: 'nothing told whether asking it writes',
+  left: 'the old code left files in a temporary folder that could not be taken away',
   outside: "its build can write outside the project's folder",
   'install-builds': "its install runs a script of the project's own, which can build the code",
   time: 'the VM had too little time left for it',
@@ -257,9 +260,10 @@ export function readCarried(json: string | undefined): Carried | undefined {
   }
   if (r.format !== 'trimates-control/1' || r.mode !== 'compare' || r.carried === undefined) return undefined;
   const c = record(r.carried);
-  if (c.ready !== true) return { ready: false, needs: typeof c.needs === 'string' && Object.hasOwn(NOT_CARRIED, c.needs) ? NOT_CARRIED[c.needs]! : 'the VM did not say why in words Trimates knows' };
+  const ran = c.ran !== false;
+  if (c.ready !== true) return { ready: false, ran, needs: typeof c.needs === 'string' && Object.hasOwn(NOT_CARRIED, c.needs) ? NOT_CARRIED[c.needs]! : 'the VM did not say why in words Trimates knows' };
   // Whose code stood there before each start. The same twice would always give the same answers.
-  if (!Array.isArray(c.code) || c.code.length !== 2 || c.code[0] !== 'old' || c.code[1] !== 'new') return { ready: false, needs: NOT_CARRIED['not-its-code']! };
+  if (!Array.isArray(c.code) || c.code.length !== 2 || c.code[0] !== 'old' || c.code[1] !== 'new') return { ready: false, ran, needs: NOT_CARRIED['not-its-code']! };
   const answers: Extract<Carried, { ready: true }>['answers'] = {};
   for (const [key, v] of Object.entries(record(c.answers)).slice(0, 100)) {
     const a = record(v);

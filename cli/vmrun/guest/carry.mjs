@@ -5,16 +5,19 @@
 //   node carry.mjs put <kept> <tree>                          the app's user: the tree as it was before the change
 //   node carry.mjs which <kept> <tree>                        root, before each start: whose code stands there
 //   node carry.mjs list <tree>                                what is in a tree, to tell later what was written
+//   node carry.mjs read <recipe> <tree> <out>                 root, once nothing moves: what is written so far
+//   node carry.mjs wrote <before> <after> <tree> <listed before the builds> <listed before the start>
 //   node carry.mjs over <old> <new> <listed before the builds> <listed before the start> <kept>
 //   node carry.mjs say <old answers> <comparison> <which>     what the Mac reads
 //
-// take and over print why nothing can be shown, a word the Mac knows, or nothing. A false "the same" costs far more
+// take, wrote and over print why nothing can be shown, a word the Mac knows, or nothing. A false "the same" costs far more
 // than an answer not given, so whatever could make both trees run the same code ends it.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
+import { writes } from './mongo.mjs';
 
 const MAX_FILES = 200_000;
 const SETTINGS = /^\.env(?:\..*)?$|.\.env$|^\.envrc$|^\.dev\.vars/i;
@@ -166,15 +169,95 @@ const isSqlite = (tree, path) => {
   }
 };
 
-function over(old, now, beforeBuilds, beforeStart, kept) {
-  const [unbuilt, start] = [beforeBuilds, beforeStart].map((f) => JSON.parse(readFileSync(f, 'utf8')));
-  const after = list(old);
-  const its = new Set(plan(kept).map((f) => f.path));
+const listOf = (f) => JSON.parse(readFileSync(f, 'utf8'));
+// A build's output and a cache are each tree's own, code above all: the new tree must run what was built from it.
+function staysIn(tree, unbuilt, start) {
   const known = new Set(unbuilt.dirs);
   const built = new Set(start.dirs.filter((d) => !known.has(d)));
   const parents = (path) => path.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'));
-  // A build's output and a cache are each tree's own, code above all: the new tree must run what was built from it.
-  const stays = (path) => CODE.has(extname(path).toLowerCase()) || SETTINGS.test(basename(path)) || path.split('/').some((p) => CACHES.has(p)) || /(?:^|\/)\.wrangler\/tmp\//.test(path) || (parents(path).some((d) => built.has(d)) && !isSqlite(old, path));
+  return (path) => CODE.has(extname(path).toLowerCase()) || SETTINGS.test(basename(path)) || path.split('/').some((p) => CACHES.has(p)) || /(?:^|\/)\.wrangler\/tmp\//.test(path) || (parents(path).some((d) => built.has(d)) && !isSqlite(tree, path));
+}
+
+const said = (cmd, args) => {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 ? r.stdout.trim() : '';
+};
+const told = (text, form) => {
+  if (!form.test(text)) throw new Error('not told');
+  return text;
+};
+// Each server's own reading that every write moves and no read does. Postgres numbers a transaction once it writes, and
+// one still open is asked for apart; its row counts come seconds late. MySQL's log holds what is committed in any table.
+const COUNTS = {
+  postgres: () => told(said('runuser', ['-u', 'postgres', '--', 'psql', '-XAtqc', "select pg_snapshot_xmax(pg_current_snapshot())::text || ' ' || coalesce((select string_agg(backend_xid::text, ',' order by backend_xid::text) from pg_stat_activity where backend_xid is not null), '')"]), /^\d+(?: [\d,]+)?$/),
+  mysql: () => told(said('mysql', ['-NBre', "select concat((select group_concat(variable_value order by variable_name) from performance_schema.global_status where variable_name in ('Innodb_rows_inserted', 'Innodb_rows_updated', 'Innodb_rows_deleted')), ' ', (select json_extract(`LOCAL`, '$.binary_log_file', '$.binary_log_position') from performance_schema.log_status))"]), /^\d+,\d+,\d+ \["[^"]+", \d+\]$/),
+  mongodb: () => writes(),
+};
+const storeWrites = async (port) => told((await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(5000) })).headers.get('x-trimates-writes') ?? '', /^\d+$/);
+// Where else the app's user may write that the next app finds. Its package managers' own folders hold their logs.
+const ELSEWHERE = ['/home/app', '/srv/given'];
+const TOOLS = /^\.(?:cache|npm|yarn|bun)\//;
+
+async function reading(recipe, tree) {
+  const out = { tree: list(tree).files, elsewhere: {}, counts: {} };
+  for (const root of [...ELSEWHERE, ...(recipe.folders ?? [])]) {
+    if (!kind(root)?.isDirectory()) continue;
+    const { files } = list(root);
+    for (const f of Object.keys(files)) if (!isShared(root, f, files[f]) && !(root === ELSEWHERE[0] && TOOLS.test(f))) out.elsewhere[join(root, f)] = files[f];
+  }
+  for (const f of Object.keys(out.tree)) if (isShared(tree, f, out.tree[f])) delete out.tree[f];
+  for (const s of recipe.services ?? []) {
+    if (!COUNTS[s]) throw new Error('not told');
+    out.counts[s] = await COUNTS[s]();
+  }
+  if (recipe.store) out.counts.store = await storeWrites(recipe.store.port);
+  return out;
+}
+// Beside a SQLite database, its readers leave an index with no content of its own, and an empty log.
+const isShared = (root, path, is) => (path.endsWith('-shm') || (path.endsWith('-wal') && is.startsWith('0 '))) && isSqlite(root, path);
+
+// The tests shorten this; nothing can lengthen it.
+const SETTLE_MS = Math.min(1000, Number(process.env.TRIMATES_SETTLE_MS) || 1000);
+async function read(recipeFile, tree, out) {
+  const recipe = JSON.parse(readFileSync(recipeFile, 'utf8'));
+  let is = { unsettled: true };
+  try {
+    let last;
+    for (let i = 0; i < 10; i++) {
+      const now = await reading(recipe, tree);
+      const text = JSON.stringify(now);
+      if (text === last) {
+        is = now;
+        break;
+      }
+      last = text;
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+    }
+  } catch {
+    is = { unread: true };
+  }
+  writeFileSync(out, JSON.stringify(is), { mode: 0o600 });
+}
+
+function wrote(beforeFile, afterFile, tree, beforeBuilds, beforeStart) {
+  let was, is;
+  try {
+    [was, is] = [listOf(beforeFile), listOf(afterFile)];
+  } catch {
+    return 'unread';
+  }
+  if (was.unread || is.unread) return 'unread';
+  if (was.unsettled || is.unsettled) return 'writes';
+  const stays = staysIn(tree, listOf(beforeBuilds), listOf(beforeStart));
+  const moved = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
+  return moved(was.counts, is.counts).length || moved(was.elsewhere, is.elsewhere).length || moved(was.tree, is.tree).some((f) => !stays(f)) ? 'writes' : undefined;
+}
+
+function over(old, now, beforeBuilds, beforeStart, kept) {
+  const [unbuilt, start] = [beforeBuilds, beforeStart].map(listOf);
+  const after = list(old);
+  const its = new Set(plan(kept).map((f) => f.path));
+  const stays = staysIn(old, unbuilt, start);
   let why;
   for (const path of new Set([...Object.keys(after.files), ...Object.keys(start.files)])) {
     if (after.files[path] === start.files[path]) continue;
@@ -197,7 +280,7 @@ function say(oldFile, newFile, whichFile) {
 }
 
 const [mode, ...args] = process.argv.slice(2);
-const does = { take, which, over, put, list: (tree) => JSON.stringify(list(tree)), say: (...a) => JSON.stringify(say(...a)) }[mode];
+const does = { take, which, read, wrote, over, put, list: (tree) => JSON.stringify(list(tree)), say: (...a) => JSON.stringify(say(...a)) }[mode];
 if (!does) process.exit(2);
-const said = does(...args);
-if (said) process.stdout.write(`${said}\n`);
+const says = await does(...args);
+if (says) process.stdout.write(`${says}\n`);

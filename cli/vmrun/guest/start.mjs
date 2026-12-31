@@ -536,7 +536,8 @@ const DEBUGGERS = [9229, 9239];
 export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || ![DEBUGGERS, PICKED].some(([from, to]) => a.port >= from && a.port <= to)).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
-export async function answer(recipe, wait = WAIT_MS) {
+// first: run once it listens, before any request is sent.
+export async function answer(recipe, wait = WAIT_MS, first = undefined) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
   const deadline = Date.now() + wait;
   let last = { state: 'silent' };
@@ -544,6 +545,10 @@ export async function answer(recipe, wait = WAIT_MS) {
   let pageAt = 0;
   while (Date.now() < deadline) {
     const ats = ownPorts(listening(), recipe.port);
+    if (ats.length) {
+      await first?.();
+      first = undefined;
+    }
     for (const at of ats) {
       const statuses = [];
       for (const p of paths) {
@@ -688,12 +693,17 @@ export async function main(recipePath, resultPath, secretsPath, how, at) {
   const leave = () => how === 'old' && writeFileSync(at, JSON.stringify({ needs: lacks, added, made }), { mode: 0o600 });
   leave();
   const startedAt = Date.now();
+  // Only of the first try that listens: what a later one finds written, an earlier one may have been asked for.
+  let look = how === 'old' ? () => {
+    look = undefined;
+    sh(process.execPath, ['/opt/vmrun/carry.mjs', 'read', recipePath, '/srv/app', `${at}.before`]);
+  } : undefined;
   const { result, attempts, log } = await tries(recipe, added, (given, n) => {
     const left = how === 'old' ? startedAt + OLD_MS - Date.now() : WAIT_MS;
     if (left <= 0) return { state: 'silent' };
     if (n > 1 && recipe.devVars) devVars(dir, given);
     start(recipe, dir, given);
-    return answer(recipe, Math.min(WAIT_MS, left));
+    return answer(recipe, Math.min(WAIT_MS, left), look);
   }, journal);
   leave();
   if (recipe.plans) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(appEnv(recipe, added)), { mode: 0o600 });
