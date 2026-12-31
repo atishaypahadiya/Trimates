@@ -72,7 +72,7 @@ for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
   ]);
   describe.concurrent(kind, () => {
     for (const { name, key, trap, closed, never, sure } of apps) {
-      (trap.wrong && !closed ? it.fails : it)(name, { timeout: 30_000 }, async () => {
+      (trap.wrong && !closed ? it.fails : it)(name, async () => {
         const got = await said(file, key, trap, closed);
         if ('refused' in got) return expect(trap.refused, got.refused).toBe(true);
         const why = got.parts.map((p) => `${p.state}: ${p.said}`).join('\n');
@@ -94,11 +94,24 @@ for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
 describe.concurrent('on a slow machine, what the ordinary request set going', () => {
   const file = fileURLToPath(new URL('./traps/answers.mjs', import.meta.url));
   const times = Array.from({ length: 50 }, (_, i) => 160 + 14 * i);
-  it.each(times.map((ms, i) => [ms, [0, 40, 120][i % 3]!]))('ends the app after %i ms, with answers up to %i ms late, and is not laid at the odd one’s door', { timeout: 60_000 }, async (ms, slow) => {
+  it.each(times.map((ms, i) => [ms, [0, 40, 120][i % 3]!]))('ends the app after %i ms, with answers up to %i ms late, and is not laid at the odd one’s door', async (ms, slow) => {
     const { traps } = (await import(file)) as { traps: Record<string, Trap> };
     const key = ms % 4 ? 'the odd one is refused, and the mail of the ordinary one ends the app meanwhile' : 'the third try to send a receipt ends the app, whatever was ordered';
     const got = await said(file, key, traps[key]!, false, { LATE: String(ms), SLOW: String(slow) }, { watchMs: 150, downMs: 400 });
     if ('refused' in got) throw new Error(got.refused);
     expect(got.state, got.parts.map((p) => p.said).join()).not.toBe('held');
+  });
+});
+
+// GitHub's slower machine once drowned an 18 ms hash in its own answers, and the two were called the same.
+describe.concurrent('a hash made only for an account that exists, on a slow machine', () => {
+  const file = fileURLToPath(new URL('./traps/signin.mjs', import.meta.url));
+  const key = 'a quick hash is made only for an account that exists';
+  const slow = [0, 6, 12, 20, 35, 80, 150].flatMap((steady) => [0, 10, 25, 60, 120].map((late) => [steady, late] as const));
+  it.each(slow)('is not said to be no difference when an answer takes %i ms and up to %i more', async (steady, late) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const got = await said(file, key, traps[key]!, false, { STEADY: String(steady), SLOW: String(late) });
+    if ('refused' in got) throw new Error(got.refused);
+    expect(['seen', 'none'], got.parts.map((p) => p.said).join()).toContain(got.state);
   });
 });

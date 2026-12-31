@@ -266,6 +266,8 @@ function checkPart(part, routes, kept0, where) {
 // of its own, as an identity number with a check digit.
 const ME = /\{me\.(email|user|phone|digits|name|password)\}/g;
 const TWO = /\{two:([\w .@+-]{1,60})\|([\w .@+-]{1,60})(?:\|([\w .@+-]{1,60}))?\}/g;
+// What stands in a plan for a value the program fills in, for whoever has to tell it from a value written out.
+export const GRAMMAR = { WORD, FIXED, ME, TWO, mailKept, NEW };
 // people: how this app signs up and signs in, where the names of its routes do not say it.
 function checkPeople(p, routes) {
   if (p === undefined) return;
@@ -428,6 +430,7 @@ export function told(r, words, exact = false, values = false) {
 class NoAnswer extends Error {
   constructor(kind, why) { super(why); this.kind = kind; }
 }
+const TIMING = { steadyMs: 10, sameMs: 5 };
 const none = (kind, why) => { throw new NoAnswer(kind, why); };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -919,7 +922,10 @@ const JUDGE = {
       const as = async (who, s) => { for (const f of ['email', 'user', 'phone']) words.set(`none.${f}`, who[f]); words.set('none.digits', who.phone.slice(2)); return go(s); };
       const times = [[], []];
       let apart = 0;
-      for (let n = 1; n <= 12; n++) {
+      // A busy machine only ever adds to an answer's time, so the quicker half of the answers shows what the app itself takes.
+      const quicker = () => times.map((t) => [...t].sort((a, b) => a - b).slice(0, t.length >> 1));
+      const steady = () => quicker().every((t) => t.at(-1) - t[0] <= TIMING.steadyMs);
+      for (let n = 1; n <= 12 || (n <= 24 && !steady()); n++) {
         const both = [() => (joined ? as(nobody, unknown) : go(known)), () => as(other, unknown)];
         const r = [];
         const says = [];
@@ -932,6 +938,10 @@ const JUDGE = {
       const [low, high] = x < y ? times : [times[1], times[0]];
       if (Math.max(x, y) > 1.5 * Math.min(x, y) + 20 || (Math.max(x, y) > 3 * Math.min(x, y) + 5 && low.at(-2) < high[1])) return { state: 'seen', facts: { ...facts, time: true } };
       need(!k1.unread && !u1.unread, 'the answer leads to another page, and what that page says was not read');
+      // The same time is said only where a quick hash, made for one of them alone, would have shown.
+      need(steady(), 'the answers said the same, but their times jumped about too much to tell whether one of them takes longer');
+      const [s, t] = quicker().map((q) => q[q.length >> 1]);
+      need(Math.abs(s - t) <= TIMING.sameMs, 'the answers said the same, but one of them took a little longer, and why could not be told');
       return { state: 'refuted', facts };
     }
     const [a, b] = four(exact);

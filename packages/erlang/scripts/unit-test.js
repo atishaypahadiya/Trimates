@@ -1529,7 +1529,22 @@ console.log('\nrls-cost: policies read from the SQL files');
   expectFindings('  in a migration that is not numbered: guided', { 'schema.sql': `${tables}${idx}create policy own on todos using (auth.uid() = user_id);\n` }, [['warning', 'schema.sql', 4, 'guided']], RC);
   expectFindings('  wrapped in a scalar subquery: nothing', m(`${tables}${idx}create policy own on todos using ((select auth.uid()) = user_id);\n`), [], RC);
   expectFindings('  inside a subquery that is computed once: nothing', m(`${tables}create index todos_team_id_idx on todos (team_id);\ncreate policy team on todos using (team_id in (select team_id from members where user_id = auth.uid()));\n`), [], RC);
-  expectFindings('  in WITH CHECK, with a JSON operator after the call: warning', m(`${tables}create policy ins on todos for insert with check ((auth.jwt() ->> 'team')::uuid = team_id);\n`), [['warning', 'supabase/migrations/001_init.sql', 3, 'auto']], RC);
+  expectFindings('  in WITH CHECK, with a JSON operator after the call: warning', m(`${tables}create policy ins on todos for update with check ((auth.jwt() ->> 'team')::uuid = team_id);\n`), [['warning', 'supabase/migrations/001_init.sql', 3, 'auto']], RC);
+  expectFindings('  in a policy for INSERT alone, which reads no rows: nothing', m(`${tables}create policy ins on todos for insert with check (auth.uid() = user_id);\n`), [], RC);
+  const said = (sql) => scanOf(subject(m(sql)), RC, true).findings.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent';
+  const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
+  const own = 'create policy own on todos for select using (user_id = auth.uid());\n';
+  const FEW = /^by hand: an index on todos starts with user_id/;
+  is('  a call whose column an index starts with is by hand', said(`${tables}${idx}${own}`), FEW);
+  is('  the same call with no such index is a problem', said(`${tables}create index on todos (team_id, user_id);\n${own}`), 'warning; warning');
+  is('  the same with an OR beside it is a problem', said(`${tables}${idx}create policy own on todos for select using (user_id = auth.uid() or done);\n`), 'warning');
+  is('  the same with another policy that lets the same caller read by no index is a problem', said(`${tables}${idx}${own}create policy staff on todos for select using (done);\n`), 'warning');
+  is('  another policy for other rows of the index, for writing or for another role changes nothing', said(`${tables}${idx}${own}create policy again on todos using (user_id = (select auth.uid()));\ncreate policy add on todos for insert with check (done);\ncreate policy all_of_it on todos to service_role using (true);\n`), FEW);
+  is('  a call handed to a function, which may read a table for each row, is a problem', said(`${tables}${idx}create policy staff on todos for select using (user_id = auth.uid() and has_role(auth.uid(), 'admin'));\n`), 'warning');
+  is('  a call in WITH CHECK alone, beside a USING, is by hand', said(`${tables}${idx}create policy change on todos for update using (user_id = (select auth.uid())) with check (user_id = auth.uid());\n`), /^by hand: the call is only in WITH CHECK/);
+  const likes = (cmd) => `create table likes (note_id uuid, user_id uuid, primary key (note_id, user_id));\ncreate policy own on likes for ${cmd} using (user_id = (select auth.uid()));\n`;
+  is('  a DELETE policy on a column of the key is by hand', said(likes('delete')), /^by hand: the policy is for DELETE alone/);
+  is('  the same policy for SELECT is a problem', said(likes('select')), 'warning');
   expectFindings('  a later ALTER POLICY wraps it: nothing', { ...m(`${tables}${idx}create policy own on todos using (auth.uid() = user_id);\n`), 'supabase/migrations/002_fix.sql': 'alter policy own on todos using ((select auth.uid()) = user_id);\n' }, [], RC);
   expectFindings('  a later DROP POLICY removes it: nothing', { ...m(`${tables}${idx}create policy own on todos using (auth.uid() = user_id);\n`), 'supabase/migrations/002_drop.sql': 'drop policy if exists own on todos;\n' }, [], RC);
   expectFindings('  in a comment or a string: nothing', m(`${tables}${idx}-- using (auth.uid() = user_id)\ncreate policy own on todos using ((select auth.uid()) = user_id and 'auth.uid()' <> '');\n`), [], RC);
@@ -1912,7 +1927,7 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
 // What is left to check by hand (lib/doubt.js).
 {
   const APP = "import express from 'express';\nimport fs from 'node:fs';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = express();\napp.use(express.json());\n";
-  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent'; };
+  const said = (files, check) => { const f = scanOf(subject(files), [check], true).findings; return f.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.erlang.goodPractice ? 'good practice' : x.severity)).join('; ') || 'silent'; };
   const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
   const notes = "app.post('/n', async (q, r) => r.json(await prisma.note.create({ data: q.body })));\n";
   is('no-timeout: a call a route waits for is a problem', said({ 'a.js': `${APP}app.get('/a', async (q, r) => { r.json(await (await fetch('https://pay.example/a')).json()); });\n` }, 'no-timeout'), 'error');
@@ -1928,6 +1943,15 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unbounded-query: all rows of a table the app adds to are a problem', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany()));\n` }, 'unbounded-query'), 'error');
   is("unbounded-query: one owner's rows are by hand", said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { userId: q.query.user } })));\n` }, 'unbounded-query'), /^by hand: it reads the rows of one userId/);
   is('unbounded-query: a fixed value in the filter is nobody\'s rows', said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => r.json(await prisma.note.findMany({ where: { kindId: 3 } })));\n` }, 'unbounded-query'), /^by hand: it reads only the rows whose kindId is one fixed value/);
+  // Code that works through one owner's rows a batch at a time expects many of them.
+  const clicks = "app.get('/n', async (q, r) => r.json(await prisma.click.findMany({ where: { userId: q.query.user } })));\n";
+  const purge = (where) => `import { prisma } from './db.js';\nexport const purge = (u, n) => prisma.$queryRaw\`WITH old AS (SELECT "id" FROM "Click" WHERE ${where} LIMIT \${n}) DELETE FROM "Click" WHERE "id" IN (SELECT "id" FROM old)\`;\n`;
+  const pages = (where, loop) => `import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nexport async function every(u) { let at; ${loop} { const rows = await prisma.click.findMany({ where: ${where}, take: 500, skip: at }); if (!rows.length) return; at += 500; } }\n`;
+  const withClicks = (other) => said({ 'a.js': `${APP}app.post('/n', async (q, r) => r.json(await prisma.click.create({ data: q.body })));\n${clicks}`, 'other.js': other }, 'unbounded-query');
+  is("unbounded-query: one owner's rows are a problem where the app deletes them in batches", withClicks(purge('"userId" = ${u}')), 'error');
+  is("unbounded-query: and where it reads them page after page", withClicks(pages('{ userId: u }', 'while (true)')), 'error');
+  is("unbounded-query: batches over every owner's rows say nothing of one owner", withClicks(purge('"at" < ${u}')), /^by hand: it reads the rows of one userId/);
+  is('unbounded-query: one page is no batch', withClicks(pages('{ userId: u }', 'if (u)')), /^by hand: it reads the rows of one userId/);
   is('unbounded-query: the rows of the parents a list names are by hand', said({ 'm/1.sql': 'create table posts (id int primary key);\ncreate table hooks (id int primary key, post_id int references posts(id), body text);\n', 'w.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/o', async (c) => { const ids = c.req.query('ids').split(','); const marks = ids.map(() => '?').join(', '); return c.json((await c.env.DB.prepare(`select body from hooks where post_id in (${marks})`).bind(...ids).all()).results); });\napp.post('/o', async (c) => { await c.env.DB.prepare('insert into hooks (body) values (?)').bind('x').run(); return c.json({}); });\nexport default app;\n" }, 'unbounded-query'), /^by hand: it reads the rows of one post_id/);
   const window = (where, pre = '') => said({ 'a.js': `${APP}${notes}app.get('/n', async (q, r) => { ${pre}r.json(await prisma.note.findMany({ where: { ${where} } })); });\n` }, 'unbounded-query');
   is('unbounded-query: rows between two moments counted from the clock are by hand', window('at: { gte: new Date(now - 18e5), lt: new Date(now + 108e5) }', 'const now = Date.now(); '), /^by hand: it reads only the rows whose at comes after a moment counted from the clock/);
@@ -1943,6 +1967,11 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unbounded-query: the catalogue is as long as the schema', said({ 'a.js': "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.get('/t', async (q, r) => r.json((await pool.query('select table_name from information_schema.tables')).rows));\n" }, 'unbounded-query'), 'silent');
   const sql = 'create table users (id serial primary key);\ncreate table todos (id serial primary key, user_id int references users (id));\n';
   is('missing-index: a foreign key nothing looks up by is by hand', said({ 'm/001.sql': sql, 'a.js': APP }, 'missing-index'), /^by hand: no query here/);
+  const many = (body, sqlText = sql) => said({ 'm/001.sql': sqlText, 'a.ts': body }, 'missing-index');
+  is('missing-index: parents deleted many at a time each scan the table', many('export const clear = (db, ids) => db.delete(users).where(inArray(users.id, ids));\n'), 'warning');
+  is('missing-index: so do those a statement deletes by a list', many("export const clear = (pool, ids) => pool.query('delete from users where id = any($1)', [ids]);\n"), 'warning');
+  is('missing-index: one parent deleted by its id is by hand', many('export const drop = (db, id) => db.delete(users).where(eq(users.id, id));\n'), /^by hand: no query here/);
+  is('missing-index: parents that only a seed clears are by hand', said({ 'm/001.sql': sql, 'a.js': APP, 'scripts/seed.ts': 'export const clear = (db, ids) => db.delete(users).where(inArray(users.id, ids));\n' }, 'missing-index'), /^by hand: no query here/);
   const CAR = "model User {\n  id String @id\n}\n"; const TRIP = "model Trip {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id])\n}\n"; const HEAD = 'datasource db {\n  provider = "postgresql"\n}\n';
   const trips = `${APP}app.post('/t', async (q, r) => r.json(await prisma.trip.create({ data: q.body })));\napp.get('/t', async (q, r) => r.json(await prisma.trip.findMany({ where: { userId: q.query.u }, take: 20 })));\n`;
   is('missing-index: a Prisma schema in several files is read whole', said({ 'prisma/schema.prisma': HEAD, 'prisma/car/user.prisma': CAR, 'prisma/car/trip.prisma': TRIP, 'a.js': trips }, 'missing-index'), /^warning/);
@@ -1951,14 +1980,111 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('missing-index: one a query builder looks up by is a problem', said({ 'm/001.sql': sql, 'a.ts': 'export const mine = (db, id) => db.select().from(todos).where(eq(todos.userId, id));\n' }, 'missing-index'), 'warning');
   is('blocking-work: one look at the disk is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.json(fs.existsSync('/x')));\n` }, 'blocking-work'), /^by hand: it touches the disk once/);
   is('blocking-work: one for each of a list is a problem', said({ 'a.js': `${APP}app.post('/a', (q, r) => { for (const f of q.body.files) fs.writeFileSync('/x/' + f.name, f.text); r.end(); });\n` }, 'blocking-work'), 'warning');
+  const few = (body, top = '') => said({ 'a.js': `${APP}${top}app.get('/a', (q, r) => { ${body} });\n` }, 'blocking-work');
+  is('blocking-work: a look at each of two files named in the code is by hand', few("r.json(NAMES.filter((n) => fs.existsSync('/x/' + n)));", "const NAMES = ['a.lock', 'b.lock'];\n"), /^by hand: it touches the disk once/);
+  is('blocking-work: the texts of two files named in the code are by hand', few("r.send(['a.txt', 'b.txt'].filter((n) => n !== q.query.not).map((n) => fs.readFileSync('/x/' + n, 'utf8')).join());"), /^by hand: it touches the disk once/);
+  is('blocking-work: a list that grows is a problem', few("NAMES.push(q.query.n); r.json(NAMES.filter((n) => fs.existsSync('/x/' + n)));", "const NAMES = ['a.lock'];\n"), 'warning');
+  is('blocking-work: a short list for each of a long one is a problem', few("for (const d of fs.readdirSync('/x')) for (const n of ['a', 'b']) if (fs.existsSync(d + n)) r.write(d); r.end();"), /; warning$/);
+  is('blocking-work: every file of a folder read is a problem', few("r.send(fs.readdirSync('/x').map((n) => fs.readFileSync('/x/' + n, 'utf8')).join());"), /; warning$/);
+  is('blocking-work: a hash for each of a short list is a problem', few("r.json(['a', 'b'].map((n) => crypto.scryptSync(q.query.p, n, 64)));", "import crypto from 'node:crypto';\n"), 'warning');
   is('blocking-work: a copy that calls itself is a problem', said({ 'a.js': `${APP}function copy(a, b) { for (const e of fs.readdirSync(a)) copy(a + e, b + e); }\napp.post('/a', (q, r) => { copy('/x', '/y'); r.end(); });\n` }, 'blocking-work'), 'warning');
   const pgApp = "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\n";
   is('unbounded-query: one row for each group is by hand', said({ 'a.js': `${pgApp}app.get('/t', async (q, r) => r.json((await pool.query('select kind, count(*) from notes group by kind')).rows));\n` }, 'unbounded-query'), /^by hand: it gives one row for each group/);
   is('unbounded-query: a LIMIT at a computed placeholder is one', said({ 'a.js': `${pgApp}app.get('/t', async (q, r) => { const args = ['a', 50]; r.json((await pool.query(\`select * from notes where kind = $1 limit $\${args.length}\`, args)).rows); });\n` }, 'unbounded-query'), 'silent');
   is('no-timeout: a pool of a script is by hand', said({ 'scripts/move.js': "import pg from 'pg';\nconst pool = new pg.Pool();\nawait pool.query('select 1');\n" }, 'no-timeout'), /^by hand: it is in a script/);
+  const ask = (address, more = '') => `export async function load(id) { ${more}const r = await fetch(${address}); return r.json(); }\n`;
+  const servesA = "import express from 'express';\nimport { load } from './load.js';\nconst app = express();\napp.get('/a', async (q, r) => r.json(await load(q.query.id)));\n";
+  const servesB = "import express from 'express';\nconst app = express();\napp.get('/a', (q, r) => r.end());\n";
+  is('no-timeout: a call a request waits for is a problem', said({ 'load.js': ask("'https://a.example/' + id"), 'a.js': servesA }, 'no-timeout'), 'error');
+  is('no-timeout: one no request was seen to wait for is by hand', said({ 'load.js': ask("'https://a.example/' + id"), 'a.js': servesB }, 'no-timeout'), /^by hand: no request was seen to wait for it/);
+  // Code of a library that is given the request runs what the app handed it while that request waits.
+  const signIn = "import { sso } from 'some-sign-in';\nimport { ways } from './ways.js';\nexport const auth = sso({ plugins: [ways()] });\n";
+  const waysOf = (body) => `const load = async (u) => (await fetch(u)).json();\nconst all = [{ on: true, build: () => ({ profile: (t) => load('https://a.example/' + t) }) }];\n${body}\n`;
+  const ways = waysOf('export function ways() { return all.filter((x) => x.on).map((x) => x.build()); }');
+  is('no-timeout: a callback handed to a library that is given the request is a problem', said({ 'ways.js': ways, 'auth.js': signIn, 'pages/api/auth.js': "import { toNode } from 'some-sign-in/node';\nimport { auth } from '../../auth.js';\nconst handler = toNode(auth.handler);\nexport default function h(req, res) { return handler(req, res); }\n" }, 'no-timeout'), 'error');
+  is('no-timeout: so is one handed to a library that is the route itself', said({ 'ways.js': ways, 'auth.js': signIn, 'app/api/auth/route.js': "import { toNext } from 'some-sign-in/next';\nimport { auth } from '../../../auth.js';\nexport const { GET, POST } = toNext(auth);\n", 'b.js': `${APP}app.get('/b', (q, r) => r.json({}));\n` }, 'no-timeout'), 'error');
+  is('no-timeout: one handed to a library that is never given a request is by hand', said({ 'work.js': "import { Worker } from 'some-queue';\nexport const worker = new Worker('mail', { run: async (job) => fetch('https://a.example/' + job.id) });\n", 'a.js': `import { worker } from './work.js';\n${APP}app.get('/a', (q, r) => r.json({ up: worker.running }));\n` }, 'no-timeout'), /^by hand: no request was seen to wait for it/);
+  is('no-timeout: what a library is given to run on a clock is by hand', said({ 'auth.js': "import { sso } from 'some-sign-in';\nimport cron from 'node-cron';\nconst keys = cron.schedule('0 * * * *', () => fetch('https://a.example/keys'));\nexport const auth = sso({ keys });\n", 'a.js': `import { auth } from './auth.js';\n${APP}app.get('/a', (q, r) => auth.handler(q, r));\n` }, 'no-timeout'), /^by hand: no request was seen to wait for it/);
+  is('no-timeout: where no route was found at all it is a problem', said({ 'load.js': ask("'https://a.example/' + id") }, 'no-timeout'), 'error');
+  is('no-timeout: what fills the database is by hand', said({ 'prisma/seed.js': ask("'https://a.example/' + id") }, 'no-timeout'), /^by hand: it is in a script/);
+  is('no-timeout: an address with no host is asked for by a page', said({ 'load.js': ask('`/api/${id}`') }, 'no-timeout'), /^by hand: it is in code of the browser's/);
+  const named = (line, top = '') => said({ 'load.js': top + ask("'https://a.example/' + id", line) }, 'no-timeout');
+  is("no-timeout: a variable of the file's own named document is no page", named('', "const pages = new Map();\nexport function keep(url, document) { document.catch(() => pages.delete(url)); }\n"), 'error');
+  is('no-timeout: a page named in a comment or in text is no page', named("const tag = 'window.ready = 1'; // read from document.title\n"), 'error');
+  is("no-timeout: the page's own document is", named("document.title = id; "), /^by hand: it is in code of the browser's/);
+  is("no-timeout: the page's own storage is", named("const t = window.localStorage.getItem('t'); "), /^by hand: it is in code of the browser's/);
+  is('no-timeout: a package made of pages is of the browser', said({ 'web/package.json': '{"dependencies":{"react-dom":"19.0.0"}}', 'web/load.js': ask('base + id'), 'api/package.json': '{"dependencies":{"express":"5.0.0"}}', 'api/a.js': servesB }, 'no-timeout'), /^by hand: it is in code of the browser's/);
+  is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
+  is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
+  const plain = (body, top = '') => said({ 'a.js': `${top}${APP}${body}\n` }, 'oversized-payload');
+  is('oversized-payload: an app of short answers is by hand', plain("app.get('/a', (q, r) => r.json({ ok: true }));"), /^by hand: it was not seen to serve/);
+  is('oversized-payload: one that serves the built pages is a problem', plain("app.use(express.static('dist'));\napp.get('/a', (q, r) => r.json({ ok: true }));"), 'warning');
+  is('oversized-payload: one that sends the page itself is a problem', plain("app.get('*splat', (q, r) => r.sendFile('/srv/dist/index.html'));"), 'warning');
+  is('oversized-payload: one that writes the page itself is a problem', plain("app.get('/', (q, r) => r.send(`<!doctype html><html><body>${q.query.a}</body></html>`));"), 'warning');
+  is('oversized-payload: one that answers with a whole table is a problem', plain("app.get('/a', async (q, r) => r.json(await prisma.note.findMany()));", "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"), 'warning');
+  is('oversized-payload: a list with a page size is by hand', plain("app.get('/a', async (q, r) => r.json(await prisma.note.findMany({ take: 20 })));", "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"), /^by hand: it was not seen/);
+  is('oversized-payload: a list of documents with no end is a problem', plain("app.get('/a', async (q, r) => r.json(await Shop.find({})));", "import { Shop } from './shop.js';\n"), 'warning');
   is('pool-sizing: a client over Accelerate holds no connection', said({ 'a.js': "import { PrismaClient } from '@prisma/client/edge';\nimport { withAccelerate } from '@prisma/extension-accelerate';\nimport express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => { const prisma = new PrismaClient().$extends(withAccelerate()); r.json(await prisma.note.count()); });\n" }, 'pool-sizing'), 'silent');
-  is('no-load-shedding is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), /^by hand: whether a cap is needed/);
+  is('no-load-shedding is good practice', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), 'good practice');
+}
+
+// Code that serves no request (lib/unused.js).
+{
+  const CALL = "export const ask = async () => (await fetch('https://pay.example/a')).json();\n";
+  const RUN = `${CALL}await ask();\n`;
+  const said = (files) => scanOf(subject(files), ['no-timeout'], true).findings.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent';
+  const TRIED = /^by hand: by its path it is a test, a smoke run or a benchmark/;
+  const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
+  is('unused: a call in a smoke run is by hand', said({ 'ops/smoke-pay.mjs': RUN }), TRIED);
+  is('unused: a call in a benchmark is by hand', said({ 'bench/pay.mjs': RUN }), TRIED);
+  is('unused: the same words in the name of a file the app loads', said({ 'lib/smoke-pay.mjs': CALL, 'server.mjs': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }), 'error');
+  is('unused: the same words in the name of the file that is started', said({ 'package.json': '{"scripts":{"start":"node smoke-pay.mjs"}}', 'smoke-pay.mjs': RUN }), 'error');
+  const OLD = "import express from 'express';\nconst app = express();\napp.get('/a', async (q, r) => r.json(await (await fetch('https://pay.example/a')).json()));\napp.listen(4000);\n";
+  const started = (more) => said({ 'package.json': '{"type":"module","main":"index.js","scripts":{"start":"node index.js"}}', 'index.js': "import express from 'express';\nexpress().listen(3000);\n", 'store/backup.js': OLD, ...more });
+  const DEAD = /^by hand: nothing in the project was seen to start or import/;
+  is('unused: an old server that nothing starts or imports is by hand', started(), DEAD);
+  is('unused: the same file, started from a Procfile', started({ Procfile: 'web: node store/backup.js\n' }), 'error');
+  is('unused: the same file, imported by the server', started({ 'index.js': "import './store/backup.js';\n" }), 'error');
+  is('unused: the same file, loaded by a path made as it runs', started({ 'index.js': 'await import(process.env.APP);\n' }), 'error');
+  is('unused: a function that only a Vue page imports', said({ 'src/lib/pay.js': CALL, 'src/App.vue': "<script setup>import { ask } from './lib/pay';</script>\n" }), 'error');
+  is('unused: a script that people start by hand is no unused file', said({ 'scripts/pay.js': `#!/usr/bin/env node\n${RUN}` }), /^by hand: it is in a script/);
+  // Files that a library loads by a folder, a pattern or a name in a string.
+  const BY_NAME = [
+    ['express-openapi, a folder of nested paths', 'src/routers/users/orders/{id}.js', { 'src/index.js': "const { initialize } = require('express-openapi');\ninitialize({ app, apiDoc: './doc.yml', paths: './src/routers' });\napp.listen(3000);\n" }],
+    ['@fastify/autoload, two folders down', 'src/routes/users/orders/list.js', { 'src/index.js': "const { join } = require('node:path');\napp.register(require('@fastify/autoload'), { dir: join(__dirname, 'routes') });\napp.listen({ port: 3000 });\n" }],
+    ['tsoa, a pattern in its settings', 'src/users/usersController.js', { 'tsoa.json': '{"entryFile":"src/index.ts","controllerPathGlobs":["src/**/*Controller.js"],"routes":{"routesDir":"build"}}' }],
+    ['awilix, loadModules', 'src/services/mail/send.js', { 'src/index.js': "container.loadModules(['services/**/*.js'], { cwd: __dirname });\napp.listen(3000);\n" }],
+    ['awilix, a pattern under the folder of the file', 'src/mail/send.service.js', { 'src/index.js': 'container.loadModules([`${__dirname}/**/*.service.js`]);\napp.listen(3000);\n' }],
+    ['moleculer, loadServices', 'src/services/mail/send.js', { 'src/index.js': "broker.loadServices('./src/services');\nbroker.start();\n" }],
+    ['moleculer, loadServices with its own folder', 'services/mail.js', { 'src/index.js': 'broker.loadServices();\nbroker.start();\n' }],
+    ['moleculer-runner in the start script', 'services/mail/send.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"moleculer-runner --hot services"}}' }],
+    ['umzug, a pattern', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { glob: 'db/steps/*.js' } }).up();\napp.listen(3000);\n" }],
+    ['umzug, a path put together', 'db/steps/01-first.js', { 'src/index.js': "new Umzug({ migrations: { path: path.join(__dirname, '..', 'db', 'steps') } }).up();\napp.listen(3000);\n" }],
+    ['a queue, the file of its processor', 'src/jobs/mail.js', { 'src/index.js': "new Worker('mail', path.join(__dirname, './jobs/mail.js'));\napp.listen(3000);\n" }],
+    ['a queue, a processor named without its ending', 'src/jobs/mail.js', { 'src/index.js': "queue.process(`${__dirname}/jobs/mail`);\napp.listen(3000);\n" }],
+  ];
+  // The same words where they load nothing.
+  const NOT_BY_NAME = [
+    ['an import of the folder beside it', 'src/stock/old.js', { 'src/index.js': "const stock = require('./stock');\napp.listen(3000);\n", 'src/stock/index.js': 'module.exports = {};\n' }],
+    ['the folder a compiler reads', 'src/stock/old.js', { 'tsconfig.json': '{"include":["src/**/*.js"]}', 'tailwind.config.js': "module.exports = { content: ['./src/**/*.js'] };\n" }],
+    ['the folder a start script watches or goes to', 'src/stock/old.js', { 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"nodemon --watch src src/index.js"}}' }],
+  ];
+  const loadedBy = (file, more) => said({ 'src/index.js': "const express = require('express');\nexpress().listen(3000);\n", [file]: "const ask = async () => (await fetch('https://pay.example/a')).json();\nmodule.exports = { ask };\n", 'package.json': '{"name":"a","main":"src/index.js","scripts":{"start":"node src/index.js"}}', ...more });
+  for (const [name, file, more] of BY_NAME) is(`unused: loaded by name: ${name}`, loadedBy(file, more), 'error');
+  for (const [name, file, more] of NOT_BY_NAME) is(`unused: not loaded: ${name}`, loadedBy(file, more), DEAD);
+  is('unused: the same words in the address of a route', said({ 'app/api/bench/route.ts': "export async function GET() { return Response.json(await (await fetch('https://pay.example/a')).json()); }\n" }), 'error');
+}
+
+// One report for the same fault in many places (lib/gathered.js).
+{
+  const call = (n) => `import express from 'express';\nexport const r${n} = express();\nr${n}.get('/a${n}', async (q, s) => s.json(await (await fetch('https://pay.example/${n}')).json()));\n`;
+  const files = { 'a.js': call(1), 'b.js': call(2), 'c.js': call(3) };
+  const found = (r) => r.findings.filter((f) => f.severity !== 'info');
+  const one = found(scanOf(subject(files), ['no-timeout'], true));
+  ok('gathered: the same fault at three places is one report that names them', one.length === 1 && / The same is so at 2 more places: b\.js:3, c\.js:3\.$/.test(one[0].message) && one[0].where.locations.map((l) => l.file).join() === 'a.js,b.js,c.js' && one[0].erlang.same.every((x) => x.fix && /has no timeout|no deadline/.test(x.message)), JSON.stringify(one.map((f) => f.message)));
+  const two = found(scanOf(subject({ ...files, 'd.js': `import express from 'express';\nimport pg from 'pg';\nconst db = new pg.Pool({ max: 5, statement_timeout: 1000, connectionTimeoutMillis: 1000 });\nexpress().get('/all', async (q, s) => { await db.query('insert into notes (a) values ($1)', [q.query.a]); s.json((await db.query('select * from notes')).rows); });\n` }), ['no-timeout', 'unbounded-query'], true));
+  ok('gathered: another fault is a report of its own', two.length === 2 && new Set(two.map((f) => f.check)).size === 2, two.map((f) => f.check).join());
 }
 
 // Drizzle (lib/drizzle.js).

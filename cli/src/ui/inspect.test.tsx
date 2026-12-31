@@ -393,5 +393,5 @@ describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhof
     expect(sent).toContain('Sets SESSION_SECRET, whose name says it is secret, to a value.');
     const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
     for (const value of [stripe, aws, session, url, password, stripe.slice(0, 16)]) expect(seen).not.toContain(value);
-  }, 60_000);
+  });
 });

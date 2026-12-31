@@ -32,7 +32,11 @@ Trimates works out how each app starts and saves it in your project's `TRIMATES.
 
 ## Fixes
 
-Ask in words, such as "fix them", and the model you talk to fixes what the VM proved, never in your folder. A fix holds only when a fresh VM no longer finds the problem and your app still works as far as Trimates can check. The ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
+Ask in words, such as "fix them", and Trimates fixes what the VM proved, and what Erlang finds by reading and brings a fix for, never in your folder. A fix holds only when the problem is no longer found and your app still works in a fresh VM, as far as Trimates can check. The ones that hold go on a branch, `trimates/<id>`.
+
+## Locks
+
+A fix that holds can leave a lock in `trimates.lock.json`: what was mended, and in which file. `trimates check` reads the code against those locks without starting your app: it exits 0 when they hold, 1 when a mistake is back and 2 when it could not tell.
 
 ## Merging
 

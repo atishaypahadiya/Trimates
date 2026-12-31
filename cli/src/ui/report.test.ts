@@ -305,6 +305,13 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
   });
 
+  it('counts a fault in many places once, and says apart the place that was proved', () => {
+    const at = (file: string, more: Partial<ProvedFinding> = {}) => k({ rule: 'error-detail', file, line: 4, joined: 'error-detail 0', ...more });
+    const shown = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [at('a.ts', { proof: { state: 'proved' } }), at('b.ts'), at('c.ts')] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(shown).toContain('proved 1 problem · 1 to review');
+    expect(shown).toMatch(/Proved[^]*a\.ts:4[^]*To review[^]*b\.ts:4; c\.ts:4/);
+  });
+
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
     expect(shown[0]).toBe('● Kerckhoffs · 53 problems found by reading the code, and 1 in test files, none tried on the running app');
@@ -448,6 +455,12 @@ describe('a stopped run', () => {
     expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: false }] } }, 260)).at(-1)).toBe('  Stopped before proving. The VM trimates-x may still be there: limactl delete -f trimates-x. Nothing changed. To go on from there, ask to continue the last run.');
   });
 
+  it('marks no offer that was left out as something that went wrong', () => {
+    const said = ['1 offer was left out and is on no branch: unbounded-query at a.js:1.', 'To be asked again, ask for the fixes again.', 'The last commit is no longer the one check abcdefgh read, so being asked again takes a new check.'];
+    const shown = text(reportLines({ parts: [], plan: PLAN, notes: [...said, 'Another thing went wrong'] }, 260));
+    expect(shown.filter((l) => /^[●✗] /.test(l))).toEqual([...said.map((n) => `● ${n}`), '✗ Another thing went wrong']);
+  });
+
   it('says the stop once, not as an error for each fix it cut short', () => {
     const cut = 'could not be kept as a patch: the run was stopped before its checkout was ready';
     const open = k({ rule: 'nosniff', file: 'GET /', proof: { state: 'proved' }, fix: { state: 'open', attempts: 1, reason: 'it could not be reproved: the copy in the VM could not be tried: the run was stopped while the app was being proved' } });
@@ -488,5 +501,27 @@ describe('a part as the run goes', () => {
     // Most of what a run proves is seen only on the running app, so none read yet is not said as none.
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, 'proving', 102))).toEqual(['● Kerckhoffs · proving']);
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs couldn’t test: the app didn’t start']);
+  });
+});
+
+describe('what was fixed on a reading of the code', () => {
+  const erlang = (fix: ProvedFinding['fix']): PartResult => ({ inspector: 'erlang', findings: [{ ...k({ rule: 'no-timeout', file: 'api/pay.js', line: 1, ...(fix ? { fix } : {}) }), inspector: 'erlang' }] });
+
+  it('stands apart from what was proved, and says what was checked and no more', () => {
+    const said = text(reportLines({ parts: [GROSHER, erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 2, unchecked: [] } } })], plan: PLAN, compared: COMPARED }, 102));
+    expect(said).toContain('● Kerckhoffs fixed 1 problem · 2 to review');
+    expect(said).toContain('● Erlang fixed 1 problem found by reading the code');
+    const at = said.indexOf('  Fixed, found by reading');
+    expect(at).toBeGreaterThan(0);
+    expect(said.slice(at + 2, at + 4).map((l) => l.trim()).join(' ')).toBe("Erlang no longer reports it, and the app answers as before; the project's own 2 checks pass after it");
+    expect(said.slice(at).join('\n')).not.toMatch(/proved|live/);
+    expect(flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang' } })], plan: PLAN }, 102, true))).not.toMatch(/ran the check|saw it/);
+  });
+
+  it('is to be checked when one of the project’s own checks told nothing', () => {
+    const said = flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } } })], plan: PLAN }, 102));
+    expect(said).toContain('To check');
+    expect(said).toContain('Erlang no longer reports it, and the app answers as before.');
+    expect(said).toContain('npm test (it failed before the fix too)');
   });
 });

@@ -71,6 +71,13 @@ describe('a run record', () => {
     expect((back as RunRecord).findings[0]!.message).toBe('leaked [key] and [key]');
   });
 
+  it('keeps the branch of a run, and that of a run from when it was named for Kerckhoffs', () => {
+    const home = temp();
+    const read = (branch: string) => (writeRecord(home, base({ branch }), {}), (readRecord(home, 'abcdefgh') as RunRecord).branch);
+    for (const b of ['trimates/abcdefgh', 'trimates/kerckhoffs/abcdefgh']) expect(read(b)).toBe(b);
+    for (const b of ['main', 'trimates/erlang/abcdefgh', 'trimates/abcdefgh/x']) expect(read(b)).toBeUndefined();
+  });
+
   it('caps what the VM said and drops what is not in the shape when read back', () => {
     const home = temp();
     const routes = Array.from({ length: 80 }, (_, i) => `GET /r${i}`);
@@ -232,3 +239,57 @@ describe('reusing what a run proved', () => {
     expect(reuseProof(now, base({ control: { ...base().control!, checks: kept } }), true, kept.key)).toMatchObject({ control: { checks: kept } });
   });
 });
+
+describe('the changes of a run', () => {
+  const change = { kind: 'fix' as const, held: true, mends: [{ inspector: 'erlang' as const, rule: 'no-timeout', file: 'api/pay.js', line: 1 }], commit: HEAD, patch: 'abcdefgh/fixes/1-no-timeout.patch', before: { how: 'reading' as const, found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'reading' as const, found: false, answers: [{ route: 'GET /', status: 200 }] } };
+  const back = (changes: unknown) => {
+    const home = temp();
+    writeRecord(home, base({ changes: changes as RunRecord['changes'] }), {});
+    return (readRecord(home, 'abcdefgh') as RunRecord).changes;
+  };
+
+  it('are kept with what each mends, its commit, and the same measure before and after', () => {
+    const offer = { ...change, kind: 'offer' as const, held: false, commit: undefined, after: undefined, may: [{ route: 'GET /', part: 'cookies' as const }] };
+    expect(back([change, offer])).toEqual([change, { kind: 'offer', held: false, mends: change.mends, patch: change.patch, before: change.before, may: offer.may }]);
+  });
+
+  it('say whether the fix is locked, or why not', () => {
+    const locked = { ...change, lock: { read: true as const, try: 'the copy with the fix taken back did not show it' } };
+    expect(back([locked])).toEqual([locked]);
+    expect(back([{ ...change, lock: { read: false, try: 7 } }, { ...change, lock: 'x' }])).toEqual([change, change]);
+  });
+
+  it('are left out one by one when they do not read back, and are not needed by a record from before', () => {
+    expect(back([change, { ...change, kind: 'wish' }, { ...change, mends: [] }, { ...change, before: { how: 'guess', found: true } }, { ...change, may: [{ route: 'GET /', part: 'all' }] }])).toEqual([change]);
+    expect(back(undefined)).toBeUndefined();
+  });
+
+  it('keep of a finding made by reading that it was, so it never reads back as proved', () => {
+    const home = temp();
+    const read = { inspector: 'erlang' as const, rule: 'no-timeout', severity: 'medium' as const, file: 'api/pay.js', line: 1, message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, fix: { state: 'fixed' as const, attempts: 0, checked: { routes: [], answers: [], read: 'erlang' as const } } };
+    writeRecord(home, base({ findings: [read] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(read);
+  });
+});
+
+describe('an offer in the record of a run', () => {
+  const back = (change: unknown) => {
+    const home = temp();
+    writeRecord(home, base({ changes: [change] as RunRecord['changes'] }), {});
+    return (readRecord(home, 'abcdefgh') as RunRecord).changes;
+  };
+  const offer = { changes: 'A list shows 50 rows.', why: 'It grows with the shop.', answer: 'left' as const };
+  const change = { kind: 'offer' as const, held: false, mends: [{ inspector: 'erlang' as const, rule: 'unbounded-query', file: 'a.js' }], before: { how: 'reading' as const, found: true }, offer };
+
+  it('keeps what it said, what the person answered, why it was not kept and which check it came from', () => {
+    expect(back(change)).toEqual([change]);
+    const taken = { ...change, offer: { ...offer, answer: 'taken' as const, reason: 'it could not be tried: no room for a VM', check: 'bcdefgh2' } };
+    expect(back(taken)).toEqual([taken]);
+  });
+
+  it('is not read back where its answer does not read, or where it stands in the code and nobody took it', () => {
+    expect(back({ ...change, offer: { ...offer, answer: 'yes' } })).toBeUndefined();
+    expect(back({ ...change, held: true })).toBeUndefined();
+  });
+});
+

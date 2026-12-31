@@ -34,6 +34,7 @@ import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { scan as scanned } from '../bin/kerckhoffs.js';
 import { TURNED_DOWN, turnDown } from '../lib/turned-down.js';
+import { gathered } from '../lib/gathered.js';
 import { weigh } from '../lib/app/weigh.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
@@ -3743,6 +3744,28 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'by hand');
 }
 
+// The same fault in many places (lib/gathered.js).
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const dir = join(UNIT, 'gathered');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "name": "a", "private": true, "type": "module", "dependencies": { "express": "5.2.0" } }\n');
+  const route = (n) => `import express from 'express';\nconst r${n} = express();\nr${n}.get('/a${n}', async (req, res) => { try { res.json(await run(req)); } catch (err) { res.status(500).json({ error: err.message }); } });\nr${n}.listen(${3000 + n});\n`;
+  for (const n of [1, 2, 3]) writeFileSync(join(dir, `s${n}.js`), route(n));
+  const said = (opts) => scan(dir, { only: ['error-detail'], ...opts }).findings;
+  const [one, ...rest] = said({ measured: true });
+  ok('gathered: one fault at three places is one report that names them', !rest.length && / The same is so at 2 more places: s2\.js:3, s3\.js:3\.$/.test(one.message) && one.where.locations.length === 3 && one.kerckhoffs.same.every((x) => x.fix && x.fingerprint) && !validate(schema, one.kerckhoffs).length, one?.message);
+  ok('gathered: what a check says of each place is still there for a test', said().length === 3);
+  const f = (check, file, more = {}, where = {}) => ({ check, severity: 'error', message: 'Said.', fingerprint: file, detection: ['static'], rules: ['X-1'], where: { locations: [{ file, line: 1 }], ...where }, kerckhoffs: { strength: 'MUST', cwe: [], top10: [], ...more } });
+  const count = (...fs) => gathered(fs).length;
+  ok('gathered: a secret, a route and another rule are reports of their own', count(f('secret-in-repo', 'a'), f('secret-in-repo', 'b')) === 2 && count(f('ssrf', 'a', {}, { endpoints: [{ method: 'GET', route: '/a' }] }), f('ssrf', 'b', {}, { endpoints: [{ method: 'GET', route: '/b' }] })) === 2 && count(f('x', 'a'), { ...f('x', 'b'), rules: ['X-2'] }) === 2 && count(f('x', 'a'), { ...f('x', 'b'), severity: 'info' }) === 2);
+  const tokens = scan(join(ROOT, 'fixtures', 'jwt-unverified', 'vulnerable'), { only: ['jwt-unverified'], measured: true }).findings;
+  ok('gathered: two faults of one check are two reports', tokens.length === 2 && !/same is so/.test(tokens.find((x) => /ignoreExpiration/.test(x.message)).message) && / 1 more place: /.test(tokens.find((x) => /jwt\.decode/.test(x.message)).message), tokens.map((x) => x.message).join('; '));
+  const adv = (name, severity) => f('dependency-advisory', `${name}.json`, { advisory: { package: name, version: '1.0.0', severity } });
+  const [worst] = gathered([adv('low', 'low'), adv('bad', 'critical')]);
+  ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith('1 more place: low 1.0.0 (low.json:1).'), worst.message);
+}
+
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).
 {
   const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
@@ -3771,7 +3794,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('secret in the repository: one known only by its name is to check by hand', /only its name says it is a secret/.test(kept('name', 'docker-compose.yml').kerckhoffs.byHand?.why));
   ok('secret in the repository: a key in an example, a test or a document is to check by hand', ['docs/setup.md', 'README.md', 'test/redact.mjs', 'scripts/seed.ts', 'src/keys.test.ts'].every((file) => kept('value', file).kerckhoffs.byHand));
   ok('secret in the repository: a key in the code or in an environment file stays a problem', ['src/pay.ts', '.env', '.env.local', 'apps/web/.env.development', 'docker-compose.yml'].every((file) => kept('value', file).severity === 'error'));
-  for (const check of ['referrer-policy', 'nosniff', 'brief-missing']) {
+  for (const check of ['referrer-policy', 'nosniff', 'brief-missing', 'stack-headers', 'lockfile-missing']) {
     const said = turnDown(f(check, { severity: 'warning', detection: ['static', 'live'] }));
     ok(`good practice: ${check} is said, and is no problem, seen live or not`, said.severity === 'info' && said.message === 'Good practice, not a problem: Said.' && said.kerckhoffs.goodPractice === true && !said.kerckhoffs.byHand && !validate(schema, said.kerckhoffs).length, said.message);
   }

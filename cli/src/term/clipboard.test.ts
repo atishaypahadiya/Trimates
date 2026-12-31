@@ -21,6 +21,10 @@ describe('the clipboard', () => {
     await expect(copyWith(['sh', '-c', 'echo no pasteboard >&2; exit 1'], 'x')).rejects.toThrow('no pasteboard');
   });
 
+  it('fails with what the command said when it stops before it has read the text', async () => {
+    await expect(copyWith(['sh', '-c', 'echo no pasteboard >&2; exit 1'], 'x'.repeat(5_000_000))).rejects.toThrow('no pasteboard');
+  });
+
   it('fails when there is no such command', async () => {
     await expect(copyWith(['trimates-no-such-command'], 'x')).rejects.toThrow(/ENOENT/);
   });

@@ -9,6 +9,8 @@ import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
+import { offerTexts } from '../run/offers.js';
+import { textsOf } from './ready.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -32,6 +34,8 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  // The report as it was written, with nothing hidden: for what judges by it, and never for a screen, a record or a model.
+  onReport?: (json: string) => void;
   // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
   // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
   worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string };
@@ -228,6 +232,7 @@ export function inspect(request: InspectRequest): Inspection {
   });
   const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
+    if (report.report !== undefined) request.onReport?.(report.report);
     rmSync(outDir, { recursive: true, force: true });
     // Held lines are as printed: each is retold and hidden here, with what the run made known, before any is read.
     const shown = (findings: Finding[], hide: (s: string) => string) => {
@@ -247,7 +252,9 @@ export function inspect(request: InspectRequest): Inspection {
     const { located, ...judged } = parsed;
     const hideAll = hold && located?.length ? withShapes(hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length))) : hideValues;
     const clean = cleanWith(hideAll);
-    const findings: Finding[] = judged.findings.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
+    // An edit with a value in it cannot be hidden in part and still be the same edit.
+    const safe = (s: string) => redact(hideAll(s), request.env) === s;
+    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
     return {
       ...judged,
       findings,

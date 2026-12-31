@@ -851,7 +851,7 @@ value is public already: SEC-02 covers a secret under one), a
 publishable or anon key, and a one-time token in a link sent by email
 (reset, verify, invite, magic link), which the flow needs in the URL.
 Left to a person: a plain token in a link whose path says it is one of
-those, a form of an OAuth token request the code does not follow, a link
+those or signed for a single file, a form of an OAuth token request the code does not follow, a link
 that opens an app and not a site, the id of a session that may be a
 record's, and a params object that no HTTP call is seen to take. A line
 that runs only in development is not reported.

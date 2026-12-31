@@ -44,7 +44,7 @@ create function private_is_admin() returns boolean language sql security definer
 
 create policy "Own profile" on profiles for select to authenticated using (id = (select auth.uid()));
 create policy "Own todos" on todos for select to authenticated using (auth.uid() = user_id);
-create policy "Team inserts documents" on documents for insert to authenticated with check ((auth.jwt() ->> 'team_id')::uuid = team_id);
+create policy "Team updates documents" on documents for update to authenticated with check ((auth.jwt() ->> 'team_id')::uuid = team_id);
 create policy "Own notes" on notes for all to authenticated using (auth.uid() = user_id and auth.role() = 'authenticated');
 create policy "Own messages" on messages for select to authenticated using (sender_id = (select auth.uid()));
 create policy "Account invoices" on invoices for select to authenticated using (account_id in (select account_id from account_members where user_id = (select auth.uid())));

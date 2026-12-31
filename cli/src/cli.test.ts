@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 const bin = new URL('../dist/cli.js', import.meta.url).pathname;
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
-const usage = 'usage: trimates [--continue] | trimates --version';
+const usage = 'usage: trimates [--continue] | trimates check | trimates --version';
 
 function run(...args: string[]) {
   const r = spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8' });
@@ -46,7 +46,7 @@ describe('the built bin', () => {
 });
 
 describe('an invocation trimates does not accept', () => {
-  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat'], ['--continue', 'extra'], ['gallery']]) {
+  for (const args of [['--nope'], ['--help'], ['--version', 'extra'], ['chat'], ['check', 'extra'], ['--continue', 'extra'], ['gallery']]) {
     it(`exits 64 for ${args.join(' ')}, with the usage line and nothing on stdout`, () => {
       const r = run(...args);
       expect(r.code).toBe(64);
@@ -54,6 +54,13 @@ describe('an invocation trimates does not accept', () => {
       expect(r.stderr).toBe(`✗ trimates does not take ${args.join(' ')}\n  ${usage}\n`);
     });
   }
+});
+
+describe('trimates check', () => {
+  it('needs no terminal, and exits 2 in a folder with no lock file', () => {
+    const r = spawnSync(process.execPath, [bin, 'check'], { cwd: dirname(bin), encoding: 'utf8' });
+    expect({ code: r.status, stdout: r.stdout, stderr: r.stderr }).toEqual({ code: 2, stdout: 'There is no trimates.lock.json in this folder, so nothing was checked.\n', stderr: '' });
+  });
 });
 
 describe('trimates with no arguments', () => {

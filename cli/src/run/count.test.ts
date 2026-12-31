@@ -144,7 +144,7 @@ insert into halls select id, 'x' from owners;`);
     });
     await new Promise<void>((ok) => app.listen(0, '127.0.0.1', ok));
     base = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
-  }, 60_000);
+  });
   afterAll(async () => {
     app?.close();
     if (server) {
