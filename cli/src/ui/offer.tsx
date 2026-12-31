@@ -8,8 +8,8 @@ import { printable } from './printable.js';
 import { contentWidth } from './theme.js';
 
 const KEYS: Record<string, OfferAnswer> = { t: 'take', l: 'leave', r: 'leave-rest' };
-// What the box and the lines around it take, so that a long diff leaves the keys on the screen.
-const AROUND = 18;
+// What the box and the lines around it take besides the facts, so that a long diff leaves the keys on the screen.
+const AROUND = 14;
 
 // Nothing is chosen beforehand, so Enter answers nothing: an offer is taken with its own key or not at all.
 export function OfferPermission({ request, onAnswer }: { request: OfferRequest; onAnswer: (answer: OfferAnswer) => void }) {
@@ -31,7 +31,10 @@ export function OfferPermission({ request, onAnswer }: { request: OfferRequest; 
   const width = contentWidth(columns);
   const room = Math.max(1, width - 4 - 2);
   const diff: Line[] = open ? request.diff.flatMap((d) => diffLines(d.path, d.hunks, room)) : [];
-  const height = Math.max(4, rows - AROUND);
+  const labelWidth = Math.max(0, ...request.facts.map(([label]) => label.length)) + 2;
+  const hang = room - labelWidth >= 20 ? labelWidth : 0;
+  const facts = request.facts.flatMap(([label, text]) => wrap([{ text: printable(text) }], room - hang).map((line, i) => ({ label: i === 0 ? printable(label).padEnd(hang || label.length + 1) : ' '.repeat(hang), text: lineText(line) })));
+  const height = Math.max(4, rows - facts.length - AROUND);
   const last = Math.max(0, diff.length - height);
 
   useInput((input, key) => {
@@ -43,9 +46,6 @@ export function OfferPermission({ request, onAnswer }: { request: OfferRequest; 
     onAnswer(KEYS[input]!);
   });
 
-  const labelWidth = Math.max(0, ...request.facts.map(([label]) => label.length)) + 2;
-  const hang = room - labelWidth >= 20 ? labelWidth : 0;
-  const facts = request.facts.flatMap(([label, text]) => wrap([{ text: printable(text) }], room - hang).map((line, i) => ({ label: i === 0 ? printable(label).padEnd(hang || label.length + 1) : ' '.repeat(hang), text: lineText(line) })));
   const keys = `t to take it · l to leave it · r to leave all the rest · ctrl+o ${open ? 'to hide' : 'for'} the diff${last ? ' · ↑↓ to scroll it' : ''}`;
   return (
     <Box borderStyle="round" borderDimColor paddingX={1} flexDirection="column" width={width}>
