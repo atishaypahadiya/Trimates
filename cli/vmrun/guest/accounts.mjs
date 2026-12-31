@@ -501,7 +501,8 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     } catch {}
   }
   const rights = ['a', 'b'].filter((_, i) => found[i]?.rank);
-  const live = found.length === 2 && found[0].live && found[1].live ? found[1].live : undefined;
+  // What the one who runs the place may do is no hole, so such a pair is not given to the probe.
+  const live = found.length === 2 && !rights.length && found[0].live && found[1].live ? found[1].live : undefined;
   return {
     said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live) },
     session: last.session,

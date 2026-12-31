@@ -264,7 +264,7 @@ describe('two accounts, where the app has no plain sign-up', () => {
     expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'sign-up', probe: true });
     expect(got.two.map((t: { session: { bearer: string } }) => t.session.bearer)).toEqual(['opens-the-door-2', 'opens-the-door-3']);
     n = 0;
-    expect((await accounts({ url: (await serve(strangers(2))).url, ...o })).said).toMatchObject({ people: 2, rights: ['a'] });
+    expect((await accounts({ url: (await serve(strangers(2))).url, ...o })).said).toMatchObject({ people: 2, rights: ['a'], probe: false });
 
     const users = new Map<string, unknown>();
     const app = await serve({

@@ -138,7 +138,7 @@ export function accountsSaid(a: AccountsMade | undefined, rows: { rule: string; 
   if (!a) return 'nobody signed in, as Trimates found no route that signs in, so what is behind a sign-in was not tried';
   if (!a.people) return a.shut ? `nobody could sign in: ${a.why ?? 'no reason was given'}. ${a.shut} of the routes asked want a sign-in, and what is behind them was not tried` : 'no route it was asked wanted a sign-in';
   const how = `${a.people === 2 ? 'two accounts' : 'one account'} ${a.way === 'seed' ? "from the project's seed" : a.way === 'mail' ? 'made in the copy, by the codes or links the app mailed them, which Trimates caught in the VM' : a.way !== 'admin' ? "made in the copy by the app's own sign-up" : a.rights?.includes('a') ? 'the app makes for its first administrator, with a password Trimates made up' : 'made in the copy by its first administrator, whose password Trimates made up'}`;
-  if (!a.probe) return `signed in with ${how}, for counting rows only: ${a.people === 2 ? "Kerckhoffs' brief cannot say how this app signs in" : 'Kerckhoffs needs two'}`;
+  if (!a.probe) return `signed in with ${how}, for counting rows only: ${a.people !== 2 ? 'Kerckhoffs needs two' : a.rights?.length ? 'one of them has rights of its own, so what it may do is no hole' : "Kerckhoffs' brief cannot say how this app signs in"}`;
   const tried = rows.filter((r) => SIGNED_IN.has(r.rule) && (r.outcome === 'seen' || r.outcome === 'not-seen'));
   const each = [...new Set(tried.map((r) => r.rule))].map((rule) => {
     const of = (o: string) => tried.filter((r) => r.rule === rule && r.outcome === o).map((r) => r.route);
