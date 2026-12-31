@@ -238,6 +238,9 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
 // A visitor with no account is the one these are for.
 const FOR_VISITORS = /(?:sign|log)[_ -]?(?:up|in|out|on|off)\b|regist(?:er|ration)|contact|newsletter|subscribe|waitlist|webhook|forgot|reset|verif|otp|oauth|\bsso\b|callback|refresh|\bauth\b/i;
 const INTAKE = /lead|feedback|review|rating|comment|message|enquir|inquir|appointment|booking|reserv|order|checkout|cart|donat|apply|application|submission|survey|vote|event|track|analytic|view|visit|click|log|report|rsvp|guest|webhook|hook|callback|cron|session|verification|(?:sign|log)_?-?(?:in|up|out|on)|register|registr|password|otp|oauth|sso|setup|onboard|install|seed|public/i;
+// Of a route that a probe found open (checks/live.js): its name alone may lower
+// what is said of it, never settle it.
+export const forVisitors = (r) => { const words = r.path.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' '); return FOR_VISITORS.test(words) || /\bpublic\b/i.test(words) || r.method === 'POST' && (INTAKE.test(words) || /\b(?:join|accept|invit\w*|rsvp)\b/i.test(words)); };
 const SAID = /^(?:message|comment|feedback|rating|subject|enquiry|inquiry)$/i;
 const ACCOUNT = /\b(?:users?|accounts?|admins?)\b/i;
 // Where a sign-in is under way and nobody is signed in yet.
