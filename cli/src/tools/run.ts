@@ -25,7 +25,7 @@ import { appName } from '../run/started-app.js';
 import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
 import { type HandedFinding, readHanded } from '../run/handed.js';
 import { applyReady, readBeside } from '../run/ready.js';
-import { withoutAsked } from '../run/unasked.js';
+import { answerUnseen, withoutAsked } from '../run/unasked.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
@@ -450,7 +450,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? (compared.targets.length ? undefined : 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one'));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
-  const toRead = lackingWhy ? [] : reading.filter((f) => !heldBack.has(f));
+  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, statuses);
+  const toRead = reading.filter((f) => !heldBack.has(f) && !untried(f));
   const waitingFix = (f: ProvedFinding): ProvedFinding => ({ ...f, fix: { state: 'open', attempts: 0, reason: notOffered.get(f) ?? openSaid(offers.find((o) => o.findings.includes(f))!.change.offer) } });
   const whereOf = (f: ProvedFinding) => `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`;
   function soFar(result: FixResult): FixSoFar & { fixes: FixRecord[] } {
@@ -472,7 +473,11 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
       return after(f, own[i]!, result.outcomes[testable.findIndex((x) => x.finding === own[i])]!);
     });
-    const read = reading.map((f) => (heldBack.has(f) ? waitingFix(f) : lackingWhy ? { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not tried: ${lackingWhy}` } } : after(f, f, result.outcomes[testable.length + toRead.indexOf(f)]!)));
+    const read = reading.map((f) => {
+      if (heldBack.has(f)) return waitingFix(f);
+      const why = untried(f);
+      return why ? { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not tried: ${why}` } } : after(f, f, result.outcomes[testable.length + toRead.indexOf(f)]!);
+    });
     const changeOf = (at: number[], given: Finding[], whole: ProvedFinding[], how: 'probe' | 'reading', first: number): RecordChange[] => {
       const o = result.outcomes[first + at[0]!];
       if (!o || (o.state === 'open' && !o.attempts)) return [];
@@ -867,14 +872,11 @@ export const startRun: Tool = {
 
     const alike = (a: HandedFinding, f: ProvedFinding) => a.inspector === f.inspector && a.rule === f.rule && a.file === f.file && a.line === f.line;
     // Each finding with what a check handed over of it; the run's own edits come before a check's.
-    const guidedBy = (f: ProvedFinding): ProvedFinding => {
-      const h = handed?.findings.find((x) => alike(x, f));
-      return h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f;
-    };
     // What either calls an offer is one, and then no edits go in as a fix.
     const guided = (f: ProvedFinding): ProvedFinding => {
-      const { ready, offer: own, ...rest } = guidedBy(f);
-      const offer = handed?.findings.find((x) => alike(x, f))?.offer ?? own;
+      const h = handed?.findings.find((x) => alike(x, f));
+      const { ready, offer: own, ...rest } = h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f;
+      const offer = h?.offer ?? own;
       return withoutAsked(f.inspector, { ...rest, ...(offer ? { offer } : ready ? { ready } : {}) });
     };
     // What Erlang found with edits of its own, which this run may fix though nothing proves it.
