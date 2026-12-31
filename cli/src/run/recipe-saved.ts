@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
 import { type AppRecipe, readOwn, writeOwn } from './recipe.js';
 import { SHAPE, type Shape } from './env-shape.js';
-import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
-import { weakens } from './weakens.js';
+import { checkFiles, type FileChange, Refused, workOf } from './model-changes.js';
+import { type ModelFiles, mayShow, openProject, saidInProject, secretSetting, type TryRecipe } from './recipe-model.js';
+import { mayChoose, weakens } from './weakens.js';
 
 // How an app started when a start command alone does not say it, kept in TRIMATES.md so it is worked out once: the
 // Dockerfile that was followed, or the recipe whole. The file is the project's, so what is read back is checked as
@@ -23,7 +25,11 @@ export type SavedFields = {
   settings: Record<string, SavedSetting>;
   without: string[];
   port?: number;
+  own?: SavedOwn;
 };
+// What of it a model wrote itself: the commit it started the app at, the SHA-256 of each file of the commit that its
+// changes were made to, and those changes.
+export type SavedOwn = { commit: string; rests: Record<string, string>; files: FileChange[] };
 
 const HEADING = '## Start recipes';
 const MAX_TEXT = 64 * 1024;
@@ -57,8 +63,17 @@ function read(x: unknown): SavedRecipe | undefined {
     else if (typeof v === 'string' && COMMAND.test(v) && !secretSetting(name)) settings[name] = v;
     else return undefined;
   }
+  const own = x.own === undefined ? undefined : readSavedOwn(x.own);
+  if (x.own !== undefined && !own) return undefined;
   const placed = (p: { folder: string; run: string }) => ({ folder: p.folder, run: p.run });
-  return { recipe: { folder: x.folder, ...(x.install ? { install: placed(x.install as { folder: string; run: string }) } : {}), steps: x.steps.map(placed), start: x.start, migrate: x.migrate, seed: x.seed, services: [...new Set(x.services)], settings, without: x.without, ...(x.port !== undefined ? { port: x.port as number } : {}) } };
+  return { recipe: { folder: x.folder, ...(x.install ? { install: placed(x.install as { folder: string; run: string }) } : {}), steps: x.steps.map(placed), start: x.start, migrate: x.migrate, seed: x.seed, services: [...new Set(x.services)], settings, without: x.without, ...(x.port !== undefined ? { port: x.port as number } : {}), ...(own ? { own } : {}) } };
+}
+// Only its shape: whether each change may be made is judged against the commit it is about to be made to.
+function readSavedOwn(x: unknown): SavedOwn | undefined {
+  if (!isObject(x) || typeof x.commit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(x.commit) || !isObject(x.rests) || !listOf(x.files, isObject, 5)) return undefined;
+  const rests = Object.entries(x.rests);
+  if (rests.length > 5 || !rests.every(([f, h]) => isFolder(f) && typeof h === 'string' && /^[0-9a-f]{64}$/.test(h))) return undefined;
+  return { commit: x.commit, rests: Object.fromEntries(rests) as Record<string, string>, files: x.files as unknown as FileChange[] };
 }
 
 function section(lines: string[]): [number, number] | undefined {
@@ -118,7 +133,8 @@ const kindOf = (value: string, services: Service[]): SavedSetting => {
 };
 
 // What of a recipe differs from the one Trimates reads itself, whose addresses, versions and packages are read anew.
-export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
+// at: the commit it started the app at, for one a model had a hand in.
+export function toSaved(r: TryRecipe, rules: AppRecipe, at?: { commit: string; files: ModelFiles }): SavedRecipe {
   const services = r.services ?? [];
   const settings: Record<string, SavedSetting> = {};
   for (const [name, value] of Object.entries(r.env)) {
@@ -138,8 +154,39 @@ export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
       settings,
       without: Object.keys(rules.env).filter((n) => !Object.hasOwn(r.env, n)),
       ...(r.port !== undefined ? { port: r.port } : {}),
+      ...(r.model && at ? { own: { commit: at.commit, rests: restsOn(r.model.files, at.files), files: r.model.files } } : {}),
     },
   };
+}
+
+function restsOn(changes: readonly FileChange[], files: ModelFiles): Record<string, string> {
+  const tracked = new Set(files.files);
+  return Object.fromEntries(changes.flatMap(({ path }) => (tracked.has(path) ? [[path, createHash('sha256').update(files.read(path) ?? '').digest('hex')] as const] : [])));
+}
+
+// What a setting of a recipe with no line of the project behind it may not be: one that loads other code.
+const LOADS = /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BASH_ENV|ENV|LD_\w+|NODE_EXTRA_CA_CERTS|NODE_CONFIG)$/i;
+
+// The saved recipe held to the commit it is about to run on, as a new one would be; undefined when it no longer may.
+// known: the commands Trimates reads from the project itself.
+export function savedStart(s: SavedFields, rules: AppRecipe, files: ModelFiles, known: readonly string[] = []): TryRecipe | undefined {
+  const recipe = fromSaved(s, rules);
+  const project = openProject(files);
+  const dir = s.folder;
+  const said = (run: string, at: string) => known.includes(run) || run === rules.start || run === rules.install || run === rules.build || saidInProject(project, run, at, true);
+  const plain = [...(s.install ? [{ run: s.install.run, at: s.install.folder }] : []), ...s.steps.map((x) => ({ run: x.run, at: x.folder })), ...[...s.migrate, ...s.seed, s.start].map((run) => ({ run, at: dir }))].every((c) => said(c.run, c.at));
+  if (plain && !s.own) return recipe;
+  for (const [name, v] of Object.entries(s.settings)) if (typeof v === 'string' && rules.env[name] !== v && (LOADS.test(name) || !mayChoose(name, v))) return undefined;
+  try {
+    const changes = checkFiles(project, s.own?.files ?? []);
+    const now = restsOn(changes, files);
+    if (Object.keys(now).length !== Object.keys(s.own?.rests ?? {}).length || Object.entries(now).some(([f, h]) => s.own?.rests[f] !== h)) return undefined;
+    const model = workOf(project, recipe, rules, changes, true);
+    return { ...recipe, ...(model ? { model } : {}) };
+  } catch (error) {
+    if (error instanceof Refused) return undefined;
+    throw error;
+  }
 }
 
 export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
