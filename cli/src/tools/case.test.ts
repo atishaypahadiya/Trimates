@@ -290,6 +290,33 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
     }
   });
 
+  it('goes on with the notes only for the model that wrote them, and stops when the second go is stopped', async () => {
+    const routes = { ...report1([POLICY]), kerckhoffs: { routes: [{ method: 'GET', path: '/' }] } } as ReturnType<typeof report1>;
+    const again = { ...only, start: 'node server.js --port 3000' };
+    for (const kind of ['another model', 'no model', 'stopped']) {
+      const first = new Noting('server.js');
+      const s = setup({ kerckhoffs: routes, same: { kind: 'brain', name: 'Model M', brain: first } });
+      app(s);
+      copying(s, { appStarted: false, probeExit: null, start: { needs: ['it needs dist/main.js'] } });
+      await s.check(only);
+      copying(s);
+      const other = new Noting('server.js');
+      if (kind === 'another model') s.ctx.agents!.same = () => ({ kind: 'brain', name: 'Model N', brain: other });
+      if (kind === 'no model') s.ctx.agents!.same = () => undefined;
+      const stop = new AbortController();
+      if (kind === 'stopped') {
+        const run = s.ctx.inspectors!.prover!.run;
+        s.ctx.inspectors!.prover!.run = async (r) => (stop.abort(), run(r));
+        await runTool({ id: 't', name: 'check_app', input: again }, { ...s.ctx, signal: stop.signal });
+      } else await s.check(again);
+      const sends = s.asked[1]!.facts!.find(([l]) => l === 'Sends')![1];
+      expect([kind, first.plans]).toEqual([kind, 0]);
+      if (kind === 'another model') expect([sends, other.looks, other.plans]).toEqual(['code from the folder to Model N, the model you are talking with', 3, 1]);
+      if (kind === 'no model') expect(sends).toBe('nothing: no model is connected');
+      if (kind === 'stopped') expect(sends).toContain('to Model M, which writes the requests that try it');
+    }
+  });
+
   it('starts the app a problem of the model’s is in, when the checks reported nothing, and says before that it may', async () => {
     for (const asks of [true, false]) {
       const s = setup({ kerckhoffs: { ...report1([]), kerckhoffs: { routes: [{ method: 'GET', path: '/me' }] } } as ReturnType<typeof report1>, same: { kind: 'brain', name: 'Model M', brain: new Noting(asks ? 'apps/api/server.js' : undefined, 'GET /me') } });

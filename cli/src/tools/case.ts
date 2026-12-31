@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRuns } from '../agents/runs.js';
+import type { Brain } from '../brain/brain.js';
 import { type CaseReport, LIMITS, runCase } from '../case/case.js';
 import { type Copies, type LooksCase, PLAN_LIMITS, runLooksCase } from '../case/looks-case.js';
 import { type CopyRun, type Prove, proveAll } from '../case/prove.js';
@@ -48,7 +49,8 @@ async function startsIn(target: string, scope: string, given: string | undefined
 
 // A check whose app did not start, kept for as long as Trimates runs: the answer to what starts it needs only the
 // proof, on the board and the stories that are there. state: the folder as that check read it.
-type Kept = { copies: CopyRun[]; state: string } & ({ report: CaseReport } | { looks: LooksCase });
+// name: the model that wrote what is kept, and would write the requests for it.
+type Kept = { copies: CopyRun[]; state: string } & ({ report: CaseReport } | { looks: LooksCase; name: string });
 const waiting = new WeakMap<AgentRuns, Map<string, Kept>>();
 
 export const checkApp: Tool = {
@@ -96,7 +98,7 @@ export const checkApp: Tool = {
     const starts = taking.includes('kerckhoffs') ? await startsIn(target, scope, given, givenStarts, ctx) : { provings: [], noProof: 'Kerckhoffs was left out' };
     if ('error' in starts) return fail(starts.error);
     const kept = given !== undefined || Object.keys(givenStarts).length ? waiting.get(inspectors.runs)?.get(target) : undefined;
-    const before = kept && kept.state === (await stateOf(target, { home: ctx.home, signal: ctx.signal })) ? kept : undefined;
+    const before = kept && (!('looks' in kept) || (brain && kept.name === name)) && kept.state === (await stateOf(target, { home: ctx.home, signal: ctx.signal })) ? kept : undefined;
     // Of several apps, those that answered the first time are not started again.
     const did = new Set((before?.copies ?? []).flatMap((c) => (c.started && c.app ? [c.app] : [])));
     const provings = starts.provings.filter((p) => !(p.app && did.has(appName(p.app.dir))));
@@ -215,20 +217,20 @@ export const checkApp: Tool = {
         const r = await until(tryPlans(plans, routes, checks.flatMap((c) => c.result.located ?? []), proving, at.wt, join(at.wt.path, at.rel), at.rel, name, ctx));
         return { ...r, ...(r.ask ? { ask: `What command starts ${proving.app?.label ?? 'your app'}?` } : {}) };
       };
-      const how: Copies = { prove, at: snapshot.at, provings, rel: starts.rel ?? '', send };
       const request = str(input.request);
       const dir = join(inspectors.trimatesHome, 'runs', id);
       const said = (step: string) => {
         reading = step;
         tell();
       };
+      const how = (brain: Brain): Copies => ({ prove, brain, name: name!, signal: ctx.signal, said, at: snapshot.at, provings, rel: starts.rel ?? '', send });
       const common = { snapshot, inspect, rows, leaveOut, ...(request ? { request } : {}), env: ctx.env, signal: ctx.signal, said };
-      const done: { looks: LooksCase } | { report: CaseReport } = before
+      const done: { looks: LooksCase; name: string } | { report: CaseReport } = before
         ? 'looks' in before
-          ? { looks: await before.looks.again!(how) }
+          ? { looks: await before.looks.again!(how(brain!)), name: name! }
           : { report: await before.report.again!(prove) }
         : brain
-          ? { looks: await runLooksCase({ ...common, brain, name: name!, dir, copies: provings.length ? how : { cannot: noCopy }, shownAs: (path) => tidy(path, ctx.home) }) }
+          ? { looks: await runLooksCase({ ...common, brain, name: name!, dir, copies: provings.length ? how(brain) : { cannot: noCopy }, shownAs: (path) => tidy(path, ctx.home) }), name: name! }
           : { report: await runCase({ ...common, prove: provings.length ? prove : { cannot: noCopy }, noBrain: noBrain!, boardFile: join(dir, 'board.jsonl') }) };
       const checks = 'looks' in done ? done.looks.checks : done.report;
       const keep = waiting.get(inspectors.runs) ?? new Map<string, Kept>();

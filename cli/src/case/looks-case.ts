@@ -24,6 +24,11 @@ const CHECKS_SHOWN = 15;
 export type Sent = { results: PlanResult[]; started: boolean; ask?: string };
 export type Copies = {
   prove: Prove;
+  // Whom the person said yes to this time, and what stops it: a second go may have another model and has another stop.
+  brain: Brain;
+  name: string;
+  signal: AbortSignal;
+  said?: (step: string) => void;
   // The snapshot these copies are of: the one the looks read is gone by the time a person has answered.
   at: string;
   provings: Proving[];
@@ -91,20 +96,20 @@ const toCount = (r: CaseReport): Finding[] => r.board.entries.flatMap((e) => (e.
 const shownBy = (r: CaseReport, after: number, hide: (t: string) => string): Note[] =>
   r.copy ? seenNotes(r.copy, after, toCount(r)).map((x) => ({ ...x, title: hide(x.title), wrong: hide(x.wrong) })) : [];
 
-async function tryThem(s: State, { at, provings, rel, send }: Copies): Promise<void> {
+async function tryThem(s: State, { at, brain, name, signal, said, provings, rel, send }: Copies): Promise<void> {
   const { o, hide, report } = s;
   const routes = s.checks.checks.find((c) => c.inspector === 'kerckhoffs')?.result.routes ?? [];
   const down = provings.map((p) => p.notUp).filter(Boolean);
-  if (!provings.length || o.signal.aborted || !report.groups.length) return;
+  if (!provings.length || signal.aborted || !report.groups.length) return;
   // Writing costs tokens: not before a copy may answer.
   if (down.length === provings.length) return;
   let left: Left[] = [];
   let written = s.waits;
   if (!written) {
-    o.said?.(`${o.name} is writing the requests that would show or refute what was noted`);
+    said?.(`${name} is writing the requests that would show or refute what was noted`);
     // The same check stands in the VM.
     const { checkPlan } = (await import(new URL('../../vmrun/guest/plan.mjs', import.meta.url).href)) as { checkPlan: (plan: unknown, routes: readonly string[]) => string | undefined };
-    const w = await writePlans({ at, dir: o.dir, brain: o.brain, hide, signal: o.signal, notes: report.notes, groups: report.groups, routes, check: checkPlan, ...PLAN_LIMITS });
+    const w = await writePlans({ at, dir: o.dir, brain, hide, signal, notes: report.notes, groups: report.groups, routes, check: checkPlan, ...PLAN_LIMITS });
     written = w.plans;
     left = [...w.left, ...w.refused.map((r) => ({ ...r, why: `no request for it was taken: ${r.why}` }))];
     s.written += w.tokens;
@@ -117,11 +122,11 @@ async function tryThem(s: State, { at, provings, rel, send }: Copies): Promise<v
     groups: report.groups,
     provings,
     rel,
-    signal: o.signal,
-    send: async (plans, proving, name) => {
-      o.said?.('trying what was noted on a running copy');
+    signal,
+    send: async (plans, proving, copy) => {
+      said?.('trying what was noted on a running copy');
       const began = Date.now();
-      const r = await send(plans, routes, proving, name, s.checks.checks);
+      const r = await send(plans, routes, proving, copy, s.checks.checks);
       if (r.started || !r.results.every((x) => x.parts.every((p) => p.kind === 'not-expressible'))) s.copies.push({ ...(proving.app?.label ? { app: proving.app.label } : {}), start: proving.start, started: r.started, ms: Date.now() - began, reports: [], plans: plans.length });
       if (r.ask) s.ask.push(r.ask);
       for (const x of r.started ? [] : r.results) if (x.parts.some((p) => p.kind === 'not-started')) waits.add(x.id);
@@ -144,10 +149,10 @@ async function sayAgain(s: State, next: Copies): Promise<LooksCase> {
   s.report = { ...s.report, notes: [...s.report.notes, ...more], groups: [...s.report.groups, ...more.map((x) => ({ notes: [x.n] }))] };
   await tryThem(s, next);
   s.ms += Date.now() - began;
-  return made(s);
+  return made(s, next.signal);
 }
 
-function made(s: State): LooksCase {
+function made(s: State, signal = s.o.signal): LooksCase {
   const { o, checks, copies } = s;
   const noCopy = checks.copy?.copies.length || copies.length ? undefined : checks.noCopy;
   const report: LooksReport = { ...s.report, ...(noCopy ? { noCopy } : {}) };
@@ -157,7 +162,7 @@ function made(s: State): LooksCase {
   const tokens = report.looks.reduce((n, l) => n + (l.tokens ?? 0), report.groupTokens ?? 0) + s.written;
   const text = (kept?: string) => s.hide([looksText(report, kept), ...checksText(checks, kept), aboutText(s, tokens), ...(ask.length ? [ask.join('\n')] : [])].join('\n\n'));
   writeFileSync(file, `${text()}\n`, { mode: 0o600 });
-  return { checks, report, copies, text: text(o.shownAs(file)), tokens, ...((ask.length || checks.again) && !o.signal.aborted ? { again: (next: Copies) => sayAgain(s, next) } : {}) };
+  return { checks, report, copies, text: text(o.shownAs(file)), tokens, ...((ask.length || checks.again) && !signal.aborted ? { again: (next: Copies) => sayAgain(s, next) } : {}) };
 }
 
 const first = (says: string) => /^(.+?[.!?])(?:\s|$)/.exec(says)?.[1] ?? says;
