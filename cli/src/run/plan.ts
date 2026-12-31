@@ -28,9 +28,9 @@ export type NoneKind = (typeof NONE)[number];
 export type PartResult = { state: PartState; said: string; routes: string[]; kind?: NoneKind };
 export type PlanResult = { id: string; claim: string; state: PartState; parts: PartResult[]; partly?: string };
 
-type Guest = { checkPlan: (plan: unknown, routes: string[]) => string | undefined; routeOf: (send: string, routes: string[]) => string | undefined; LIMITS: { plans: number } };
+type Guest = { checkPlan: (plan: unknown, routes: string[]) => string | undefined; routeOf: (send: string, routes: string[]) => string | undefined; LIMITS: { plans: number }; GRAMMAR: { WORD: RegExp; FIXED: Set<string>; ME: RegExp; TWO: RegExp; mailKept: (kind: string) => string[]; NEW: string } };
 // The VM's own file, so that both sides refuse the same.
-const guest = (): Promise<Guest> => import(new URL('../../vmrun/guest/plan.mjs', import.meta.url).href) as Promise<Guest>;
+export const guest = (): Promise<Guest> => import(new URL('../../vmrun/guest/plan.mjs', import.meta.url).href) as Promise<Guest>;
 
 // An event has to stand in the app's code as it is written in the plan.
 const inCode = (files: Files) => {

@@ -266,6 +266,8 @@ function checkPart(part, routes, kept0, where) {
 // of its own, as an identity number with a check digit.
 const ME = /\{me\.(email|user|phone|digits|name|password)\}/g;
 const TWO = /\{two:([\w .@+-]{1,60})\|([\w .@+-]{1,60})(?:\|([\w .@+-]{1,60}))?\}/g;
+// What stands in a plan for a value the program fills in, for whoever has to tell it from a value written out.
+export const GRAMMAR = { WORD, FIXED, ME, TWO, mailKept, NEW };
 // people: how this app signs up and signs in, where the names of its routes do not say it.
 function checkPeople(p, routes) {
   if (p === undefined) return;

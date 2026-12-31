@@ -1,7 +1,7 @@
 import { isPath, only } from '../inspectors/ready.js';
 import { hidingShapes } from '../inspectors/env-examples.js';
 import { redact } from '../sandbox/launch.js';
-import { checkedPlans, type Plan } from './plan.js';
+import { checkedPlans, guest, type Plan } from './plan.js';
 import { secretSetting } from './recipe-model.js';
 
 // trimates.lock.json, at the top of the inspected folder: what a run mended, for a later one to see when it comes back.
@@ -25,32 +25,92 @@ const isFile = (v: unknown): v is string => isPath(v) && v.split('/').every((p) 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const isReader = (v: unknown): v is ReadLock['by'] => READERS.includes(v as ReadLock['by']);
 
-const textsIn = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(textsIn) : v && typeof v === 'object' ? Object.entries(v).flat().flatMap(textsIn) : typeof v === 'number' ? [String(v)] : []);
-const WORDS = /\{[A-Za-z][\w.:|@ +-]{0,200}\}/g;
+const textsIn = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(textsIn) : v && typeof v === 'object' ? Object.entries(v).flat().flatMap(textsIn) : typeof v === 'number' || typeof v === 'boolean' ? [String(v)] : []);
 const EXAMPLE = /(?:^|\.)(?:example\.(?:com|org|net)|[\w-]+\.(?:example|invalid|test)|example|invalid|test)$/i;
 
+// The text with what the program itself fills in taken out, by the program's own grammar: any other braces are text like
+// the rest. filled stands in a word's place, so that what is written around it is still read as one.
+type Words = (text: string, filled: string) => string;
+async function wordsOf(plan: LockPlan): Promise<Words> {
+  const { WORD, FIXED, ME, TWO, mailKept, NEW } = (await guest()).GRAMMAR;
+  const steps = plan.parts.flatMap((p) => p.steps);
+  const known = new Set([...FIXED, NEW, ...mailKept('shows'), ...['code', 'link', 'token'].map((w) => `me.${w}`), ...steps.flatMap((s) => Object.keys(s.keep ?? {})), ...steps.flatMap((s) => Object.keys(s.files ?? {}).flatMap((f) => [`dataurl:${f}`, `base64:${f}`]))]);
+  return (text, filled) =>
+    text
+      .replace(TWO, (_all, ...of) => `\n${of.slice(0, 3).filter((x) => x !== undefined).join('\n')}\n`)
+      .replace(ME, filled)
+      .replace(/\{((?:dataurl|base64):[\w.[\]-]{1,60})\}/g, (all, w: string) => (known.has(w) ? filled : all))
+      .replace(/\{big:\d{1,7}\}/g, filled)
+      .replace(WORD, (all, w: string) => (known.has(w) ? filled : all));
+}
+
+const MAX_DECODED = 5;
+// The text as it is written and as an app may come to read it, each once; undefined when it never settles.
+function readings(text: string): string[] | undefined {
+  const all = [text];
+  for (let i = 0; ; i++) {
+    const last = all.at(-1)!;
+    // Each run of escapes on its own, and in a run that is no text each escape on its own, so a broken one hides none.
+    const next = last.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%[0-7][0-9a-f]/gi, (one) => decodeURIComponent(one));
+      }
+    });
+    if (next === last) break;
+    if (i === MAX_DECODED) return undefined;
+    all.push(next);
+  }
+  return [...new Set(all.flatMap((t) => [t, t.replaceAll('+', ' ')]))];
+}
+
 // What a file for everyone to read may not hold, whoever wrote the plan: a value that could be somebody's or the app's own.
-function realValue(raw: string): string | undefined {
-  const text = raw.replace(WORDS, ' ');
+function realValue(text: string): string | undefined {
   if ([...text.matchAll(/[^\s@,;<>"']+@([\w.-]+)/g)].some((m) => !EXAMPLE.test(m[1]!))) return 'an address that could be somebody’s';
   if (/\b\d{1,3}(?:\.\d{1,3}){3}\b|\blocalhost\b|\[[0-9a-f:]{3,}\]/i.test(text)) return 'an address of a network';
   if (redact(hidingShapes(text), {}) !== text) return 'what looks like a key';
   if (/\d(?:[ ()-]?\d){8,}/.test(text)) return 'a long number that could be somebody’s';
-  if ([...text.matchAll(/[\w+/=.-]{20,}/g)].some(([w]) => /\d/.test(w) && /[a-z]/i.test(w))) return 'what looks like a session or an id';
+  if ([...text.matchAll(/[\w+=-]{20,}/g)].some(([w]) => /\d/.test(w) && /[a-z]/i.test(w))) return 'what looks like a session or an id';
   return undefined;
 }
 
-function unfit(plan: LockPlan): string | undefined {
+// What a rule wants a header to say, which is never the app's own answer.
+const HEADER_WORDS = new Set(['nosniff', 'deny', 'sameorigin', 'default-src', 'script-src', 'frame-ancestors', 'object-src', 'base-uri', 'max-age', 'httponly', 'secure', 'samesite']);
+
+// Whatever is looked for in an answer, at any depth: words of the program, or the very text a step of the plan sent.
+// Anything else is a text of the app's.
+function fromAnswer(plan: LockPlan, words: Words): boolean {
+  return plan.parts.some(({ ask, steps }) => {
+    const sent = new Set(steps.flatMap((s) => [...textsIn([s.json, s.form, s.text, s.args]), ...new URLSearchParams(s.send.split('?')[1] ?? '').values()]));
+    const asked = ['has', 'lacks', 'want', 'holds'].flatMap((k) => {
+      if (ask[k] === undefined || (k === 'lacks' && ask.header !== undefined && HEADER_WORDS.has(String(ask[k]).toLowerCase()))) return [];
+      return ask[k] === null ? ['null'] : textsIn(ask[k]);
+    });
+    return asked.some((t) => /[\p{L}\p{N}]/u.test(words(t, '')) && !sent.has(t));
+  });
+}
+
+// want names a way to judge there, and no answer.
+const NAMED_WANTS: Record<string, readonly string[]> = { limit: ['none', 'round', 'locks'], hears: ['arrives', 'nothing'] };
+
+async function unfit(plan: LockPlan): Promise<string | undefined> {
   if (plan.people?.owner || plan.parts.some((p) => p.steps.some((s) => s.by === 'owner'))) return "it signs in with the seed's own account";
   if (/\{setting:/.test(JSON.stringify(plan))) return 'it names a setting of the copy';
   for (const p of plan.parts) {
     const [name, value] = Object.entries(p.with ?? {})[0] ?? [];
     if (name && value !== null && secretSetting(name)) return `it holds a value of ${name}`;
-    // In a header the text is what should have been there; in the body it could be the app's own answer.
-    for (const k of ['has', 'lacks']) if (typeof p.ask[k] === 'string' && p.ask.header === undefined && !/\{[A-Za-z]/.test(p.ask[k])) return 'it looks for a text that an answer held';
   }
-  const real = textsIn([plan.people, plan.parts]).map(realValue).find(Boolean);
-  return real && `it holds ${real}`;
+  const words = await wordsOf(plan);
+  const judged = { ...plan, parts: plan.parts.map((p) => (NAMED_WANTS[p.kind]?.includes(p.ask.want as string) ? { ...p, ask: { ...p.ask, want: undefined } } : p)) };
+  if (fromAnswer(judged, words)) return 'it looks for a text that an answer held';
+  for (const text of textsIn([plan.people, plan.parts])) {
+    const all = readings(words(text, 'x'));
+    if (!all) return 'it holds a text escaped too many times to read';
+    const real = all.map(realValue).find(Boolean);
+    if (real) return `it holds ${real}`;
+  }
+  return undefined;
 }
 
 const SEND = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE) \S+$/;
@@ -61,7 +121,7 @@ async function planFault(plan: unknown): Promise<string | undefined> {
   const p = obj(plan);
   if (!only(p, ['id', 'people', 'parts'])) return 'it holds more than a plan asks';
   try {
-    return (await checkedPlans([plan], sendsOf(p as LockPlan))).refused[0]?.why ?? unfit(p as LockPlan);
+    return (await checkedPlans([plan], sendsOf(p as LockPlan))).refused[0]?.why ?? (await unfit(p as LockPlan));
   } catch {
     return 'it is no plan';
   }
@@ -69,6 +129,7 @@ async function planFault(plan: unknown): Promise<string | undefined> {
 
 // The plan as a lock keeps it: under a name of Trimates' own, with none of the model's words.
 export async function lockedPlan(plan: unknown, id: string): Promise<{ plan: LockPlan } | { refused: string }> {
+  if (!only(obj(plan), ['id', 'claim', 'at', 'partly', 'people', 'parts'])) return { refused: 'it holds more than a plan does' };
   const { people, parts } = obj(plan) as Plan;
   const kept: LockPlan = { id, ...(people !== undefined ? { people } : {}), parts };
   const why = await planFault(kept);

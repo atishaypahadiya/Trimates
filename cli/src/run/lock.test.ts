@@ -61,8 +61,12 @@ describe('a plan that goes into a lock', () => {
     expect(await lockedPlan({ ...plan, at: ['src/orders.js:3'], partly: 'not the list' }, 'object-ownership-1')).toEqual({ plan: { id: 'object-ownership-1', parts: plan.parts } });
   });
 
+  it('is not taken with a field no plan has', async () => {
+    expect(await lockedPlan({ ...plan, note: 'x' }, 'x')).toEqual({ refused: expect.any(String) });
+  });
+
   it.each([
-    ['a person of somewhere', at({ json: { note: '{mark}', to: 'maria@shop.io' } })],
+    ['a person of somewhere', at({ json: { note: '{mark}', to: 'mara@made-up-shop.dev' } })],
     ['a session', at({ json: { note: '{mark}', t: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJlLWhlcmU' } })],
     ['an id out of a database', at({ json: { note: '{mark}', shop: '6f1c2f0e-8a57-4c1d-9b1f-0d3f5a2c7e11' } })],
     ['a telephone number', at({ json: { note: '{mark}', tel: '4915112345678' } })],
@@ -74,8 +78,54 @@ describe('a plan that goes into a lock', () => {
     expect(await lockedPlan(p, 'x')).toEqual({ refused: expect.any(String) });
   });
 
-  it('may say what a header should have held, which is no answer of the app', async () => {
-    const p: Plan = { id: 'x', claim: '', parts: [{ kind: 'shows', steps: [{ id: 'page', by: 'nobody', send: 'GET /' }], ask: { step: 'page', header: 'x-content-type-options', lacks: 'nosniff' } }] };
-    expect(await lockedPlan(p, 'x')).toHaveProperty('plan');
+  // Each of these is nobody's; the point is only that they could be.
+  const someone = 'mara@made-up-shop.dev';
+  const page = (send: string, ask: object = { status: 500 }): Plan => ({ id: 'x', claim: '', parts: [{ kind: 'shows', steps: [{ id: 'page', by: 'nobody', send }], ask: { step: 'page', ...ask } }] });
+  const signUp = (email: string): Plan => ({ ...plan, people: { signUp: { send: 'POST /join', json: { email, password: '{me.password}' } }, signIn: { send: 'POST /in', json: { email: '{me.email}', password: '{me.password}' } } } });
+  const both = async (p: Plan) => {
+    const { claim: _c, ...asKept } = { ...p, id: 'x' };
+    return [await lockedPlan(p, 'x'), await readLock(JSON.stringify({ format: 'trimates-lock/1', read: [], tries: [{ by: 'kerckhoffs', check: 'c', plan: asKept }] }))];
+  };
+  const REFUSED = [{ refused: expect.any(String) }, { wrong: expect.any(String) }];
+  const TAKEN = [{ plan: expect.anything() }, { lock: expect.anything() }];
+
+  it.each([
+    ['one of two values', signUp(`{two:${someone}|{me.email}}`)],
+    ['one of two values, both plain', signUp(`{two:${someone}|b}`)],
+    ['the third of three', signUp(`{two:a|b|${someone}}`)],
+    ['braces that are no word', at({ json: { note: '{mark}', to: `{to ${someone}}` } })],
+    ['the end of a made-up name', at({ json: { note: '{mark}', to: '{A.user}@made-up-shop.dev' } })],
+    ['a path, its sign escaped', page('GET /people/mara%40made-up-shop.dev')],
+    ['a query, its sign escaped', page('GET /people?who=mara%40made-up-shop.dev&x=1')],
+    ['a query, escaped twice', page('GET /people?who=mara%2540made-up-shop.dev')],
+    ['a broken escape before it', page('GET /people?who=%zz%40x&to=mara%40made-up-shop.dev')],
+    ['a network address, its dots escaped', page('GET /hosts?at=10%2E0%2E0%2E12')],
+    ['a number with + for its spaces', page('GET /people?tel=49+151+1234+5678')],
+    ['escapes with no end', page(`GET /people?who=mara%${'25'.repeat(12)}40made-up-shop.dev`)],
+  ] as [string, Plan][])('is refused by the writer and the reader with a real value in %s', async (_what, p) => {
+    expect(await both(p)).toEqual(REFUSED);
+  });
+
+  it.each([
+    ['has, beside a word', page('GET /', { has: '{A.name} lives at 12 Main Street' })],
+    ['lacks, beside a word', page('GET /', { lacks: '{A.name} is away' })],
+    ['has of a header', page('GET /', { header: 'server', has: 'shop-web-2' })],
+    ['lacks of a header, that no rule names', page('GET /', { header: 'server', lacks: 'shop-web' })],
+    ['want', { ...plan, parts: [{ kind: 'keeps', steps: [plan.parts[0]!.steps[0]!, plan.parts[0]!.steps[1]!], ask: { read: 'own', at: '/order', want: { note: ['{mark}', 'left at the door'] } } }] }],
+    ['a number in want', { ...plan, parts: [{ kind: 'keeps', steps: [plan.parts[0]!.steps[0]!, plan.parts[0]!.steps[1]!], ask: { read: 'own', at: '/total', want: 1999 } }] }],
+  ] as [string, Plan][])('is refused by both with a text no step sent in %s', async (_what, p) => {
+    expect(await both(p)).toEqual(REFUSED);
+  });
+
+  const sends = (json: object, ask: object): Plan => ({ id: 'x', claim: '', parts: [{ kind: 'keeps', steps: [{ id: 'make', by: 'A', send: 'POST /api/v1/orders', json, keep: { order: '/id' } }, { id: 'read', by: 'A', send: 'GET /api/v1/orders/{order}' }], ask: { read: 'read', ...ask } }] });
+  it.each([
+    ['words alone', page('GET /?q={mark}', { has: '{mark}' })],
+    ['the very text a step sent', sends({ note: '{mark}', role: 'admin' }, { at: '/role', want: 'admin' })],
+    ['the very number and names a step sent', sends({ note: '{mark}', line: { price: 1 } }, { at: '/line', want: { price: 1 } })],
+    ['what a header should have held', page('GET /', { header: 'x-content-type-options', lacks: 'nosniff' })],
+    ['two made-up values', signUp('{two:one@shop.example|two@shop.example}')],
+    ['an escaped sign in a made-up address', page('GET /people?who=mara%40shop.example')],
+  ] as [string, Plan][])('is taken by both with %s', async (_what, p) => {
+    expect(await both(p)).toEqual(TAKEN);
   });
 });
