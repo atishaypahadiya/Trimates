@@ -335,5 +335,5 @@ export function focused(pad) {
   bounds.r = Math.min(rv.endsWith('%') ? parseFloat(rv) / 100 * Math.min(q.width, q.height) : parseFloat(rv) || 0, bounds.w / 2, bounds.h / 2);
   const typing = el.matches('input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=image]), textarea, [contenteditable=""], [contenteditable="true"]');
   const ring = cs.outlineStyle !== 'none' ? `outline ${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}` : cs.boxShadow !== 'none' ? `box-shadow ${cs.boxShadow}` : `border-color ${cs.borderTopColor}`;
-  return { element, clip, typing, box: bounds, ua, ring };
+  return { element, clip, view: { ...clip, x, y }, typing, box: bounds, ua, ring };
 }

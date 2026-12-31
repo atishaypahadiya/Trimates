@@ -83,7 +83,8 @@
 //   reports on the clean twin, or a writing pattern misses its examples,
 //   matches a near miss or cites no listed source (scripts/content-test.js);
 // - a stray edge, a spill, a cut or a thin column is not told from what only
-//   looks like one (scripts/neighbours-test.js);
+//   looks like one (scripts/neighbours-test.js), or something nobody sees is
+//   told as a fault (scripts/unseen-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -511,6 +512,14 @@ try {
   for (const f of await neighboursTest()) fail('Neighbours', f);
 } catch (e) {
   fail('Neighbours', `the neighbours test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// What nobody sees, beside the fault it was mistaken for (fixtures/unseen.html).
+try {
+  const { run: unseenTest } = await import('./unseen-test.js');
+  for (const f of await unseenTest()) fail('Unseen', f);
+} catch (e) {
+  fail('Unseen', `the unseen test could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------- Moving background

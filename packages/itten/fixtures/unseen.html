@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What is told of things nobody sees</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body { font: 1rem/1.5 Arial, sans-serif; color: #1a1a1a; background: #fff; display: flex; }
+  aside { position: fixed; left: 0; top: 0; bottom: 0; width: 120px; background: #111; color: #fff; }
+  main { height: 100vh; overflow-y: auto; flex: 1; min-width: 0; padding-left: 120px; }
+  section { padding: 1.5rem; }
+  .day { height: 90px; overflow-y: auto; background: #fff; }
+  .day p { height: 40px; color: #595959; }
+  .bar { background: #333; color: #fff; padding: 1rem; }
+  .faint { color: #aaa; }
+  .dot { color: #aaa; }
+  .set { font-size: 12px; padding: 10px; }
+  .grows { padding: 14px; background: #eee; }
+  .mono { font-family: "Courier New", monospace; font-size: 1rem; }
+  .row { position: relative; height: 3rem; }
+  .row span { position: absolute; left: 0; top: 0; }
+  .toast { position: fixed; right: 0; bottom: 0; width: 320px; padding: 1rem; background: #222; color: #fff; }
+  .tall { height: 900px; }
+  button { font: inherit; border: 1px solid #555; background: #fff; padding: .5rem 1rem; }
+  button.plain { font: 400 13.3333px Arial; font-family: revert; }
+  button:focus-visible { outline: 3px solid #a00; outline-offset: 2px; }
+  button.lost:focus-visible { outline: none; }
+</style>
+</head>
+<body>
+<aside><p>Menu</p></aside>
+<main id="ok-main">
+  <section><div class="bar">Add an event</div><div class="day" tabindex="0" id="day"><p id="ok-hour">1 am</p><p>2 am</p><p>3 am</p><p>4 am</p><p>5 am</p><p>6 am</p></div></section>
+  <section><p class="faint" id="faint">Three days ago</p><p>Talk <span class="dot" aria-hidden="true" id="ok-dot">·</span> 30 minutes</p></section>
+  <section><p class="set" id="ok-set">Set in px, as the space around it</p><p class="grows" id="grows">Grows with the reader's text</p></section>
+  <section><button class="mono" id="ok-mono">order.created</button> <button class="plain" id="plain">Send</button></section>
+  <section><div class="row"><span id="one">First of two</span><span id="two">Second one</span></div></section>
+  <section lang="zh"><p><b>这个日历只保存在你自己的服务器上</b></p></section>
+  <section class="tall" id="end"><p id="ok-under">Text under the message, which goes away by itself after some time and then shows the row again</p></section>
+  <section><button id="ok-ring">Save the changes</button> <button class="lost" id="lost">Leave the page</button></section>
+  <section class="tall"><p>Far down</p></section>
+</main>
+<div class="toast" role="status"><p id="ok-toast">Saved. You can close this page now, nothing is lost and nothing is sent.</p></div>
+<script>document.getElementById('day').scrollTop = 120;</script>
+</body>
+</html>

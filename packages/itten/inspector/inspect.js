@@ -356,9 +356,10 @@ function indicatorArea(a, b, cssWidth) {
 }
 async function focusIssues(page) {
   const issues = [], tally = { judged: 0, meets: 0, browser: 0 };
-  const start = await page.evaluate(() => {
+  // Tab moves every box that scrolls, not only the page, and the contrast pass that follows measures what is in sight.
+  const start = await page.evaluateHandle(() => {
     document.activeElement?.blur?.();
-    return [window.scrollX, window.scrollY];
+    return { x: window.scrollX, y: window.scrollY, boxes: [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth).map((e) => [e, e.scrollLeft, e.scrollTop]) };
   });
   await wear(page, '__itten-focus', '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }');
   const still = () => page.evaluate(() => Promise.race([
@@ -384,9 +385,11 @@ async function focusIssues(page) {
       // what is under the clip between the two shots, so animations are held
       // for them. The stop's own finite animations have finished by now.
       await hold(0);
-      const on = await page.screenshot({ clip: f.clip, fullPage: true });
+      // A picture of the whole page gives the page another height, and a box that scrolls inside it moves what it holds.
+      const shot = () => page.screenshot({ clip: f.view });
+      const on = await shot();
       await page.evaluate(() => document.activeElement?.blur?.());
-      const off = await page.screenshot({ clip: f.clip, fullPage: true });
+      const off = await shot();
       await hold(1);
       // Back to the element, so the next Tab goes on from it.
       await page.evaluate((sel) => { try { document.querySelector(sel)?.focus({ preventScroll: true }); } catch {} }, f.element.sel);
@@ -428,7 +431,12 @@ async function focusIssues(page) {
   } finally {
     await hold(1);
     await cdp?.detach().catch(() => {});
-    await page.evaluate(([x, y]) => { document.activeElement?.blur?.(); window.scrollTo(x, y); }, start).catch(() => {});
+    await page.evaluate(({ x, y, boxes }) => {
+      document.activeElement?.blur?.();
+      for (const [e, left, top] of boxes) if (e.scrollLeft !== left || e.scrollTop !== top) e.scrollTo({ left, top, behavior: 'instant' });
+      window.scrollTo(x, y);
+    }, start).catch(() => {});
+    await start.dispose().catch(() => {});
     await shed(page, '__itten-focus').catch(() => {});
   }
   return { issues, tally };
@@ -1092,7 +1100,7 @@ async function inspectRun(url, o = {}) {
       const w = pass.w, last = w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last }, r));
       const d = res.data;
-      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
+      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, spacingText: d.spacingText, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       const ty = await within(TO.check, 'the line checks', () => measured(page, () => page.evaluate(typography, { checks: TYPO, system, identifier: IDENTIFIER }), r));
       await within(TO.check, 'keeping the line findings', () => keep(page, r, ty.issues, pass));
@@ -1149,7 +1157,7 @@ async function inspectRun(url, o = {}) {
     async text200(page, pass, r) {
       const last = pass.w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last, spacingObs: true }, r));
-      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs };
+      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs, spacingText: res.data.spacingText };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       r.log = `  ${pass.label}: ${plural(res.issues.length, 'finding')}`;
     },
@@ -1368,7 +1376,7 @@ async function inspectRun(url, o = {}) {
     const renderedFonts = new Map();
     const drawing = [];
     const sizes = {};
-    const obs = { spacing: new Map(), spacing2: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
+    const obs = { spacing: new Map(), spacing2: new Map(), grown: new Map(), sizes: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
     const failed = new Map();
     const consoleErrors = [];
     const cropQueue = [];
@@ -1478,6 +1486,7 @@ async function inspectRun(url, o = {}) {
         for (const [k, v] of Object.entries(d.spacing)) distinct.spacing[k] = Math.max(distinct.spacing[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.radii)) distinct.radii[k] = Math.max(distinct.radii[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.graphicFontSizes)) distinct.insideGraphics[k] = Math.max(distinct.insideGraphics[k] ?? 0, v);
+        for (const [sel, texts] of Object.entries(d.spacingText)) obs.sizes.set(`${sel}|${w}`, texts);
         distinct.perWidth.push({ w, fontSizes: Object.keys(d.fontSizes).length, spacing: Object.keys(d.spacing).length });
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing.has(k)) obs.spacing.set(k, new Map()); obs.spacing.get(k).set(w, v); }
         for (const [sel, ...v] of d.typeObs) { if (!obs.type.has(sel)) obs.type.set(sel, new Map()); obs.type.get(sel).set(w, v); }
@@ -1507,6 +1516,10 @@ async function inspectRun(url, o = {}) {
       const d = results[job.i]?.data;
       if (d) {
         if (d.textSizes) sizes.doubled = d.textSizes;
+        for (const [sel, texts] of Object.entries(d.spacingText)) {
+          const was = new Map(obs.sizes.get(`${sel}|${job.pass.w}`));
+          obs.grown.set(`${sel}|${job.pass.w}`, texts.some(([t, size]) => size > was.get(t) * 1.3));
+        }
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing2.has(k)) obs.spacing2.set(k, new Map()); obs.spacing2.get(k).set(job.pass.w, v); }
       }
       take(job);
@@ -2044,6 +2057,8 @@ function spacingUnitFindings(obs) {
     if (!at2 || new Set(byW.values()).size >= 3) continue;
     const i = k.lastIndexOf('|'), sel = k.slice(0, i), prop = k.slice(i + 1);
     for (const [w, v] of byW) {
+      // Where the text by it keeps its size as well, nothing grows apart: text-resize tells that.
+      if (!obs.grown.get(`${sel}|${w}`)) continue;
       if (v < 2 || !at2.has(w) || Math.abs(at2.get(w) - v) >= 0.5) continue;
       let g = groups.get(v);
       if (!g) groups.set(v, (g = { sels: [], props: new Set(), ws: new Set(), n: 0 }));
@@ -2277,6 +2292,14 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
   // For typefaces: each face that draws the most of some group's glyphs, with
   // those groups' glyphs and elements.
   const drawn = new Map();
+  // A stack counts as one typeface, the one that draws most of its glyphs: what the machine
+  // puts in for a script the family has no glyphs for was not chosen.
+  const byStack = new Map();
+  for (const g of groups.values()) for (const f of g.fonts.values()) {
+    const of = byStack.get(g.rep.family) ?? new Map();
+    byStack.set(g.rep.family, of.set(f.name, (of.get(f.name) ?? 0) + f.glyphs));
+  }
+  const faceOf = new Map([...byStack].map(([k, of]) => [k, [...of].sort((a, b) => b[1] - a[1])[0][0]]));
   for (const g of groups.values()) {
     const stack = families(g.rep.family);
     const named = [];
@@ -2285,9 +2308,10 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
     const total = fonts.reduce((n, f) => n + f.glyphs, 0);
     if (!total) continue;
     const main = fonts[0];
-    if (!/emoji/i.test(main.name)) {
-      const d = drawn.get(main.name) ?? { glyphs: 0, els: [] };
-      drawn.set(main.name, d);
+    const face = faceOf.get(g.rep.family);
+    if (!/emoji/i.test(face)) {
+      const d = drawn.get(face) ?? { glyphs: 0, els: [] };
+      drawn.set(face, d);
       d.glyphs += total;
       d.els.push(...reps.filter((r) => r.group === g.rep.group).map((r) => r.el));
     }
@@ -2317,7 +2341,9 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
       }
     } else {
       const hit = named.find((f) => loose(f, main.name) || loose(f, main.ps));
-      if (!hit || (hit !== requested && !PLATFORM_UI.test(requested))) {
+      // Drawn elsewhere on the page, it is installed: these texts are in a script it has no glyphs for.
+      const here = [...groups.values()].some((o) => families(o.rep.family)[0] === requested && [...o.fonts.values()].some((f) => loose(requested, f.name) || loose(requested, f.ps)));
+      if (!here && (!hit || (hit !== requested && !PLATFORM_UI.test(requested)))) {
         push('error', 'local|' + key, `"${requested}" is neither loaded as a web font nor installed here; ${where} ${verb} in ${main.name}${hit ? `, the stack's later choice "${hit}"` : ', which the stack does not name'}.`, groupEls, n);
       }
     }
