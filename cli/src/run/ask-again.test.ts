@@ -6,63 +6,98 @@ const ON = 'GET /a';
 const row = (outcome: 'seen' | 'not-seen' | 'unclear', route = ON) => ({ rule: 'ssrf', route, outcome });
 
 describe('the other way of a setting', () => {
+  const many = (all: Record<string, string>) => ({ files: Object.keys(all), read: (f: string) => all[f] });
   const way = (value: string, use = 'if (process.env.BETA) on();', name = 'BETA') => otherWay(at(use.replaceAll('BETA', name)), name, value);
 
-  it('is the opposite of a switch, and both ends of a number', () => {
-    expect(way('true')).toEqual(['false']);
-    expect(way('OFF')).toEqual(['ON']);
-    expect(way('100')).toEqual(['1', '100000']);
-    expect(way('15m')).toEqual(['1m', '15000m']);
-    // One that may be a switch or a number is asked as both.
-    expect(way('1')).toEqual(['0', '1000000']);
-  });
-
-  it('is not known where the code asks for a word neither value is', () => {
-    expect(way('true', "if (process.env.BETA === 'strict') on();")).toBeUndefined();
-    expect(way('true', "switch (process.env.BETA) { case 'strict': on(); }")).toBeUndefined();
-    expect(way('true', "const env = z.object({ BETA: z.enum(['true', 'strict']) });")).toBeUndefined();
-    expect(way('10', "const n = process.env.BETA || 'none';")).toBeUndefined();
-    expect(way('true', "if (process.env.BETA === 'true') on();")).toEqual(['false']);
-    expect(way('true', 'if (process.env.BETA')).toBeUndefined();
-  });
-
-  it('never turns a protection off', () => {
-    expect(way('true', undefined, 'RATE_LIMIT_ENABLED')).toBeUndefined();
-    expect(way('false', undefined, 'DISABLE_CSRF')).toBeUndefined();
-  });
-
-  it('is, for a word, what the code compares it with, another of its form, and none at all', () => {
+  it('is every word the code compares it with, one it does not, and none at all', () => {
     expect(way('gold')).toEqual(['trimates-other', null]);
     expect(way('gold', "if (process.env.BETA === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
-    expect(way('a@b.example')).toEqual(['other@example.test', null]);
-    expect(way('http://localhost:3000')).toEqual(['https://other.example.test', 'http://other.example.test', null]);
-    expect(way('https://a.example', "if (process.env.BETA.startsWith('https://')) on();")).toEqual(['https://other.example.test', 'http://other.example.test', null]);
-    // Its own check wants it there, so the live app has it.
-    expect(way('gold', 'const env = z.object({ BETA: z.string().min(1) });')).toEqual(['trimates-other']);
+    expect(way('gold', "if ('silver' !== process.env['BETA']) on();")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', "switch (process.env.BETA) { case 'silver': on(); break; default: off(); }")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('dev', "if (['dev', 'live'].includes(process.env.BETA)) on();")).toEqual(['live', 'trimates-other', null]);
+    expect(way('gold', "const on = () => (process.env.BETA || 'silver') === 'silver';")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', 'const on = !!process.env.BETA && Boolean(process.env.BETA) ? 1 : 2;')).toEqual(['trimates-other', null]);
+    expect(way('100', "if (process.env.BETA === '0') on();")).toEqual(['0', 'trimates-other', null]);
   });
 
-  it('follows a setting under the names it is kept under', () => {
+  it('is, for a switch, its opposite and none at all, since an opposite is as true as any text', () => {
+    expect(way('true')).toEqual(['false', null]);
+    expect(way('OFF')).toEqual(['ON', null]);
+    expect(way('true', "if (process.env.BETA === 'true') on();")).toEqual(['false', null]);
+    expect(way('true', "if (process.env.BETA === 'false') on();")).toEqual(['false', 'trimates-other', null]);
+    expect(way('true', "if (process.env.BETA === 'strict') on();")).toEqual(['strict', 'false', null]);
+  });
+
+  it('follows the names it is kept under in the same file', () => {
     expect(way('gold', "const tier = process.env.BETA;\nif (tier === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
-    expect(way('gold', "const config = { tier: process.env.BETA };\nif (config.tier === 'silver') on();")).toEqual(['silver', 'trimates-other', null]);
-    expect(way('gold', "const { BETA: tier } = process.env;\nswitch (tier) { case 'silver': on(); }")).toEqual(['silver', 'trimates-other', null]);
-    expect(way('true', "const mode = process.env.BETA;\nif (mode === 'strict') on();")).toBeUndefined();
+    expect(way('gold', "const { BETA: tier = 'silver' } = process.env;\nswitch (tier) { case 'silver': on(); }")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', "const { BETA } = process.env;\nconst tier = BETA;\nif (tier === 'silver') on(plan.tier);")).toEqual(['silver', 'trimates-other', null]);
+    expect(way('gold', "const BETA = process.env.BETA;\nif (!BETA) throw new Error('BETA is not set');")).toEqual(['trimates-other', null]);
   });
 
-  it('is not known for a word the code asks too much of, or something that was not followed', () => {
-    expect(way('gold', "if (['a', 'b', 'c'].includes(process.env.BETA)) on();")).toBeUndefined();
-    expect(way('gold', 'if (/^g/.test(process.env.BETA)) on();')).toBeUndefined();
-    expect(way('gold', "app.set('trust proxy', process.env.BETA);")).toBeUndefined();
-    expect(way('gold', "function pick(x) { return x === 'silver'; }\npick(process.env.BETA);")).toBeUndefined();
-    expect(way('gold', 'const p = table[process.env.BETA];')).toBeUndefined();
-    expect(way('./data')).toBeUndefined();
-    // A package may ask for a word that stands nowhere in the code: here none, strict and lax.
+  // Each has the guard on only when it is live: a copy without live shows the hole, and the live app does not have it.
+  it.each<[string, Record<string, string>]>([
+    ['exported under another name', { 'a.js': 'export const MODE2 = process.env.MODE;', 'b.js': "import { MODE2 as z } from './a.js';\nif (z === 'live') guard();" }],
+    ['the default of a file', { 'a.js': 'export default process.env.MODE;', 'b.js': "import z from './a.js';\nif (z === 'live') guard();" }],
+    ['all a file exports', { 'a.js': 'module.exports = process.env.MODE;', 'b.js': "const z = require('./a');\nif (z === 'live') guard();" }],
+    ['exported after it is kept', { 'a.js': 'const z = process.env.MODE;\nexport { z };', 'b.js': "import { z as y } from './a.js';\nif (y === 'live') guard();" }],
+    ['taken out of a list', { 'a.js': "const [m] = [process.env.MODE];\nif (m === 'live') guard();" }],
+    ['compared with a name', { 'a.js': "const live = 'live';\nif (process.env.MODE === live) guard();" }],
+    ['compared with a name of another file', { 'a.js': "import { LIVE } from './c.js';\nif (process.env.MODE === LIVE) guard();", 'c.js': "export const LIVE = 'live';" }],
+    ['compared with an enum', { 'a.ts': "enum M { Live = 'live' }\nif (process.env.MODE === M.Live) guard();" }],
+    ['looked for in a list kept elsewhere', { 'a.js': "const L = ['live', 'prod'];\nif (L.includes(process.env.MODE)) guard();" }],
+    ['looked for in a list with a name in it', { 'a.js': "if (['prod', live].includes(process.env.MODE)) guard();" }],
+    ['a case that is a name', { 'a.js': "switch (process.env.MODE) { case LIVE: guard(); }" }],
+    ['measured', { 'a.js': 'if (process.env.MODE.length > 20) guard();' }],
+    ['written small first', { 'a.js': "if (process.env.MODE.toLowerCase() === 'live') guard();" }],
+    ['matched', { 'a.js': 'if (/^l/.test(process.env.MODE)) guard();' }],
+    ['a key', { 'a.js': 'if (table[process.env.MODE]) guard();' }],
+    ['part of a text', { 'a.js': "if (`${process.env.MODE}` === 'live') guard();" }],
+    ['ordered', { 'a.js': "if (process.env.MODE > 'k') guard();" }],
+    ['handed on', { 'a.js': 'guard(process.env.MODE);' }],
+    ['kept on an object', { 'a.js': "const c = { mode: process.env.MODE };\nif (c.mode === 'live') guard();" }],
+    ['given back', { 'a.js': "const mode = () => process.env.MODE;\nif (mode() === 'live') guard();" }],
+    ['kept under a name that is written again', { 'a.js': "let m = process.env.MODE;\nm = other();\nif (m === 'live') guard();" }],
+    ['written by the code', { 'a.js': "process.env.MODE ||= read();\nif (process.env.MODE === 'on') guard();" }],
+    ['kept under a name used twice', { 'a.js': "const m = process.env.MODE;\nfunction f(m) { return m === 'live'; }" }],
+    ['read under another name of the settings', { 'a.js': "const env = process.env;\nif (env.MODE === 'live') guard();" }],
+    ['read by a name put together', { 'a.js': "if (process.env.MODE === 'on') f();\nif (process.env['MO' + part] === 'live') guard();" }],
+    ['among settings handed on whole', { 'a.js': "if (process.env.MODE === 'on') f();\nload(process.env);" }],
+    ['among the rest of the settings', { 'a.js': "if (process.env.MODE === 'on') f();\nconst { PORT, ...rest } = process.env;" }],
+    ['of settings a package gives', { 'a.js': "import { env } from 'node:process';\nif (process.env.MODE === 'on') f();\nif (env[key] === 'live') guard();" }],
+    ['named to a package', { 'a.js': "if (process.env.MODE === 'on') f();\nif (config.get('MODE') === 'live') guard();" }],
+    ['read in a page', { 'a.js': "if (process.env.MODE === 'on') f();", 'b.vue': "<script>if (import.meta.env.MODE === 'live') guard()</script>" }],
+    ['read by a script', { 'a.js': "if (process.env.MODE === 'on') f();", 'start.sh': 'if [ "$MODE" = live ]; then node guard.js; fi' }],
+    ['read by the command of an image', { 'a.js': "if (process.env.MODE === 'on') f();", Dockerfile: 'CMD node $MODE.js' }],
+    ['empty apart from not set', { 'a.js': "const m = process.env.MODE ?? 'live';\nif (m) guard();" }],
+    ['compared with an empty text', { 'a.js': "if (process.env.MODE === '') guard();" }],
+  ])('is not known of a setting %s', (_, files) => {
+    expect(otherWay(many(files), 'MODE', 'dev')).toBeUndefined();
+  });
+
+  it('is known still where an image only sets it', () => {
+    expect(otherWay(many({ 'a.js': "if (process.env.MODE === 'live') guard();", Dockerfile: 'ENV MODE=stage' }), 'MODE', 'dev')).toEqual(['live', 'trimates-other', null]);
+  });
+
+  it('is not known of a number that is worked on', () => {
+    expect(way('100', 'if (Number(process.env.BETA) === 0) on();')).toBeUndefined();
+    expect(way('100', 'app.use(limit({ max: process.env.BETA }));')).toBeUndefined();
+    expect(way('1', 'if (process.env.BETA & 4) on();')).toBeUndefined();
+    expect(way('1', 'if (process.env.BETA == 1) on();')).toBeUndefined();
+  });
+
+  it('is not known of a schema, a package that may ask for words of its own, or code that cannot be read', () => {
+    expect(way('true', "const env = z.object({ BETA: z.enum(['true', 'strict']) });")).toBeUndefined();
     expect(way('lax', 'app.use(session({ cookie: { sameSite: process.env.BETA } }));')).toBeUndefined();
-    expect(way('lax', "const site = process.env.BETA;\nres.cookie('a', b, { sameSite: site });")).toBeUndefined();
-    expect(way('lax', 'const options = { sameSite: process.env.BETA };\nres.cookie(name, value, options);')).toBeUndefined();
-    expect(way('lax', "console.log('tier', process.env.BETA);\nif (process.env.BETA === 'none') on();")).toEqual(['none', 'trimates-other', null]);
-    expect(way('gold', "const tier = () => process.env.BETA ?? '';\nif (tier() === 'silver') on();")).toBeUndefined();
-    expect(way('true', 'function mode() { return process.env.BETA; }')).toBeUndefined();
-    expect(way('true', "const on = () => process.env.BETA === 'true';")).toEqual(['false']);
+    expect(way('true', 'if (process.env.BETA')).toBeUndefined();
+    expect(way('true', 'on();')).toBeUndefined();
+  });
+
+  it('is not asked where it takes more copies than there are, or could turn a protection off', () => {
+    expect(way('gold', "if (['a', 'b', 'c'].includes(process.env.BETA)) on();")).toBeUndefined();
+    expect(way('true', undefined, 'RATE_LIMIT_ENABLED')).toBeUndefined();
+    expect(way('strict', "if (process.env.BETA === 'strict') on();", 'AUTH_MODE')).toBeUndefined();
+    expect(way('false', undefined, 'DISABLE_CSRF')).toBeUndefined();
   });
 });
 
@@ -94,8 +129,8 @@ describe('a copy asked again', () => {
 
   it('holds nothing that two settings turned together hide', async () => {
     // No limit was seen at 100 a minute, nor with limits off; with them on at 1 there is one.
-    const { out, turns } = await ask({ ON: ['false'], N: ['1', '100000'] }, { ON: 'true', N: '100' }, (t) => !(t.ON === 'true' && Number(t.N) < 20));
-    expect(turns).toHaveLength(4);
+    const { out, turns } = await ask({ ON: ['false'], N: ['1'] }, { ON: 'true', N: '100' }, (t) => !(t.ON === 'true' && Number(t.N) < 20));
+    expect(turns).toHaveLength(3);
     expect(out).toEqual({ held: false, said: 'seen on the copy with N=100, but not with N=1; check it by hand, by what your live app has' });
   });
 

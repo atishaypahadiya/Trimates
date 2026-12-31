@@ -20,7 +20,7 @@ const MAX_FILES = 3000;
 const MAX_MENTIONS = 500;
 const MADE_UP = 'trimates-made-up-';
 
-const sourcesOf = (files: Files) => files.files.filter((f) => SOURCE.test(f) && !TEST.test(f));
+export const sourcesOf = (files: Files) => files.files.filter((f) => SOURCE.test(f) && !TEST.test(f));
 const literal = (n: Node | undefined): string | undefined => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' || n?.type === 'BooleanLiteral' ? String(n.value) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);
 const nameOf = (n: Node | undefined): string | undefined => (n?.type === 'Identifier' ? (n.name as string) : n?.type === 'StringLiteral' ? (n.value as string) : undefined);
 const isFunction = (n: Node) => /Function|ObjectMethod|ClassMethod/.test(n.type);

@@ -611,21 +611,21 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
         return { seen, facts: Object.fromEntries(asked[0]!.facts!), findings: outcome.run!.parts[0]!.findings };
       };
 
-      it('proves what a second copy shows with the switch the other way, as the question said it might', async () => {
+      it('proves what copies with the switch the other way and with none at all show too, as the question said it might', async () => {
         const { seen, facts, findings } = await go(probed('seen'));
-        expect(seen.map((s) => s.request.recipe.env.GATEKEEPER)).toEqual(['true', 'false']);
+        expect(seen.map((s) => s.request.recipe.env.GATEKEEPER)).toEqual(['true', 'false', undefined]);
         expect(facts.Runs).toContain('if what it sees may hang on GATEKEEPER');
-        expect(findings.find((f) => f.proof.state === 'proved')!.proof).toEqual({ state: 'proved', turned: 'seen on 2 copies, with GATEKEEPER=true; with GATEKEEPER=false' });
+        expect(findings.find((f) => f.proof.state === 'proved')!.proof).toEqual({ state: 'proved', turned: 'seen on 3 copies, with GATEKEEPER=true; with GATEKEEPER=false; with GATEKEEPER not set' });
       });
 
-      it('leaves it to the person where the switch decides it, and where the second copy does not start', async () => {
+      it('leaves it to the person where the switch decides it, and where another copy does not start', async () => {
         const other = await go(probed('seen'), probed('not-seen', without));
         expect(other.findings.some((f) => f.proof.state === 'proved')).toBe(false);
         expect(JSON.stringify(other.findings)).toContain('seen on the copy with GATEKEEPER=true, but not with GATEKEEPER=false');
         const dead = await go(probed('seen'), down('it needs A'));
         expect(dead.findings.some((f) => f.proof.state === 'proved')).toBe(false);
         expect(JSON.stringify(dead.findings)).toContain('its GATEKEEPER is from .env.example');
-        expect(dead.seen).toHaveLength(2);
+        expect(dead.seen).toHaveLength(3);
       });
     });
 
