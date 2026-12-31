@@ -19,6 +19,7 @@ const counted = ({ known, open }, key, tries = counter(5)) => ({ req, body }) =>
   return open(user);
 };
 // Asked from a second address that is the same one, the app tells the two apart by what a proxy or a browser sends.
+// A Mac has no second address of its own, so the first stands in for one.
 const near = { second: '127.0.0.1' };
 const twoDevices = ({ known, open }) => ({
   'POST /login': ({ body }) => { const user = known(body) ?? no(); user.devices = (user.devices ?? 0) + 1; return user.devices > 2 ? fail(403, 'signed in on two devices') : open(user); },

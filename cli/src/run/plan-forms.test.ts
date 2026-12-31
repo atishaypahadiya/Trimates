@@ -106,7 +106,7 @@ async function tried(ways: Ways, part: object) {
   expect(checkPlan(plan(part), [])).toBeUndefined();
   const people = await peopleOf(a.url, PEOPLE);
   expect(people.why).toBeUndefined();
-  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([plan(part)], copyOf({ url: a.url, people, watchMs: 200, downMs: 200, laterMs: 30, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true })))[0].parts[0];
 }
 
 describe('the form of a page', () => {

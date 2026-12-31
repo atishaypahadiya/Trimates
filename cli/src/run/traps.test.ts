@@ -51,7 +51,7 @@ async function said(file: string, name: string, trap: Trap, closed: boolean) {
     const url = `http://127.0.0.1:${port}`;
     const people = await peopleOf(url, good[0]!.people);
     const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);
-    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
+    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, ...(trap.second ? { apart: () => true } : {}), procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
     const [result] = await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans }), { plans: good, routes, held: () => undefined, files: { files: ['server.mjs'], read: () => String(trap.app) }, say: (s) => s });
     return result!;
   } finally {

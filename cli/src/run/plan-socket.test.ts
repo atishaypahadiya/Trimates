@@ -88,7 +88,7 @@ async function tried(a: App, part: object, people: object = {}, more: object[] =
   const { url, seen } = await app(a);
   const plan = { id: 't', claim: 'c', parts: [part, ...more] };
   expect(checkPlan(plan, ROUTES)).toBeUndefined();
-  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, procs: () => ['1:1'], second: '127.0.0.1', sockets: FAST })))[0].parts;
+  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, sockets: FAST })))[0].parts;
   return { ...parts[0], parts, seen };
 }
 
