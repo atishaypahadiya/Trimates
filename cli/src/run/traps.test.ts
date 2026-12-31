@@ -13,7 +13,7 @@ import { copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
 // answer is certain, it stands in place of true. Each says what is so of the app, whatever a plan makes of it today.
 type Trap = {
   safe?: true | 'refuted' | 'shown' | 'seen';
-  hole?: true | 'held' | 'shown';
+  hole?: true | 'held' | 'seen' | 'shown';
   closed?: true | 'refuted';
   // Words the sentence has to hold, where a shorter one was once untrue.
   says?: string;

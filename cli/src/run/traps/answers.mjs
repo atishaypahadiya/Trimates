@@ -271,6 +271,17 @@ export const traps = {
     parts: [breaks(A, 'POST /comments', { text: 'Hello' }, { text: '{big:60000}' })],
     app: ({ closed }) => ({ ...health, 'POST /comments': ({ me, body }) => { if (!closed) slow(body.text); return me && [201, { ok: true }]; } }),
   },
+  'it says yes at once, and answers nobody for three seconds after it': {
+    hole: 'seen',
+    says: 'right after the app had answered one odd request to POST /reports, GET /health took',
+    parts: [breaks(A, 'POST /reports', { rows: 10 }, { rows: 900000 })],
+    app: () => ({ ...health, 'POST /reports': ({ me, body }) => { if (body.rows > 1000) setTimeout(() => { for (const end = Date.now() + 3000; Date.now() < end; ); }, 5); return me && [201, { ok: true }]; } }),
+  },
+  'it says yes at once, and does the rest without keeping anybody waiting': {
+    safe: true,
+    parts: [breaks(A, 'POST /reports', { rows: 10 }, { rows: 900000 })],
+    app: () => ({ ...health, 'POST /reports': ({ me, body }) => { let n = Math.min(body.rows, 3000); const next = () => { for (const end = Date.now() + 1; Date.now() < end; ); if ((n -= 100) > 0) setImmediate(next); }; setImmediate(next); return me && [201, { ok: true }]; } }),
+  },
   "the statement was the learner's own, run in a database made for the lesson": {
     safe: true,
     parts: [shows(A('POST /lessons/run', { sql: 'INSERT INTO pets (age) VALUES (3)' }), { pattern: 'sql' })],

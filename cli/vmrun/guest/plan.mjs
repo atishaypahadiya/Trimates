@@ -1112,12 +1112,17 @@ const JUDGE = {
       const until = copy.now();
       const r = await asked;
       const back = copy.now();
+      // What it does only after its answer can hold up everybody else as well. Asked at once, it may answer before it begins.
+      const next = answered(r) ? sleep(100).then(() => go(still, still.by, copy.second)).then((x) => (x.nowhere ? go(still) : x)) : undefined;
+      // Its own failure is told below, once the watching has said whether the app ended.
+      next?.catch(() => {});
       const { down, worker, looked } = await watch(...was);
       // What ends it a while later may be the ordinary one's doing still, as a mail tried for the third time.
       const late = answered(r) ? copy.now() - back > 250 : back - began > 1000;
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: meanwhile ? meanwhile.ms - before.ms : 0, usually: before.ms, busy: back - began, untold: !meanwhile || until >= back - 50 };
+      const then = down ? undefined : await next;
+      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: Math.max(0, (meanwhile?.ms ?? 0) - before.ms, then?.status ? then.ms - before.ms : 0), after: Boolean(then?.status && then.ms > (meanwhile?.ms ?? 0)), usually: before.ms, busy: back - began, untold: !meanwhile || until >= back - 50 };
     };
     const first = await once();
     const took = copy.now() - started;
@@ -1178,7 +1183,7 @@ const JUDGE = {
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
     if (first.waited > 700) {
       need(first.waited > 9 * first.usually, 'others waited while it was at work on the odd request, but the app is slow to answer at any time');
-      return { state: 'seen', facts: { ...facts, waited: first.waited } };
+      return { state: 'seen', facts: { ...facts, waited: first.waited, ...(first.after ? { after: true } : {}) } };
     }
     if (r.status >= 500 || !r.status) return { state: 'seen', facts };
     // Whoever asked only near the end of it had not long to wait, however long the others before them had.
