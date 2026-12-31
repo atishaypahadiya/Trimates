@@ -91,7 +91,8 @@ async function before(page: Answer, after: Answer, path = '/', files: { before?:
   const base = await control('baseline', [{ method: 'GET', path }], undefined, {}, loads);
   routes = { [`GET ${path}`]: after, ...files.after };
   const changes = await control('compare', [{ method: 'GET', path }], JSON.parse(base).answers, {}, loads);
-  return { base, changes, answer: JSON.parse(changes).answers[`GET ${path}`] };
+  const { values, ...answer } = JSON.parse(changes).answers[`GET ${path}`];
+  return { base, changes, answer, values };
 }
 
 const PAGE = '<!doctype html><title>Secret Shop Title</title><form></form><a href="/a">a</a>';
@@ -101,7 +102,7 @@ describe('the control in the VM', () => {
   it('sends only statuses, counts, salted digests and feature names out of the VM, never the page', async () => {
     const { base, changes } = await before(html(`${PAGE}<script>var token = "s3cr3t";</script>`), html('ok'));
     for (const out of [base, changes]) expect(out).not.toMatch(/Secret|Shop|s3cr3t|token|ok"/);
-    expect(JSON.parse(changes).answers['GET /']).toEqual({ status: [200, 200], changed: ['title', 'forms', 'scripts', 'links'] });
+    expect(JSON.parse(changes).answers['GET /']).toEqual({ status: [200, 200], changed: ['title', 'forms', 'scripts', 'links'], values: 'other' });
   });
 
   it('keeps of a page only what was the same both times, so changing content never fails a good fix', async () => {
@@ -123,6 +124,32 @@ describe('the control in the VM', () => {
     const json = (body: unknown) => ({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     expect((await before(json({ items: [1], total: 1 }), json({ items: [], total: 0 }))).answer.changed).toEqual([]);
     expect((await before(json({ items: [1], total: 1 }), json({ ok: true }))).answer.changed).toEqual(['keys']);
+  });
+
+  it('says whether an answer that was the same twice still has its values, in their order, and lets none of them out', async () => {
+    const json = (body: unknown) => ({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+    const rows = [{ id: 1, total: 4711 }, { id: 2, total: 815 }];
+    const values = async (page: Answer, after: Answer) => {
+      const { base, changes, values } = await before(page, after);
+      for (const out of [base, changes]) expect(out).not.toMatch(/4711|815|Pencil/);
+      return values;
+    };
+    expect(await values(json({ rows }), json({ rows }))).toBe('same');
+    expect(await values(json({ rows }), json({ rows: [rows[0], { id: 2, total: 816 }] }))).toBe('other');
+    expect(await values(json({ rows }), json({ rows: [rows[1], rows[0]] }))).toBe('other');
+    const page = (row: string, id = 7, made = 'a1') => html(`<title>t</title><script src="/x.js?v=${made}"></script><script>var made = "${made}"</script><table class="${made}"><tr><td>${row}</td><td><a href="/item/${id}">see</a></td></tr></table>`);
+    expect(await values(page('Pencil 3'), page('Pencil 3', 7, 'b2'))).toBe('same');
+    expect(await values(page('Pencil 3'), page('Pencil 4'))).toBe('other');
+    expect(await values(page('Pencil 3'), page('Pencil 3', 8))).toBe('other');
+    // What changes on its own cannot show a fault.
+    expect(await values((n) => json({ rows, at: n }), json({ rows, at: 3 }))).toBeUndefined();
+  });
+
+  it('counts the most rows a JSON answer holds in one list, since an empty one shows nothing', async () => {
+    const rowsOf = async (body: unknown) => readBaselines((await before({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, {})).base)!['GET /'];
+    expect(await rowsOf({ page: { rows: [1, 2, 3], tags: ['a'] } })).toMatchObject({ rows: 3, values: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(await rowsOf([])).toMatchObject({ rows: 0 });
+    expect(await rowsOf({ ok: true })).toMatchObject({ rows: 0 });
   });
 
   it('sends a sign-in only the wrong password it was given, as JSON', async () => {
@@ -429,7 +456,7 @@ describe("each page's own files, once a pass", () => {
     routes = { ...routes, ...Object.fromEntries(own.map((f) => [`GET ${f}`, { status: 404 }])) };
     const out = JSON.parse(await control('compare', get(...pages), base));
     expect(out.answers['GET /p5'].files).toEqual([{ kind: 'script', status: 404, type: false }]);
-    expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [] });
+    expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [], values: 'same' });
     expect(out.files).toEqual({ checked: 36, before: 0, unchecked: 0 });
     expect(asked[`GET ${shared[0]}`]).toBe(3);
   });

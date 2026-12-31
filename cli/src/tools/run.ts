@@ -450,7 +450,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? (compared.targets.length ? undefined : 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one'));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
-  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, statuses);
+  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, baselines);
   const toRead = reading.filter((f) => !heldBack.has(f) && !untried(f));
   const waitingFix = (f: ProvedFinding): ProvedFinding => ({ ...f, fix: { state: 'open', attempts: 0, reason: notOffered.get(f) ?? openSaid(offers.find((o) => o.findings.includes(f))!.change.offer) } });
   const whereOf = (f: ProvedFinding) => `${f.file}${f.line ? `:${f.line}` : ''}${proving.app?.label && /^[A-Z]+ \//.test(f.file) ? ` in ${proving.app.label}` : ''}`;

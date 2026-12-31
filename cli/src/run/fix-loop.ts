@@ -2,6 +2,7 @@ import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } from './change.js';
 import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
+import { answerOther } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
@@ -396,8 +397,12 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // A project check that passed before and fails now breaks every fix of the tree; one that told nothing is
     // said beside each that held, so none reads as proved beside checks that did not run.
     const own = again.own;
+    const answered = (p: Reproof, i: number): Reproof => {
+      const other = p.state === 'fixed' ? answerOther(reading[i]!, changes) : undefined;
+      return other ? { state: 'broken', reason: other } : p;
+    };
     const altered = offer ? besidesOf(offer, changes) : [];
-    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
     const proofs = 'error' in judged || !own ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };

@@ -1626,7 +1626,7 @@ describe('start_run fixing what it proves', () => {
   const HEADER_SET = "res.setHeader('Content-Security-Policy', \"default-src 'self'\")\n";
 
   // What the control in the VM records of the home page, and how a fix changes it: one that blanks it breaks it.
-  const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [] });
+  const shapeOf = (server: string) => ({ status: 200, title: server.includes('blank') ? '0000000000000000' : 'aaaaaaaaaaaaaaaa', blocked: [], values: 'cccccccccccccccc', rows: 2 });
   // ownTest: the project has a test script, and whether it passes before the fix and after it in the VM.
   function fixSetup(plan: FakeAgentPlan, s: Setup & { identity?: boolean; agent?: AgentId; shipped?: { kind: string; url: string; path: string[] }[]; ownTest?: { before: boolean; after: boolean } } = {}) {
     const pkg = s.ownTest ? JSON.stringify({ ...(JSON.parse(PKG) as object), scripts: { ...((JSON.parse(PKG) as { scripts?: object }).scripts ?? {}), test: 'node test.js' } }) : PKG;
@@ -1651,7 +1651,7 @@ describe('start_run fixing what it proves', () => {
         const now = shapeOf(server);
         // A policy the fix adds blocks every address the app ships, as the control in the VM would see it.
         const blocks = server.includes('Content-Security-Policy') && s.shipped?.length ? { loads: s.shipped.map((_, index) => ({ index, directive: 'script-src' })) } : {};
-        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], ...blocks } } : undefined;
+        const control = request.control?.mode === 'baseline' ? { 'GET /': now } : request.control?.mode === 'compare' ? { 'GET /': { status: [200, 200], changed: now.title === (request.control.baseline['GET /'] as { title?: string }).title ? [] : ['title'], values: 'same', ...blocks } } : undefined;
         const addresses = request.addresses ? { addresses: JSON.stringify({ format: 'trimates-addresses/1', from: 'source', files: 1, addresses: s.shipped ?? [], unchecked: [] }) } : {};
         const fixed = server.includes('Content-Security-Policy');
         const checks = request.checks && s.ownTest ? { checks: request.checks.list.map(() => ({ ran: true, passed: fixed ? s.ownTest!.after : s.ownTest!.before, timedOut: false })) } : {};
@@ -2238,6 +2238,36 @@ describe('start_run fixing what it proves', () => {
     if (state === 'open') expect(fix).toEqual({ state: 'open', attempts: 0, reason: 'not tried: no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same' });
     expect(git(project, 'show', `${outcome.run!.plan.parts[0]!.branch!}:api/pay.js`).includes('AbortSignal')).toBe(state === 'fixed');
     expect(fakes.calls()).toHaveLength(1);
+  });
+
+  it('takes an edit back that has to give the same answers when the values are others, and tries none where two rows were not seen', async () => {
+    const report = structuredClone(erlangReport([{ check: 'n-plus-one', severity: 'warning', file: 'api/pay.js', line: 1, message: 'One query for each item.' }])) as unknown as { findings: { where: Record<string, unknown> }[] };
+    report.findings[0]!.where.endpoints = [{ method: 'GET', route: '/' }];
+    const values = 'cccccccccccccccc';
+    const cases: [Record<string, unknown>, string | undefined, string, string?][] = [
+      [{ values, rows: 2 }, 'same', 'fixed'],
+      [{ values, rows: 2 }, 'other', 'open', 'the values GET / answers with, or their order, are no longer those of before the fix'],
+      [{ values, rows: 2 }, undefined, 'open', 'nothing showed whether GET / still answers with the same values'],
+      [{ values, rows: 1 }, 'same', 'open', 'not tried: no answer of GET / with two rows or more was seen in the VM before the fix, so nothing could show that each row stays the same'],
+      [{ rows: 2 }, 'same', 'open', 'not tried: two answers of GET / before the fix already differed, so nothing could show that a later one stays the same'],
+    ];
+    for (const [shape, after, state, said] of cases) {
+      const { ctx, project, head, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], 'n-plus-one': [null, null, null] } }, { erlang: { ...MENDS, report } });
+      const run = ctx.inspectors!.prover!.run;
+      ctx.inspectors!.prover!.run = async (r) => {
+        const out = await run(r);
+        if (!('control' in out) || !out.control) return out;
+        const c = JSON.parse(out.control) as { mode: string; answers: Record<string, object> };
+        c.answers['GET /'] = { ...c.answers['GET /'], ...(c.mode === 'baseline' ? { values: undefined, rows: undefined, ...shape } : { values: after }) };
+        return { ...out, control: JSON.stringify(c) };
+      };
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      const { fix } = outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!;
+      expect(fix?.state).toBe(state);
+      // Once the edits did not hold, the model hears why.
+      if (said) expect(after === 'same' ? (fix as { reason: string }).reason : fakes.calls().map((c) => `${c.argv.join(' ')}\n${c.stdin}`).join('\n')).toContain(said);
+      expect(git(project, 'diff', '--name-only', head, outcome.run!.plan.parts[0]!.branch!, '--', 'api') !== '').toBe(state === 'fixed');
+    }
   });
 
   it('says nothing of Erlang in the question of a run without it', async () => {
