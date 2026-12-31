@@ -125,7 +125,9 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       const said = sentence(part, r.state, record(r.facts), route);
       if (r.state === 'seen') return { state: 'seen', said, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
-      const why = c.held(rule, routes, r.state === 'held');
+      // How the people came to be is on the way too.
+      const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
+      const why = c.held(rule, [...new Set([...routes, ...entered])], r.state === 'held');
       if (why) return r.state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
       if (r.state === 'held' && part.kind === 'limit' && part.ask.want === 'none' && limiter) return { state: 'seen', said: `${said}; but the code speaks of a limit, at ${limiter}, which may be on in the live app`, routes };
       return { state: r.state, said, routes };

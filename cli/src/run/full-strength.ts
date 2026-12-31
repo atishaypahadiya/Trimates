@@ -3,6 +3,7 @@ import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
 import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
+import { onlyElsewhere, type Parts, partsOf } from './reached.js';
 import { strongValue } from './weakens.js';
 import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
@@ -73,8 +74,11 @@ const METHODS = /^(?:get|post|put|patch|delete|options|head|all|on|route)$/i;
 const parts = (path: string) => path.split('?')[0]!.split('/').filter(Boolean).map((p) => (/^[:{[*]/.test(p) ? '*' : p.toLowerCase()));
 // Whether a route written so in the code can be the one that was asked: a router may be mounted under any path.
 function mayBe(written: string, asked: string): boolean {
+  // A pattern may take in any path.
+  if (/[*(+?]/.test(written)) return true;
   const [w, a] = [parts(written), parts(asked.replace(/^\S+\s+/, ''))];
-  if (!w.length || w.length > a.length || w.at(-1) === '*' && w.length === 1) return true;
+  if (w.length > a.length) return false;
+  if (!w.length || w.at(-1) === '*' && w.length === 1) return true;
   return w.every((p, i) => { const q = a[a.length - w.length + i]!; return p === '*' || q === '*' || p === q; });
 }
 
@@ -94,8 +98,22 @@ function outOfTheWay({ node, above }: Mention, routes: string[]): boolean {
       if (within && METHODS.test(called ?? '') && path?.startsWith('/') && routes.length && !routes.some((r) => mayBe(path, r))) return true;
     }
     if (isFunction(up)) within = true;
+    if (up.type === 'IfStatement' && up.test === (above[i + 1] ?? node) && onlyTells(up, node)) return true;
   }
-  return false;
+  return onlyTells(above.findLast((n) => n.type === 'IfStatement'), node, true);
+}
+// if (!env.TOLD) { env.TOLD = '1'; console.warn(…) }: it decides on a line in the log and on itself.
+function onlyTells(on: Node | undefined, node: Node, inside = false): boolean {
+  if (!on || on.alternate) return false;
+  const body = (on.consequent.type === 'BlockStatement' ? on.consequent.body : [on.consequent]) as Node[];
+  const own = (n: Node) => /MemberExpression$/.test(n.type) && nameOf(n.property) === nameOf(node) && nameOf(node) !== undefined;
+  let sets = false;
+  const plain = body.every((s) => {
+    const e = s.type === 'ExpressionStatement' ? (s.expression as Node) : undefined;
+    if (e?.type === 'AssignmentExpression') return own(e.left) && literal(e.right) !== undefined && (sets ||= e.left.property === node || !inside, true);
+    return e?.type === 'CallExpression' && /MemberExpression$/.test(e.callee.type) && nameOf(e.callee.object) === 'console' && (e.arguments as Node[]).every((a) => literal(a) !== undefined);
+  });
+  return plain && (!inside || sets);
 }
 const portOf = (above: Node[]) => above.some((n) => n.type === 'ObjectProperty' && /^(?:port|host|hostname)$/.test(nameOf(n.key) ?? ''));
 
@@ -111,6 +129,17 @@ const onlyListed = ({ node, above }: Mention) => {
 // A name in a message or a list says nothing of where its value goes.
 const isRead = ({ node, above }: Mention) => node.type === 'Identifier' || (node.type === 'StringLiteral' && /MemberExpression$/.test(above.at(-1)?.type ?? ''));
 
+// What is put on get answers a HEAD as well.
+const answers = (method: string, asked: string) => { const m = asked.split(' ')[0]!.toLowerCase(); return method === 'all' || !METHODS.test(m) || method === m || (method === 'get' && m === 'head'); };
+const known = new WeakMap<Files, { parts?: Parts; by: Map<string, ReturnType<typeof onlyElsewhere>> }>();
+function elsewhere(files: Files, routes: string[]): ReturnType<typeof onlyElsewhere> {
+  let k = known.get(files);
+  if (!k) known.set(files, (k = { parts: partsOf(files, sourcesOf(files)), by: new Map() }));
+  if (!k.parts || !routes.length) return () => false;
+  const key = [...routes].sort().join('\n');
+  if (!k.by.has(key)) k.by.set(key, onlyElsewhere(k.parts, (method, path) => !routes.some((r) => answers(method, r) && mayBe(path, r))));
+  return k.by.get(key)!;
+}
 // Why a setting may have had a part in the answer to these routes; undefined when it plainly had none.
 export function onTheWay(files: Files, name: string, routes: string[]): string | undefined {
   const { all, unread } = mentionsOf(files, name);
@@ -118,7 +147,8 @@ export function onTheWay(files: Files, name: string, routes: string[]): string |
   const used = all.filter((m) => !onlyListed(m));
   // NODE_ENV is set for the packages an app uses, so an app that never names it has no code of its own that asks.
   if (!used.length) return name === 'NODE_ENV' ? undefined : 'Trimates found no place that says what it is used for';
-  const near = used.filter((x) => !outOfTheWay(x, routes));
+  const other = elsewhere(files, routes);
+  const near = used.filter((x) => !outOfTheWay(x, routes) && !other(x.file, x.node));
   const m = near.find(isRead) ?? near[0];
   return m && `${asData(m.file)}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
 }
