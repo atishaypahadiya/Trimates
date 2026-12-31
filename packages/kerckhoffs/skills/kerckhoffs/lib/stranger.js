@@ -9,6 +9,10 @@
 // let by whoever sends none.
 
 import { parseText } from './parse.js';
+import { jsFiles } from './routes.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { decode } from './isolate.js';
 
 const RUNS = 300;
 const STEPS = 6000;
@@ -35,6 +39,16 @@ const functionAt = (ctx, offset, end) => {
   return best;
 };
 
+// ['GET', 'HEAD'] or a Set of such, where that is all there is.
+const constants = (tokens, [a, b]) => {
+  let k = a;
+  if (tokens[k]?.value === 'new') { if (tokens[k + 1]?.value !== 'Set') return null; while (k <= b && tokens[k].value !== '(') k++; k++; }
+  if (tokens[k]?.value !== '[') return null;
+  const out = [];
+  for (k++; k <= b && tokens[k].value !== ']'; k++) if (tokens[k].type === 'str') out.push(tokens[k].value); else if (tokens[k].value !== ',') return null;
+  return k <= b && out.length ? out : null;
+};
+
 class Thrown { constructor(value) { this.value = value; } }
 class Returned { constructor(value) { this.value = value; } }
 class Cut {}
@@ -56,10 +70,11 @@ const JWT = /jwt|jose|jsonwebtoken/i;
 const SESSION = /^(?:getSession|getServerSession|validateSession\w*|getToken|getUser|getAuth|getCurrentUser)$/;
 const DECODE = /^(?:decode\w*|jwtDecode|jwt_decode|decodeJwt|parse|atob|from|toString|decodeURIComponent)$/;
 const OTHER = /captcha|turnstile|csrf|xsrf|otp|hook|hmac|signature/i;
+const HASH = /^(?:createHash|createHmac|sha\d+\w*|md5|hash\w*)$/i;
 const LOOKUP = /^(?:find\w*|get\w*|query\w*|lookup\w*|load\w*|fetch\w*|hget|one|oneOrNone)$/;
 const BY_SECRET = /token|session|hash|secret|key|sid|jti/i;
 const TEXT = /^(?:trim|split|slice|substring|substr|replace(?:All)?|toLowerCase|toUpperCase|at|pop|shift|normalize|concat|padEnd|padStart|toString|join|map|filter|update|digest)$/;
-const HUSH = /^(?:log|debug|info|warn|error|verbose|trace|fatal|set\w*Context|setHeader|header|emit|next)$/;
+const HUSH = /^(?:log(?:[A-Z]\w*)?|debug|info|warn|error|verbose|trace|fatal|set\w*Context|setHeader|header|emit|next)$/;
 
 class Run {
   constructor(walk, choices, marks) { Object.assign(this, { walk, choices, marks, at: 0, sure: true, by: new Set(), steps: 0, depth: 0, sends: new Map(), kept: new Map(), passed: false, trying: 0, unrun: false, named: false, odd: false, word: false }); }
@@ -122,6 +137,8 @@ class Run {
       if (key !== null && SENT.test(key)) return { k: 'bag', key };
       if (key === 'session') return { k: 'server' };
       if (key !== null && PERSON.test(key)) { this.by.add('person'); return NONE; }
+      if (key === 'method') { this.marks.method.asked = true; if (this.marks.method.is) return is(this.marks.method.is); }
+      if (key !== null && this.walk.sets(key, this.file)) return NONE;
       return this.memo(on, key);
     }
     // What the server keeps for a visitor holds nothing of a person yet.
@@ -162,6 +179,8 @@ class Run {
       if (a === b && ['str', 'num'].includes(tokens[a].type)) return is(tokens[a].type === 'num' ? Number(tokens[a].value) : tokens[a].value);
       if (a === b && ['true', 'false', 'null'].includes(tokens[a].value)) return is({ true: true, false: false, null: null }[tokens[a].value]);
     }
+    const list = def?.range && constants(def.ctx.tokens, def.range);
+    if (list) return { k: 'list', all: list.map(is) };
     const known = (this.names ??= new Map());
     const id = `${frame.ctx.file}\0${name}`;
     if (!known.has(id)) known.set(id, SECRET.test(name) && !def?.ext && !def?.cls && !/\(/.test(def?.range ? def.ctx.tokens.slice(def.range[0], def.range[1] + 1).map((t) => t.value).join('') : '') ? { k: 'secret', chain: [name], frame } : unknown({ chain: [name], frame, truth: def ? true : undefined }));
@@ -255,11 +274,21 @@ class Run {
       if (/^is(?:Una|A)uthenticated$/.test(name)) { this.by.add('person'); return is(name === 'isUnauthenticated'); }
       if (['get', 'header'].includes(name)) { const v = args()[0]; return this.sent(`headers.${v?.k === 'const' ? v.v : '?'}`.toLowerCase()); }
     }
+    if (on?.k === 'const' && typeof on.v === 'string' && /^to(?:Lower|Upper)Case$|^trim$/.test(name ?? '')) return is(on.v[name]());
+    if (on?.k === 'list' && ['includes', 'has'].includes(name) && on.all.every((v) => v.k === 'const')) { const [v] = args(); if (v?.k === 'const') return is(on.all.some((x) => x.v === v.v)); }
+    // A pattern the sender's word fits or not: what it takes out of it is their word still.
+    if (on && ['exec', 'test'].includes(name) && (on.k === 'pattern' || /(?:re|regexp?|pattern)$|^[A-Z_\d]+$/i.test(chain?.at(-2) ?? '')) || on?.k === 'sent' && name === 'match') {
+      const v = name === 'match' ? (args(), on) : args()[0] ?? NONE;
+      if (v.k === 'sent' || v.k === 'const' && (v.v === null || v.v === undefined)) {
+        const fits = v.k === 'sent' && this.choose(2, true) === 0;
+        return name === 'test' ? is(fits) : fits ? { k: 'sent', key: v.key } : is(null);
+      }
+    }
     if (on?.k === 'sent' || on?.k === 'secret') { const given = args(); return TEXT.test(name ?? '') ? on : on.k === 'sent' ? (this.memo(on, `${name}(${given.map((g) => g.v)})`).truth ??= this.choose(2, true) === 0, this.memo(on, `${name}(${given.map((g) => g.v)})`)) : this.guess(chain, name, given); }
     if (on?.k === 'const' && typeof on.v === 'string' && TEXT.test(name ?? '')) { args(); return on.v ? unknown({ truth: true }) : is(''); }
     // A function of the project: what it does is walked.
     const from = chain && !(chain.length === 1 && this.local(scope, chain[0]));
-    const def = from ? this.walk.follow.target(frame.ctx, { chain }, frame.within) : null;
+    const def = from ? this.walk.follow.target(frame.ctx, { chain }, frame.within) ?? (chain[0] === 'this' && chain.length === 2 ? this.walk.inherited(frame.within, chain[1]) : null) : null;
     if (def?.range && !def.cls) {
       const fn = this.walk.code(def);
       if (fn) return this.invoke(fn, args(), def.within ?? null);
@@ -286,6 +315,7 @@ class Run {
     if (name === 'Boolean') return is(this.truth(args[0] ?? NONE));
     if (name === 'String') return args[0] ?? NONE;
     if (/^(?:timingSafeEqual|compare(?:Sync)?|safeCompare)$/.test(name)) { this.by.add('key'); return is(false); }
+    if ((HASH.test(name) || name === 'update' && (chain.length < 2 || HASH.test(chain.at(-2)))) && given.some((v) => v?.k === 'sent')) return given.find((v) => v.k === 'sent');
     if (DECODE.test(name) && !SESSION.test(name)) return given.find((v) => v?.k === 'sent') ?? unknown();
     if (OTHER.test(all)) { this.by.add('other'); return is(false); }
     if (VERIFY.test(name)) {
@@ -322,12 +352,13 @@ class Run {
     switch (n.type) {
       case 'StringLiteral': case 'NumericLiteral': case 'BooleanLiteral': return is(n.value);
       case 'NullLiteral': return is(null);
+      case 'RegExpLiteral': return { k: 'pattern' };
       case 'Identifier': return this.look(scope, n.name);
       case 'ThisExpression': return (scope.frame.self ??= thing({ chain: ['this'], frame: scope.frame }));
       case 'AwaitExpression': case 'ParenthesizedExpression': return this.eval(scope, n.argument ?? n.expression);
       case 'TSAsExpression': case 'TSNonNullExpression': case 'TSSatisfiesExpression': case 'TSTypeAssertion': case 'TypeCastExpression': case 'TSInstantiationExpression': return this.eval(scope, n.expression);
       case 'ArrowFunctionExpression': case 'FunctionExpression': return { k: 'fn', node: n, scope };
-      case 'NewExpression': { const given = n.arguments.map((a) => this.eval(scope, a.type === 'SpreadElement' ? a.argument : a)); if (given.some((v) => v.k === 'fn')) { this.sure = false; this.unrun = true; return unknown(); } return thing(); }
+      case 'NewExpression': { const given = n.arguments.map((a) => this.eval(scope, a.type === 'SpreadElement' ? a.argument : a)); if (given.some((v) => v.k === 'fn')) { this.sure = false; this.unrun = true; return unknown(); } return /^(?:Set|Array)$/.test(n.callee.name ?? '') && given[0]?.k === 'list' ? given[0] : thing(); }
       case 'SequenceExpression': return n.expressions.map((e) => this.eval(scope, e)).at(-1);
       case 'TemplateLiteral': {
         const parts = n.expressions.map((e) => this.eval(scope, e));
@@ -460,14 +491,39 @@ export class Stranger {
     return at < 0 ? null : this.keyAt(ctx, [at, end]);
   }
 
+  // Whether what is asked of the request is a mark that this file alone sets on
+  // it: before it does, there is none.
+  sets(key, file) {
+    const root = this.follow.root;
+    if (!root || !file || !/^\w+$/.test(key)) return false;
+    this.marked ??= new Map();
+    const id = `${file}\0${key}`;
+    if (!this.marked.has(id)) {
+      const set = new RegExp(`\\b(?:req|request)(?:\\s+as\\s+\\w+\\))?\\s*\\.\\s*${key}\\s*=(?!=)`);
+      const any = new RegExp(`(?:\\.\\s*|\\[\\s*['"\`])${key}(?:['"\`]\\s*\\])?\\s*(?:\\?\\?|\\|\\|)?=(?!=)|(?:assign|defineProperty|decorateRequest)\\s*\\([^;]*\\b${key}\\b`);
+      const elsewhere = (f) => { try { const t = decode(readFileSync(join(root, f))); return t.includes(key) && any.test(t); } catch { return true; } };
+      this.marked.set(id, set.test(this.follow.at(file)?.text ?? '') && !jsFiles(root).some((f) => f !== file && elsewhere(f)));
+    }
+    return this.marked.get(id);
+  }
+
   code(def) {
     const { tokens } = def.ctx;
     const [a, b] = def.range;
     const node = programOf(def.ctx) && tokens[a] ? functionAt(def.ctx, tokens[a].start, tokens[Math.min(b, tokens.length - 1)].start) : null;
-    return node && { k: 'fn', node, scope: { up: null, vars: new Map(), frame: { ctx: def.ctx, within: def.within ?? null, cls: def.within ?? null } } };
+    return node && { k: 'fn', node, scope: { up: null, vars: new Map(), frame: { ctx: def.ctx, within: def.within ?? null, cls: def.owner ?? def.within ?? null } } };
   }
 
   method(cls, name) { return cls && this.follow.member(cls, name); }
+
+  // A method that a class has from one it is made from.
+  inherited(cls, name) {
+    for (let of = cls && this.baseOf(cls), n = 0; of?.cls && n < DEEP; of = this.baseOf(of.cls), n++) {
+      const own = this.method(of.cls, name);
+      if (own) return { ...own, within: cls, owner: of.cls };
+    }
+    return null;
+  }
 
   // super.canActivate(context), and what passport's own does with an answer.
   base(run, frame, name, args) {
@@ -488,13 +544,14 @@ export class Stranger {
     return is(true);
   }
 
-  ways(start, on = new Set()) {
-    const out = { is: 'out', by: new Set(), seen: new Set() };
+  ways(file, start, on = new Set(), method = null) {
+    const out = { is: 'out', by: new Set(), seen: new Set(), method: { is: method, asked: false } };
     const choices = [];
     for (let n = 0; ; n++) {
       if (n === RUNS) return { ...out, is: out.is === 'in' ? 'in' : 'unsure' };
-      const run = new Run(this, choices, { on, seen: out.seen });
+      const run = new Run(this, choices, { on, seen: out.seen, method: out.method });
       run.request = { k: 'req' };
+      run.file = file;
       run.context = { k: 'execution' };
       let by;
       try { by = start(run); } catch (e) {
@@ -509,28 +566,29 @@ export class Stranger {
     }
   }
 
-  guard({ ctx, range }, on) {
+  guard({ ctx, range }, on, method) {
     const cls = { ctx, range, cls: true };
     const own = this.method(cls, 'canActivate');
-    const frame = { ctx, within: cls, cls };
-    return this.ways((run) => {
+    // One it is given by the class it is made from stands in that one's file.
+    const frame = { ctx: own?.ctx ?? ctx, within: cls, cls: own?.within ?? cls };
+    return this.ways(ctx.file, (run) => {
       const fn = own && this.code(own);
-      const v = own ? (fn ? run.invoke({ ...fn, scope: { ...fn.scope, frame } }, [run.context], cls) : unknown()) : this.base(run, frame, 'canActivate', [run.context]);
+      const v = own ? (fn ? run.invoke({ ...fn, scope: { ...fn.scope, frame } }, [run.context], cls) : (run.sure = false, unknown())) : this.base(run, frame, 'canActivate', [run.context]);
       return run.truth(v);
-    }, on);
+    }, on, method);
   }
 
   // A middleware lets by whoever it calls next() for.
   middleware(def) {
     const fn = this.code(def);
     if (!fn) return { is: 'unsure', by: new Set() };
-    return this.ways((run) => { run.invoke(fn, [run.request, thing({ res: true }), { k: 'next' }], def.within ?? null); if (!run.passed && run.unrun) run.sure = false; return run.passed || run.unrun; });
+    return this.ways(def.ctx.file, (run) => { run.invoke(fn, [run.request, thing({ res: true }), { k: 'next' }], def.within ?? null); if (!run.passed && run.unrun) run.sure = false; return run.passed || run.unrun; });
   }
 
   // A function that is given the request and says true, or refuses.
   handler(def) {
     const fn = this.code(def);
     if (!fn) return { is: 'unsure', by: new Set() };
-    return this.ways((run) => run.truth(run.invoke(fn, [run.request, unknown(), unknown()], def.within ?? null)));
+    return this.ways(def.ctx.file, (run) => run.truth(run.invoke(fn, [run.request, unknown(), unknown()], def.within ?? null)));
   }
 }

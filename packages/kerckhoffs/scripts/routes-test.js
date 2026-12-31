@@ -300,6 +300,24 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('a session that is there lets by, and none is refused', "const session = await this.auth.getSession(req); if (session) return true; throw new UnauthorizedException();", true);
   asks('a puzzle for people is not a sign-in, and is named', "if (!(await this.captcha.verifyToken(req.headers['x-captcha-token']))) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('one that refuses for a reason of its own is named', "if (this.config.get('closed')) throw new ForbiddenException(); return true;", false, 'unread');
+  asks('a token taken out by a pattern and looked up by its hash is a sign-in', `const m = /^Bearer (.+)$/.exec(req.headers.authorization); const row = m?.[1] ? await this.tokens.findByHash(createHash('sha256').update(m[1]).digest('hex')) : null; if (!row) throw new UnauthorizedException(); return true;`, true);
+  asks('a user id taken out by a pattern is none', "const m = /^User (.+)$/.exec(req.headers.authorization); const row = m?.[1] ? await this.users.byId(m[1]) : null; if (!row) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('one that only asks for the shape of a header is none', "if (!/^Bearer .+/.test(req.headers.authorization)) throw new UnauthorizedException(); return true;", false, 'unread');
+  const either = (more) => `const t = req.headers.authorization; if (t) { const row = await this.jwt.verifyAsync(t); if (row) req.authType = 'token'; } ${more} if (!req.authType) throw new UnauthorizedException(); return true;`;
+  asks('a mark it sets itself once somebody is verified is a sign-in', either(''), true);
+  asks('not where it sets the mark for whoever names themselves', either("if (req.headers['x-user']) req.authType = 'user';"), false, 'unread');
+  {
+    const files = { ...NEST, 'src/app.module.ts': module('One'), 'src/g.ts': guard(either('')), 'src/c.ts': "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { G } from './g';\n@Controller()\nexport class One { @UseGuards(G) @Get('x') x() {} }\n", 'src/early.ts': "export const early = (req, res, next) => { req.authType = 'guest'; next(); };\n" };
+    const [r] = table(files);
+    say('nest: nor where another file sets that mark too', r?.signedIn === false && r.behind === 'unread', JSON.stringify(r));
+  }
+  asks('one that only looks at writes lets a read by', "if (['GET', 'HEAD'].includes(req.method)) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", false);
+  asks('and one that only looks at reads does not', "if (['POST', 'PUT'].includes(req.method)) return true; if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return true;", true);
+  for (const [label, check, want, behind] of [['its sign-in', "if (!(await this.jwt.verifyAsync(req.headers.authorization))) throw new UnauthorizedException(); return this.also(req);", true], ['the way it lets by', "return this.also(req) || Boolean(await this.jwt.verifyAsync(req.headers.authorization));", false]]) {
+    const files = { ...NEST, 'src/app.module.ts': module('One'), 'src/base.ts': guard(`${check} } also(req) { return true;`).replace('class G', 'class Base'), 'src/g.ts': "import { Base } from './base';\nexport class G extends Base { name() { return 'g'; } }\n", 'src/c.ts': "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { G } from './g';\n@Controller()\nexport class One { @UseGuards(G) @Get('x') x() {} }\n" };
+    const [r] = table(files);
+    say(`nest: a guard made from another has ${label}, with the methods of that one`, r?.signedIn === want && r.behind === behind, JSON.stringify(r));
+  }
   asks('one that only notes the user does not', "req.act = await this.acts.find(req.headers['x-act'], req.user); if (req.act?.gone) throw new ForbiddenException(); return true;", false, 'unread');
   asks('a token that is only looked at when it is sent', "const token = req.headers.authorization; if (token) { try { req.user = await this.jwt.verifyAsync(token); } catch { throw new UnauthorizedException(); } } return true;", false);
   asks('a word in the log before the way out', "const token = req.headers.authorization; if (!token) { console.log('guest'); return true; } try { req.user = await this.jwt.verifyAsync(token); } catch { throw new UnauthorizedException(); } return true;", false);
@@ -336,6 +354,10 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
     'src/back.module.ts': module('Two').replace("'./c'", "'./two'").replace('AppModule', 'BackModule'),
     'src/two.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller()\nexport class Two { @Get('y') y() {} }\n",
   }, ['GET /x', 'GET /back/y!']);
+  const twice = (inner) => ({ ...app, 'src/main.ts': main('app.setGlobalPrefix(\'api\');').replace('async function start() {', `async function start() { const first = await NestFactory.create(AppModule); const level = first.get('level'); ${inner}`) });
+  reads('nest: an app made for its settings and closed again serves nobody', twice('await first.close();'), ['GET /api/x']);
+  reads('nest: one that listens before it is closed does', twice('await first.listen(3001); await first.close();'), ['GET /x', 'GET /api/x']);
+  reads('nest: and one that is handed on may', twice('await serve(first); await first.close();'), ['GET /x', 'GET /api/x']);
   const before = (body) => ({ ...app, 'src/app.module.ts': module('One').replace('AppModule {}', "AppModule { configure(consumer) { consumer.apply(who).forRoutes('*'); } }\nimport { who } from './who';"), 'src/who.ts': `export function who(req, res, next) { ${body} }\n` });
   reads('nest: a function put in front of the routes', before('if (!req.user) return res.status(401).end(); next();'), ['GET /x!']);
   reads('nest: lets by whoever sends nothing', before("if (!req.headers.authorization) return next(); if (!verifyToken(req.headers.authorization)) return res.status(401).end(); next();"), ['GET /x']);

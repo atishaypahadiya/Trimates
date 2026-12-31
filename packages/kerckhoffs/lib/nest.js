@@ -88,6 +88,9 @@ function classesOf(follow, ctx) {
   return (ctx.classes = out);
 }
 
+// The name what a call gives is kept by, or null.
+const nameOf = (tokens, x) => { let k = x.start - 1; while (isName(tokens[k], 'await') || isPunct(tokens[k], '(')) k--; if (!isPunct(tokens[k], '=')) return null; for (k--; k > 0 && !isName(tokens[k - 1], ['const', 'let', 'var']) && !isPunct(tokens[k], ';') && !isPunct(tokens[k], '{'); k--); return tokens[k]?.type === 'name' ? tokens[k].value : null; };
+
 class Nest {
   constructor(root) {
     this.root = root;
@@ -200,16 +203,19 @@ class Nest {
     // What a stranger meets there, for the marks a route carries.
     const met = new Map();
     let seen = new Set();
-    const at = (keys) => {
+    let asked = false;
+    const at = (keys, method = null) => {
       const on = [...seen].filter((k) => keys.has(k)).sort();
-      const id = on.join('\0');
+      const as = asked && method !== 'ALL' ? method : null;
+      const id = [as, ...on].join('\0');
       if (!met.has(id)) {
-        const got = this.stranger.guard(cls, new Set(on));
+        const got = this.stranger.guard(cls, new Set(on), as);
         met.set(id, got);
         // A mark that is only looked for once another one was found.
-        const more = [...got.seen].some((k) => !seen.has(k));
+        const more = [...got.seen].some((k) => !seen.has(k)) || got.method.asked && !asked;
+        asked ||= got.method.asked;
         seen = new Set([...seen, ...got.seen]);
-        if (more) return at(keys);
+        if (more) return at(keys, method);
       }
       const { is, by } = met.get(id);
       return { is: is === 'in' || is === 'unsure' && said && !by.size ? 'other' : is === 'unsure' ? 'unknown' : by.has('person') ? 'caller' : by.has('key') ? 'key' : 'unknown', stands: is !== 'in' || !seen.size };
@@ -334,6 +340,7 @@ class Nest {
         const [first] = parts(tokens, ...c.args);
         if (!first) continue;
         const setup = this.setsUp(ctx, c, tokens);
+        if (this.onlyRead(c, tokens)) continue;
         const listens = /\.\s*listen\s*\(/.test(text);
         const direct = this.moduleAt(ctx, first);
         if (direct) { out.push({ file, module: direct, setup, listens }); continue; }
@@ -346,18 +353,28 @@ class Nest {
     return out;
   }
 
+  // An app made for its settings and closed again before another one is made
+  // serves nobody.
+  onlyRead(c, tokens) {
+    const name = nameOf(tokens, c);
+    const calls = callsIn(tokens, 0, tokens.length - 1);
+    if (!name || calls.filter((x) => x.name === 'create' && x.chain.at(-2) === 'NestFactory').length < 2 || calls.filter((x) => nameOf(tokens, x) === name).length > 1) return false;
+    const on = calls.filter((x) => x.chain[0] === name).map((x) => x.name);
+    const given = calls.some((x) => parts(tokens, ...x.args).some(([p, q]) => p === q && isName(tokens[p], name)));
+    return on.includes('close') && !given && on.every((x) => ['get', 'resolve', 'select', 'close'].includes(x));
+  }
+
   // The code that sets up the app made at a call: the whole file, or where it
   // makes several, the calls on this one or that are given it.
   setsUp(ctx, c, tokens) {
-    const nameOf = (x) => { let k = x.start - 1; while (isName(tokens[k], 'await') || isPunct(tokens[k], '(')) k--; if (!isPunct(tokens[k], '=')) return null; for (k--; k > 0 && !isName(tokens[k - 1], ['const', 'let', 'var']) && !isPunct(tokens[k], ';') && !isPunct(tokens[k], '{'); k--); return tokens[k]?.type === 'name' ? tokens[k].value : null; };
     const calls = callsIn(tokens, 0, tokens.length - 1);
     const made = calls.filter((x) => x.name === 'create' && x.chain.at(-2) === 'NestFactory');
-    const name = nameOf(c);
+    const name = nameOf(tokens, c);
     if (made.length < 2 || !name) return [{ ctx, range: [0, tokens.length - 1] }];
     // Two functions may each make one and call it app.
     this.follow.define(ctx, '');
     const [around] = [...ctx.names.values()].filter((d) => d.range[0] < c.at && c.at < d.range[1]).sort((x, y) => y.range[0] - x.range[0]);
-    const [a, b] = made.filter((x) => nameOf(x) === name).length > 1 && around ? around.range : [0, tokens.length - 1];
+    const [a, b] = made.filter((x) => nameOf(tokens, x) === name).length > 1 && around ? around.range : [0, tokens.length - 1];
     return calls.filter((x) => a <= x.at && x.at <= b && (x.chain[0] === name || parts(tokens, ...x.args).some(([p, q]) => p === q && isName(tokens[p], name)))).map((x) => ({ ctx, range: [x.start, x.args[1]] }));
   }
 
@@ -525,7 +542,7 @@ class Nest {
             const versions = set.uri ? (version ?? set.uri.first ?? ['']).map((v) => (v === '' ? '' : `${set.uri.lead}${v}`)) : [''];
             const guards = [...set.guards, ...tree.guards, ...[...marks, ...on].filter((x) => x.name === 'UseGuards').flatMap((x) => x.args.flatMap((a) => this.each(x.ctx, a)).map((g) => this.guard(g.ctx, g.range)))];
             const keys = this.keys([...marks, ...on]);
-            const stands = guards.map((g) => (g.at ? { ...g, ...g.at(keys) } : g)).filter((g) => g.stands !== false);
+            const stands = guards.map((g) => (g.at ? { ...g, ...g.at(keys, row.method) } : g)).filter((g) => g.stands !== false);
             for (const b of bases) for (const p of paths) for (const v of versions) {
               const plain = joined('', joined(under, joined(b, p)));
               const out = set.exclude.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && matches(x.path, plain));
