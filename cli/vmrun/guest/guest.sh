@@ -766,7 +766,17 @@ run_stage() {
     if [[ $(recipe '.plans != null') == true && -s $OUT/.env-used ]]; then
       local pfrom; pfrom=$(now_ms)
       jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
+      # For claims about how the app starts: root's own, which the plans' program can only point at a part of a plan, in a
+      # folder the app's user cannot open. Its output goes nowhere, or the pipe this stage writes to would stay open.
+      local again=""
+      if jq -e '[.plans.plans[].parts[]? | select(.kind == "starts" or .kind == "again")] | length > 0' "$R" >/dev/null; then
+        install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates
+        /usr/local/bin/node /opt/vmrun/restart.mjs "$live" "$OUT/.env-used" /run/trimates/again </dev/null >/dev/null 2>&1 &
+        again=$!
+        for _ in $(seq 50); do [[ ! -S /run/trimates/again ]] || break; sleep 0.1; done
+      fi
       as_probe 540 /opt/vmrun/plan.mjs "$live.own" /srv/probe/plans.json || echo "guest: the trying of claims stopped" >&2
+      if [[ -n $again ]]; then kill "$again" 2>/dev/null || true; wait "$again" 2>/dev/null || true; fi
       rm -f "$live.own"
       jq -n --arg name plans --argjson ms "$(( $(now_ms) - pfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/plans.json ]]; then hidden_json /srv/probe/plans.json "$OUT/plans.json"; fi

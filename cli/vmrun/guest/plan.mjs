@@ -11,8 +11,9 @@ import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { accounts, person, tokenIn } from './accounts.mjs';
+import { checkRestart, isRestart, JUDGE as RESTARTS, KINDS as RESTART_KINDS, restarter } from './restart.mjs';
 
-export const LIMITS = { plans: 12, parts: 4, steps: 8, requests: 120, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, allMs: 8 * 60_000 };
+export const LIMITS = { plans: 12, parts: 4, steps: 8, requests: 120, repeats: 40, body: 1024 * 1024, answer: 1024 * 1024, requestMs: 15_000, planMs: 60_000, restartMs: 4 * 60_000, allMs: 8 * 60_000 };
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const WHO = new Set(['nobody', 'A', 'B', 'owner']);
 const ID = /^[a-z][a-z0-9]{0,19}$/;
@@ -106,6 +107,7 @@ const KINDS = {
   breaks: { steps: ['plain', 'odd', 'still'], may: [] },
   shows: { steps: ['step'], may: ['has', 'lacks', 'field', 'pattern', 'status', 'header'] },
   keeps: { steps: ['read'], may: ['at', 'want', 'opens'] },
+  ...RESTART_KINDS,
 };
 const HASHES = /\$(?:2[aby]|argon2(?:id|i|d)|scrypt)\$[^\s"'<>\\]{20,200}|pbkdf2[_:$-]sha\d[^\s"'<>\\]{20,200}/g;
 export const PATTERNS = {
@@ -126,7 +128,7 @@ const listOf = (s) => { const [path] = s.send.split(' ')[1].split('?'); const i 
 
 function checkPart(part, routes, kept0, where) {
   if (!plain(part)) no(`${where} is no part`);
-  only(part, ['kind', 'steps', 'ask'], where);
+  only(part, ['kind', 'steps', 'ask', 'with'], where);
   const kind = Object.hasOwn(KINDS, part.kind) ? KINDS[part.kind] : no(`${where} is one of ${Object.keys(KINDS).join(', ')}`);
   if (!Array.isArray(part.steps) || !part.steps.length || part.steps.length > LIMITS.steps) no(`${where} has 1 to ${LIMITS.steps} steps`);
   const kept = new Set(kept0);
@@ -138,6 +140,7 @@ function checkPart(part, routes, kept0, where) {
   for (const k of kind.steps) if (!by.has(ask[k])) no(`${where}: ${k} names no step`);
   const step = (k) => by.get(ask[k]);
   const text = (s) => JSON.stringify([s.send, s.json, s.form]);
+  if (isRestart(part) || part.with !== undefined) checkRestart(part, by, where, { no, plain, pointer: POINTER, text });
   if (part.kind === 'reaches') {
     const [own, other] = [step('own'), step('other')];
     // Many apps make the first who signs up their administrator, who may read everything: that is A.
@@ -342,18 +345,18 @@ export function procsOf() {
 }
 
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2' }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, began: now(), sent: 0, ins: new Map() };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', restart, settleMs = 35_000 }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, restart, settleMs, began: now(), sent: 0, ins: new Map() };
 }
 
-async function runPart(part, copy) {
+async function runPart(part, copy, restart) {
   const words = new Map();
   const p = copy.people;
   for (const w of ['A', 'B']) if (p[w]) for (const f of ['email', 'user', 'phone', 'digits', 'name', 'password']) words.set(`${w}.${f}`, f === 'digits' ? p[w].is.phone.replace(/\D/g, '').slice(-10) : p[w].is[f]);
   if (p.owner?.is.password) words.set('owner.password', p.owner.is.password);
   const nobody = { ...isOf(person('n')), phone: phoneOf(2) };
   for (const [k, v] of [['mark', newMark()], ['mark2', newMark()], ['wrong', `Zz9!${randomBytes(8).toString('hex')}`], ['none.email', nobody.email], ['none.user', nobody.user], ['none.phone', nobody.phone], ['none.digits', nobody.phone.slice(2)]]) words.set(k, v);
-  const until = copy.now() + LIMITS.planMs;
+  const until = copy.now() + (isRestart(part) ? LIMITS.restartMs : LIMITS.planMs);
   const wrote = [];
   const by = new Map(part.steps.map((s) => [s.id, s]));
   let left = LIMITS.requests;
@@ -375,7 +378,7 @@ async function runPart(part, copy) {
   const prepare = async () => { for (const s of part.steps) { if (named.has(s.id)) continue; const r = await go(s); need(ok(r) || (r.status >= 300 && r.status < 400 && !toSignIn(r)), `${s.send} was answered ${r.status || 'nothing'}`); } };
   const step = (k) => by.get(ask[k]);
   try {
-    const got = await JUDGE[part.kind]({ part, ask, step, by, go, has, need, prepare, words, copy, people: p, nobody });
+    const got = await JUDGE[part.kind]({ part, ask, step, by, go, has, need, prepare, words, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark });
     return { ...got, sent: wrote };
   } catch (error) {
     if (error instanceof NoAnswer) return { state: 'none', kind: error.kind, why: error.message, sent: wrote };
@@ -408,6 +411,7 @@ export function given(part, owner, asked) {
 // What gives the whole thing over again, or what only its keeper needs. Any other page below may be made for others.
 const SAME_THING = /^\/(?:export|edit|history|versions|revisions|backup|audit|logs?)(?:[/.]|$)/i;
 const JUDGE = {
+  ...RESTARTS,
   async reaches({ part, step, go, has, need, prepare, words, by, ask }) {
     const [own, other] = [step('own'), step('other')];
     await prepare();
@@ -761,13 +765,24 @@ const JUDGE = {
   },
 };
 
-// Limits last, since they can shut an account or an address for the rest; before them what may end the app.
-const LAST = { breaks: 1, limit: 2 };
+// Limits late, since they can shut an account or an address for the rest; before them what may end the app. An app
+// started again may have forgotten both, and who had signed in.
+const LAST = { breaks: 1, limit: 2, starts: 3, again: 3 };
 export async function runPlans(plans, copy) {
   const out = plans.map((p) => ({ id: p.id, parts: p.parts.map(() => undefined) }));
   const order = plans.flatMap((p, i) => p.parts.map((part, j) => ({ i, j, part }))).sort((a, b) => (LAST[a.part.kind] ?? 0) - (LAST[b.part.kind] ?? 0));
   for (const { i, j, part } of order) {
-    out[i].parts[j] = (await listens(copy.url)) ? await runPart(part, copy) : { state: 'none', kind: 'stopped', why: 'the app was no longer running', sent: [] };
+    const restart = async (as) => {
+      const r = await copy.restart({ plan: plans[i].id, part: j, as });
+      if (r.url) copy.url = r.url;
+      return r;
+    };
+    if (isRestart(part)) {
+      const why = !copy.restart ? ['not-expressible', 'nothing here can start the app again'] : copy.now() - copy.began + LIMITS.restartMs > LIMITS.allMs ? ['stopped', 'the time left was too short to start the app again'] : undefined;
+      if (why) { out[i].parts[j] = { state: 'none', kind: why[0], why: why[1], sent: [] }; continue; }
+      if (!(await listens(copy.url))) await restart('was');
+    }
+    out[i].parts[j] = (await listens(copy.url)) ? await runPart(part, copy, restart) : { state: 'none', kind: 'stopped', why: 'the app was no longer running', sent: [] };
   }
   return out;
 }
@@ -824,7 +839,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const good = plans.slice(0, LIMITS.plans).filter((p) => checkPlan(p, routes) === undefined);
     const how = Object.assign({}, ...good.map((p) => p.people ?? {}));
     const people = await peopleOf(r.url, how, input, r.env);
-    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production' })) };
+    result = { format: 'trimates-plans/1', plans: await runPlans(good, copyOf({ url: r.url, people, production: r.env?.NODE_ENV === 'production', restart: restarter() })) };
   } catch (error) {
     process.stderr.write(`plan: ${error.message}\n`);
   }
