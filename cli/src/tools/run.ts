@@ -855,7 +855,7 @@ export const startRun: Tool = {
       if (!first || ctx.signal.aborted) return head;
       const before = [...results.values()];
       const readBy = (by: Inspector[]) => readAgain(runnable.filter((p) => by.includes(p.inspector)), before, wt, folder, repo!.head, scope, ctx);
-      const put = await lockFixes({ wt, base: repo!.head, head, folder, rel: repo!.rel, chain, changes, first, readAgain: readBy, provings, handed: handed?.findings ?? [], routes, located, hide, ctx });
+      const put = await lockFixes({ wt, base: repo!.head, head, folder, own: target, rel: repo!.rel, chain, changes, first, readAgain: readBy, provings, handed: handed?.findings ?? [], routes, located, hide, ctx });
       changes = put.changes;
       chain = chain.map((c) => put.moved.get(c) ?? c);
       for (const [key, t] of trails) if (t.commit && put.moved.has(t.commit)) trails.set(key, { ...t, commit: put.moved.get(t.commit)! });

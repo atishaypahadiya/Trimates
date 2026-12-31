@@ -1,11 +1,13 @@
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import type { Located } from '../inspectors/types.js';
 import { accountsFor, betterAuthAt } from '../run/accounts.js';
-import { commitFiles } from '../run/commit-files.js';
+import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import type { HandedFinding } from '../run/handed.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { heldInReport, isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, type Try } from '../run/lock.js';
+import { heldInReport, isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, SAYS_SUBJECT, type Try, withLines } from '../run/lock.js';
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
@@ -25,6 +27,9 @@ type Asked = {
   head: string;
   // The inspected folder, in the checkout and from the top of the repository.
   folder: string;
+  // The same folder as the person has it. What is there and not in the commit would be lost in a merge, as git writes over
+  // an ignored file without a word.
+  own: string;
   rel: string;
   chain: string[];
   changes: RecordChange[];
@@ -59,6 +64,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   const files = commitFiles(o.wt.path, o.head);
   const near = files?.files.find((f) => f !== path && `${foldName(f)}/`.startsWith(`${foldName(path)}/`));
   if (!files || near !== undefined) return same(`No lock was written: ${near === undefined ? 'git could not give the files of the commit' : `${asData(near)} stands where ${path} goes`}.`);
+  if (!files.files.includes(path) && lstatSync(join(o.own, LOCK_FILE), { throwIfNoEntry: false })) return same(`No lock was written: ${path} is in the folder and not in the commit.`);
   const there = files.files.includes(path) ? (files.read(path) ?? 'unread') : undefined;
   const had = there === undefined ? undefined : there === 'unread' ? { wrong: 'git could not give it' } : await readLock(there);
   if (had && 'wrong' in had) return same(`${path} is wrong: ${had.wrong}. No lock was written, and the file was left as it is.`);
@@ -82,6 +88,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   };
   if (!more.size) return { ...same(...refused, ...(tried.moved ? [await back()].filter(Boolean) : [])), changes };
 
+  const { says, untracked } = saysIn(files, o);
   const sealed = await sealRunWorktree(
     o.wt,
     o.base,
@@ -95,7 +102,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
         return { [path]: lockText(was === undefined ? undefined : (JSON.parse(was) as Lock), add) };
       },
     })),
-    undefined,
+    says.length ? { message: SAYS_SUBJECT, add: (file) => Object.fromEntries(says.flatMap((p) => [[p, withLines(file(p))!]])) } : undefined,
     opts,
   );
   const whole = 'error' in sealed ? undefined : await readLock(commitFiles(o.wt.path, sealed.head)?.read(path) ?? '');
@@ -111,8 +118,27 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     head: sealed.head,
     moved,
     changes: changes.map((c) => (c.commit && moved.has(c.commit) ? { ...c, commit: moved.get(c.commit)! } : c)),
-    notes: [`Trimates wrote ${said.length === 1 ? 'a lock' : 'locks'} into ${path}, in the commit of the fix it belongs to, so that the mistake is seen if it comes back: ${names(said)}. The file was added after the last VM ran.`, ...refused],
+    notes: [`Trimates wrote ${said.length === 1 ? 'a lock' : 'locks'} into ${path}, in the commit of the fix it belongs to, so that the mistake is seen if it comes back: ${names(said)}. The file was added after the last VM ran.${says.length ? ` The last commit of the branch says in ${names(says)} how to check them; the user can leave that commit out.` : ''}`, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...refused],
   };
+}
+
+// Where other coding agents are told of the locks: AGENTS.md, made where there is none, and a CLAUDE.md only where the
+// commit has one.
+function saysIn(files: CommitFiles, o: Asked): { says: string[]; untracked?: string } {
+  const top = o.rel ? `${o.rel}/` : '';
+  let untracked: string | undefined;
+  const says = ['AGENTS.md', 'CLAUDE.md'].flatMap((name) => {
+    const there = files.files.find((f) => f.startsWith(top) && foldName(f.slice(top.length)) === foldName(name));
+    if (there === undefined) {
+      if (name !== 'AGENTS.md' || lstatSync(join(o.folder, name), { throwIfNoEntry: false })) return [];
+      if (!lstatSync(join(o.own, name), { throwIfNoEntry: false })) return [top + name];
+      untracked = top + name;
+      return [];
+    }
+    const text = files.read(there);
+    return text !== undefined && withLines(text) !== undefined ? [there] : [];
+  });
+  return { says, ...(untracked ? { untracked } : {}) };
 }
 
 type ReadSaid = { said: true | string; locks: ReadLock[] };

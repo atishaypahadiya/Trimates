@@ -35,7 +35,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
+type Setup = { locks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -57,7 +57,14 @@ function setup(s: Setup = {}) {
   const base = git(project, 'rev-parse', 'HEAD');
   git(project, 'checkout', '-q', '-b', BRANCH);
   writeFileSync(join(project, 'server.js'), "res.setHeader('Content-Security-Policy', \"default-src 'self'\")\n");
+  if (s.locks) writeFileSync(join(project, 'trimates.lock.json'), '{}');
+  git(project, 'add', '-A');
   git(project, 'commit', '-q', '-am', 'Fix csp-missing in server.js:2');
+  if (s.locks) {
+    writeFileSync(join(project, 'AGENTS.md'), 'x\n');
+    git(project, 'add', '-A');
+    git(project, 'commit', '-q', '-m', 'Say how to check the locks');
+  }
   git(project, 'checkout', '-q', 'main');
   const marks = temp('marks');
   const hooks = join(project, '.git', 'hooks');
@@ -130,6 +137,19 @@ describe('merge_run', () => {
     expect(hooksRan()).toEqual([]);
     expect(git(project, 'rev-parse', 'HEAD')).toBe(base);
     expect(git(project, 'status', '--porcelain')).toBe('');
+  });
+
+  it('says at either step that the fix is to be deployed before the lock is public, and counts only the fixes as fixes', async () => {
+    const line = 'It holds trimates.lock.json, which says what was mended and where: deploy the fix before that file is public, or together with it.';
+    for (const how of ['pr', 'merge'] as const) {
+      const without = setup();
+      await merge(without.ctx, { branch: BRANCH, how });
+      expect(without.asked[0]!.reason).not.toContain('trimates.lock.json');
+      const { ctx, asked } = setup({ locks: true });
+      await merge(ctx, { branch: BRANCH, how });
+      expect(asked[0]!.reason).toContain(line);
+      if (how === 'pr') expect(asked[0]!.reason).toContain('titled "Fix csp-missing in server.js:2", from 2 commits');
+    }
   });
 
   it('names every commit of the person’s own that the push publishes, counting past the ones it lists', async () => {

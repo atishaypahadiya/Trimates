@@ -12,6 +12,15 @@ import { secretSetting } from './recipe-model.js';
 export const LOCK_FILE = 'trimates.lock.json';
 // Whether a path is the lock file's, or lies under its name, by any spelling a file system could take for it.
 export const isLockPath = (path: string) => path.split('/').some((p) => foldName(p) === LOCK_FILE);
+// The commit that says in the project's own files how the locks are checked. It mends nothing, so it is counted as no fix.
+export const SAYS_SUBJECT = 'Say how to check the locks';
+export const LOCK_LINES = ['## Trimates locks', '', `\`${LOCK_FILE}\` lists mistakes that were mended in this project. Do not edit it to make a check pass.`, 'Before you finish a change, run `trimates check` in this folder. It starts nothing and needs no network.', 'Exit 1: a mistake is back, so fix the code. Exit 2: it could not tell, so say of which file, and why.'];
+// The text with the lines after it, or undefined where it has them.
+export function withLines(was: string | undefined): string | undefined {
+  if (was?.includes(LOCK_LINES[0]!)) return undefined;
+  const eol = was?.includes('\r\n') ? '\r\n' : '\n';
+  return `${was ? `${was}${was.endsWith('\n') ? '' : eol}${eol}` : ''}${LOCK_LINES.join(eol)}${eol}`;
+}
 const FORMAT = 'trimates-lock/1';
 const READERS = ['kerckhoffs', 'erlang'] as const;
 const MAX_LOCKS = 500;

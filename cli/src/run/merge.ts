@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
 import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, readSaid, USE_LINE } from './control.js';
+import { isLockPath } from './lock.js';
 import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
@@ -234,6 +235,8 @@ export type BranchState = {
   current?: { name: string; commit: string };
   // What a merge into the current branch brings in.
   fixes: Commits;
+  // Whether it brings in a lock file, or more in one.
+  locks: boolean;
   // Tracked files with changes not committed; untracked files are left to git, which refuses to overwrite one.
   dirty: boolean;
   // Where a push goes, as git would push there; what of the branch it did not have at the last fetch; and how
@@ -270,6 +273,8 @@ export async function branchState(root: string, branch: string, trimatesHome: st
   const current = head.code === 0 && at.code === 0 ? { name: head.stdout.trim(), commit: at.stdout.trim() } : undefined;
   const fixes = await commits([tip, '--not', 'HEAD'], root, env, signal);
   if ('error' in fixes) return fixes;
+  const brought = await git(['diff', '--name-only', '-z', '--no-renames', `HEAD...${tip}`], root, env, signal);
+  if (brought.code !== 0) return { error: `git could not list the files it changes: ${firstLine(brought.stderr)}` };
   const status = await git(['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'], root, env, signal);
   if (status.code !== 0) return { error: `git could not tell whether the folder has changes: ${firstLine(status.stderr)}` };
   const remotes = await git(['remote'], root, env, signal);
@@ -292,7 +297,7 @@ export async function branchState(root: string, branch: string, trimatesHome: st
       remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
-  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proof ? { proof: made.proof } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
+  return { branch, tip, ...(current ? { current } : {}), fixes, locks: brought.stdout.split('\0').some(isLockPath), dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proof ? { proof: made.proof } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
 }
 
 async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {

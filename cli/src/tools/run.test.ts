@@ -1,7 +1,7 @@
 import type { RunRecord } from '../run/record.js';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -391,7 +391,6 @@ describe('worktreeGit', () => {
     expect(worktreeGit(join(home, 'elsewhere'), { path: join(home, 'checkout'), gitDir: join(home, 'g'), commonDir: join(home, 'c') }, home)).toEqual({ error: 'the folder to inspect is not in the run’s checkout' });
     expect(worktreeGit(join(home, 'checkout-other'), { path: join(home, 'checkout'), gitDir: join(home, 'g'), commonDir: join(home, 'c') }, home)).toEqual({ error: 'the folder to inspect is not in the run’s checkout' });
     // A link inside the checkout is judged by where it leads.
-    const { symlinkSync } = await import('node:fs');
     mkdirSync(join(home, 'checkout'));
     mkdirSync(join(home, 'away'));
     symlinkSync(join(home, 'away'), join(home, 'checkout', 'api'));
@@ -408,7 +407,6 @@ describe('start_run on a folder the last commit holds as a link', () => {
     mkdirSync(outside);
     writeFileSync(join(outside, 'notes.txt'), 'private\n');
     rmSync(join(project, 'api'), { recursive: true });
-    const { symlinkSync } = await import('node:fs');
     symlinkSync(outside, join(project, 'api'));
     git(project, 'add', '-A');
     git(project, 'commit', '-q', '-m', 'link');
@@ -436,7 +434,6 @@ describe('start_run says what the last commit does not hold', () => {
     mkdirSync(join(project, 'docs'));
     writeFileSync(join(project, 'docs', 'a.md'), 'a\n');
     rmSync(join(project, 'api'), { recursive: true });
-    const { symlinkSync } = await import('node:fs');
     symlinkSync('docs', join(project, 'api'));
     git(project, 'add', '-A');
     git(project, 'commit', '-q', '-m', 'link');
@@ -2029,6 +2026,76 @@ describe('start_run fixing what it proves', () => {
     expect(two.forModel).toContain('trimates.lock.json is wrong');
   });
 
+  const LINES = [
+    '## Trimates locks',
+    '',
+    '`trimates.lock.json` lists mistakes that were mended in this project. Do not edit it to make a check pass.',
+    'Before you finish a change, run `trimates check` in this folder. It starts nothing and needs no network.',
+    'Exit 1: a mistake is back, so fix the code. Exit 2: it could not tell, so say of which file, and why.',
+    '',
+  ].join('\n');
+  const BASE = { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' };
+  const fileAt = (project: string, ref: string, path: string) => {
+    const r = spawnSync('git', ['show', `${ref}:${path}`], { cwd: project, env: plainEnv, encoding: 'utf8' });
+    return r.status === 0 ? r.stdout : undefined;
+  };
+  const lockedRun = async (more: Record<string, string> = {}, before?: (project: string) => void) => {
+    const made = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: { ...BASE, ...more } });
+    if (before) {
+      before(made.project);
+      // This Mac's own ignore rules may name either file.
+      git(made.project, 'add', '-Af');
+      git(made.project, 'commit', '-qm', 'more');
+    }
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    return { ...made, forModel, branch: outcome.run!.plan.parts[0]!.branch! };
+  };
+
+  it('says in AGENTS.md how to check the locks, in a commit of its own after the fixes, and makes no CLAUDE.md', async () => {
+    const { project, branch, forModel } = await lockedRun();
+    expect(git(project, 'log', '--format=%s', `main..${branch}`).split('\n')).toEqual(['Say how to check the locks', 'Fix csp-missing in server.js:2']);
+    expect(git(project, 'show', '--name-only', '--format=', branch)).toBe('AGENTS.md');
+    expect(fileAt(project, branch, 'AGENTS.md')).toBe(LINES);
+    expect(fileAt(project, branch, 'CLAUDE.md')).toBeUndefined();
+    expect(forModel).toContain('The last commit of the branch says in AGENTS.md how to check them; the user can leave that commit out.');
+  });
+
+  it('adds to the AGENTS.md and the CLAUDE.md that are there, changing nothing in them, and says it once', async () => {
+    const { project, branch } = await lockedRun({}, (p) => {
+      writeFileSync(join(p, 'agents.md'), '# Ours\r\nBe kind.');
+      writeFileSync(join(p, 'CLAUDE.md'), '# Mine\n');
+    });
+    expect(fileAt(project, branch, 'agents.md')).toBe(`# Ours\r\nBe kind.\r\n\r\n${LINES.replaceAll('\n', '\r\n')}`);
+    expect(fileAt(project, branch, 'CLAUDE.md')).toBe(`# Mine\n\n${LINES}`);
+    expect(git(project, 'show', '--name-only', '--format=', branch).split('\n')).toEqual(['CLAUDE.md', 'agents.md']);
+    const again = await lockedRun({}, (p) => writeFileSync(join(p, 'AGENTS.md'), LINES));
+    expect(git(again.project, 'log', '--format=%s', `main..${again.branch}`)).toBe('Fix csp-missing in server.js:2');
+  });
+
+  // A merge writes over a file that git ignores without a word.
+  it.each([
+    ['AGENTS.md', 'Nothing was added to AGENTS.md, since one is in the folder and not in the commit.'],
+    ['trimates.lock.json', 'No lock was written: trimates.lock.json is in the folder and not in the commit.'],
+  ])('puts no %s on the branch where the person has one that git does not track', async (name, said) => {
+    const made = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: BASE });
+    writeFileSync(join(made.project, '.git', 'info', 'exclude'), `${name}\n`);
+    writeFileSync(join(made.project, name), 'mine\n');
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(fileAt(made.project, outcome.run!.plan.parts[0]!.branch!, name)).toBeUndefined();
+    expect(readFileSync(join(made.project, name), 'utf8')).toBe('mine\n');
+    expect(forModel).toContain(said);
+  });
+
+  it('leaves a link in the place of either alone, and still writes the lock', async () => {
+    const { project, branch } = await lockedRun({ 'docs/rules.md': 'ours\n' }, (p) => {
+      symlinkSync('docs/rules.md', join(p, 'AGENTS.md'));
+      symlinkSync('docs/rules.md', join(p, 'CLAUDE.md'));
+    });
+    expect(fileAt(project, branch, 'docs/rules.md')).toBe('ours\n');
+    expect(git(project, 'log', '--format=%s', `main..${branch}`)).toBe('Fix csp-missing in server.js:2');
+    expect(lockAt(project, branch)!.read).toHaveLength(1);
+  });
+
   it('writes no lock where a file of nearly the same name stands in its place, and leaves that file as it is', async () => {
     const near = 'trimate\u017f.lock.json';
     const { ctx, project } = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', [near]: 'mine' } });
@@ -2112,7 +2179,7 @@ describe('start_run fixing what it proves', () => {
     const erlang = outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!;
     expect([erlang.proof.state, erlang.fix]).toEqual(['couldnt-test', { state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 0, unchecked: [], none: true } } }]);
     const branch = outcome.run!.plan.parts[0]!.branch!;
-    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Fix no-timeout in api/pay.js:1']);
+    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Fix no-timeout in api/pay.js:1', 'Say how to check the locks']);
     expect(git(project, 'show', `${branch}:api/pay.js`)).toContain('AbortSignal.timeout(10_000)');
     expect(fakes.calls()).toHaveLength(1);
     expect(vms).toHaveLength(3);
@@ -2127,7 +2194,7 @@ describe('start_run fixing what it proves', () => {
     expect(forModel).toContain("No finding of Erlang's was proved or ruled out");
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
     expect(rec.changes!.map((c) => [c.mends[0]!.inspector, c.held, c.before.how, c.after?.found])).toEqual([['kerckhoffs', true, 'probe', false], ['erlang', true, 'reading', false]]);
-    expect(rec.findings.find((f) => f.inspector === 'erlang')!.fix).toMatchObject({ state: 'fixed', commit: git(project, 'rev-parse', branch), checked: { read: 'erlang' } });
+    expect(rec.findings.find((f) => f.inspector === 'erlang')!.fix).toMatchObject({ state: 'fixed', commit: git(project, 'rev-parse', `${branch}~1`), checked: { read: 'erlang' } });
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read' });
   });
 
