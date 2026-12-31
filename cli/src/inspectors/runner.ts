@@ -212,6 +212,7 @@ export function inspect(request: InspectRequest): Inspection {
     ...(!adapter.startsProcesses ? { exec: own } : programs ? { exec: own, execUnder: programs } : {}),
   };
   const cleanWith = (hide: (s: string) => string) => (s: string) => reportText(hide(s), request.env);
+  const limit = request.timeoutMs ?? adapter.timeoutMs ?? INSPECT_TIMEOUT_MS;
   const run = launch({
     argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
     cwd: target,
@@ -220,7 +221,7 @@ export function inspect(request: InspectRequest): Inspection {
     hide: hideValues,
     hold,
     fence,
-    timeoutMs: request.timeoutMs ?? INSPECT_TIMEOUT_MS,
+    timeoutMs: limit,
     ...(request.signal ? { signal: request.signal } : {}),
     // One that reads example env files has its lines held until the files are known not to have changed.
     ...(request.onLine && !adapter.readsEnvExamples && !hold ? { onLine: request.onLine } : {}),
@@ -236,7 +237,7 @@ export function inspect(request: InspectRequest): Inspection {
     const raw = shown([], hideValues);
     if (r.error) return failed(`${adapter.name} could not be run: ${r.error}`, r.ms, raw);
     if (r.stopped) return { ...failed(`${adapter.name} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
-    if (r.timedOut) return { ...failed(`${adapter.name} did not finish within ${Math.round((request.timeoutMs ?? INSPECT_TIMEOUT_MS) / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
+    if (r.timedOut) return { ...failed(`${adapter.name} did not finish within ${Math.round(limit / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
     let parsed: Parsed;
     try {
       parsed = adapter.parse({ code: r.code, lines: r.lines, ...report });

@@ -185,7 +185,7 @@ const THRESHOLDS = {
   'image-scale': T(N, /if \(scale > ([\d.]+)\) report\('image-scale'/, 'times its pixels, the most an image may be drawn across in device pixels'),
   'image-aspect': T(N, /if \(Math\.abs\(drift - 1\) > ([\d.]+)\) report\('image-aspect'/, 'of its proportions, the most an image may be stretched along one axis'),
   'focus-visible': [
-    ...T(I, /const FOCUS_STOPS = (\d+), FOCUS_PAD = (\d+), FOCUS_CONTRAST = (\d+);/, 'Tab stops, the most judged', 'px around the element in which focus must change a pixel', ':1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13)'),
+    ...T(I, /const FOCUS_STOPS = (\d+), FOCUS_PAD = (\d+), FOCUS_CONTRAST = (\d+), FOCUS_SEEN = ([\d.]+);/, 'Tab stops, the most judged', 'px around the element in which focus must change a pixel', ':1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13)', 'of a 1 px line around the element, the least change that counts as visible'),
     ...T(N, /q\.left - p\.left > (\d+)/, 'px, the farthest a wrapper may stand from the element on any side and still be read with it'),
   ],
   flash: [
