@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shortId } from './ids.js';
 import type { RunWorktree } from './types.js';
-import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, LOCK_REASON, lockReason, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree, strayInIndex } from './worktree.js';
+import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, LOCK_REASON, lockReason, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree, sealRunWorktree, strayInIndex } from './worktree.js';
 
 // The setup and the proofs that a hostile setting really runs its program use git as a person would, with
 // none of the overrides Trimates adds, none of the GIT_* variables of whatever started the tests, and a global
@@ -905,5 +905,49 @@ describe('fixing in a run’s checkout', () => {
     expect(await branchFromRunWorktree(wt, 'trimates/kerckhoffs/abc', head)).toEqual({ error: expect.stringMatching(/could not make the branch/) });
     expect(git(dir, 'rev-parse', 'trimates/kerckhoffs/abc')).toBe(fixed.commit);
     expect(await branchFromRunWorktree(wt, 'bad..name', head)).toEqual({ error: 'bad..name is not a name git takes for a branch' });
+  });
+});
+
+describe('files of Trimates’ own, put into the commits they belong to', () => {
+  const twoFixes = async (prepare?: (dir: string) => void) => {
+    const { dir, head } = repo({ prepare: (d) => { writeFileSync(join(d, 'b.txt'), 'b\n'); prepare?.(d); } });
+    git(dir, 'config', 'user.name', 'Shop');
+    git(dir, 'config', 'user.email', 'shop@example.com');
+    const wt = (await addRunWorktree(dir, head, newId(), { home })) as RunWorktree;
+    made.push(wt);
+    const commits: string[] = [];
+    for (const f of ['a.txt', 'b.txt']) {
+      writeFileSync(join(wt.path, f), 'mended\n');
+      commits.push(((await commitRunWorktree(wt, head, `Fix ${f}`, { home })) as { commit: string }).commit);
+    }
+    return { dir, head, wt, commits };
+  };
+  const line = (text: string) => (read: (p: string) => string | undefined) => ({ 'lock.json': `${read('lock.json') ?? ''}${text}\n` });
+
+  it('stand in the same commit as each fix, under its own message, and what belongs to none in one after them', async () => {
+    const { wt, head, commits } = await twoFixes();
+    const r = (await sealRunWorktree(wt, head, commits.map((commit, i) => ({ commit, add: line(`${i}`) })), { message: 'Say where', add: () => ({ 'AGENTS.md': 'x\n' }) }, { home })) as { head: string; kept: string[]; last: string };
+    expect(git(wt.path, 'log', '--format=%s', `${head}..HEAD`)).toBe('Say where\nFix b.txt\nFix a.txt');
+    expect(r.head).toBe(r.last);
+    expect(git(wt.path, 'show', '--name-only', '--format=', r.kept[1]!).split('\n')).toEqual(['b.txt', 'lock.json']);
+    expect(git(wt.path, 'show', `${r.kept[0]}:lock.json`)).toBe('0');
+    expect(git(wt.path, 'show', `${r.head}:lock.json`)).toBe('0\n1');
+    // Nothing but the added files differs from what was proved.
+    expect(git(wt.path, 'diff', '--name-only', commits[1]!, r.head).split('\n')).toEqual(['AGENTS.md', 'lock.json']);
+  });
+
+  it('are never written through a link, and the fixes can still be put back as they were', async () => {
+    const outside = join(home, `outside-${++count}`);
+    writeFileSync(outside, 'mine\n');
+    const { wt, head, commits } = await twoFixes((d) => symlinkSync(outside, join(d, 'lock.json')));
+    expect(await sealRunWorktree(wt, head, commits.map((commit) => ({ commit, add: line('x') })), undefined, { home })).toEqual({ error: 'lock.json is not a plain file' });
+    expect(readFileSync(outside, 'utf8')).toBe('mine\n');
+    expect(await rebuildRunWorktree(wt, head, commits, { home })).toMatchObject({ dropped: [], tree: git(wt.path, 'rev-parse', `${commits[1]}^{tree}`) });
+  });
+
+  it('that a commit has none of leave it as it was', async () => {
+    const { wt, head, commits } = await twoFixes();
+    expect(await sealRunWorktree(wt, head, commits.map((commit) => ({ commit, add: () => ({}) })), undefined, { home })).toMatchObject({ kept: [expect.any(String), expect.any(String)] });
+    expect(git(wt.path, 'rev-parse', 'HEAD^{tree}')).toBe(git(wt.path, 'rev-parse', `${commits[1]}^{tree}`));
   });
 });

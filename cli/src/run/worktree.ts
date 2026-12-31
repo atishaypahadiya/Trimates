@@ -490,6 +490,64 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
   return 'error' in at ? at : { ...at, kept, dropped };
 }
 
+// Files of Trimates' own written into the commits they belong to. add is given the checkout as each commit leaves it, and
+// gives the whole text of each file; last is one more commit after them, for what belongs to none.
+export type Added = Record<string, string>;
+type Reader = (path: string) => string | undefined;
+export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { commit: string; add: (read: Reader) => Added }[], last: { message: string; add: (read: Reader) => Added } | undefined, options: WorktreeOptions = {}): Promise<{ head: string; kept: string[]; last?: string } | { error: string }> {
+  const start = await rebuildRunWorktree(wt, base, [], options);
+  if ('error' in start) return start;
+  // A link in a file's place, or on the way to it, could lead a write out of the checkout.
+  const plainAt = (path: string): 'file' | 'none' | 'other' => {
+    let at = wt.path;
+    const parts = path.split('/');
+    for (const [i, part] of parts.entries()) {
+      at = join(at, part);
+      const st = lstatSync(at, { throwIfNoEntry: false });
+      if (!st) return i === parts.length - 1 ? 'none' : 'other';
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return 'other';
+    }
+    return 'file';
+  };
+  const read: Reader = (path) => (plainAt(path) === 'file' ? readFileSync(join(wt.path, path), 'utf8') : undefined);
+  const put = async (files: Added): Promise<string | undefined> => {
+    for (const [path, text] of Object.entries(files)) {
+      if (plainAt(path) === 'other') return `${path} is not a plain file`;
+      writeFileSync(join(wt.path, path), text);
+    }
+    const added = await inCheckout(wt, ['add', '--force', '--', ...Object.keys(files).map((f) => `:(top,literal)${f}`)], options);
+    return added.code === 0 ? undefined : (added.stopped ?? `git could not take in the file: ${firstLine(added.stderr)}`);
+  };
+  const commit = async (args: string[]): Promise<{ commit: string } | { error: string }> => {
+    const made = await inCheckout(wt, [...UNSIGNED, 'commit', '--quiet', '--no-verify', ...args], options);
+    if (made.code !== 0) return { error: made.stopped ?? `git could not commit it: ${firstLine(made.stderr)}` };
+    const at = await headOfRunWorktree(wt, options);
+    return 'error' in at ? at : { commit: at.head };
+  };
+  const kept: string[] = [];
+  for (const c of chain) {
+    const picked = await inCheckout(wt, [...UNSIGNED, 'cherry-pick', '--allow-empty', c.commit], options);
+    if (picked.code !== 0) {
+      await inCheckout(wt, ['cherry-pick', '--abort'], options);
+      return { error: picked.stopped ?? `${c.commit.slice(0, 7)} no longer applied` };
+    }
+    const files = c.add(read);
+    const fault = Object.keys(files).length ? await put(files) : undefined;
+    if (fault) return { error: fault };
+    const made = Object.keys(files).length ? await commit(['--amend', '--no-edit']) : await headOfRunWorktree(wt, options);
+    if ('error' in made) return made;
+    kept.push('commit' in made ? made.commit : made.head);
+  }
+  const files = last?.add(read) ?? {};
+  if (last && Object.keys(files).length) {
+    const fault = await put(files);
+    const made = fault ? { error: fault } : await commit(['--message', last.message]);
+    return 'error' in made ? made : { head: made.commit, kept, last: made.commit };
+  }
+  const at = await headOfRunWorktree(wt, options);
+  return 'error' in at ? at : { head: at.head, kept };
+}
+
 // A branch in the person's repository at commit, for the fixes that held; never one that is there already.
 export async function branchFromRunWorktree(wt: RunWorktree, name: string, commit: string, options: WorktreeOptions = {}): Promise<{ branch: string } | { error: string }> {
   if (!asMade(wt)) return NOT_AS_MADE;
