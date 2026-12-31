@@ -44,19 +44,16 @@ describe('what the running copy says of a problem the looks told', () => {
     expect(seenNotes(copyOf([seen({ severity: 'info' }), { ...seen(), state: 'not-tried', reason: 'x' }]), 0)).toEqual([]);
   });
 
-  it('takes away a problem when every route it names was tried and not seen', () => {
+  it('takes nothing away when the probe did not see it, and says where it looked', () => {
     const text = looksText(report([told(1)], one([TRY]), copyOf([], [{ ...TRY, outcome: 'not-seen' }])));
-    expect(text).not.toContain('Likely: Problem 1');
-    expect(text).toContain('Problem 1: tried on a running copy and not seen there');
+    expect(text).toContain('Likely: Problem 1');
+    expect(text).toContain(`The probe did not see it on ${GET} of a running copy. That alone does not refute it.`);
   });
 
-  it('only says so when a route it names was not tried, when it names none, or when a setting may be why', () => {
+  it('says nothing of it when a setting may be why, when the app lacked something, or when a file of it is in an app that was not started', () => {
     const rows = [{ ...TRY, outcome: 'not-seen' as const }];
-    for (const [note, more] of [[told(1, { follows: `${POST} is open too.` }), {}], [told(1, { wrong: 'Orders are open to anyone.' }), {}], [told(1), { held: () => 'its MODE is made up' }], [told(1), { lacking: 'without its database' }]] as const) {
-      const text = looksText(report([note], one([TRY]), copyOf([], rows, more)));
-      expect(text).toContain('Likely: Problem 1');
-      expect(text).not.toContain('tried on a running copy and not seen there');
-    }
+    const two = told(1, { where: [{ file: 'src/orders.js', from: 6, to: 9 }, { file: 'admin/orders.js', from: 1, to: 2 }] });
+    for (const [note, more] of [[told(1), { held: () => 'its MODE is made up' }], [told(1), { lacking: 'without its database' }], [two, { elsewhere: (f: string) => (f.startsWith('admin/') ? 'another app' : undefined) }], [told(1, { where: [] }), {}]] as const) expect(looksText(report([note], one([TRY]), copyOf([], rows, more)))).not.toContain('did not see it');
   });
 
   it('asks nothing of a route or a kind that is not on the lists', () => {

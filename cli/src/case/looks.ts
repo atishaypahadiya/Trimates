@@ -33,10 +33,9 @@ type At = { file: string; from: number; to: number };
 export type Note = { title: string; wrong: string; follows: string; fix: string; sure: boolean; where: At[]; look: number; n: number; on?: string[] };
 // Files of code that no look opened, and those opened and not shown to the end.
 export type Unread = { of: number; never: string[]; part: string[] };
-// tries: what the probe may have done about it. gone: the routes it was tried on and not seen, when it names no other;
-// unseen: the same when it does.
+// tries: what the probe may have done about it. unseen: the routes on which it looked and saw nothing.
 export type Try = { rule: string; route: string };
-export type Problem = { notes: number[]; harm?: Harm; tries?: Try[]; gone?: string[]; unseen?: string[] };
+export type Problem = { notes: number[]; harm?: Harm; tries?: Try[]; unseen?: string[] };
 export type LooksReport = { notes: Note[]; groups: Problem[]; looks: { ended: Ended; tokens?: number }[]; grouping?: Ended; unread?: Unread; noCopy?: string };
 
 // same: three looks with the same words. orders: each begins with other files. told: one after the other, each with the
@@ -303,7 +302,7 @@ const why = (e: Ended) => (e.why === 'error' ? `because of an error: ${e.error}`
 
 export function looksText(r: LooksReport): string {
   const by = new Map(r.notes.map((x) => [x.n, x]));
-  const problems = r.groups.filter((g) => !g.gone).map((g) => {
+  const problems = r.groups.map((g) => {
     const shown = g.notes.map((n) => by.get(n)!).filter((x) => !x.look);
     const looks = g.notes.map((n) => by.get(n)!).filter((x) => x.look);
     const all = looks.length ? looks : shown;
@@ -322,7 +321,7 @@ export function looksText(r: LooksReport): string {
         ...once(lead.wrong),
         ...once(lead.follows),
         ...shown.map((x) => `On a running copy of the app: ${told.has(x.wrong) ? 'seen' : `${x.wrong} Seen`}${x.on?.length ? ` on ${x.on.slice(0, SEEN_ON).join(', ')}` : ''}.`),
-        ...(g.unseen ? [`On a running copy of the app this was not seen on ${g.unseen.slice(0, SEEN_ON).join(', ')}, and it is told of more than that.`] : []),
+        ...(g.unseen ? [`The probe did not see it on ${g.unseen.slice(0, SEEN_ON).join(', ')} of a running copy. That alone does not refute it.`] : []),
         ...more.flatMap((x) => {
           const own = [...once(x.wrong), ...once(x.follows)];
           return own.length ? [`Told with it${x.sure || !lead.sure ? '' : ', less sure'}: ${x.title}`, own.join(' ')] : [];
@@ -337,11 +336,9 @@ export function looksText(r: LooksReport): string {
   const headed = kinds.filter((k) => k.length).map((k) => ({ said: HARM_SAID[k[0]!.harm ?? 'none'], k }));
   const out = headed.length ? [`${ordered.length} problems, the worst first: ${headed.map(({ said, k }) => `${k.length} ${said[1]}`).join(', ')}.`, ...headed.flatMap(({ said, k }) => [said[0], ...k.map((p) => p.text)])] : [];
   if (!out.length) out.push('Nothing was noted. That is not a promise that nothing is there.');
-  const gone = r.groups.filter((g) => g.gone).map((g) => `${by.get(g.notes[0]!)!.title}: tried on a running copy and not seen there, on ${g.gone!.slice(0, SEEN_ON).join(', ')}`);
   const ends = [
     ...(problems.length ? [`${problems.some((p) => p.proved) ? 'Proved means seen on a running copy of the app. ' : ''}Likely means read in the code, and not seen running.`] : []),
     ...(r.noCopy ? [`No copy of the app was started, so nothing here is proved: ${r.noCopy}.`] : []),
-    ...(gone.length ? [`Left out, because the running copy says otherwise:\n${gone.join('\n')}`] : []),
     ...r.looks.flatMap((l, i) => (l.ended.why === 'done' ? [] : [`Look ${i + 1} stopped early, ${why(l.ended)}. What it had noted is above.`])),
     ...(r.grouping && r.grouping.why !== 'done' ? [`Notes that tell the same problem were not put together: the writer stopped ${why(r.grouping)}.`] : []),
   ];

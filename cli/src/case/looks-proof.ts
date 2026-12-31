@@ -3,7 +3,6 @@ import { atRoute } from './board.js';
 import { type CopyProof, onRoute, probeSaid } from './prove.js';
 
 const NEAR = 15;
-const ROUTE = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ALL) \/[^\s,;()"'`]*/g;
 
 const words = (x: Note) => `${x.title}\n${x.wrong}\n${x.follows}`;
 const sentence = (t: string) => (/^(.+?[.!?])(?:\s|$)/.exec(t)?.[1] ?? t).replace(/[.]$/, '');
@@ -26,16 +25,15 @@ export function judged(r: LooksReport, copy: CopyProof): LooksReport {
     const stays = (x: Note) => x.look > 0 || theirs.some((t) => same(x, t));
     const alone = all.filter((x) => !stays(x)).map((x) => ({ notes: [x.n], ...(g.harm ? { harm: g.harm } : {}) }));
     const kept = all.filter(stays);
-    return [{ ...g, notes: kept.map((x) => x.n), ...(kept.some((x) => !x.look) ? {} : refuted(g, theirs, copy)) }, ...alone];
+    return [{ ...g, notes: kept.map((x) => x.n), ...(kept.some((x) => !x.look) ? {} : notSeen(g, theirs, copy)) }, ...alone];
   });
   return { ...r, groups };
 }
 
-// Not seeing something is an answer only for the routes that were tried: a problem goes when it names no other.
-function refuted(g: Problem, notes: Note[], copy: CopyProof): { gone?: string[]; unseen?: string[] } {
-  const file = notes[0]!.where[0]?.file ?? '';
-  const unseen = (g.tries ?? []).filter((t) => probeSaid(copy, t.rule, t.route, file).state === 'not-seen').map((t) => t.route);
-  if (!unseen.length) return {};
-  const named = notes.map((x) => words(x).match(ROUTE)?.map((m) => m.replace(/[.:]$/, '')) ?? []);
-  return named.every((routes) => routes.length && routes.every((x) => unseen.includes(x))) && unseen.length === g.tries!.length ? { gone: unseen } : { unseen };
+// A probe that sees nothing answers for one kind of fault on one route, and a problem may tell more than that: it lowers
+// nothing and takes nothing away. Said only when every file the problem names is in the app that was asked.
+function notSeen(g: Problem, notes: Note[], copy: CopyProof): { unseen?: string[] } {
+  const files = [...new Set(notes.flatMap((x) => x.where.map((w) => w.file)))];
+  const unseen = files.length ? (g.tries ?? []).filter((t) => files.every((f) => probeSaid(copy, t.rule, t.route, f).state === 'not-seen')).map((t) => t.route) : [];
+  return unseen.length ? { unseen: [...new Set(unseen)] } : {};
 }
