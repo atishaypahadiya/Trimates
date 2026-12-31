@@ -20,7 +20,7 @@
 // agent, ssrf-req-filter) set up elsewhere: name it in the handler, or
 // the route is reported.
 
-import { notReadFindings } from '../lib/route-frameworks.js';
+import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
@@ -36,7 +36,7 @@ import { writtenAs } from '../lib/app/schema.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { Quiet } from '../lib/quiet.js';
-import { follower } from '../lib/follow.js';
+import { callsIn, follower } from '../lib/follow.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 
 export const CHECK = 'ssrf';
@@ -435,11 +435,24 @@ const REASONS = quiet(CHECK, {
   // What is kept in memory is sent nowhere.
 }, (r, e) => e.type === 'kept' || oneServer(e), { asks: true });
 
+// this.http.get(dto.url): a request sent through something of the app's own or a client it is handed.
+const FETCHER = /fetch|http|axios|request|client/i;
+const NO_FETCHER = /exception|error|status|adapter/i;
+function fetchesThrough({ tokens }, from, to, req, names) {
+  return callsIn(tokens, from, to).some((c) => {
+    const owner = c.chain.slice(0, -1).filter(Boolean).at(-1) ?? '';
+    if (!/^(?:fetch|get|post|put|patch|head|request)$/.test(c.name) || c.name !== 'fetch' && !FETCHER.test(owner) || NO_FETCHER.test(owner)) return false;
+    const [arg] = parts(tokens, ...c.args);
+    return !!arg && !fixedHost(tokens, arg) && tainted(tokens, arg[0], arg[1], req, names);
+  });
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
   let judged = 0;
+  const untold = [];
   const report = (r, name, at, missing, locations) => {
   findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
@@ -470,7 +483,10 @@ export function run(root) {
       const { from, to, req } = r.handler;
       const names = taintedNames(tokens, from, to, req);
       const calls = outbound(tokens, from, to).filter((c) => !fixedHost(tokens, c.arg) && tainted(tokens, c.arg[0], c.arg[1], req, names));
-      if (!calls.length) continue;
+      if (!calls.length) {
+        if (r.kind === 'nest' && !untold.some((u) => u.r.method === r.method && u.r.path === r.path) && fetchesThrough({ tokens }, from, to, req, names)) untold.push({ r, file });
+        continue;
+      }
       judged++;
       const body = flat(tokens, from, to);
       const hostCheck = body.some((t, k) => t.type === 'name' && HOST_PARTS.test(t.value) && isPunct(body[k - 1], '.')
@@ -518,6 +534,8 @@ export function run(root) {
     }
     return false;
   }, null, REASONS));
+  const found = new Set(findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)));
+  findings.push(...untoldFindings(root, CHECK, meta, untold.filter(({ r }) => !found.has(`${r.method} ${r.path}`)), 'send a request to an address that comes from the caller, through something whose code was not followed: whether that holds the address to hosts of your own is not known', 'it sends a request to an address that comes from the caller, through something whose code was not followed'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes fetch a URL the request names'));
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

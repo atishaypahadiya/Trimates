@@ -411,9 +411,9 @@ class Nest {
 
   // Prefix, versions and guards that the code around NestFactory.create sets.
   settings(app) {
-    const out = { prefix: [''], exclude: [], uri: null, guards: [], why: null };
+    const out = { prefix: [''], exclude: [], uri: null, versions: false, guards: [], why: null };
     const seen = new Set();
-    for (const s of app.setup) for (const { ctx, range } of this.follow.reach(s.ctx, s.range).bodies) {
+    for (const s of app.setup.flatMap((x) => [x, ...this.listed(x)])) for (const { ctx, range } of this.follow.reach(s.ctx, s.range).bodies) {
       const { tokens } = ctx;
       for (const c of callsIn(tokens, ...range)) {
         const id = whereOf(ctx, c.at) + tokens[c.at].column;
@@ -436,6 +436,7 @@ class Nest {
             for (const t of said ?? []) out.exclude.push({ path: t, method: method ? tokens[method[1]].value : null });
           }
         } else {
+          out.versions = true;
           const type = args[0] ? this.part(ctx, args[0], 'type') : null;
           if (type && !isName(tokens[type[1]], 'URI')) continue;
           const lead = args[0] ? this.part(ctx, args[0], 'prefix') : null;
@@ -445,6 +446,34 @@ class Nest {
       }
     }
     return out;
+  }
+
+  // for (const set of SETTINGS) await set(app): each function of the list.
+  listed({ ctx, range }) {
+    const { tokens } = ctx;
+    const out = [];
+    for (let i = range[0]; i <= range[1]; i++) {
+      if (!isName(tokens[i], 'for') || !isPunct(tokens[i + 1], '(') || !isName(tokens[i + 4], 'of') || tokens[i + 3]?.type !== 'name') continue;
+      const shut = closing(tokens, i + 1);
+      if (shut < 0 || !callsIn(tokens, shut + 1, Math.min(range[1], shut + 12)).some((c) => c.chain.length === 1 && c.name === tokens[i + 3].value)) continue;
+      const list = this.follow.target(ctx, { chain: this.nameAt(ctx, i + 5) });
+      if (!list?.range || list.cls) continue;
+      const own = list.ctx.tokens;
+      let [a] = list.range;
+      while (a < list.range[1] && !isPunct(own[a], '[')) a++;
+      if (!isPunct(own[a], '[')) continue;
+      for (const [x, y] of parts(own, a, closing(own, a))) {
+        const def = x === y ? this.follow.target(list.ctx, { chain: [own[x].value] }) : { ctx: list.ctx, range: [x, y] };
+        if (def?.range && !def.cls) out.push({ ctx: def.ctx, range: def.range });
+      }
+    }
+    return out;
+  }
+
+  // Whether versions are turned on in the project where the app was not seen to be given them.
+  get turnsOn() {
+    this.versioned ??= jsFiles(this.root).some((file) => !isAside(file) && !/\.(?:spec|test|e2e-spec)\./.test(file) && /\.\s*enableVersioning\s*\(/.test(this.follow.at(file)?.text ?? ''));
+    return this.versioned;
   }
 
   // What a middleware does with a stranger where it is about who is calling,
@@ -537,7 +566,7 @@ class Nest {
             const { file } = from.ctx;
             const line = from.ctx.tokens[m.marks[0]?.at ?? m.at].line;
             const row = { method: VERBS[verb.name], file, line, cls: from, m };
-            const why = !bases ? `the path of its controller at ${whereOf(cls.ctx, cls.at)} was not read` : !paths ? 'its path was not read' : set.why ?? (set.uri && (version === null || version === undefined && set.uri.first === null && set.uri.said) ? 'its version was not read' : under === null ? 'the path its module is put on was not read' : null);
+            const why = !bases ? `the path of its controller at ${whereOf(cls.ctx, cls.at)} was not read` : !paths ? 'its path was not read' : set.why ?? (set.uri && (version === null || version === undefined && set.uri.first === null && set.uri.said) ? 'its version was not read' : version && !set.versions && this.turnsOn ? 'it has a version, and where the app turns versions on was not found' : under === null ? 'the path its module is put on was not read' : null);
             if (why) { const path = joined('', joined(bases?.[0] ?? '', paths?.[0] ?? '')); lost.set(`${file}:${line}:${row.method}`, { ...row, path, signedIn: false, own: 0, why }); continue; }
             const versions = set.uri ? (version ?? set.uri.first ?? ['']).map((v) => (v === '' ? '' : `${set.uri.lead}${v}`)) : [''];
             const guards = [...set.guards, ...tree.guards, ...[...marks, ...on].filter((x) => x.name === 'UseGuards').flatMap((x) => x.args.flatMap((a) => this.each(x.ctx, a)).map((g) => this.guard(g.ctx, g.range)))];

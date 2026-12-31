@@ -32,7 +32,9 @@ function app(method, service, more = {}) {
     ...more,
   };
   for (const [file, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), text); }
-  return scan(dir).findings;
+  const got = scan(dir);
+  if (/stopped by an error/.test(got.reason)) throw new Error(got.reason);
+  return got.findings;
 }
 
 // want: 'error', 'look' for one left to a person, or null for none.
@@ -137,13 +139,45 @@ left('names a route whose caller is who the sender says', 'ssrf', 'some', "@UseG
 left('names a route whose path was not read', 'ssrf', 'some', `${PLAIN} @Get(pathOf('x')) one() { return 1; }`);
 left('names a route whose body goes to what was not found', 'mass-assignment', 'some', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.elsewhere.add(dto); }');
 
+const FETCHES = { 'src/web.service.ts': "import { Injectable } from '@nestjs/common';\nimport { pull } from './sender';\n@Injectable()\nexport class WebService { fetch(url: string) { return pull(url); } }\n" };
+const web = (method) => app(method, '', { ...FETCHES, 'src/notes.controller.ts': `import { Body, Controller, Post } from '@nestjs/common';\nimport { WebService } from './web.service';\n@Controller('notes')\nexport class NotesController {\n  constructor(private readonly web: WebService) {}\n  ${method}\n}\n` }).filter((f) => f.check === 'ssrf' && f.kerckhoffs.notJudged?.routes?.length).length;
+const is = (check, label, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${check}: ${label}${ok ? '' : `\n     want ${JSON.stringify(want)}, got ${JSON.stringify(got)}`}`);
+};
+is('ssrf', 'names a route that hands an address to a service that fetches', web("@Post('test') test(@Body() dto: { url: string }) { return this.web.fetch(dto.url); }"), 1);
+is('ssrf', 'and not one whose address is written there', web("@Post('test') test(@Body() dto: { url: string }) { return this.web.fetch('https://api.example.com/x'); }"), 0);
+
+{
+  const OPEN = { 'src/notes.controller.ts': "import { Controller, Delete, Param } from '@nestjs/common';\nimport { NotesService } from './notes.service';\n@Controller({ path: 'notes', version: '2' })\nexport class NotesController { constructor(private readonly notes: NotesService) {}\n@Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); } }\n" };
+  const DROP = 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }';
+  const main = (set) => `import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nimport { SETTINGS } from './settings';\nasync function start() { const app = await NestFactory.create(AppModule); ${set} await app.listen(3000); }\nstart();\n`;
+  const settings = "import { VersioningType } from '@nestjs/common';\nconst versions = (app) => { app.enableVersioning({ type: VersioningType.URI }); };\nexport const SETTINGS = [versions];\n";
+  const said = (more) => { const all = app('', DROP, { ...OPEN, ...more }); return [all.flatMap((f) => (f.check === 'unauthenticated-write' ? f.where.endpoints ?? [] : [])).map((e) => e.route), all.flatMap((f) => (f.check === 'unauthenticated-write' ? f.kerckhoffs.notJudged?.routes ?? [] : [])).map((r) => r.why)]; };
+  is('routes', 'a version that a list of settings turns on is in the address', said({ 'src/main.ts': main('for (const set of SETTINGS) { await set(app); }'), 'src/settings.ts': settings }), [['/v2/notes/:id'], []]);
+  is('routes', 'an address is not said where versions are turned on out of sight', said({ 'src/main.ts': main('SETTINGS.forEach(apply(app));'), 'src/settings.ts': settings }), [[], ['it has a version, and where the app turns versions on was not found']]);
+  is('routes', 'a version nothing turns on is not in the address', said({}), [['/notes/:id'], []]);
+}
+
+{
+  const LOGIN = "@Post('login') async login(@Body() dto: { token: string }) { const who = await this.checks.enter(dto.token); return this.notes.add(who); }";
+  const all = app(LOGIN, ADD);
+  const f = all.find((x) => x.check === 'unauthenticated-write');
+  is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /no check of who is calling was found/.test(f?.message) && !/nothing on the way/.test(f.message), true);
+  is('route-callers', 'one that is sent a token is not said to ask nobody', !/never ask/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
+  const parts = app(`${PLAIN} @UseGuards(AuthGuard) @Post('b') b(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }`, ADD).find((x) => x.check === 'ssrf');
+  is('ssrf', 'counts the routes that were not read among all of them', /^Of the 2 NestJS routes in this project, 1 was not read whole/.test(parts?.message), true);
+}
+
 {
   const speaksOf = (guard) => app(PLAIN, '', { 'src/reply.guard.ts': guard }).filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify').length;
   const types = "import { CanActivate } from '@nestjs/common';\nimport { FastifyRequest } from 'fastify';\nexport class ReplyGuard implements CanActivate { canActivate(req: FastifyRequest) { return true; } }\n";
   const own = "import { Injectable } from '@nestjs/common';\nimport fastify from 'fastify';\nconst routes = process.env.ROUTES;\nexport const other = fastify();\nother.route(routes);\n";
   const handed = "import type { FastifyInstance } from 'fastify';\nexport const add = (app: FastifyInstance) => app.route(JSON.parse(process.env.ROUTE!));\n";
-  const got = [speaksOf(types), speaksOf("import type { FastifyRequest } from 'fastify';\nexport const idOf = (req: FastifyRequest) => req.id;\n"), speaksOf(own), speaksOf(handed)];
-  const ok = !got[0] && !got[1] && got[2] > 0 && got[3] > 0;
+  const hooks = "import type { FastifyInstance } from 'fastify';\nimport fp from 'fastify-plugin';\nimport { redis } from './redis';\nexport default fp(async (app: FastifyInstance) => { app.addHook('onRequest', async (req) => { req.session = await redis.get(req.id); }); });\n";
+  const got = [speaksOf(types), speaksOf("import type { FastifyRequest } from 'fastify';\nexport const idOf = (req: FastifyRequest) => req.id;\n"), speaksOf(own), speaksOf(handed), speaksOf(hooks)];
+  const ok = !got[4] && !got[0] && !got[1] && got[2] > 0 && got[3] > 0;
   if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} routes-not-judged: the framework NestJS runs on is no app beside it, and one made or handed on there is${ok ? '' : `, got ${got}`}`);
 }

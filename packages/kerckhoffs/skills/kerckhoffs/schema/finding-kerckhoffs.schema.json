@@ -248,7 +248,7 @@
         "framework": { "type": "string", "minLength": 1, "maxLength": 40, "description": "For routes: the framework, as its name is written (Hono)." },
         "routes": {
           "type": "array",
-          "description": "For routes of a framework that is read: each route that could not be judged, and why. Without it, none of the framework's routes were.",
+          "description": "For routes of a framework that is read: each route that could not be judged, and why. Without it and without gaps, none of the framework's routes were.",
           "items": {
             "type": "object",
             "required": ["file", "line", "why"],
@@ -262,6 +262,11 @@
               "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "The checks that could not judge this route, on a routes-not-judged note."}
             }
           }
+        },
+        "gaps": {
+          "type": "array",
+          "description": "For routes of NestJS: each place that sets up an app and was not read, so that routes may be missing.",
+          "items": { "type": "object", "required": ["file", "line", "why"], "additionalProperties": false, "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "why": { "type": "string", "minLength": 1, "maxLength": 300 } } }
         },
         "project": {"type": "string", "minLength": 1, "description": "For routes, on a routes-not-judged note: the package's directory, . for the subject itself."},
         "checks": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}, "description": "On a routes-not-judged note: every check that left something unjudged."},
