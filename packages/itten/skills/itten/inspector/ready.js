@@ -157,3 +157,19 @@ export function labels({ code, classIn }, off, kept) {
     return { edit: replaceAt(spot, spot.at + 1, said.length, [style, ...left].join(' ')) };
   }));
 }
+
+// ----------------------------------------- outlined buttons as high as the rest
+// The base rule gets a clear line of the same width and gives up as much padding, so only the outlined ones change.
+export function outlines({ code, classIn }, low, high, gap) {
+  const why = low[0].why?.height, selector = why?.selector;
+  if (!selector || why.prop !== 'padding-top' || low.some((c) => c.why?.height?.selector !== selector)) return none('your buttons share no one line that sets their size');
+  const base = /^\.[\w-]+$/.test(selector) ? classIn(selector) : null, pad = base && code.rule(selector, ['padding'])?.decl, line = base && code.rule(selector, ['border', 'border-width'])?.decl;
+  if (!base || pad?.prop !== 'padding' || !line || !/^(0|0px|none)$/.test(line.value)) return none('your buttons share no one line that sets their size');
+  if (high.some((c) => !c.classes.split(' ').includes(base) || c.border.some((w) => w !== gap))) return none('the outlined buttons are made another way');
+  for (const l of code.holding(base)) for (const t of l.tokens) {
+    if (t !== base && (/^(p[xytb]?|h|min-h)-/.test(t) || code.rule(`.${t}`, ['padding', 'padding-top', 'padding-block', 'height', 'min-height']))) return none('several of your button sizes set a padding of their own');
+  }
+  const less = pad.value.split(/\s+/).map((v) => { const m = /^([\d.]+)(px|rem|em)$/.exec(v); return !m ? null : m[2] === 'px' ? (m[1] >= gap ? `${Math.round((m[1] - gap) * 100) / 100}px` : null) : `calc(${v} - ${gap}px)`; });
+  if (less.includes(null)) return none('the padding is put together from several');
+  return together([{ edit: valueEdit(pad, less.join(' ')) }, { edit: valueEdit(line, `${gap}px solid transparent`) }]);
+}

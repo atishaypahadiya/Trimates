@@ -14,7 +14,7 @@ nav a { color: var(--ink); }
 .label { display: block; font-size: 14px; }
 .field { width: 100%; height: 38px; padding: 0 12px; border: 1px solid #6b7280; background: #fff; font-size: 14px; }
 select.field { height: 36px; }
-.btn { display: inline-block; padding: 8px 16px; border: 0; border-radius: 8px; font: 14px/20px Arial, sans-serif; color: #fff; background: var(--brand); text-decoration: none; }
+.btn { display: inline-block; white-space: nowrap; padding: 8px 16px; border: 0; border-radius: 8px; font: 14px/20px Arial, sans-serif; color: #fff; background: var(--brand); text-decoration: none; }
 .btn-line { border: 1px solid #6b7280; color: var(--ink); background: #fff; }
 .btn-small { padding: 4px 10px; }
 .dim { border-color: #e2e2e2; }

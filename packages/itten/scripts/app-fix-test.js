@@ -23,9 +23,11 @@ const FIXED = [
   ['app', 'row-height', '.lang, select.field', ['style.css:30', 'style.css:16'], true],
   ['app-ready', 'filter-width', '.max-w-md, .max-w-sm', ['account.html:13'], false],
   ['app-ready', 'label-style', '[for=a3]', ['account.html:17'], true],
+  ['app-ready', 'button-border', '.act-line', ['site.css:27', 'site.css:28'], true],
 ];
 // Findings that must bring no edit, or only an offer, and what the reason must say.
 const HELD = [
+  ['app', 'button-border', 'reason', /padding of their own/],
   ['app', 'filter-width', 'reason', /style attribute/],
   ['app', 'label-style', 'reason', /written out 2 times/],
 ];

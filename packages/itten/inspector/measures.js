@@ -176,7 +176,7 @@ export function measures() {
     for (let k = 0; k + 1 < kids.length; k++) {
       const [a, b] = [kids[k], kids[k + 1]];
       const level = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) >= Math.min(a.r.height, b.r.height) / 2;
-      if (level && b.r.left >= a.r.right - 1) offsets.push({ a: a.i, b: b.i, by: r1(Math.abs(items[a.i].y - items[b.i].y)), sel: sel(p), classes: classes(p), align: s.alignItems });
+      if (level && b.r.left >= a.r.right - 1) offsets.push({ a: a.i, b: b.i, by: r1(Math.abs(items[a.i].y - items[b.i].y)), sel: sel(p), classes: classes(p), align: s.alignItems, alone: p.children.length === kids.length, tops: Math.abs(items[a.i].y - a.r.top - (items[b.i].y - b.r.top)) < 0.6 });
     }
   }
 
@@ -219,7 +219,7 @@ export function measures() {
     const title = t.matches('h1, h2, h3, h4') ? t : t.querySelector('h1, h2, h3, h4');
     if (!title || !control || !index.has(control) || !items[index.get(control)].boxed) continue;
     const a = t.getBoundingClientRect(), b = c.getBoundingClientRect();
-    heads.push({ sel: sel(el), classes: classes(el), title: say(title.textContent, 40), text: say(control.innerText || control.getAttribute('aria-label'), 40), under: b.top >= a.bottom - 1, w: r1(el.getBoundingClientRect().width) });
+    heads.push({ sel: sel(el), classes: classes(el), title: say(title.textContent, 40), text: say(control.innerText || control.getAttribute('aria-label'), 40), under: b.top >= a.bottom - 1, firm: getComputedStyle(control).whiteSpace === 'nowrap' || !/\s/.test(control.innerText.trim()), w: r1(el.getBoundingClientRect().width) });
   }
 
   // Where a table's words begin against the heading above it, when nothing draws a box round the table.

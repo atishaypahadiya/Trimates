@@ -147,13 +147,32 @@ export function openSource(root) {
         const set = styles.filter((d) => d.prop === name);
         const base = set.length > 1 ? set.filter((d) => /^(:root|:host|html|@theme.*)$/.test(d.selector.split(',')[0].trim())) : set;
         if (base.length !== 1) return at;
-        at = { name, value: base[0].value, themes: set.length, ...placed(base[0]) };
+        at = { name, value: base[0].value, themes: set.length, ...placed(base[0]), decl: base[0] };
         const next = /var\(\s*(--[\w-]+)/.exec(base[0].value);
         if (!next) return at;
         name = next[1];
       }
       return at;
     },
+    // Every place that takes its colour from a custom property: by name, through another, or by a utility class made of it.
+    reach(name) {
+      const names = new Set([name]), called = new Set();
+      for (let grew = true; grew;) {
+        const n = names.size;
+        for (const d of styles) if (/^--/.test(d.prop) && [...names].some((x) => new RegExp(`var\\(\\s*${x}\\b(?!-)`).test(d.value))) names.add(d.prop);
+        grew = names.size > n;
+      }
+      const uses = [...names].map((x) => `(?:var\\(\\s*${x}|\\(\\s*['"]${x.slice(2)}['"])(?![\\w-])`).join('|');
+      for (const x of names) called.add(x.replace(/^--(color-|c-)?/, ''));
+      for (const f of files) if (!f.style) for (const m of f.text.matchAll(new RegExp(`([\\w-]+)['"]?\\s*:\\s*(?:\\{\\s*DEFAULT\\s*:\\s*)?[^,\\n{}:]*(?:${uses})`, 'g'))) called.add(m[1]);
+      const made = new RegExp(`(?:^|:)!?(?:text|bg|border(?:-[trblxy])?|ring|fill|stroke|from|via|to|divide|outline|decoration|placeholder|accent|caret|shadow)-(?:${[...called].map((x) => x.replace(/[^\w-]/g, '')).join('|')})(?:/[\\w.[\\]%]+)?!?$`);
+      const places = new Set([...holding].filter(([t]) => made.test(t)).flatMap(([, ls]) => ls));
+      return [...places, ...styles.filter((d) => !names.has(d.prop) && new RegExp(uses).test(d.value))];
+    },
+    holding: (token) => holding.get(token) ?? [],
+    uses: (pattern) => [...holding.keys()].some((t) => pattern.test(t)),
+    // The custom properties of the page's root, those that a theme changes among them.
+    roots: () => styles.filter((d) => /^--/.test(d.prop) && /^(:root|html)$/.test(d.selector)),
     // How often a class list is written out just so, wherever it is.
     copies: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))).length,
     // Whether the first's class was chosen in the same component that gives the second its own.

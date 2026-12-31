@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -196,7 +196,7 @@ export function judge(pages, code = null) {
   const all = (key, width = null) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts[key].map((x) => ({ ...x, page: p.path, width: p.width, facts: p.facts })));
   const where = (xs) => { const n = pagesOf(xs).length; return n === 1 ? `on ${short(pagesOf(xs)[0])}` : `on ${n} pages`; };
   if (code) for (const p of pages) if (p.facts) code.see(p.path, p.facts.lists, p.facts.ids);
-  const tools = { code, classIn, setters };
+  const tools = { code, classIn, setters, causeOf };
   // The same button in every row of a list, or in the header of every page, is one button.
   const one = (c) => [c.kind, c.region, c.classes, c.text.replace(/\d+/g, '#') || c.name].join('|');
   // What is in the header, the footer or the menu is there once for the app; in the page itself, once a page.
@@ -283,7 +283,7 @@ export function judge(pages, code = null) {
     const gaps = [...new Set(ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).map(([h]) => Math.round((h - p.bare) * 10) / 10)))];
     say('button-border', 62, { head: `Your outlined buttons stand ${gaps.length === 1 ? `${gaps[0]} px` : 'a little'} taller than the rest.`, count: high.length, pages: pagesOf(plain.filter((c) => high.some((h) => one(h) === one(c)))), elements: elements(high), cause: m.cause, shown: { kind: 'page', what: 'height', value: ordered[0].hs.at(-1)[0], scale: [ordered[0].hs[0][0]] },
       message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}.`,
-      change: 'Give the buttons without an outline a transparent one of the same width.' });
+      change: 'Give the buttons without an outline a transparent one of the same width.', fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width' }) });
   }
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));
   // A size that is an option of the component the main size comes from was chosen: a system, and no stray.
