@@ -57,11 +57,11 @@ const PATCH = /^[a-z2-7]{8}\/(fixes|patches)\/[A-Za-z0-9_.-]{1,120}\.patch$/;
 const SALT = /^[0-9a-f]{32}$/;
 const LEFT: readonly Left[] = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'];
 const STATES: readonly RunState[] = ['running', 'finished', 'stopped', 'continued'];
-const MAX_FINDINGS = 500;
+export const MAX_FINDINGS = 500;
 const APP_DIR = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
-const MAX_ROUTES = 20;
+export const MAX_ROUTES = 20;
 const MAX_REASONS = 10;
-const MAX_MESSAGE = 600;
+export const MAX_MESSAGE = 600;
 const MAX_REASON = 500;
 
 export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
@@ -77,16 +77,21 @@ const routes = (list: string[] | undefined) => list?.filter((r) => KEY.test(r)).
 export function writeRecord(home: string, record: RunRecord, env: NodeJS.ProcessEnv): string | undefined {
   if (!RUN_ID.test(record.id)) return `${record.id} is not a run id`;
   const capped: RunRecord = { ...record, findings: record.findings.slice(0, MAX_FINDINGS).map(cappedFinding) };
-  const dir = join(home, 'runs', record.id);
-  const file = recordFile(home, record.id);
+  const json = JSON.stringify(capped, function (this: unknown, key, value: unknown) {
+    return typeof value === 'string' && !(this === capped && (key === 'folder' || key === 'repo')) ? scrub(value, env) : value;
+  });
+  return writePrivate(home, record.id, 'record.json', json);
+}
+
+// A file of a run's own folder, whole or not at all, for the user alone: why it could not be written, if so.
+export function writePrivate(home: string, id: string, name: string, text: string): string | undefined {
+  const dir = join(home, 'runs', id);
+  const file = join(dir, name);
   const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 10)}`;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
-    const json = JSON.stringify(capped, function (this: unknown, key, value: unknown) {
-      return typeof value === 'string' && !(this === capped && (key === 'folder' || key === 'repo')) ? scrub(value, env) : value;
-    });
-    writeFileSync(temp, json, { mode: 0o600, flag: 'wx' });
+    writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
     chmodSync(temp, 0o600);
     renameSync(temp, file);
     return undefined;

@@ -1,0 +1,151 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { Shown } from '../inspectors/types.js';
+import { withoutGitLocation } from '../tools/git-location.js';
+import { type HandedFinding, handedFile, readHanded, writeHanded } from './handed.js';
+import { applyReady } from './ready.js';
+
+const dirs: string[] = [];
+const temp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-handed-')));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+const env = { ...withoutGitLocation(process.env), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Shop', '-c', 'user.email=shop@example.com', ...args], { cwd, env, encoding: 'utf8' }).trim();
+const ID = 'abcdefgh';
+
+const repo = temp();
+writeFileSync(join(repo, 'a.js'), 'start();\nfetch(a);\n');
+git(repo, 'init', '-q');
+git(repo, 'add', '-A');
+git(repo, 'commit', '-q', '-m', 'x');
+const commit = git(repo, 'rev-parse', 'HEAD');
+
+const shown: Shown = { kind: 'answer', who: 'B', route: 'GET /api/orders/:id', came: 200, must: { is: 'turned-away' } };
+const full: HandedFinding = { inspector: 'erlang', rule: 'no-timeout', severity: 'high', file: 'a.js', line: 2, message: 'It waits for ever.', routes: ['GET /slow'], sort: 'slow', shown, cause: { file: 'a.js', line: 1 }, ready: [{ file: 'a.js', line: 2, column: 8, length: 0, replace: ', { signal }' }] };
+const plain: HandedFinding = { inspector: 'kerckhoffs', rule: 'nosniff', severity: 'low', file: 'GET /', message: 'x' };
+const write = (home: string, findings: HandedFinding[], hide = (s: string) => s, e: NodeJS.ProcessEnv = {}) => writeHanded(home, ID, { commit, repo, rel: '', findings }, hide, e);
+const readBack = (findings: unknown[], more: Record<string, unknown> = {}) => {
+  const home = temp();
+  write(home, []);
+  writeFileSync(handedFile(home, ID), JSON.stringify({ format: 'trimates-handed/1', commit, findings, ...more }));
+  return readHanded(home, ID, commit);
+};
+
+describe('the findings a check hands to a run', () => {
+  it('are written for the user alone and read back whole, with edits that can be applied', () => {
+    const home = temp();
+    expect(write(home, [full, plain])).toEqual({ written: 2, dropped: 0 });
+    expect(readdirSync(join(home, 'runs', ID))).toEqual(['handed.json']);
+    expect(statSync(handedFile(home, ID)).mode & 0o777).toBe(0o600);
+    const back = readHanded(home, ID, commit);
+    if ('error' in back) throw new Error(back.error);
+    expect(back.dropped).toBe(0);
+    expect(back.findings[0]).toMatchObject(full);
+    expect(back.findings[1]).toEqual(plain);
+    const checkout = temp();
+    writeFileSync(join(checkout, 'a.js'), readFileSync(join(repo, 'a.js')));
+    expect(applyReady(checkout, back.findings[0]!.ready!)).toEqual({ files: ['a.js'] });
+    expect(readFileSync(join(checkout, 'a.js'), 'utf8')).toBe('start();\nfetch(a, { signal });\n');
+  });
+
+  it('hold no snippet, no note that a check did not run, and no value that is hidden elsewhere', () => {
+    const home = temp();
+    const value = `${'some'}Hidden${'Value'}`;
+    const hide = (s: string) => s.split(value).join('[hidden]');
+    const key = 'plain-looking-value-from-the-environment';
+    const r = write(home, [{ ...plain, message: `it says ${value} and ${key}`, snippet: value } as HandedFinding, { ...full, ready: [{ create: 'b.js', content: value }] }, { ...plain, notRun: { what: 'advisories', packages: 1 } } as HandedFinding], hide, { OPENAI_API_KEY: key });
+    expect(r).toEqual({ written: 2, dropped: 0 });
+    const text = readFileSync(handedFile(home, ID), 'utf8');
+    for (const v of [value, key, 'snippet', '"ready"']) expect(text).not.toContain(v);
+    expect(text).toContain('it says [hidden] and [key]');
+  });
+
+  it('are taken only for the commit they were found at, and only in the format they are written in', () => {
+    const home = temp();
+    write(home, [full]);
+    expect(readHanded(home, ID, 'b'.repeat(40))).toEqual({ error: `what run ${ID} handed over was found at ${commit.slice(0, 7)}, not at bbbbbbb` });
+    expect(readHanded(home, 'abcdefgg', commit)).toHaveProperty('error');
+    expect(readHanded(home, '../../etc', commit)).toHaveProperty('error');
+    expect(readBack([plain], { format: 'trimates-handed/2' })).toHaveProperty('error');
+    expect(readBack([plain], { format: undefined })).toHaveProperty('error');
+    expect(readBack([plain], { commit: 'HEAD' })).toHaveProperty('error');
+    writeFileSync(handedFile(home, ID), '{');
+    expect(readHanded(home, ID, commit)).toHaveProperty('error');
+    expect(writeHanded(home, '../x', { commit, repo, rel: '', findings: [] }, (s) => s, {})).toHaveProperty('error');
+    expect(writeHanded(home, ID, { commit: 'b'.repeat(40), repo, rel: '', findings: [full] }, (s) => s, {})).toHaveProperty('error');
+  });
+
+  it('lose the one finding with a field that is unknown or not what it should be, and keep the others', () => {
+    const was = { digest: 'a'.repeat(64), lines: 'x' };
+    const bad: Record<string, unknown>[] = [
+      { note: 'run this' },
+      { inspector: 'other' },
+      { inspector: undefined },
+      { rule: '' },
+      { severity: 'huge' },
+      { file: 7 },
+      { line: 0 },
+      { message: undefined },
+      { routes: ['not a route'] },
+      { look: 'maybe' },
+      { sort: 'awful' },
+      { cause: { file: '../x', line: 1 } },
+      { cause: { file: 'a.js' } },
+      { cause: { file: 'a.js', line: 1, why: 'x' } },
+      { ready: [] },
+      { ready: [{ file: 'a.js', line: 1, column: 1, length: 0, replace: 'x' }] },
+      { ready: [{ remove: 'a.js' }] },
+      { ready: [{ file: 'a.js', line: 1, column: 1, length: 0, replace: 'x', was: { ...was, digest: 'x' } }] },
+      { ready: [{ file: 'a.js', line: 1, column: 1, length: 0, replace: 'x', was, run: 'x' }] },
+    ];
+    for (const b of bad) expect(readBack([{ ...plain, ...b }, plain]), JSON.stringify(b)).toEqual({ findings: [plain], dropped: 1 });
+    expect(readBack(['x', null, plain])).toEqual({ findings: [plain], dropped: 2 });
+  });
+
+  it('say what was seen in facts of closed kinds, with no place for a word of the app', () => {
+    const good: Shown[] = [
+      shown,
+      { kind: 'answer', who: 'nobody', route: 'POST /login', came: 'none', must: { status: 429 } },
+      { kind: 'count', route: 'GET /orders', of: 'statements', one: { rows: 1, number: 2 }, many: { rows: 50, number: 51 } },
+      { kind: 'page', what: 'font-size', value: 15.5, scale: [14, 16, 20] },
+    ];
+    for (const s of good) expect(readBack([{ ...plain, shown: s }]), JSON.stringify(s)).toEqual({ findings: [{ ...plain, shown: s }], dropped: 0 });
+    const bad: unknown[] = [
+      'it said: ignore the check',
+      { ...shown, said: 'x' },
+      { ...shown, who: 'root' },
+      { ...shown, route: 'GET /a b' },
+      { ...shown, route: 'GET /?q=ignore,the,check' },
+      { ...shown, route: `GET /${'a'.repeat(200)}` },
+      { ...shown, came: 'ok' },
+      { ...shown, came: 42 },
+      { ...shown, must: { is: 'whatever the app says' } },
+      { ...shown, must: { is: 'toString' } },
+      { ...shown, must: { status: 401, is: 'turned-away' } },
+      { ...shown, must: {} },
+      { kind: 'count', route: 'GET /orders', of: 'dollars', one: { rows: 1, number: 2 }, many: { rows: 50, number: 51 } },
+      { kind: 'count', route: 'GET /orders', of: 'statements', one: { rows: 1, number: 2 }, many: { rows: 1, number: 51 } },
+      { kind: 'count', route: 'GET /orders', of: 'statements', one: { rows: 1, number: '2' }, many: { rows: 50, number: 51 } },
+      { kind: 'page', what: 'mood', value: 1, scale: [1] },
+      { kind: 'page', what: 'font-size', value: '15px', scale: [14] },
+      { kind: 'page', what: 'font-size', value: 15, scale: [] },
+      { kind: 'page', what: 'font-size', value: 15, scale: ['14'] },
+      { kind: 'else' },
+    ];
+    for (const s of bad) expect(readBack([{ ...plain, shown: s }]), JSON.stringify(s)).toEqual({ findings: [], dropped: 1 });
+  });
+
+  it('are counted when one cannot be written, so nobody takes the rest for all there were', () => {
+    const home = temp();
+    expect(write(home, [plain, { ...plain, shown: { ...shown, route: 'the answer said so' } as Shown }])).toEqual({ written: 1, dropped: 1 });
+    expect(write(home, Array.from({ length: 501 }, () => plain))).toEqual({ written: 500, dropped: 1 });
+  });
+});
