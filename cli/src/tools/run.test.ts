@@ -2211,6 +2211,22 @@ describe('start_run fixing what it proves', () => {
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read' });
   });
 
+  it.each([
+    ['the route it is on answered before the fix', [{ method: 'GET', route: '/' }], 'fixed'],
+    ['one of its routes was never asked', [{ method: 'GET', route: '/' }, { method: 'GET', route: '/orders' }], 'open'],
+    ['it names no route', [], 'open'],
+  ])('puts an edit in that has to give the same answers only when %s', async (_, endpoints, state) => {
+    const report = structuredClone(erlangReport([{ check: 'n-plus-one', severity: 'warning', file: 'api/pay.js', line: 1, message: 'One query for each item.' }])) as unknown as { findings: { where: Record<string, unknown> }[] };
+    report.findings[0]!.where.endpoints = endpoints;
+    const { ctx, project, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: { ...MENDS, report } });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+    const { fix } = outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!;
+    expect(fix?.state).toBe(state);
+    if (state === 'open') expect(fix).toEqual({ state: 'open', attempts: 0, reason: 'not tried: no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same' });
+    expect(git(project, 'show', `${outcome.run!.plan.parts[0]!.branch!}:api/pay.js`).includes('AbortSignal')).toBe(state === 'fixed');
+    expect(fakes.calls()).toHaveLength(1);
+  });
+
   it('says nothing of Erlang in the question of a run without it', async () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });

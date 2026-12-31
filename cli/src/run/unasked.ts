@@ -9,6 +9,14 @@ const UNASKED: Partial<Record<Inspector, readonly string[]>> = {
   kerckhoffs: ['csp-missing'],
 };
 
+// Their edits rewrite the code that makes the answer, so one goes in only where the app gave that answer in the VM first:
+// a route that was not asked, or that refused, would look the same after any change.
+const SAME_ANSWER = new Set(['blocking-work', 'n-plus-one']);
+export const answerUnseen = (f: Finding, answers: { route: string; status: number }[]): string | undefined =>
+  !SAME_ANSWER.has(f.rule) || (f.routes?.length && f.routes.every((r) => answers.some((a) => a.route === r && a.status < 400)))
+    ? undefined
+    : 'no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same';
+
 // The edits that change what somebody gets back, and what. Each is the owner's to decide.
 export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {
   erlang: {

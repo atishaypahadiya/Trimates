@@ -24,7 +24,7 @@ import { appName } from '../run/started-app.js';
 import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
 import { type HandedFinding, readHanded } from '../run/handed.js';
 import { applyReady, readBeside } from '../run/ready.js';
-import { withoutAsked } from '../run/unasked.js';
+import { answerUnseen, withoutAsked } from '../run/unasked.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
@@ -427,7 +427,10 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       if (!('owned' in p)) return { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not sent to ${fixing.name}: Trimates could not tell whether a fix would leave the app working, since ${p.why}. To make it testable: ${p.hint}` } };
       return after(f, own[i]!, result.outcomes[testable.findIndex((x) => x.finding === own[i])]!);
     });
-    const read = reading.map((f, i) => (lackingWhy ? { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not tried: ${lackingWhy}` } } : after(f, f, result.outcomes[testable.length + i]!)));
+    const read = reading.map((f) => {
+      const why = untried(f);
+      return why ? { ...f, fix: { state: 'open' as const, attempts: 0, reason: `not tried: ${why}` } } : after(f, f, result.outcomes[testable.length + toRead.indexOf(f)]!);
+    });
     const changeOf = (at: number[], given: Finding[], whole: ProvedFinding[], how: 'probe' | 'reading', first: number): RecordChange[] => {
       const o = result.outcomes[first + at[0]!];
       if (!o || (o.state === 'open' && !o.attempts)) return [];
@@ -439,11 +442,12 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       return [{ kind: 'fix', held: o.state === 'fixed', mends: at.map((i) => whole[i]!).map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) })), ...(commit ? { commit } : {}), ...(patch ? { patch: relative(runs, patch) } : {}), before: { how, found: true, answers: statuses }, ...(o.state === 'fixed' ? { after } : {}), ...(may.length ? { may } : {}) }];
     };
     const given = testable.map((x) => x.finding);
-    const changes = [...changesOf(given).flatMap((at) => changeOf(at, given, given.map((f) => proved[own.indexOf(f)]!), 'probe', 0)), ...(lackingWhy ? [] : changesOf(reading).flatMap((at) => changeOf(at, reading, reading, 'reading', testable.length)))];
+    const changes = [...changesOf(given).flatMap((at) => changeOf(at, given, given.map((f) => proved[own.indexOf(f)]!), 'probe', 0)), ...changesOf(toRead).flatMap((at) => changeOf(at, toRead, toRead, 'reading', testable.length))];
     return { part: { ...part, findings }, reading: read, trail, chain: held.map((c) => c.commit), changes, fixes };
   }
   const lackingWhy = unset ? unset.why : undefined;
-  const toRead = lackingWhy ? [] : reading;
+  const untried = (f: ProvedFinding) => lackingWhy ?? answerUnseen(f, statuses);
+  const toRead = reading.filter((f) => !untried(f));
   const result: FixResult = testable.length || toRead.length ? await fixLoop(testable.map((x) => x.finding), before, text, steps, ctx.signal, testable.map((x) => x.plan), compared, control.brief, { reading: toRead as ReadFinding[], routes: besides.routes }) : { outcomes: [], proof: 'not-reproved', vms: 0, notes: [] };
   const { part: done, reading: read, trail, chain, changes, fixes } = soFar(result);
   // Each fix that held, kept as its own patch beside the attempts, so show_fix has it after the checkout is gone.
