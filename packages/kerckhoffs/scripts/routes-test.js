@@ -262,6 +262,14 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('a user id the sender names is not a sign-in', "const userId = req.headers['x-user-id']; if (!userId) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('nor a user looked up by what the sender names', "const user = await this.users.byId(req.query.userId); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('nor one looked up in two steps', "const id = req.headers['x-user-id']; const user = await this.users.byId(id); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one named by req.get()', "const user = await this.users.byId(req.get('x-user-id')); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one put in a name declared before', "let id; id = req.headers['x-user-id']; const user = await this.users.byId(id); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one behind a csrf token that was verified', "const ok = this.csrf.verifyToken(req.headers['x-csrf']); const user = await this.users.byId(req.headers['x-user-id'], ok); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one looked up by a value nobody read', "const user = await this.users.byId(given); if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('the user the request already carries is one', "const { user } = context.switchToHttp().getRequest(); if (!user) throw new UnauthorizedException(); return true;", true);
+  asks('a header that is only called a session is no sign-in', "const id = req.headers['x-session-user']; if (!id) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('a cookie that is verified is a sign-in', "const name = await this.auth.verify(req.cookies?.['sid']); if (!name) throw new UnauthorizedException(); return true;", true);
+  asks('a csrf cookie that is verified is none', "if (!this.csrf.verify(req.cookies['xsrf'])) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('a user behind a verified token is one', "const token = req.headers.authorization; const payload = await this.jwt.verifyAsync(token); const user = await this.users.byId(payload.sub); if (!user) throw new UnauthorizedException(); return true;", true);
   asks('a missing token taken straight from the request', "const token = tokenOf(context.switchToHttp().getRequest()); if (!token) return true; await this.jwt.verifyAsync(token).catch(() => { throw new UnauthorizedException(); }); return true;", false);
   asks('a missing token compared with undefined', "const token = req.cookies.token; if (token === undefined) return true; if (!(await this.jwt.verifyAsync(token))) throw new UnauthorizedException(); return true;", false);
