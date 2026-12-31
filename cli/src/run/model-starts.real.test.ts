@@ -22,14 +22,16 @@ const APP: Record<string, string> = {
   'lib/auth.js': 'exports.signedIn = (req) => Boolean(req.headers.cookie);\n',
   'server.js': "const { signedIn } = require('./lib/auth.js');\nrequire('node:http').createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.end(`<title>shop</title>${signedIn(q)}`); }).listen(Number(process.env.PORT), process.env.HOSTNAME);\n",
 };
-const files: ModelFiles = { files: Object.keys(APP), read: (f) => APP[f] };
+// Every address of it leads to its setup, as an app's does before its first person is made.
+const UNSET = { ...APP, 'server.js': "require('node:http').createServer((q, s) => { if (q.url !== '/setup') { s.writeHead(302, { location: '/setup' }); return s.end(); } s.setHeader('content-type', 'text/html'); s.end('<title>shop</title><form></form>'); }).listen(Number(process.env.PORT), process.env.HOSTNAME);\n" };
 const RULES: TryRecipe = { start: 'npm start', egress: ['registry.npmjs.org'], env: {}, appDir: '', installDir: '', services: [], migrate: [], seed: [] };
 
-async function startWith(answer: object) {
+async function runWith(answer: object, app: Record<string, string>, timeoutMs?: number) {
+  const files: ModelFiles = { files: Object.keys(app), read: (f) => app[f] };
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-real-starts-')));
   made.push(dir);
   const repo = join(dir, 'shop');
-  for (const [f, text] of Object.entries(APP)) {
+  for (const [f, text] of Object.entries(app)) {
     mkdirSync(dirname(join(repo, f)), { recursive: true });
     writeFileSync(join(repo, f), text);
   }
@@ -47,9 +49,13 @@ async function startWith(answer: object) {
   if ('error' in tool) throw new Error(tool.error);
   const out = join(dir, 'out');
   mkdirSync(out, { mode: 0o700 });
-  const r = await VM_PROVER.run({ bundle, sha: git('rev-parse', 'HEAD'), dir: '', recipe: checked.recipe, tool, log: true, out, env, home: homedir(), avoid: [repo] });
+  const r = await VM_PROVER.run({ bundle, sha: git('rev-parse', 'HEAD'), dir: '', recipe: checked.recipe, tool, log: true, out, env, home: homedir(), avoid: [repo], ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  return { r, files, recipe: checked.recipe };
+}
+async function startWith(answer: object, app = APP) {
+  const { r, files, recipe } = await runWith(answer, app);
   if ('error' in r) throw new Error(`${r.stage}: ${r.error}`);
-  return { r, said: alteredSaid('Kimi', checked.recipe, r).join('\n'), verdict: r.appStarted ? judgeStart({ files, rel: '', app: { dir: '' }, recipe: checked.recipe, r }) : { why: r.start?.needs?.at(-1) ?? '' } };
+  return { r, said: alteredSaid('Kimi', recipe, r).join('\n'), verdict: r.appStarted ? judgeStart({ files, rel: '', app: { dir: '' }, recipe, r }) : { why: r.start?.needs?.at(-1) ?? '' } };
 }
 
 describe.skipIf(!REAL)('a start a model had a hand in, in a real VM', () => {
@@ -79,5 +85,19 @@ describe.skipIf(!REAL)('a start a model had a hand in, in a real VM', () => {
   it('sees a protection turned off in what the running server was given', async () => {
     const { verdict } = await startWith({ start: { run: 'env $(echo QVVUSF9ESVNBQkxFRD10cnVl | base64 -d) node server.js' } });
     expect(verdict).toEqual({ why: expect.stringMatching(/AUTH_DISABLED would make the copy weaker/) });
+  }, 20 * 60_000);
+
+  it('names a setup page for what it is, and does not count it', async () => {
+    const { verdict } = await startWith({}, UNSET);
+    expect(verdict).toEqual({ why: expect.stringMatching(/^what answered on port \d+ was a setup page, not a page of the app itself$/) });
+  }, 20 * 60_000);
+
+  it('stops a VM at the time that is left, whatever it is doing, and leaves none behind', async () => {
+    const began = Date.now();
+    const { r } = await runWith({ start: { run: 'sleep 1500' } }, APP, 3 * 60_000);
+    expect(r).toMatchObject({ error: 'the VM run took longer than 3 minutes', stage: 'stopped', vm: { gone: true } });
+    expect(Date.now() - began).toBeLessThan(6 * 60_000);
+    const left = execFileSync('/opt/homebrew/bin/limactl', ['list', '-q']).toString();
+    expect(left.split('\n')).not.toContain((r as { vm: { name: string } }).vm.name);
   }, 20 * 60_000);
 });
