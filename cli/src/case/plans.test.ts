@@ -61,6 +61,11 @@ describe('the plans written after the grouping', () => {
     expect(JSON.parse(readFileSync(join(r.dir, 'plans.jsonl'), 'utf8'))).toEqual(r.plans[0]);
   });
 
+  it('takes a word that says nothing was left out for what it means', async () => {
+    const r = await run(scripted((t) => (t.round === 0 ? plan({ problem: 1, parts: [PART], partly: 'None.' }, { problem: 2, parts: [PART], partly: 'Nothing' }, { problem: 3, parts: [PART], partly: 'None of the deletes' }) : 'done')));
+    expect(r.plans.map((p) => p.plan.partly)).toEqual([undefined, undefined, 'None of the deletes']);
+  });
+
   it('sends a refused plan back with the reason, three times and no more', async () => {
     const heard: string[] = [];
     const wrong = { ...PART, steps: [{ id: 'a', by: 'nobody', send: 'GET /nowhere' }] };

@@ -160,7 +160,7 @@ export async function writePlans(o: PlansInput): Promise<PlansWritten> {
         continue;
       }
       const { n } = problem;
-      const partly = said(p.partly, 500);
+      const partly = said(p.partly, 500).replace(/^(?:none|nothing|n\/a)\.?$/i, '');
       const plan = { id: `p${n}`, claim: problem.notes[0]!.title, ...(people === undefined ? {} : { people }), ...(partly ? { partly } : {}), parts: Array.isArray(p.parts) ? p.parts : [] };
       const times = refused.get(n)?.times ?? 0;
       if (times >= TRIES) {
