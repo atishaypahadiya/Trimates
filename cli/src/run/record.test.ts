@@ -71,6 +71,13 @@ describe('a run record', () => {
     expect((back as RunRecord).findings[0]!.message).toBe('leaked [key] and [key]');
   });
 
+  it('keeps the branch of a run, and that of a run from when it was named for Kerckhoffs', () => {
+    const home = temp();
+    const read = (branch: string) => (writeRecord(home, base({ branch }), {}), (readRecord(home, 'abcdefgh') as RunRecord).branch);
+    for (const b of ['trimates/abcdefgh', 'trimates/kerckhoffs/abcdefgh']) expect(read(b)).toBe(b);
+    for (const b of ['main', 'trimates/erlang/abcdefgh', 'trimates/abcdefgh/x']) expect(read(b)).toBeUndefined();
+  });
+
   it('caps what the VM said and drops what is not in the shape when read back', () => {
     const home = temp();
     const routes = Array.from({ length: 80 }, (_, i) => `GET /r${i}`);

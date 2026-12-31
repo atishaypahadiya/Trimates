@@ -259,7 +259,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
     ...(control ? { control } : {}),
     ...(chain?.length ? { chain } : {}),
     ...(typeof r.fixHead === 'string' && COMMIT.test(r.fixHead) ? { fixHead: r.fixHead } : {}),
-    ...(typeof r.branch === 'string' && /^trimates\/kerckhoffs\/[a-z2-7]{8}$/.test(r.branch) ? { branch: r.branch } : {}),
+    ...(typeof r.branch === 'string' && /^trimates\/(?:kerckhoffs\/)?[a-z2-7]{8}$/.test(r.branch) ? { branch: r.branch } : {}),
     ...(typeof r.continues === 'string' && RUN_ID.test(r.continues) ? { continues: r.continues } : {}),
     ...(typeof r.continuedBy === 'string' && RUN_ID.test(r.continuedBy) ? { continuedBy: r.continuedBy } : {}),
   };

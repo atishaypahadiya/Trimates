@@ -10,7 +10,7 @@ import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
-import { shortId } from '../run/ids.js';
+import { fixBranch, shortId } from '../run/ids.js';
 import { commitMessage, fixLoop, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, STRIKES } from '../run/fix-loop.js';
 import { type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
@@ -189,7 +189,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
     if (talker?.kind !== 'brain') return `${off} ${name} is the agent chosen to fix with, and ${talker?.kind === 'talks-only' ? `${talker.name}, a local model, does not write fixes` : 'what the user talks with cannot write them'}. Tell the user they can choose another agent with /agent, or a model that fixes with /model; their choice of ${name} is kept. A report-only run needs neither.`;
     const who = gitIdentity(root, ctx.home);
     if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
-    return { agent: 'own', brain: talker.brain, name: talker.name, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches'), instead: name };
+    return { agent: 'own', brain: talker.brain, name: talker.name, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches'), instead: name };
   }
   const same = agent ? undefined : ctx.agents.same?.();
   if (same?.kind === 'talks-only') return `${same.name} is a local model: it talks, but Trimates does not let it write fixes. Tell the user that fixing needs something stronger: ${ctx.agents.off?.('claude') ? '' : 'Claude Code, '}a ChatGPT plan or an API key with /model, or a coding agent with /agent. A report-only run needs none of these.`;
@@ -197,7 +197,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   if (same?.kind === 'brain') {
     const who = gitIdentity(root, ctx.home);
     if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
-    return { agent: 'own', brain: same.brain, name: same.name, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
+    return { agent: 'own', brain: same.brain, name: same.name, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
   }
   if (!agent) return 'No coding agent is chosen to fix with. Tell the user they can choose one with /agent; do not start the run again until they have.';
   const { name } = AGENTS[agent];
@@ -207,7 +207,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   if (!path) return `${name} is not installed on this Mac. Tell the user they can choose another agent with /agent.`;
   const who = gitIdentity(root, ctx.home);
   if (!who) return "Trimates commits each fix under the user's own git name, and git has no user.name and user.email set for this repository. Ask the user to set them, then start the run again.";
-  return { agent, name, path, who, branch: `trimates/kerckhoffs/${id}`, patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
+  return { agent, name, path, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
 }
 
 function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext): Promise<InspectorResult> {

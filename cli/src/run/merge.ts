@@ -6,8 +6,13 @@ import { withoutInheritedGit } from '../tools/git-location.js';
 import { BRANCH_PROOFS, type BranchProof, checkSaid, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
-// A branch a fix run made, and only one: merge_run never touches another.
-export const FIX_BRANCH = /^trimates\/kerckhoffs\/([A-Za-z0-9]{1,40})$/;
+// A branch a fix run made, and only one: merge_run never touches another. Runs before one branch held every
+// inspector's fixes named it for Kerckhoffs.
+export const FIX_BRANCH = /^trimates\/(?:(?<run>[a-z2-7]{8})|kerckhoffs\/(?<old>[A-Za-z0-9]{1,40}))$/;
+const runOf = (branch: string) => {
+  const at = FIX_BRANCH.exec(branch)?.groups;
+  return at?.run ?? at?.old;
+};
 const MERGE_TIMEOUT_MS = 120_000;
 // How many commits a question lists by name; the count is always given in full.
 const LISTED = 20;
@@ -91,7 +96,7 @@ export type RecordedCompare = { compared: number; left: { left: Left; count: num
 type Made = { branch: string; commit: string; repo: string; proof?: BranchProof; fixes?: RecordedFix[]; compared?: RecordedCompare };
 const recordOf = (trimatesHome: string, id: string) => join(trimatesHome, 'runs', id, 'branch.json');
 export function recordBranch(trimatesHome: string, made: Made): string | undefined {
-  const id = FIX_BRANCH.exec(made.branch)?.[1];
+  const id = runOf(made.branch);
   if (!id) return `${made.branch} is not a fix run's branch`;
   try {
     mkdirSync(join(trimatesHome, 'runs', id), { recursive: true, mode: 0o700 });
@@ -108,7 +113,7 @@ function proofIn(r: { proof?: unknown; proved?: unknown; compared?: unknown }, f
   return said === 'proved' && (unread || compared?.untested?.length || fixes!.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
 }
 function recorded(trimatesHome: string, branch: string): Made | undefined {
-  const id = FIX_BRANCH.exec(branch)?.[1];
+  const id = runOf(branch);
   if (!id) return undefined;
   try {
     const r = JSON.parse(readFileSync(recordOf(trimatesHome, id), 'utf8')) as Partial<Made>;

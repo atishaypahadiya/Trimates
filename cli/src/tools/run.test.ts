@@ -1658,19 +1658,19 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(asked).toHaveLength(1);
     const { title, command, facts } = asked[0]!;
     expect(title).toBe('Start a run that fixes what it proves');
-    expect(command).toContain("claude (edits only the run's checkout)\ngit commit (in the checkout, as Pat Person <pat@example.com>)\ngit branch trimates/kerckhoffs/");
+    expect(command).toContain("claude (edits only the run's checkout)\ngit commit (in the checkout, as Pat Person <pat@example.com>)\ngit branch trimates/");
     const said = Object.fromEntries(facts!);
     expect(said.Folder).toMatch(/shop$/);
     // GPT review of 097691c6, finding 8: the script it starts, the project's own tests and the real time limit were left out.
     expect(said.Runs).toContain('npm start (node server.js)');
     expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
-    expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/kerckhoffs\/\w+; nothing else in your folder$/);
+    expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/\w+; nothing else in your folder$/);
     expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 55 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
     const { reason } = asked[0]!;
     // The details say what the agent may do, and agree with the folder line: it edits nothing there.
     expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");
     expect(reason).toContain('Trimates makes each commit itself, as Pat Person <pat@example.com>, and reproves the fixes in fresh VMs, up to 3 more.');
-    expect(reason).toMatch(/A fix that does not hold is tried again, up to 3 times, and its attempts are kept as patches in ~\/\.trimates\/runs\/\w+\/patches\. The fixes that hold go on a new branch, trimates\/kerckhoffs\/\w+, for you to merge or not\.$/);
+    expect(reason).toMatch(/A fix that does not hold is tried again, up to 3 times, and its attempts are kept as patches in ~\/\.trimates\/runs\/\w+\/patches\. The fixes that hold go on a new branch, trimates\/\w+, for you to merge or not\.$/);
   });
 
   it('fixes what the VM proved on a new branch, one commit under the person’s name, reproved in a fresh VM, and leaves the folder as it was', async () => {
@@ -1686,7 +1686,7 @@ describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
     expect(outcome.run!.compared).toEqual({ compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } });
     expect(outcome.run!.savedStart).toBe(true);
     const branch = outcome.run!.plan.parts[0]!.branch!;
-    expect(branch).toMatch(/^trimates\/kerckhoffs\/\w+$/);
+    expect(branch).toMatch(/^trimates\/\w+$/);
     const checked = { routes: ['GET /'], answers: [{ route: 'GET /', status: 200, signIn: false }], own: { passed: 0, unchecked: [], none: true } };
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.file, f.fix])).toEqual([
       ['csp-missing', 'server.js', { state: 'fixed', checked }],

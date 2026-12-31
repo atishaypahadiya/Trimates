@@ -32,7 +32,7 @@ Trimates works out how each app starts and saves it in your project's `TRIMATES.
 
 ## Fixes
 
-Ask in words, such as "fix them", and the model you talk to fixes what the VM proved, never in your folder. A fix holds only when a fresh VM no longer finds the problem and your app still works as far as Trimates can check. The ones that hold go on a branch, `trimates/kerckhoffs/<id>`.
+Ask in words, such as "fix them", and the model you talk to fixes what the VM proved, never in your folder. A fix holds only when a fresh VM no longer finds the problem and your app still works as far as Trimates can check. The ones that hold go on a branch, `trimates/<id>`.
 
 ## Merging
 
