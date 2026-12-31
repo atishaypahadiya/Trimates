@@ -141,6 +141,7 @@ export class ClaudeCodeSession {
   private replies = new Map<string, (r: { subtype: string; error?: string; response?: unknown }) => void>();
   private stderr = '';
   readonly init: Promise<Init | { error: string }>;
+  readonly ended: Promise<void>;
   private exited = false;
 
   constructor(
@@ -200,6 +201,7 @@ export class ClaudeCodeSession {
         this.push({ type: 'result', ...(m.is_error ? { error: String(m.result ?? m.subtype ?? 'error').slice(0, 400) } : {}), ...(input ? { input } : {}), ...(typeof u.output_tokens === 'number' ? { output: u.output_tokens } : {}) });
       }
     });
+    this.ended = new Promise((done) => this.child.once('close', () => done()));
     this.child.on('close', (code) => {
       this.exited = true;
       LIVE.delete(this.child);
@@ -380,6 +382,8 @@ export class ClaudeCodeBrain implements Brain {
   readonly nativeSearch = false;
   readonly readsOnly = true;
   private session?: ClaudeCodeSession;
+  // Every program started that may still run, one still starting or already ending too, so that closing waits for them all.
+  private readonly started = new Set<ClaudeCodeSession>();
   private opening?: Promise<ClaudeCodeSession | BrainError>;
   private tools = '';
   // The instructions the session holds: those it started with, and any change it was told of since.
@@ -409,12 +413,11 @@ export class ClaudeCodeBrain implements Brain {
   }
 
   async close() {
-    const s = this.session;
     this.session = undefined;
     this.opening = undefined;
     this.held = undefined;
     this.owed = [];
-    await s?.close();
+    await Promise.all([...this.started].map((s) => s.close()));
   }
 
   // Starts Claude Code before the first message, so its start is not part of the wait for the first word.
@@ -425,14 +428,13 @@ export class ClaudeCodeBrain implements Brain {
   private open(system: string, tools: readonly ToolSpec[]): Promise<ClaudeCodeSession | BrainError> {
     const names = tools.map((t) => t.name).join(',');
     if (this.opening && this.tools === names) return this.opening;
-    void this.session?.close();
-    this.session = undefined;
-    this.held = undefined;
-    this.owed = [];
+    void this.close();
     this.told = false;
     this.tools = names;
     this.system = system;
     const s = new ClaudeCodeSession(this.path, this.env, this.home, system, tools, this.model);
+    this.started.add(s);
+    void s.ended.then(() => this.started.delete(s));
     const opening = s.init.then((init) => {
       if ('error' in init) {
         if (this.opening === opening) this.opening = undefined;
