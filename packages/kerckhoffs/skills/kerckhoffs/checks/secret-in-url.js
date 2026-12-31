@@ -407,8 +407,8 @@ function settled(q, v, tokens, text, file) {
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
-    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || LINK.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
-    if (SIGNS.test(inside) || ONE_FILE.test(q.text ?? '')) return { why: 'the link looks like one that is signed for a single file, where the token opens that file and nothing else, and how long it lasts was not seen' };
+    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || v.plain && /invit/i.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (v.plain && SIGNS.test(inside) || ONE_FILE.test(q.text ?? '')) return { why: 'the link looks like one that is signed for a single file, where the token opens that file and nothing else, and how long it lasts was not seen' };
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
   if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };

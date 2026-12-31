@@ -248,6 +248,7 @@ for (const [name, code, quiet, file = 'src/links.js'] of [
   ['a link to a file of Firebase storage', "export const link = (path, token) => `https://firebasestorage.googleapis.com/v0/b/b1/o/${path}?alt=media&token=${token}`;", 'by hand'],
   ['a link that signs a person in', "export async function signInUrl(user) { const token = await make(user); return `https://a.example/home?token=${token}`; }", 'a problem'],
   ['a link in an invitation', "export const link = (base, token) => `${base}?${new URLSearchParams({ to: '/', token })}`;", 'by hand', 'src/invite.js'],
+  ["a session's token in a file named after a check", "export const link = (base, session) => { const url = new URL(base); url.search = new URLSearchParams({ token: session.token }); return url; };", 'a problem', 'src/verify.js'],
   ['the same link in no invitation', "export const link = (base, token) => `${base}?${new URLSearchParams({ to: '/', token })}`;", 'a problem'],
   ['the web key of a Firebase app', "const config = JSON.parse(text);\nconst apiKey = config.client?.[0]?.api_key?.[0]?.current_key;\nexport const ask = (path) => fetch(`https://firestore.googleapis.com/v1/${path}?key=${apiKey}`);", /key of a Firebase app/],
   ['another key out of a file', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);", 'a problem'],
