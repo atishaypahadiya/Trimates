@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Brain, ChatMessage, StreamPart } from '../brain/brain.js';
 import { makeReader } from './reader.js';
-import { grouped, looksText, notesIn, runLooks } from './looks.js';
+import { grouped, looksText, notesIn, runLooks, type Tried } from './looks.js';
 
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -286,6 +286,41 @@ describe('the writer, who can only group', () => {
     const r = await run(brain);
     expect(r.groups).toHaveLength(3);
     expect(looksText(r)).toContain('were not put together');
+  });
+});
+
+describe('what came of the requests that were sent to a copy', () => {
+  const list = [1, 2, 3, 4].map((n) => ({ ...problem(1, n), look: 1, n }));
+  const groups = grouped([1, 2, 3, 4].map((n) => ({ notes: [n], harm: 'exposed' })), list);
+  const part = (state: 'held' | 'seen' | 'refuted' | 'none', said: string) => ({ state, said });
+  const told = (...tried: Tried[]) => looksText({ notes: list, groups, looks: [], tried });
+  const order = (text: string) => [...text.matchAll(/^(Proved|Likely|Worth a look): Problem (\d)/gm)].map((m) => `${m[1]} ${m[2]}`);
+
+  it('calls a problem proved only when the copy held all of it', () => {
+    const text = told({ problem: 3, state: 'held', parts: [part('held', 'B read what A wrote')] }, { problem: 4, state: 'seen', parts: [part('held', 'B changed what A wrote')], partly: 'the deletes' });
+    expect(order(text)).toEqual(['Proved 3', 'Likely 4', 'Likely 1', 'Likely 2']);
+    expect(text).toContain('Tried on a running copy of the app: B read what A wrote.');
+    expect(text).toContain('Tried on a running copy of the app: B changed what A wrote. Not tried: the deletes.');
+  });
+
+  it('never takes out a problem that was refuted, and puts it last among those as harmful', () => {
+    const text = told({ problem: 1, state: 'refuted', parts: [part('refuted', 'B was turned away')] });
+    expect(order(text)).toEqual(['Likely 2', 'Likely 3', 'Likely 4', 'Worth a look 1']);
+    for (const s of [list[0]!.wrong, list[0]!.follows, 'Tried on a running copy of the app, and it did not happen: B was turned away.']) expect(text).toContain(s);
+    expect(text).toContain('4 problems');
+  });
+
+  it('lowers nothing for one part that was refuted beside one that was seen', () => {
+    const text = told({ problem: 1, state: 'seen', parts: [part('seen', 'B read it'), part('refuted', 'B could not change it')] });
+    expect(order(text)[0]).toBe('Likely 1');
+    expect(text).toContain('it did not happen: B could not change it.');
+  });
+
+  it('says of a plan without an answer only that there was none, and nothing beside the problem', () => {
+    const text = told({ problem: 2, state: 'none', parts: [part('none', 'nobody could sign up')] });
+    expect(order(text)).toEqual(['Likely 1', 'Likely 2', 'Likely 3', 'Likely 4']);
+    expect(text).not.toContain('nobody could sign up');
+    expect(text).toContain('For 1 problem requests were sent to a running copy and gave no answer.');
   });
 });
 
