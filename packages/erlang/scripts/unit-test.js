@@ -1961,6 +1961,20 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-load-shedding is by hand', said({ 'a.js': `${APP}app.get('/a', (q, r) => r.end());\napp.listen(3000);\n` }, 'no-load-shedding'), /^by hand: whether a cap is needed/);
 }
 
+// Code that serves no request (lib/unused.js).
+{
+  const CALL = "export const ask = async () => (await fetch('https://pay.example/a')).json();\n";
+  const RUN = `${CALL}await ask();\n`;
+  const said = (files) => scanOf(subject(files), ['no-timeout'], true).findings.map((x) => (x.erlang.byHand ? `by hand: ${x.erlang.byHand.why}` : x.severity)).join('; ') || 'silent';
+  const TRIED = /^by hand: by its path it is a test, a smoke run or a benchmark/;
+  const is = (name, got, want) => ok(name, typeof want === 'string' ? got === want : want.test(got), got);
+  is('unused: a call in a smoke run is by hand', said({ 'ops/smoke-pay.mjs': RUN }), TRIED);
+  is('unused: a call in a benchmark is by hand', said({ 'bench/pay.mjs': RUN }), TRIED);
+  is('unused: the same words in the name of a file the app loads', said({ 'lib/smoke-pay.mjs': CALL, 'server.mjs': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }), 'error');
+  is('unused: the same words in the name of the file that is started', said({ 'package.json': '{"scripts":{"start":"node smoke-pay.mjs"}}', 'smoke-pay.mjs': RUN }), 'error');
+  is('unused: the same words in the address of a route', said({ 'app/api/bench/route.ts': "export async function GET() { return Response.json(await (await fetch('https://pay.example/a')).json()); }\n" }), 'error');
+}
+
 // Drizzle (lib/drizzle.js).
 {
   const TABLES = "import { pgTable, text, integer, uuid, index, boolean, timestamp } from 'drizzle-orm/pg-core';\nexport const boats = pgTable('boats', { id: uuid('id').primaryKey(), hull: text('hull').unique(), harbourId: uuid('harbour_id').references(() => harbours.id), built: integer('built'), launchedAt: timestamp('launched_at'), afloat: boolean('afloat') });\nexport const harbours = pgTable('harbours', { id: uuid('id').primaryKey(), name: text('name') });\nexport const visits = pgTable('visits', { id: uuid('id').primaryKey(), userId: uuid('user_id'), boatId: uuid('boat_id').references(() => boats.id) }, (t) => [index('v').on(t.boatId)]);\n";

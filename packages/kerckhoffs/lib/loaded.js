@@ -38,25 +38,29 @@ function madeAtRunTime(file, text) {
   return out;
 }
 
-export function unloaded(root) {
+// Who loads what: every file's text and importers, the paths made at run time,
+// the texts that load whole directories, and the texts that start programs.
+export function loadsOf(root) {
   const text = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  const files = jsFiles(root);
+  const texts = new Map(files.map((f) => [f, text(f)]));
+  const importers = new Map(files.map((f) => [f, []]));
+  const byName = new Map();
+  for (const f of files) { const n = posix.basename(stem(f)); byName.set(n, [...(byName.get(n) ?? []), f]); }
+  for (const [f, t] of texts) for (const m of (t ?? '').matchAll(IMPORT)) {
+    const relative = m[1].startsWith('.');
+    const to = stem(relative ? posix.join(posix.dirname(f), m[1]) : m[1]);
+    // An alias is not resolved: any file of that name counts.
+    for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
+  }
+  const packages = walk(root, (n) => n === 'package.json').flatMap((f) => { try { return [JSON.parse(text(f))]; } catch { return []; } });
+  return { texts, importers, packages, made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
+}
+
+export function unloaded(root) {
   let known = null;
-  const learn = () => {
-    const files = jsFiles(root);
-    const texts = new Map(files.map((f) => [f, text(f)]));
-    const importers = new Map(files.map((f) => [f, []]));
-    const byName = new Map();
-    for (const f of files) { const n = posix.basename(stem(f)); byName.set(n, [...(byName.get(n) ?? []), f]); }
-    for (const [f, t] of texts) for (const m of (t ?? '').matchAll(IMPORT)) {
-      const relative = m[1].startsWith('.');
-      const to = stem(relative ? posix.join(posix.dirname(f), m[1]) : m[1]);
-      // An alias is not resolved: any file of that name counts.
-      for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
-    }
-    return { texts, importers, made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
-  };
   return (file) => {
-    known ??= learn();
+    known ??= loadsOf(root);
     if (known.unread) return false;
     const seen = new Set([file]);
     let ends = 0;

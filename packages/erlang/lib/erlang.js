@@ -33,6 +33,7 @@ import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { unused } from './unused.js';
 import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
@@ -147,7 +148,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   enter(root, scope.exclude);
   startLeftOut();
   try {
-    run.scope.tests = readSources(root).tests.length;
+    const read = readSources(root);
+    run.scope.tests = read.tests.length;
+    const why = unused(root, read.files);
+    // Where one of its places is code that serves, the whole of it stays.
+    const nobodyWaits = (f) => { const at = (f.where.locations ?? []).map((l) => l.file).filter((x) => read.files.has(x)).map(why); return at.length && at.every(Boolean) ? at[0] : null; };
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
       let r;
       try { r = c.run(root, { started, handlers: scope.handlers, smallTables: scope.smallTables, database: scope.database }); } catch (e) {
@@ -155,7 +160,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
         continue;
       }
       const kept = only ? r.findings.filter((f) => only.includes(f.check)) : r.findings;
-      findings.push(...kept.map((f) => { const why = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check]); return why ? byHand(f, why) : f; }));
+      findings.push(...kept.map((f) => { const doubt = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check] ?? nobodyWaits(f)); return doubt ? byHand(f, doubt) : f; }));
       run.checks[namesOf(c).join('+')] = r.run;
       incomplete.push(...(r.incomplete ?? []));
     }

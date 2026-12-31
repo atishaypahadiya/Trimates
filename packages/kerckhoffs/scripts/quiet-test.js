@@ -222,6 +222,11 @@ const bearer = (first) => `import express from 'express';\nimport jwt from 'json
 CASES.push(['csrf', 'a package for cookies is taken in and never used', bearer("import cookieSession from 'cookie-session';"), 'nothing to ask', 'src/app.js']);
 CASES.push(['csrf', 'the same package is used', "import express from 'express';\nimport cookieSession from 'cookie-session';\nconst app = express();\napp.use(express.urlencoded({ extended: true }));\napp.use(cookieSession({ keys: [process.env.K], sameSite: 'none' }));\napp.post('/a', async (req, res) => { if (!req.session.user) return res.status(401).end(); await db.order.create({ data: { userId: req.session.user } }); res.end(); });\napp.listen(3000);", 'by hand', 'src/app.js']);
 
+const askKey = "import { readFileSync } from 'node:fs';\nconst { clientSecret } = JSON.parse(readFileSync('k.json', 'utf8'));\nexport const ask = () => fetch(`https://pay.example/a?client_secret=${clientSecret}`);\n";
+CASES.push(['secret-in-url', 'a smoke run that nothing loads', askKey, 'by hand', 'ops/smoke-pay.mjs']);
+CASES.push(['secret-in-url', 'the same words in the name of a file that the server loads', { 'lib/smoke-pay.mjs': askKey, 'server.js': "import { ask } from './lib/smoke-pay.mjs';\nask();\n" }]);
+CASES.push(['secret-in-url', 'the same words in the name of the file that is started', { 'smoke-pay.mjs': askKey, 'package.json': '{"name":"a","type":"module","scripts":{"start":"node smoke-pay.mjs"}}' }]);
+
 let failed = 0;
 CASES.forEach(([check, name, code, quiet, page], i) => {
   const dir = join(TMP, String(i));
