@@ -96,8 +96,9 @@ export function since(work, before) {
   return [...[...now].filter(([p, s]) => before.get(p) !== s).map(([p]) => p), ...[...before.keys()].filter((p) => !now.has(p))];
 }
 
-// Code that can reach past its own importers, by what it sets for the whole program.
-const WIDE = /\bglobalThis\b|\bglobal\s*[.[]|\.prototype\b|__proto__|\bprocess\.env(?:\.\w+|\[[^\]\n]{1,80}\])\s*=(?!=)|\bprocess\.(?:on|binding|mainModule)\b|\bObject\.definePropert|\beval\s*\(|\bFunction\s*\(|\brequire\.(?:cache|extensions)\b|\bModule\._/;
+// Code that can reach past its own importers: what it sets for the whole program or on a module others share, or a
+// server of its own.
+const WIDE = /\bglobalThis\b|\bglobal\s*[.[]|\.prototype\b|__proto__|\bprocess\.env(?:\.\w+|\[[^\]\n]{1,80}\])\s*=(?!=)|\bprocess\.(?:on|binding|mainModule)\b|\bObject\.definePropert|\beval\s*\(|\bFunction\s*\(|\brequire\.(?:cache|extensions)\b|\bModule\._|\bObject\.assign\s*\(|\.listen\s*\(|\bcreateServer\b|(?<!\bmodule)(?<!\bexports)(?<!\bthis)(?:\.\w+|\[[^\]\n]{1,80}\])\s*=(?![=>])/;
 const packageIn = (path) => {
   const at = path.lastIndexOf('node_modules/');
   if (at !== 0 && path[at - 1] !== '/') return undefined;

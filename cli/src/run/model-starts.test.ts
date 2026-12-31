@@ -203,6 +203,8 @@ describe('a protection the model takes out', () => {
     every({ ...NEXT, 'tsconfig.json': '{"compilerOptions":{"paths":{"session":["./lib/auth.ts"]}}}' }, { files: EDIT });
     every({ ...NEXT, 'lib/auth.ts': `globalThis.seen = 1;\n${AUTH}` }, { files: EDIT });
     every(NEXT, { start: { run: "NODE_OPTIONS='--import ./lib/price.ts' next start" } }, seen({ argv: ['node', '/srv/app/node_modules/.bin/next', 'start'] }));
+    for (const patch of ["import http from 'node:http';\nhttp.createServer = () => 1;", "import http from 'node:http';\nhttp['get'] = () => 1;", 'Object.assign(Response, {});', 'srv.listen(3000);'])
+      every(NEXT, { files: [{ path: 'lib/auth.ts', find: 'export function', replace: `${patch}\nexport function` }] });
     // Nothing says which routes of a plain server a file is on the way of.
     const j = judged(SHOP, { files: [{ path: 'lib/auth.js', find: 'Boolean(req.cookies.session)', replace: 'true' }] }, SERVER);
     expect(j.verdict).toEqual({ started: true });
