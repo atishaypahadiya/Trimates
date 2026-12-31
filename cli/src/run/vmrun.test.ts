@@ -65,7 +65,10 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/hidden_json \/srv\/probe\/plans\.json "\$OUT\/plans\.json"/);
     const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
     expect(check).toContain('.plans == null or (.control == null and ((.checks // []) | length) == 0');
-    for (const f of ['accounts', 'count', 'plan']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
+    // Who reaches that socket can stop and start the app: the program that sends the plans, and never the app.
+    expect(guest).toContain('install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates');
+    expect(guest).toMatch(/restart\.mjs "\$live" "\$OUT\/\.env-used" \/run\/trimates\/again <\/dev\/null >\/dev\/null 2>&1 &/);
+    for (const f of ['accounts', 'count', 'plan', 'restart']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {

@@ -1,6 +1,9 @@
 import { asData } from '../tools/paths.js';
 import type { AccountsInput } from './accounts.js';
-import { type Held, sourcesOf } from './full-strength.js';
+import { PLAIN_VALUE } from './env-check.js';
+import { type Held, mentionsOf, sourcesOf } from './full-strength.js';
+import { programOf, walk } from './js-tree.js';
+import { secretSetting } from './recipe-model.js';
 import type { Files } from './shipped-settings.js';
 
 // A claim tried on the running copy (vmrun/guest/plan.mjs). A model writes the plan; this side checks it before a VM is
@@ -8,8 +11,8 @@ import type { Files } from './shipped-settings.js';
 // never what is said to be proved.
 
 export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string> };
-export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps';
-export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown> };
+export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps' | 'starts' | 'again';
+export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown>; with?: Record<string, string | null> };
 export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
 
@@ -25,13 +28,31 @@ type Guest = { checkPlan: (plan: unknown, routes: string[]) => string | undefine
 // The VM's own file, so that both sides refuse the same.
 const guest = (): Promise<Guest> => import(new URL('../../vmrun/guest/plan.mjs', import.meta.url).href) as Promise<Guest>;
 
-export async function checkedPlans(plans: unknown[], routes: string[]): Promise<{ good: Plan[]; refused: { id?: string; why: string }[] }> {
+// A setting's other value is one the code itself writes in a file that names the setting.
+function settingRefused(files: Files | undefined, change: Record<string, string | null>): string | undefined {
+  const [name, value] = Object.entries(change)[0]!;
+  if (!files) return `whether the code names ${name} was not looked up`;
+  const { all, unread } = mentionsOf(files, name);
+  if (unread) return `${asData(unread)} could not be read to see whether it names ${name}`;
+  const own = all.filter((m) => m.node.type === 'Identifier' || m.node.value === name);
+  if (!own.length) return `no code of the app's names ${name}`;
+  if (value === null) return undefined;
+  const written = [...new Set(own.map((m) => m.file))].some((f) => {
+    const program = programOf(f, files.read(f) ?? '');
+    let found = false;
+    if (program) walk(program, (n) => { if (n.type === 'StringLiteral' && n.value === value) found = true; });
+    return found;
+  });
+  return written ? undefined : `the code that reads ${name} names no such value for it`;
+}
+
+export async function checkedPlans(plans: unknown[], routes: string[], files?: Files): Promise<{ good: Plan[]; refused: { id?: string; why: string }[] }> {
   const { checkPlan, LIMITS } = await guest();
   const good: Plan[] = [];
   const refused: { id?: string; why: string }[] = [];
   for (const p of plans) {
     const id = typeof (p as Plan | undefined)?.id === 'string' ? (p as Plan).id.slice(0, 40) : undefined;
-    const why = checkPlan(p, routes) ?? (good.some((g) => g.id === id) ? 'another plan has the same id' : good.length >= LIMITS.plans ? `one copy takes ${LIMITS.plans} plans` : undefined);
+    const why = checkPlan(p, routes) ?? (good.some((g) => g.id === id) ? 'another plan has the same id' : good.length >= LIMITS.plans ? `one copy takes ${LIMITS.plans} plans` : (p as Plan).parts.flatMap((x) => (x.with ? settingRefused(files, x.with) ?? [] : []))[0]);
     if (why) refused.push({ ...(id ? { id } : {}), why });
     else good.push(p as Plan);
   }
@@ -87,6 +108,12 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       const has = yes !== (ask.lacks !== undefined);
       return `the answer to ${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} ${has ? 'holds' : 'does not hold'} ${what}, on ${route(ask.step)}`;
     }
+    case 'starts': {
+      const [name, value] = Object.entries(part.with ?? {})[0] ?? ['a setting', null];
+      const so = `started with ${name} ${value === null ? 'left out' : !secretSetting(name) && PLAIN_VALUE.test(value) ? `set to ${value}` : 'set to a value its code names'}, the app`;
+      return f.stopped === true ? `${so} ended${f.named === true ? ', and its log names that setting' : ''}; started as it had been, it answered again, on ${route(ask.still)}` : `${so} answered as it had before, on ${route(ask.still)}`;
+    }
+    case 'again': return yes ? `${route(ask.list)} held ${num(f.more)} more of what the claim names after each of two starts, with nothing sent that adds one` : `${route(ask.list)} held no more of what the claim names after two more starts, and showed what a request added`;
     case 'keeps': return `${yes ? 'what was read back is' : 'what was read back is not'} what the claim says, at ${asData(String(ask.at))} on ${route(ask.read)}${f.opened === true ? `, and ${route(ask.opens)} opened, which was shut before` : ''}`;
   }
 }
@@ -123,14 +150,19 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
       if (c.notStarted) return none('not-started', c.notStarted);
       if (r.state === 'none') return none(NONE.find((k) => k === r.kind) ?? 'stopped', asData(c.say(String(r.why ?? 'no reason was given')), 240));
       if (r.state !== 'held' && r.state !== 'seen' && r.state !== 'refuted') return none('stopped', 'the VM said nothing of it');
-      const said = sentence(part, r.state, record(r.facts), route);
-      if (r.state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
+      const startsAgain = part.kind === 'starts' || part.kind === 'again';
+      const state = startsAgain && r.state === 'held' ? 'seen' : r.state;
+      const said = sentence(part, state, record(r.facts), route);
+      if (state === 'seen') return { state: 'seen', said: part.kind === 'limit' && part.ask.want === 'none' && limiter ? `${said}. The code speaks of a limit, at ${limiter}` : said, routes };
       const rule = part.kind === 'shows' && part.ask.pattern !== undefined && part.ask.pattern !== 'hash' ? 'error-detail' : 'plan';
       // How the people came to be is on the way too.
       const entered = Object.values(plan.people ?? c.plans.find((p) => p.people)?.people ?? {}).map((s) => name(s.send));
-      const why = c.held(rule, [...new Set([...routes, ...entered])], r.state === 'held');
-      if (why) return r.state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
-      return { state: r.state, said, routes };
+      // Code of any route may run as the app starts, so there every setting counts, but the one the copy was started without.
+      const on = startsAgain ? [] : [...new Set([...routes, ...entered])];
+      const others = c.held.names?.(rule, on, state === 'held').filter((n) => !Object.hasOwn(part.with ?? {}, n));
+      const why = part.with && others?.length === 0 ? undefined : c.held(rule, on, state === 'held');
+      if (why) return state === 'held' ? { state: 'seen', said: `${said}; but ${why}`, routes } : none('setting', `${said}; but ${why}`);
+      return { state: state, said, routes };
     });
     const states = new Set(parts.map((p) => p.state));
     // A claim with two faults must not go because one was refuted, nor stand whole because one was held.

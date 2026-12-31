@@ -379,7 +379,7 @@ function steps(recipe, dir, env, needs, kind, hide) {
   }
 }
 
-function start(recipe, dir, env) {
+export function start(recipe, dir, env) {
   sh('systemctl', ['stop', UNIT]);
   sh('systemctl', ['reset-failed', UNIT]);
   const e = Object.entries(env).flatMap(([k, v]) => ['-E', `${k}=${v}`]);
@@ -448,9 +448,9 @@ const DEBUGGERS = [9229, 9239];
 export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || ![DEBUGGERS, PICKED].some(([from, to]) => a.port >= from && a.port <= to)).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
-async function answer(recipe) {
+export async function answer(recipe, wait = WAIT_MS) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
-  const deadline = Date.now() + WAIT_MS;
+  const deadline = Date.now() + wait;
   let last = { state: 'silent' };
   let page;
   let pageAt = 0;
