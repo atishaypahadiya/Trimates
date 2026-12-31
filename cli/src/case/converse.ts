@@ -12,9 +12,9 @@ export class Budget {
     readonly tokens: number,
     readonly ms: number,
   ) {}
-  over(share = 1): 'tokens' | 'minutes' | undefined {
+  over(share = 1, timeShare = share): 'tokens' | 'minutes' | undefined {
     if (this.spent >= this.tokens * share) return 'tokens';
-    return Date.now() - this.started >= this.ms * share ? 'minutes' : undefined;
+    return Date.now() - this.started >= this.ms * timeShare ? 'minutes' : undefined;
   }
   left(share = 1): number {
     return Math.max(0, this.ms * share - (Date.now() - this.started));
@@ -46,6 +46,7 @@ export type Talk = {
   news?: () => string | undefined;
   budget: Budget;
   share?: number;
+  timeShare?: number;
   maxRounds: number;
   signal: AbortSignal;
   thread?: Thread;
@@ -63,6 +64,7 @@ const size = (messages: readonly ChatMessage[]) => JSON.stringify(messages).leng
 export async function converse(o: Talk): Promise<Ended> {
   const { brain, budget, signal } = o;
   const share = o.share ?? 1;
+  const timeShare = o.timeShare ?? share;
   const thread = o.thread ?? { history: [], before: 0 };
   const { history } = thread;
   // The part before may have ended at a limit, with an answer to a tool as its last word.
@@ -72,9 +74,9 @@ export async function converse(o: Talk): Promise<Ended> {
   else history.push({ role: 'user', content: o.first });
   for (let round = 0; round < o.maxRounds; round++) {
     if (signal.aborted) return { why: 'stopped' };
-    const over = budget.over(share) ?? (o.keep && budget.spent + o.keep * Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN) >= budget.tokens * share ? 'tokens' : undefined);
+    const over = budget.over(share, timeShare) ?? (o.keep && budget.spent + o.keep * Math.ceil((o.system.length + size(history)) / CHARS_PER_TOKEN) >= budget.tokens * share ? 'tokens' : undefined);
     if (over) return { why: over };
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.ceil(budget.left(share))))]);
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.ceil(budget.left(timeShare))))]);
     let off = () => {};
     const cut = new Promise<'cut'>((done) => {
       const on = () => done('cut');

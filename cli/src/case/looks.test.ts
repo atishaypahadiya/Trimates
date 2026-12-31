@@ -142,6 +142,19 @@ describe('three looks that write as they go', () => {
     expect(r.looks[0]!.tokens).toBeLessThanOrEqual(60_000 * 0.32);
   });
 
+  it('lets a look whose time is up note what it was last shown', async () => {
+    const brain = scripted(async (t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { problems: [] } }];
+      if (t.look !== 1) return ['Done.'];
+      if (t.tools.length === 1) return [note(problem(1, 6))];
+      await new Promise((done) => setTimeout(done, 30));
+      return [read(1)];
+    });
+    const r = await run(brain, { limits: { tokens: 1_500_000, ms: 400, rounds: 1000 } });
+    expect(r.looks[0]!.ended.why).toBe('minutes');
+    expect(r.notes.map((n) => n.title)).toEqual(['Problem 6']);
+  });
+
   it('ends with the note that says it is the last, and not before what was wrong in it is mended', async () => {
     let turns = 0;
     const brain = scripted((t) => {

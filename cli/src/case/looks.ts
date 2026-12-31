@@ -20,6 +20,7 @@ const MAX_NOTES = 25;
 const MAX_WHERE = 12;
 // Room for one more turn of reading and one to note it, which also sends what that turn showed.
 const LAST_NOTE = 3;
+const READING_TIME = 0.85;
 const MAX_FIRST = 60;
 const UNREAD_SHOWN = 30;
 // Of a look's room: told once what is left, so that what matters most is read while it still can be.
@@ -236,9 +237,10 @@ export async function runLooks(o: LooksInput): Promise<LooksReport> {
       },
       more: () => (asked ? undefined : ((asked = true), `You noted ${count === 1 ? '1 problem' : `${count} problems`}. Anything you have seen and not noted is lost: note it now, or say again that you are done.`)),
       keep: LAST_NOTE,
+      timeShare: READING_TIME,
       maxRounds: limits.rounds,
     });
-    if (ended.why === 'tokens' || ended.why === 'rounds') await talk(o, { ...common, first: 'Your room for reading is gone. Note now each problem you have seen and not noted: nothing comes after this.', tools: [NOTE], maxRounds: 1 });
+    if (ended.why === 'tokens' || ended.why === 'rounds' || ended.why === 'minutes') await talk(o, { ...common, first: 'Your room for reading is gone. Note now each problem you have seen and not noted: nothing comes after this.', tools: [NOTE], maxRounds: 1 });
     return { ended, tokens: budget.spent };
   };
   const looks: LooksReport['looks'] = [];
