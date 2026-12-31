@@ -115,7 +115,8 @@ describe('where a value came from', () => {
 
   it('knows the secrets it made up from the others', () => {
     const env = { DATABASE_URL: 'postgresql://app:app@127.0.0.1:5432/app', API_KEY: 'trimates-made-up-1', OPEN: 'yes', AUTH_MODE: 'none' };
-    expect(secretsOf({ env, services: ['postgres'] }, ['LATE', 'LATE_SECRET'])).toEqual(['API_KEY', 'LATE_SECRET']);
+    expect(secretsOf({ env, services: ['postgres'] }, ['LATE', 'LATE_SECRET', 'JWT_SECRET', 'INE_ENCRYPTION_KEY', 'JWT_ENABLED', 'AUTH_TYPE'])).toEqual(['API_KEY', 'LATE_SECRET', 'JWT_SECRET', 'INE_ENCRYPTION_KEY']);
+    expect(givenOf({ env, services: ['postgres'] }, {}, ['JWT_SECRET', 'AUTH_TYPE']).filter((g) => ['JWT_SECRET', 'AUTH_TYPE'].includes(g.name))).toEqual([{ name: 'AUTH_TYPE', from: 'made up by Trimates' }]);
   });
 
   it.each([

@@ -1,4 +1,4 @@
-import { madeUpValue, type Service, VALUE_KINDS, valueAs } from './apps.js';
+import { madeUpValue, SECRET_ITSELF, type Service, VALUE_KINDS, valueAs } from './apps.js';
 import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
@@ -317,7 +317,8 @@ function kindsOf(recipe: Given) {
     its: (n: string, v: string) => madeUpValue(n, services) !== madeUpValue(n, []) || services.some((s) => VALUE_KINDS.some((k) => k.startsWith(`${s}.`) && valueAs(k) === v)),
     fixed: (n: string) => /^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n),
     // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
-    secret: (n: string, v = strongValue(n) ?? MADE_UP) => secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined),
+    // JWT_SECRET is one all the same, and got no value of a switch.
+    secret: (n: string, v = (SECRET_ITSELF.test(n) ? undefined : strongValue(n)) ?? MADE_UP) => secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined),
   };
 }
 // The settings of a copy whose values are plain and not the VM's own services: a secret made up for the copy is as good
