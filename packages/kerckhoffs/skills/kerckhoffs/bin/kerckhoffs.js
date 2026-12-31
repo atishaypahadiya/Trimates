@@ -153,7 +153,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const table = routeTable(root, [], known, lost, apart);
     atEach(findings, known);
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
-    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     followed = apps(root).used.length > 0;
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;

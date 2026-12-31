@@ -244,6 +244,7 @@ live-key-in-tests.js	subject	k.key.public
 live-key-in-tests.js	subject	k.key.issuer !== 'stripe'
 live-key-in-tests.js	subject	!/_live_$/.test(k.key.prefix)
 live-key-in-tests.js	gap	statSync(join(root, file)).size > MAX
+live.js	scope	isAside(file)
 live.js	gap	!read
 live.js	live	!hits.length
 live.js	live	!wants(check)

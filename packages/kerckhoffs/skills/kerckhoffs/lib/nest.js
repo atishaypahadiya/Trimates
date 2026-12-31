@@ -149,7 +149,8 @@ class Nest {
     }).filter(Boolean));
   }
 
-  // What a guard asks for: { is: 'caller' | 'other' | 'unknown', opened: keys
+  // What a guard asks for: { is: 'caller', 'key' for a key that is shared, 'other'
+  // where it turns no stranger away for being one, or 'unknown', opened: keys
   // that let a route past it, asked: keys it does nothing without, name }.
   guard(ctx, range, depth = 0) {
     const { tokens } = ctx;
@@ -190,7 +191,7 @@ class Nest {
     const base = cls.base ? this.guard(ctx, [cls.base, cls.range[0] - 1], depth + 1) : null;
     const can = cls.methods.find((m) => m.name === 'canActivate');
     const handle = cls.methods.find((m) => m.name === 'handleRequest');
-    const words = (from) => from.flatMap((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).flatMap((t) => (['name', 'str'].includes(t.type) ? [t.value] : t.type === 'tpl' ? [t.value, ...t.holes.flat().map((h) => h.value)] : [])));
+    const words = (from) => from.flatMap((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).flatMap((t) => (['name', 'str', 'num'].includes(t.type) ? [String(t.value)] : t.type === 'tpl' ? [t.value, ...t.holes.flat().map((h) => h.value)] : [])));
     const throws = (range) => ctx.tokens.slice(range[0], range[1] + 1).some((t) => isName(t, 'throw'));
     if (base && handle && !throws(handle.range)) return { is: 'other' };
     if (!can) return base ? { is: base.is, opened: base.opened, asked: base.asked } : { is: 'unknown' };
@@ -202,10 +203,37 @@ class Nest {
     const always = !own.some((t) => isName(t, 'throw')) && returns.every((t) => isName(t, 'true')) && !bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => isName(t, 'throw')));
     const marks = this.marksRead(ctx, can.body);
     const onSuper = own.some((t, k) => isName(t, 'super') && isName(own[k + 2], 'canActivate'));
-    const who = said.some((w) => /^(?:authorization|bearer|cookies?|session|user|currentUser|getSession|verifyAsync|jwt\w*|isAuthenticated|authenticate)$/i.test(w) || /session|jwt/i.test(w));
-    const secret = said.some((w) => /secret|api_?-?key|shared_?key|worker_?token/i.test(w)) && !said.some((w) => /^(?:user|session|currentUser|getSession)$/i.test(w));
-    const is = onSuper && base ? base.is : always ? 'other' : who && !secret ? 'caller' : 'other';
+    const refuses = bodies.some((b) => b.ctx.tokens.slice(b.range[0], b.range[1] + 1).some((t) => isName(t, 'throw'))) || !always;
+    // Who is calling: a session, or a token that is verified. The secret it is
+    // verified with is no sign that the guard asks for a shared key instead.
+    const person = said.some((w) => /^(?:session|currentUser|getSession|isAuthenticated|authenticate|passport)$/i.test(w) || /jwt|session|verify_?(?:async|token|access|id_?token)|(?:decode|validate|check|get)\w*(?:user|token)/i.test(w))
+      || bodies.some((b) => { const all = b.ctx.tokens.slice(b.range[0], b.range[1] + 1); return all.some((t, k) => isPunct(t, '!') && this.nameAt({ tokens: all }, k + 1).some((w) => /^(?:user|cookies?|payload)$/i.test(w))); });
+    // Asks for proof of something else than who it is: a person at a screen, a form of our own.
+    const other = said.some((w) => /captcha|turnstile|csrf|xsrf/i.test(w));
+    const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
+    const key = said.some((w) => /secret|api_?-?key|shared_?key|_token$|token$|timingSafeEqual/i.test(w));
+    const limits = said.some((w) => /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(w));
+    const is = onSuper && base ? base.is : !refuses || this.letsNobodyBy(ctx, can.body) ? 'other' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
     return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked };
+  }
+
+  // const token = req.cookies.token; if (!token) return true: whoever sends
+  // nothing goes by, and only a wrong token is refused.
+  letsNobodyBy(ctx, [a, b]) {
+    const { tokens } = ctx;
+    for (let i = a; i < b; i++) {
+      if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(') || !isPunct(tokens[i + 2], '!') || tokens[i + 3]?.type !== 'name') continue;
+      const shut = closing(tokens, i + 1);
+      const k = isPunct(tokens[shut + 1], '{') ? shut + 2 : shut + 1;
+      if (!isName(tokens[k], 'return') || !isName(tokens[k + 1], 'true')) continue;
+      const held = tokens[i + 3].value;
+      const at = held === 'this' ? -1 : tokens.findIndex((t, q) => q > a && q < i && isName(t, held) && isName(tokens[q - 1], ['const', 'let', 'var']));
+      if (at < 0) continue;
+      let end = at;
+      while (end < i && !isPunct(tokens[end], ';')) end++;
+      if (tokens.slice(at, end).some((t) => isName(t, ['cookies', 'headers', 'authorization', 'session', 'signedCookies']))) return true;
+    }
+    return false;
   }
 
   // The marks a guard looks for on a route: if (isPublic) return true lets
@@ -515,7 +543,7 @@ class Nest {
                 const behind = before.filter((r) => !r.not.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q))) && (r.classes.includes(id) || r.on.some((x) => (!x.method || x.method === 'ALL' || x.method === row.method) && [plain, path].some((q) => matches(x.path, q)))));
                 const signedIn = behind.some((r) => !r.unread) || stands.some((g) => g.is === 'caller');
                 const unsure = signedIn ? [] : [...stands.filter((g) => g.is === 'unknown').map((g) => g.name), ...behind.map((r) => r.unread)];
-                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}) });
+                routes.set(`${file}:${line}:${row.method} ${path}`, { ...row, path, signedIn, own: stands.length, ...(unsure.length ? { unsure } : {}), ...(signedIn ? {} : stands.some((g) => g.is === 'key') ? { behind: 'key' } : unsure.length ? { behind: 'unread' } : {}) });
               }
             }
           }
@@ -551,3 +579,4 @@ export function nestOf(root) {
   if (!kept.has(scan)) kept.set(scan, new Nest(root));
   return kept.get(scan).root === root ? kept.get(scan).all : new Nest(root).all;
 }
+export const nestInside = (root) => new Nest(root);

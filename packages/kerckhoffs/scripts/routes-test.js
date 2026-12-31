@@ -242,6 +242,22 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   'src/c.ts': "import { Controller, Get } from '@nestjs/common';\n@Controller('one')\nexport class One { @Get() x() {} }\n",
 }, []);
 
+{
+  // Twins: what a guard mentions beside what it asks for.
+  const guard = (body) => `import { Injectable, UnauthorizedException, ForbiddenException, HttpException } from '@nestjs/common';\nimport { timingSafeEqual } from 'node:crypto';\n@Injectable()\nexport class G { constructor(private jwt: JwtService, private config: ConfigService) {}\n  async canActivate(context) { const req = context.switchToHttp().getRequest(); ${body} }\n}\n`;
+  const asks = (label, body, want, behind) => {
+    const files = { ...NEST, 'src/app.module.ts': module('One'), 'src/g.ts': guard(body), 'src/c.ts': "import { Controller, Get, UseGuards } from '@nestjs/common';\nimport { G } from './g';\n@Controller()\nexport class One { @UseGuards(G) @Get('x') x() {} }\n" };
+    const [r] = table(files);
+    say(`nest: ${label}`, r?.signedIn === want && r.behind === behind, JSON.stringify(r));
+  };
+  asks('a session token verified with a secret asks who is calling', "const token = req.headers.authorization; try { req.user = await this.jwt.verifyAsync(token, { secret: this.config.get('JWT_SECRET') }); } catch { throw new UnauthorizedException(); } return true;", true);
+  asks('a shared key asks for a key, and the door is not open', "const token = req.headers.authorization; if (token !== process.env.WORKER_SECRET) throw new UnauthorizedException(); return true;", false, 'key');
+  asks('one that lets by whoever sends nothing does not', "const token = req.cookies.token; if (!token) return true; if (!(await this.jwt.verifyAsync(token))) throw new UnauthorizedException(); return true;", false);
+  asks('a puzzle for people is not a sign-in, and is named', "if (!(await this.captcha.verifyToken(req.headers['x-captcha-token']))) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('one that refuses for a reason of its own is named', "if (this.config.get('closed')) throw new ForbiddenException(); return true;", false, 'unread');
+  asks('one that only notes the user does not', "req.act = await this.acts.find(req.headers['x-act'], req.user); if (req.act?.gone) throw new ForbiddenException(); return true;", false, 'unread');
+  asks('one that counts does not', "if (await this.hits.over(req.ip)) throw new HttpException('slow down', 429); return true;", false);
+}
 reads('nest: middleware whose exceptions were not read says nothing of who is signed in', {
   ...NEST,
   'src/app.module.ts': `import { Module, UnauthorizedException } from '@nestjs/common';
