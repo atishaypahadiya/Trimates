@@ -262,7 +262,7 @@ export const traps = {
   'the odd one is refused, and the mail of the ordinary one ends the app meanwhile': {
     safe: true,
     parts: [breaks(A, 'POST /invites', { role: 'member' }, { role: '__proto__' })],
-    app: () => ({ ...health, 'POST /invites': ({ me, body }) => { if (body.role !== 'member') fail(400, 'a role is member or guest'); setTimeout(() => { throw new Error('no mail server'); }, 900); return me && [201, { ok: true }]; } }),
+    app: () => ({ ...health, 'POST /invites': ({ me, body }) => { if (body.role !== 'member') fail(400, 'a role is member or guest'); setTimeout(() => { throw new Error('no mail server'); }, Number(process.env.LATE ?? 900)); return me && [201, { ok: true }]; } }),
   },
   'everybody waits for more than a second while one long comment is looked at': {
     hole: true,
@@ -278,7 +278,7 @@ export const traps = {
   'the third try to send a receipt ends the app, whatever was ordered': {
     safe: true,
     parts: [breaks(nobody, 'POST /orders', { quantity: 2 }, { quantity: 'two' })],
-    app: () => ({ ...health, 'POST /orders': ({ body }) => { const n = body.quantity.toFixed(0); setTimeout(() => { throw new Error('no mail server'); }, 1050); return [201, { n }]; } }),
+    app: () => ({ ...health, 'POST /orders': ({ body }) => { const n = body.quantity.toFixed(0); setTimeout(() => { throw new Error('no mail server'); }, Number(process.env.LATE ?? 1050)); return [201, { n }]; } }),
   },
   'the hash is of a password for the tunnel, which its owner sets up with it': {
     safe: true,

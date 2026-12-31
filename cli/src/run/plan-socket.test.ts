@@ -77,18 +77,28 @@ async function app(a: App) {
     a.first?.(p);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as { port: number };
   open.push(server);
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, server };
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, seen, server, again };
+  // Stopped with every socket, and started on the port it had.
+  async function again() {
+    const down = new Promise<void>((done) => (server.listening ? server.close(() => done()) : done()));
+    server.closeAllConnections();
+    for (const p of peers) p.wire.destroy();
+    await down;
+    await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+    return { state: 'up' };
+  }
 }
 
 const FAST = { openMs: 400, ackMs: 300, settleMs: 40, hearMs: 200 };
 const person = (n: string) => ({ is: { email: `${n}@example.test`, user: n, phone: '+15555550123', name: n, password: `Pw-${n}-123456` }, session: { bearer: n } });
 const ROUTES = ['POST /rooms', 'POST /notes', 'GET /notes', 'POST /login', 'POST /logout'];
 async function tried(a: App, part: object, people: object = {}, more: object[] = [], downMs = 150) {
-  const { url, seen } = await app(a);
+  const { url, seen, again } = await app(a);
   const plan = { id: 't', claim: 'c', parts: [part, ...more] };
   expect(checkPlan(plan, ROUTES)).toBeUndefined();
-  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, sockets: FAST })))[0].parts;
+  const parts = (await runPlans([plan], copyOf({ url, people: { A: person('A'), B: person('B'), owner: person('owner'), ...people }, watchMs: 150, downMs, procs: () => ['1:1'], second: '127.0.0.1', apart: () => true, restart: again, sockets: FAST })))[0].parts;
   return { ...parts[0], parts, seen };
 }
 
@@ -333,12 +343,12 @@ describe('an odd message', () => {
   const breaks = (ack = true) => ({ kind: 'breaks', steps: [sock('s', 'A'), sock('theirs', 'B'), says('plain', ['x'], ack), says('odd', [{ a: 1 }], ack), other, still], ask: { plain: 'plain', odd: 'odd', still: 'still', other: 'other' } });
   const takes = (odd: (p: Peer, ack: (...a: unknown[]) => void, server: Server) => void, plain: unknown = { ok: true }): App => ({ on: (p, _e, args, ack, { server }) => (typeof args[0] === 'string' ? ack(plain) : odd(p, ack, server)) });
   const dies = takes((p, _a, server) => { server.close(); server.closeAllConnections(); for (const w of [p]) w.wire.destroy(); });
-  it('is proof when it ends the app, answered or not', async () => {
+  it('is proof when it ends the app, answered or not', { timeout: 30_000 }, async () => {
     expect(await tried(dies, breaks())).toMatchObject({ state: 'held', facts: { down: true } });
     expect(await tried(dies, breaks(false))).toMatchObject({ state: 'held', facts: { down: true } });
   });
 
-  it('is proof where something starts the app again only when it ends it twice', async () => {
+  it('is proof where something starts the app again only when it ends it twice', { timeout: 30_000 }, async () => {
     const back = (times: number): App => { let n = 0; return takes((_p, _a, server) => { if (++n > times) return; const { port } = server.address() as { port: number }; server.close(() => setTimeout(() => server.listen(port, '127.0.0.1'), 150)); server.closeAllConnections(); for (const w of wires) w.destroy(); }); };
     const wires = new Set<Duplex>();
     const seen = (a: App): App => ({ ...a, enter: (p) => void wires.add(p.wire) });

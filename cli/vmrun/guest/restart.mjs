@@ -145,7 +145,8 @@ export const JUDGE = {
 // What root starts the app with for one part; undefined for anything its own plans do not say.
 export function turnedFor(recipe, ask) {
   const part = recipe.plans.plans.find((p) => p.id === ask?.plan)?.parts?.[ask.part];
-  if (!part || !isRestart(part)) return undefined;
+  // Whether one request ends the app is told by starting it anew, as it was and in no other way.
+  if (!part || !(isRestart(part) || (part.kind === 'breaks' && ask.as === 'was'))) return undefined;
   const env = { ...recipe.env };
   if (ask.as === 'was') return { env };
   const [name, value] = Object.entries(part.with ?? {})[0] ?? [];
