@@ -53,7 +53,7 @@ import { findKeys, findKeysWindowed, keyPhrase, rotation, issuerOf } from '../li
 import { resolver } from '../lib/issuers.js';
 import { open, parseCommit, parseTree, tagTarget, MAX_OBJECT } from '../lib/gitobjects.js';
 import { excluded, readScope } from '../lib/scope.js';
-import { decode } from '../lib/isolate.js';
+import { decode, stopped } from '../lib/isolate.js';
 import { TEXT, NAMED, TESTY } from './secret-in-repo.js';
 import { doubtOfKey } from '../lib/made-up.js';
 import { aside } from '../lib/quiet.js';
@@ -230,6 +230,7 @@ export function run(root) {
     const hits = new Map();
     let files = 0;
     const large = [];
+    let binary = 0;
     for (let i = versions.length - 1; i >= 0; i--) {
       const v = versions[i];
       const budget = isLockfile(v.path) ? 'lockfiles' : 'other';
@@ -241,8 +242,9 @@ export function run(root) {
       if (!blob.data) { if (blob.size === null) oversized++; else large.push(`${v.path} (${v.commit.slice(0, 12)}, ${(blob.size / 1024 / 1024).toFixed(1)} MB)`); continue; }
       used[budget] += blob.data.length;
       if (used[budget] > BUDGETS[budget]) { cut[budget] = v; notRead[budget]++; continue; }
+      let text;
+      try { text = decode(blob.data); } catch (e) { binary++; const gap = []; stopped(gap, v.path, e); for (const g of gap) if (!gaps.includes(g)) gaps.push(g); continue; }
       files++;
-      const text = decode(blob.data);
       for (const found of findKeysWindowed(text)) {
         const k = { ...found, key: resolve(found.key, { file: v.path, text }) };
         if (k.key.public || current.has(k.value)) continue;
@@ -262,7 +264,7 @@ export function run(root) {
     // "Not pushed" leads to the weaker step (rewrite, not rotate), so it is
     // said only when every version was read: a version left unread may be
     // the pushed copy of the same key.
-    const whole = !tooMany && !missingParent && !missingObjects && !oversized && !large.length && !before.size && !cut.lockfiles && !cut.other && !repo.missing.length;
+    const whole = !tooMany && !missingParent && !missingObjects && !oversized && !large.length && !binary && !before.size && !cut.lockfiles && !cut.other && !repo.missing.length;
     const counts = {};
     for (const { k, v, pushed: out, why } of [...hits.values()].sort((a, b) => a.index - b.index || a.k.index - b.k.index)) {
       const tag = `${k.key.issuer}-${k.key.kind}`;

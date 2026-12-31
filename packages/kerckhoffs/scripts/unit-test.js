@@ -1970,6 +1970,20 @@ const fileOf = (f) => f.where.locations[0].file;
   }
 }
 
+{
+  const { repo, commit } = gitRepo('history-binary');
+  const film = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7 + (i >> 3)) % 256));
+  commit({ 'server.js': `export const k = '${key5('old')}';\n` }, 'a key');
+  commit({ 'server.js': 'export const k = process.env.K;\n', 'intro.ts': film }, 'a film named like code');
+  commit({ 'intro.ts': 'export {};\n' }, 'the film out');
+  const r = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a binary version is skipped by name, and the key in the versions beside it is found', r.status === 'complete' && r.findings.map(fileOf).join() === 'server.js' && JSON.stringify(r).includes('intro.ts: skipped, a binary file'), r.reason);
+  commit({ '.env.production': film.subarray(7) }, 'an environment file nobody can read');
+  const env = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a binary version of an environment file is a gap', env.status === 'partial' && env.reason.includes('.env.production: not read, a binary file') && env.findings.length === 1, env.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
 // Pushed or not: a key only in commits no remote branch reaches is to be
 // taken out before pushing; one a remote branch reaches, or in a clone with
 // no remote branch, is to be rotated.
