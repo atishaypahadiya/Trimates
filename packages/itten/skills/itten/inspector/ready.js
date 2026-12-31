@@ -207,3 +207,18 @@ export function headRow({ code }, classes, heads) {
   if (!code.uses(/^(max-)?lg:/)) return none('the app names no width from which there is room');
   return together([{ edit: tokenEdit(at.spot, 'flex-wrap', 'flex-wrap lg:flex-nowrap') }]);
 }
+
+// ------------------------------------------------ two fields in a row, level
+export function level({ code, classIn, setters }, steps, rows) {
+  return together(steps.map((o) => {
+    if (rows.some((r) => r.classes === o.classes && !r.alone)) return none('something else in the row stands on the same line');
+    if (rows.some((r) => r.classes === o.classes && !r.tops)) return none('the fields do not start at one height in their own cells');
+    const w = o.why, start = { end: 'start', 'flex-end': 'flex-start' };
+    if (!w?.selector || w.important) return none('no line of yours sets how the row lines up');
+    const rule = code.rule(w.selector, setters('align-items'));
+    if (rule) return start[rule.decl.value] ? { edit: valueEdit(rule.decl, start[rule.decl.value]) } : none('no line of yours sets how the row lines up');
+    const at = classIn(w.selector) === 'items-end' ? code.classes(o.classes, 'items-end', o.page) : null;
+    if (!at) return none('no line of yours sets how the row lines up');
+    return written(code, at) > 1 ? none(manyTimes(written(code, at))) : { edit: tokenEdit(at.spot, 'items-end', 'items-start') };
+  }));
+}

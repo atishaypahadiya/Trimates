@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -337,7 +337,7 @@ export function judge(pages, code = null) {
     const m = mainCause(steps, 'align-items', (o) => o.why);
     say('row-offset', 70, { head: `${called(steps[0].names[0], 'One field')} and ${called(steps[0].names[1], 'the next')} share a row but not a line.`, count: steps.length, pages: pagesOf(steps), elements: elements(steps), cause: m.cause,
       message: `Two fields side by side stand ${and([...new Set(steps.map((o) => o.by))].slice(0, 3).map(String))} px apart in height, in ${plural(steps.length, 'row')} ${where(steps)}: ${quoted(steps[0].names, 2)}. What stands above or under one of them pushes it off the line.`,
-      change: /end|center/.test(steps[0].align) ? 'Line the row up at the top, and let the hint hang under its field.' : 'Give both the same number of lines above the field.' });
+      change: /end|center/.test(steps[0].align) ? 'Line the row up at the top, and let the hint hang under its field.' : 'Give both the same number of lines above the field.', fix: code && level(tools, steps, all('offsets')) });
   }
 
   // --- wide buttons: words at the edge here, in the middle there
