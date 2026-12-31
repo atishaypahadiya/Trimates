@@ -9,6 +9,8 @@ export function copyWith(argv: [string, ...string[]], text: string, env: NodeJS.
     child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
     child.on('error', reject);
     child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(stderr.trim() || `${argv[0]} stopped with code ${code}`))));
+    // A command that stops early breaks this pipe; its exit code and its own words say why.
+    child.stdin.on('error', () => {});
     child.stdin.end(text);
   });
 }
