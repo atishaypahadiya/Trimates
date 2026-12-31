@@ -53,6 +53,31 @@ const read = { id: 'own', by: 'A', send: 'GET /things/{thing}' };
 const list = { id: 'list', by: 'B', send: 'GET /things' };
 const reaches = (send: string, json?: object, line = true) => ({ kind: 'reaches', steps: [made, read, { id: 'other', by: 'B', send, ...(json ? { json } : {}) }, ...(line ? [list] : [])], ask: { own: 'own', other: 'other', ...(line ? { line: 'list' } : {}) } });
 
+describe('a text in an answer', () => {
+  const turned: Route = ['POST', /^\/login$/, (c) => c.say(c.b.email === 'often' ? 429 : 401, { error: 'User not Found', of: c.b.email })];
+  const asks = (ask: object, email = 'x-{mark}') => ({ kind: 'shows', steps: [{ id: 'x', by: 'nobody', send: 'POST /login', json: { email } }], ask: { step: 'x', ...ask } });
+  it('is looked for in the answer that the plan names', async () => {
+    expect(await tried([turned], NAMES, asks({ status: 401, has: 'user not found' }))).toMatchObject({ state: 'seen' });
+    expect(await tried([turned], NAMES, asks({ status: 401, has: '"of":"x-{mark}"' }))).toMatchObject({ state: 'seen' });
+    expect(await tried([turned], NAMES, asks({ status: 401, lacks: 'user not found' }))).toMatchObject({ state: 'refuted' });
+    expect(await tried([turned], NAMES, asks({ status: 500, has: 'user not found' }))).toMatchObject({ state: 'none' });
+    expect(await tried([turned], NAMES, asks({ has: 'user not found' }))).toMatchObject({ state: 'none' });
+  });
+  it('and a limit can be what is asked about', async () => {
+    expect(await tried([turned], NAMES, asks({ status: 429 }, 'often'))).toMatchObject({ state: 'seen' });
+    expect(await tried([turned], NAMES, asks({ status: 401 }, 'often'))).toMatchObject({ state: 'none' });
+  });
+  it('may be one character of a header', () => {
+    expect(checkPlan({ id: 't', claim: 'c', parts: [asks({ header: 'access-control-allow-origin', has: '*' })] }, NAMES)).toBeUndefined();
+    expect(checkPlan({ id: 't', claim: 'c', parts: [asks({ has: '*' })] }, NAMES)).toMatch(/2 to 200/);
+  });
+  it('is none where somebody signs in with a word nothing fills in', () => {
+    const plan = (password: string) => ({ id: 't', claim: 'c', people: { owner: { send: 'POST /login', json: { email: 'root', password } } }, parts: [asks({ status: 401 })] });
+    expect(checkPlan(plan('{owner.password}'), NAMES)).toMatch(/holds \{owner\.password\}, which nothing fills in/);
+    expect(checkPlan(plan('{setting:ADMIN_PASSWORD}'), NAMES)).toBeUndefined();
+  });
+});
+
 describe('is no proof', () => {
   it('that a member opens a post their feed leaves out', async () => {
     const s = store();

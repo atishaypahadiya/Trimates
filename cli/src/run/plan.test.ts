@@ -73,6 +73,11 @@ describe('what the copy showed of a claim', () => {
     expect(await read(some, HELD)).toMatchObject({ state: 'seen', parts: [{ state: 'held' }] });
   });
 
+  it('does not go because one answer lacks one thing', async () => {
+    const shows: Plan = { id: 'c7', claim: 'x', parts: [{ kind: 'shows', steps: [{ id: 'list', by: 'B', send: 'GET /notes' }], ask: { step: 'list', header: 'x-powered-by', has: 'express' } }] };
+    expect(await read(shows, { state: 'refuted', facts: { status: 200 } })).toMatchObject({ state: 'none', parts: [{ state: 'refuted' }] });
+  });
+
   it('is no answer when the VM said nothing, or something else', async () => {
     for (const text of [undefined, 'null', '{', '[]', vm('other', HELD), vm('c7', { state: 'proved' })]) {
       expect((await readPlans(text, { plans: [READS], routes: ROUTES, held: free, files: files({}), say: (s) => s }))[0]).toMatchObject({ state: 'none', parts: [{ kind: 'stopped' }] });
