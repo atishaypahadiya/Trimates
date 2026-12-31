@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkAt, checksIn, keyPairsIn } from './env-check.js';
+import { checkAt, checksIn, decodedIn, keyPairsIn } from './env-check.js';
 
 const by = (file: string, text: string) => Object.fromEntries(checksIn(file, text).map(({ name, line: _l, ...c }) => [name, c]));
 
@@ -78,5 +78,46 @@ export class Env { @IsString() @MinLength(36) KEY!: string; @IsUrl() SITE!: stri
     expect(Object.fromEntries(keyPairsIn(text))).toEqual({ PUB: 'rsa-public-base64', SIGN: 'rsa-private-base64' });
     expect(keyPairsIn(text.replace('RS256', 'HS256')).size).toBe(0);
     expect(keyPairsIn("{ public: env.PUB, algorithm: 'ES256' }").size).toBe(0);
+  });
+
+  it('reads how long a key must be, and how it is written, from the code that decodes it', () => {
+    const forms = (text: string) => Object.fromEntries(decodedIn('k.ts', text));
+    // Through a function of its own, as plainspace has it: the name of the setting is nowhere near the check.
+    expect(forms(`const KEY_BYTES = 32;
+function decode(name: string, raw: string): Buffer {
+  const buf = Buffer.from(raw, 'base64');
+  if (buf.length !== KEY_BYTES) throw new Error(\`\${name} is no key\`);
+  return buf;
+}
+function load() {
+  const a = process.env.MAIL_KEY;
+  const { INDEX_KEY: b } = process.env;
+  return [decode('MAIL_KEY', a), decode('INDEX_KEY', b!)];
+}`)).toEqual({ MAIL_KEY: 'base64:32', INDEX_KEY: 'base64:32' });
+    expect(forms("const check = (raw) => { if (Buffer.from(raw, 'hex').length !== 16) throw 1; };\ncheck(process.env['A_KEY'] ?? '');")).toEqual({ A_KEY: 'hex:16' });
+    expect(forms("const key = Buffer.from(env.B_KEY.trim(), 'base64url');\nif (key.byteLength != 24) throw 1;")).toEqual({ B_KEY: 'base64:24' });
+  });
+
+  it('takes no length from another buffer, one compared with nothing plain, or a value written two ways', () => {
+    const size = (text: string) => decodedIn('k.ts', text).size;
+    expect(size("function a() { const b = Buffer.from(process.env.A_KEY, 'hex'); return b; }\nfunction c(b) { return b.length === 32; }")).toBe(0);
+    expect(size("const b = Buffer.from(process.env.A_KEY, 'hex'); if (b.length !== other.length) throw 1;")).toBe(0);
+    expect(size("const b = Buffer.from(process.env.A_KEY, 'hex'); if (b.length === 0) throw 1;")).toBe(0);
+    expect(size("const b = Buffer.from(process.env.A_KEY, 'utf8'); if (b.length !== 32) throw 1;")).toBe(0);
+    expect(size("const h = Buffer.from(process.env.A_KEY, 'hex'); if (h.length !== 32) { const b = Buffer.from(process.env.A_KEY, 'base64'); if (b.length !== 32) throw 1; }")).toBe(0);
+    expect(size('const b = Buffer.from(')).toBe(0);
+  });
+
+  it('reads code whose functions call each other in time', () => {
+    const calls = Array.from({ length: 3000 }, () => 'f(raw);').join('\n');
+    const from = performance.now();
+    decodedIn('k.ts', `function f(raw) { ${calls}\n${'if (Buffer.from(raw, "hex").length !== 32) throw 1;\n'.repeat(1000)} }`);
+    expect(performance.now() - from).toBeLessThan(3000);
+  });
+
+  it('knows the two keys web push is given for a pair, and neither when only one is a setting', () => {
+    const text = "const { PUSH_PUBLIC, PUSH_PRIVATE } = process.env;\nwebpush.setVapidDetails('mailto:a@b.c', PUSH_PUBLIC, PUSH_PRIVATE);";
+    expect(Object.fromEntries(decodedIn('p.ts', text))).toEqual({ PUSH_PUBLIC: 'vapid-public', PUSH_PRIVATE: 'vapid-private' });
+    expect(decodedIn('p.ts', text.replace(', PUSH_PRIVATE)', ', keys.own)')).size).toBe(0);
   });
 });

@@ -992,6 +992,16 @@ describe('the settings an app checks before it starts', () => {
     expect(byName(found.apps.find((a) => a.dir === 'apps/api')!)).toEqual({ PUB: 'rsa-public-base64', SIGN: 'rsa-private-base64', STORE_KEY: 'text:32:store_' });
   });
 
+  it('gives a key the form the code decodes, one it can go without only by the way, and never half of a pair', () => {
+    const app = only(findApps(repo({
+      'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { express: '1' } }),
+      '.env.example': 'APP_KEY=\nPUSH_PRIVATE_KEY=\n',
+      'a.js': "const key = Buffer.from(process.env.APP_KEY, 'hex');\nif (key.length !== 32) throw new Error('bad');\nif (process.env.MAIL_KEY) {\n  const mail = Buffer.from(process.env.MAIL_KEY, 'base64');\n  if (mail.length !== 32) throw new Error('bad');\n}\nconst pub = process.env.PUSH_PUBLIC_KEY ?? null;\nwebpush.setVapidDetails('mailto:a@b.c', pub, process.env.PUSH_PRIVATE_KEY);\napp.listen(1);\n",
+    }), '', {}));
+    expect(byName(app)).toEqual({ APP_KEY: 'hex:32', PUSH_PRIVATE_KEY: 'vapid-private', PUSH_PUBLIC_KEY: 'vapid-public' });
+    expect(recipeOf(app)).toMatchObject({ spare: ['MAIL_KEY'], spareShapes: { MAIL_KEY: 'base64:32' } });
+  });
+
   it('gives Prisma the address of the VM’s own database, though the code has a default for it', () => {
     const app = only(findApps(repo({
       'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies: { ...ZOD, '@prisma/client': '6' } }),

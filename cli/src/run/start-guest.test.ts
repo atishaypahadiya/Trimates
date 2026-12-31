@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { createECDH, createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
@@ -147,6 +147,29 @@ describe('the values made for a run', () => {
       const pub = createPublicKey(createPrivateKey(m.PRIV)).export({ type: 'spki', format: 'pem' });
       expect(Buffer.from(m.PUB, 'base64').toString()).toBe(pub);
     }
+  });
+});
+
+describe('the keys web push takes, and a secret the code may go without', () => {
+  it('are the two halves of one key, each in the raw form that library checks', () => {
+    const pub = Buffer.from(shaped('vapid-public')!, 'base64url');
+    const priv = Buffer.from(shaped('vapid-private')!, 'base64url');
+    expect([pub.length, priv.length]).toEqual([65, 32]);
+    expect(shaped('vapid-public')).toMatch(/^[A-Za-z0-9_-]+$/);
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(priv);
+    expect(ecdh.getPublicKey()).toEqual(pub);
+  });
+
+  it('is given in the form the code decodes only once the app has stopped without it', () => {
+    const recipe = { spare: ['MAIL_KEY'], spareShapes: { MAIL_KEY: 'base64:32' } };
+    expect(madeFor(recipe)).toEqual({});
+    const seen = { reshaped: new Set(), spared: false };
+    const more = moreFor('it stopped', recipe, {}, seen);
+    expect(Buffer.from(more.MAIL_KEY, 'base64')).toHaveLength(32);
+    // Refused all the same, for another reason: the same form again would be no other try.
+    expect(moreFor('MAIL_KEY must decode to exactly 32 bytes', recipe, more, seen)).toEqual({});
+    expect(Buffer.from(moreFor('MAIL_KEY is required', recipe, {}, seen).MAIL_KEY, 'base64')).toHaveLength(32);
   });
 });
 

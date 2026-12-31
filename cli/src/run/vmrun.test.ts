@@ -130,6 +130,7 @@ describe("the proving VM's settings", () => {
     expect(check).toContain('(test("\\u0000") | not)');
     expect(check).toContain('test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")');
     // A shape is one of the forms start.mjs makes, never a value.
+    expect(check).toContain('and (.shapes | forms) and (.spareShapes | forms)');
     expect(check).toContain(`test("${SHAPE.source.replaceAll('(?:', '(').replaceAll('\\d', '[0-9]')}")`);
   });
 

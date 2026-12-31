@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { type CommitFiles, commitFiles } from './commit-files.js';
 import { dockerPlaces, follow, type Followed, fits } from './dockerfile.js';
-import { type Checked, checksIn, keyPairsIn } from './env-check.js';
+import { type Checked, checksIn, decodedIn, keyPairsIn } from './env-check.js';
 import { choiceIn, exampleShapes, type Shape } from './env-shape.js';
 import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
@@ -37,6 +37,7 @@ export type FoundApp = {
   envFiles?: string[];
   // Secrets the code calls optional, so left unset, which the VM makes up only when the app stops without them.
   spare?: string[];
+  spareShapes?: Record<string, Shape>;
   start: string;
   // What start runs, when it names a script: shown beside it, so a script's command is never hidden behind npm start.
   runs?: string;
@@ -1232,11 +1233,13 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     repo.load(shared);
     const checked = new Map<string, Checked & { file: string }>();
     const pairs = new Map<string, Shape>();
+    const decoded = new Map<string, Shape>();
     for (const file of [...sources, ...shared]) {
       const text = repo.read(file);
       if (text === undefined || text.length > MAX_SOURCE_BYTES) continue;
       for (const c of checksIn(file, text)) if (!checked.has(c.name)) checked.set(c.name, { ...c, file });
       if (/\benv\./.test(text)) for (const [n, shape] of keyPairsIn(text)) pairs.set(n, shape);
+      for (const [n, shape] of decodedIn(file, text)) if (!decoded.has(n)) decoded.set(n, shape);
     }
     for (const c of checked.values()) if (c.optional) code.tested.add(c.name);
     const above = examplesAbove(dir);
@@ -1246,6 +1249,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const chosen = new Set<string>();
     // An address the code writes a database's name after itself: with one in it already, the driver refuses the two.
     const bare = (name: string) => sources.some((f) => new RegExp(`process\\.env\\.${name}!?(?:\\}/|\\s*\\+\\s*['"\`]/)[^/]`).test(repo.read(f) ?? ''));
+    const formOf = (n: string) => pairs.get(n) ?? decoded.get(n) ?? checked.get(n)?.shape ?? shapeOf(n) ?? above.find((x) => x.shapes.has(n))?.shapes.get(n);
     const put = (into: Map<string, EnvVar>, name: string, example: string | undefined, from: string) => {
       if (NOT_ENV.test(name) || into.has(name) || into.size >= MAX_NAMES) return;
       const said = example || above.find((x) => x.values.get(name))?.values.get(name);
@@ -1255,7 +1259,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       if (own) return void into.set(name, v);
       // The check's word before the example's: it is what the app refuses by.
       const rule = checked.get(name);
-      const shape = pairs.get(name) ?? rule?.shape ?? shapeOf(name) ?? above.find((x) => x.shapes.has(name))?.shapes.get(name);
+      const shape = formOf(name);
       if (!shape && rule?.choice !== undefined && !SECRET.test(name)) {
         chosen.add(name);
         return void into.set(name, { ...v, value: rule.choice });
@@ -1276,6 +1280,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     for (const c of checked.values()) if (!c.optional || servedBy(c.name, services)) put(env, c.name, undefined, c.file);
     // The address of a database the VM runs is given even where the code has a fallback: that one is not there.
     for (const [n, f] of code.env) if ((!code.tested.has(n) && !optional.has(n)) || servedBy(n, services)) put(env, n, undefined, f);
+    // Half of a pair is worse than none of it: a library refuses the one without the other.
+    const push = [...decoded].filter(([, shape]) => shape.startsWith('vapid-')).map(([n]) => n);
+    if (push.some((n) => env.has(n))) for (const n of push) put(env, n, undefined, code.env.get(n) ?? 'the code');
     // A setting the code allows only a fixed list of values for: one of them, where a made-up word would fail
     // the app's own check (ducktors' STORAGE_PROVIDER).
     // Never a secret's: a value from the repository's code is no value to give a secret, even a listed one.
@@ -1304,6 +1311,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
 
     // Only what is a secret itself: a made-up word for a mode or a file's place (AUTH_MODE, SSL_KEY_PATH) stops the app.
     const spare = [...new Set([...code.tested, ...optional])].filter((n) => /^[A-Z][A-Z0-9_]{0,63}$/.test(n) && SECRET_ITSELF.test(n) && !A_COUNT.test(n) && !NOT_ENV.test(n) && !env.has(n) && !devVars.has(n)).sort().slice(0, 20);
+    const spareShapes = Object.fromEntries(spare.flatMap((n) => (formOf(n) ? [[n, formOf(n)!] as const] : [])));
 
     const viteConfigs = files.filter((f) => /^vite\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
     const nextConfigs = files.filter((f) => /^next\.config\.[cm]?[jt]s$/.test(posix.basename(f)) && dirOf(f) === dir);
@@ -1393,6 +1401,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       ...(siblings.length ? { siblings } : {}),
       ...(envFiles.length ? { envFiles } : {}),
       ...(spare.length ? { spare } : {}),
+      ...(Object.keys(spareShapes).length ? { spareShapes } : {}),
       start: started.start,
       ...(started.text !== started.start ? { runs: started.text } : {}),
       confidence: started.confidence,

@@ -6,7 +6,7 @@
 // An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
 // included: an API with no route at / is still up.
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createPrivateKey, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -277,6 +277,11 @@ export function shaped(shape) {
     const key = pairOf(half[1])[`${half[2]}Key`];
     return half[3] ? Buffer.from(key).toString('base64') : key;
   }
+  // Raw, as web push takes them: the point of the public key, and the number of the private one.
+  if (shape === 'vapid-public' || shape === 'vapid-private') {
+    const { x, y, d } = createPrivateKey(pairOf('vapid').privateKey).export({ format: 'jwk' });
+    return shape === 'vapid-private' ? d : Buffer.concat([Buffer.from([4]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]).toString('base64url');
+  }
   if (shape === 'url') return 'http://127.0.0.1:9';
   if (n >= 1 && n <= 512) return randomBytes(n).toString(shape.startsWith('hex') ? 'hex' : 'base64');
   return undefined;
@@ -494,14 +499,14 @@ async function answer(recipe) {
 export function moreFor(log, recipe, env, seen) {
   const more = {};
   const fill = (n) => {
-    const v = n in env ? undefined : placeholder(n, recipe.services ?? []);
+    const v = n in env ? undefined : shaped(recipe.spareShapes?.[n] ?? '') ?? placeholder(n, recipe.services ?? []);
     if (v !== undefined) more[n] = v;
   };
   for (const n of missingNames(log)) fill(n);
   const reshape = (n, s) => {
     const key = `${n}=${s}`;
     // The address of a database the VM runs is right as it is, whatever the app says of it.
-    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
+    if (seen.reshaped.has(key) || recipe.shapes?.[n] === s || recipe.spareShapes?.[n] === s || [PG_URL, MYSQL_URL, REDIS_URL, MONGO_URL].includes(env[n])) return;
     const v = shaped(s);
     if (v === undefined) return;
     seen.reshaped.add(key);

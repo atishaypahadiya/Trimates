@@ -96,6 +96,7 @@ export function recipeOf(a: FoundApp): AppRecipe {
     ...(a.siblings ? { siblings: a.siblings } : {}),
     ...(a.envFiles ? { envFiles: a.envFiles } : {}),
     ...(a.spare ? { spare: a.spare } : {}),
+    ...(a.spareShapes ? { spareShapes: a.spareShapes } : {}),
     start: a.start,
     egress: a.egress,
     ...(a.github ? { github: a.github } : {}),

@@ -289,6 +289,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.siblings?.length ? { siblings: r.recipe.siblings } : {}),
       ...(r.recipe.envFiles?.length ? { envFiles: r.recipe.envFiles } : {}),
       ...(r.recipe.spare?.length ? { spare: r.recipe.spare } : {}),
+      ...(r.recipe.spareShapes ? { spareShapes: r.recipe.spareShapes } : {}),
       ...(r.recipe.globals?.length ? { globals: r.recipe.globals } : {}),
       ...(r.recipe.steps?.length ? { steps: r.recipe.steps.map(({ dir, run, env }) => ({ dir, run, ...(env ? { env } : {}) })) } : {}),
       ...(r.recipe.links?.length ? { links: r.recipe.links } : {}),
