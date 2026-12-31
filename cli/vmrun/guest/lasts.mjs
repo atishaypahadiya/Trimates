@@ -131,5 +131,5 @@ export async function lasts({ part, ask, step, go, has, need, none, prepare, wor
   need(last.some((x) => x.opens), 'it opened once more after that, and then no longer');
   const left = leftOf(last.find((x) => x.opens).s, copy.now());
   const only = wide && !last.slice(0, theirs.length).some((x) => x.opens);
-  return { state: 'seen', facts: { ...facts, ms: copy.now() - began, ...(left === undefined ? {} : { left }), ...(only ? { only } : {}), ...(!change && !second.cookie ? { dropped: true } : {}) } };
+  return { state: 'seen', facts: { ...facts, shown: true, ms: copy.now() - began, ...(left === undefined ? {} : { left }), ...(only ? { only } : {}), ...(!change && !second.cookie ? { dropped: true } : {}) } };
 }
