@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { BRANCH_PROOFS, type BranchProof, checkSaid, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, USE_LINE } from './control.js';
+import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, readSaid, USE_LINE } from './control.js';
+import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
 // A branch a fix run made, and only one: merge_run never touches another. Runs before one branch held every
@@ -85,7 +86,7 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[] };
 export type RecordedFix = { rule: string; where: string; checked: Checked };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
 type Left = (typeof LEFT)[number];
@@ -110,7 +111,9 @@ export function recordBranch(trimatesHome: string, made: Made): string | undefin
 function proofIn(r: { proof?: unknown; proved?: unknown; compared?: unknown }, fixes: RecordedFix[] | undefined, compared: RecordedCompare | undefined): BranchProof | undefined {
   const said = r.proof === undefined && typeof r.proved === 'boolean' ? (r.proved ? 'proved' : 'not-reproved') : BRANCH_PROOFS.find((p) => p === r.proof);
   const unread = !fixes || (r.compared !== undefined && !compared);
-  return said === 'proved' && (unread || compared?.untested?.length || fixes!.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
+  const whole = said === 'proved' || said === 'part-read';
+  if (said === 'proved' && !unread && !compared?.untested?.length && !fixes!.some((f) => leftToCheck(f.checked)) && fixes!.some((f) => f.checked.read)) return 'part-read';
+  return whole && (unread || compared?.untested?.length || fixes!.some((f) => leftToCheck(f.checked))) ? 'to-check' : said;
 }
 function recorded(trimatesHome: string, branch: string): Made | undefined {
   const id = runOf(branch);
@@ -138,6 +141,9 @@ function fixOf(v: unknown): RecordedFix | undefined {
   if (!Array.isArray(c.routes) || !c.routes.every((r) => typeof r === 'string' && ROUTE.test(r)) || !Array.isArray(c.answers)) return undefined;
   const answers = c.answers.filter((a) => a && typeof a.route === 'string' && ROUTE.test(a.route) && Number.isInteger(a.status) && typeof a.signIn === 'boolean');
   if (answers.length !== c.answers.length) return undefined;
+  // Who read it is what keeps it from being told as proved, so a fix that names no inspector is not read at all.
+  if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
+  if (c.besides !== undefined && !(Array.isArray(c.besides) && c.besides.every(isBeside))) return undefined;
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && SHOWN.test(x)).slice(0, 40) : []);
   // A check that does not read back is still a check: the fix would otherwise read as fully proved.
@@ -149,7 +155,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
   const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
-  return { rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) } };
+  return { rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -194,11 +200,15 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
   const c = state.compared;
   if (!state.checked) lines.push('Trimates has no record of what was checked of these fixes.');
   else {
-    lines.push('Each fix was checked in a fresh copy of the app after the change:');
-    for (const f of state.checked) {
+    const proved = state.checked.filter((f) => !f.checked.read);
+    if (proved.length) lines.push('Each fix was checked in a fresh copy of the app after the change:');
+    for (const f of proved) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
       lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
     }
+    const read = state.checked.filter((f) => f.checked.read);
+    if (read.length) lines.push('These problems were found by reading the code, and nobody has seen them on a running app. What was checked after the change:');
+    for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${readSaid(f.checked.read!)}.${stillToCheck(f.checked)}`);
     lines.push(c ? comparedText(c) : 'Trimates has no record of which other routes still answered as before after the fixes.');
     if (c?.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
     if (c?.pages) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
@@ -206,6 +216,7 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     for (const f of state.checked.filter((x) => x.rule === 'cors-origin')) lines.push(`Trimates doesn't know which other sites should be able to read ${f.checked.routes.join(', ')}, so that was not checked.`);
     lines.push('Only these requests were checked.');
   }
+  if (state.checked?.some((f) => f.checked.read)) lines.push('The fixes for what was found by reading are not proved.');
   if (state.proof === 'not-reproved') lines.push('Each fix was checked on its own, but no VM checked the branch as a whole as it ends.');
   else if (state.proof === 'to-check') lines.push('The branch is not proved until you have checked what is named above.');
   else if (!state.proof && state.checked) lines.push('Trimates has no record of whether the branch as a whole was checked.');

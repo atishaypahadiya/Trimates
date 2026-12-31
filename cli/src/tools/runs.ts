@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { stillToCheck } from '../run/control.js';
+import { readSaid, stillToCheck } from '../run/control.js';
 import { allRecords, isLive, readRecord, type RecordFinding, RUN_ID, type RunRecord } from '../run/record.js';
 import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
@@ -196,9 +196,9 @@ function explained(rec: RunRecord, f: RecordFinding): string[] {
         : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
   const fixLines = !fix
-    ? [f.proof.state !== 'proved' ? '- Fix: not tried: only what the VM proves is sent to be fixed.' : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
+    ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'
-      ? [`- Fix: fixed${fix.checked ? `: Kerckhoffs ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
+      ? [`- Fix: fixed${fix.checked?.read ? `: found by reading and not proved; ${readSaid(fix.checked.read)}. The app answered as before` : fix.checked ? `: Kerckhoffs ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
       : fix.attempts
         ? [
             `- Fix: still open after ${fix.attempts} ${fix.attempts === 1 ? 'attempt' : 'attempts'}. Why each did not hold, in Trimates' words (they can quote what the VM reported):`,

@@ -131,6 +131,16 @@ describe('show_fix', () => {
 });
 
 describe('explain_finding', () => {
+  it('says of what was found by reading what was checked after its fix, and never that it was proved', async () => {
+    const { ctx, trimatesHome, record } = setup();
+    const read = { inspector: 'erlang' as const, rule: 'no-timeout', severity: 'medium' as const, file: 'api/pay.js', line: 1, message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' } };
+    writeRecord(trimatesHome, record({ findings: [{ ...read, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], read: 'erlang' } } }, { ...read, line: 9 }] }), {});
+    const fixed = (await call(ctx, 'explain_finding', { file: 'api/pay.js:1' })).forModel;
+    expect(fixed).toContain('- Fix: fixed: found by reading and not proved; Erlang no longer reports it, and no inspector that reads the code reports anything new. The app answered as before.');
+    expect(fixed).not.toContain('ran the check');
+    expect((await call(ctx, 'explain_finding', { file: 'api/pay.js:9' })).forModel).toContain('- Fix: not tried: what is only found by reading is tried when the inspector brings the edits for it.');
+  });
+
   it("says why one is open from the record: its proof, where the VM saw it and each attempt's reason, saying where each came from", async () => {
     const { ctx } = setup();
     const { outcome, forModel } = await call(ctx, 'explain_finding', { run: 'last', rule: 'cors-origin' });

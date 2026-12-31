@@ -1,7 +1,7 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
 import { bySeverity } from '../inspectors/types.js';
-import { type ComparedSummary, leftToCheck, type Left, refusedSaid, unsafeSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, refusedSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -25,8 +25,9 @@ const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, hig
 
 // To check: fixed and held, but with addresses the app ships, or files, that its new policy could not be shown to
 // leave working.
-type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
+// Fixed, found by reading: nobody proved the problem, so it never stands among those that were.
+type Section = 'Fixed' | 'Fixed, found by reading' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'Fixed, found by reading', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole. test: every finding in it is in a test or fixture file.
@@ -60,7 +61,7 @@ const LEFT_SAID: Record<Left, [string, string]> = {
 function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
   // A fix beside project checks that told nothing, or whose record of what was checked was lost, is never Fixed.
-  if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
+  if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : f.fix.checked?.read ? 'Fixed, found by reading' : 'Fixed') : 'Still open';
   if (f.look === 'good-practice' && f.proof.state !== 'not-reproducible') return 'Good practice';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
@@ -75,15 +76,19 @@ function ownSaid(own: { passed: number; unchecked: string[] } | undefined, expan
   return ` The project's own checks did not all tell whether it still works: ${named.join('; ')}${more ? `; and ${more} more` : ''}.`;
 }
 
+const passSaid = (own: { passed: number } | undefined) => (own?.passed ? `; the project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it` : '');
+
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
+  const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `${INSPECTORS[f.fix.checked.read].name} no longer reports it, and the app answers as before` : undefined;
+  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
-    const own = f.fix.checked?.own?.passed ? `; the project's own ${s(f.fix.checked.own.passed, 'check')} ${f.fix.checked.own.passed === 1 ? 'passes' : 'pass'} after it` : '';
+    const own = passSaid(f.fix.checked?.own);
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}${own}`;
     return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
-  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
+  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : ''}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
     const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
@@ -101,7 +106,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
     // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
     // protects no one.
-    return `${what}${why}${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+    return `${what}${why}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open' && FROM_THE_STOP.test(f.fix.reason)) return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}, ` : ''}not checked: the run was stopped`;
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
@@ -243,8 +248,9 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
     const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
     return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
   }
-  const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
-  const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
+  const read = n('Fixed, found by reading');
+  const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : read ? `fixed ${s(read, 'problem')} found by reading the code` : undefined;
+  const rest = [verb && read && (n('Fixed') || n('Proved')) && `${read} found by reading fixed`, n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const practice = n('Good practice') ? ` · ${n('Good practice')} good practice` : '';
   const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' found no problems in the code it can read' : ' found no problems';
   if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said + practice }];
@@ -256,7 +262,7 @@ function evidenceOf(f: ProvedFinding, inspector: string): string | undefined {
   const parts: string[] = [];
   if (f.proof.state === 'proved') parts.push(f.seen?.length ? `${inspector} saw it live on ${listed(f.seen)}` : `${inspector} saw it on the running copy of the app`);
   if (f.proof.state === 'not-reproducible') parts.push(`${inspector} probed the running copy of the app and did not see it`);
-  if (f.fix?.state === 'fixed' && f.fix.checked) {
+  if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read) {
     parts.push(`after the fix it ran the check on ${listed(f.fix.checked.routes)} again and no longer saw it`);
     const signIns = f.fix.checked.answers.filter((a) => a.signIn);
     if (signIns.length) parts.push(`${listed(signIns.map((a) => `${a.route} answered ${a.status}`))} to a sign-in with a wrong password, as before`);

@@ -85,7 +85,7 @@ export const mergeRun: Tool = {
     const gh = findProgram('gh', ctx.env, [repo.root, root, ctx.cwd]);
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
     const remote = { ...state.remote, repo: state.remote.repo };
-    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} security findings`;
+    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} ${state.checked?.some((f) => f.checked.read) ? 'findings' : 'security findings'}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,

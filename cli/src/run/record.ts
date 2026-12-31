@@ -4,7 +4,7 @@ import { SEVERITIES, type Severity } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { type Baselines, type Checked, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
+import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
@@ -18,6 +18,12 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
 export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix };
+// The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, or the code read again.
+// found: whether the problem was there; answers: how the app answered ordinary requests then.
+export type Measure = { how: 'probe' | 'reading'; found: boolean; answers?: { route: string; status: number }[] };
+// One change a run made or offers: the findings it mends, and what it was declared to alter besides. held: it is in the
+// chain. after is left out when no measurement of the changed code was made.
+export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[] };
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -41,6 +47,7 @@ export type RunRecord = {
   // checks: how the project's own checks ran before any fix, and which they were, by a digest of the list.
   control?: { salt: string; left: Left[]; baselines: Baselines; checks?: { key: string; before: (CheckResult | null)[] } };
   chain?: string[];
+  changes?: RecordChange[];
   fixHead?: string;
   branch?: string;
   continues?: string;
@@ -160,7 +167,10 @@ function checkedOf(v: unknown): Checked | undefined {
   const reads = Number.isInteger(o.passed) && Array.isArray(o.unchecked) && (passed > 0 || none);
   const some = unchecked.length > 0 && unchecked.length < Math.min(MAX_CHECKS, (o.unchecked as unknown[]).length);
   const own = c.own === undefined ? undefined : { passed, unchecked: some ? [...unchecked, "part of what the project's own checks said could not be read back"] : unchecked.length || reads ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}) };
+  // Without who read it, the fix would be told as one Kerckhoffs checked.
+  if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
+  const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);
@@ -168,6 +178,36 @@ function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[]
   return { key: c.key, before: c.before.map((x) => { const r = obj(x); return typeof r.ran === 'boolean' && typeof r.passed === 'boolean' ? { ran: r.ran, passed: r.passed, timedOut: r.timedOut === true } : null; }) };
 }
 const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;
+
+function measureOf(v: unknown): Measure | undefined {
+  const m = obj(v);
+  if ((m.how !== 'probe' && m.how !== 'reading') || typeof m.found !== 'boolean') return undefined;
+  const answers = Array.isArray(m.answers) ? m.answers.slice(0, MAX_ENDPOINTS).flatMap((a) => { const x = obj(a); return typeof x.route === 'string' && KEY.test(x.route) && Number.isInteger(x.status) ? [{ route: x.route, status: x.status as number }] : []; }) : undefined;
+  return { how: m.how, found: m.found, ...(answers ? { answers } : {}) };
+}
+
+function changeOf(v: unknown): RecordChange | undefined {
+  const c = obj(v);
+  const before = measureOf(c.before);
+  const after = c.after === undefined ? undefined : measureOf(c.after);
+  const mends = Array.isArray(c.mends) ? c.mends.slice(0, MAX_FINDINGS).flatMap((m) => {
+    const x = obj(m);
+    const [rule, file] = [said(x.rule, 200), said(x.file, 500)];
+    return rule && file && typeof x.inspector === 'string' && Object.hasOwn(INSPECTORS, x.inspector) ? [{ inspector: x.inspector as Inspector, rule, file, ...(count(x.line) && x.line > 0 ? { line: x.line } : {}), ...(typeof x.app === 'string' && APP_DIR.test(x.app) ? { app: x.app } : {}) }] : [];
+  }) : [];
+  if ((c.kind !== 'fix' && c.kind !== 'offer') || typeof c.held !== 'boolean' || !mends.length || !before || (c.after !== undefined && !after)) return undefined;
+  if (c.may !== undefined && !(Array.isArray(c.may) && c.may.every(isBeside))) return undefined;
+  return {
+    kind: c.kind,
+    held: c.held,
+    mends,
+    ...(typeof c.commit === 'string' && COMMIT.test(c.commit) ? { commit: c.commit } : {}),
+    ...(typeof c.patch === 'string' && PATCH.test(c.patch) ? { patch: c.patch } : {}),
+    before,
+    ...(after ? { after } : {}),
+    ...(c.may ? { may: (c.may as Beside[]).map(({ route, part }) => ({ route, part })) } : {}),
+  };
+}
 
 function fixOf(v: unknown): RecordFix | undefined {
   const f = obj(v);
@@ -238,6 +278,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
   const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: c.baselines }));
   const left = Array.isArray(c.left) ? c.left.filter((l): l is Left => LEFT.includes(l as Left)) : undefined;
   const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines, ...(checksBefore(c.checks) ? { checks: checksBefore(c.checks)! } : {}) } : undefined;
+  const changes = Array.isArray(r.changes) ? r.changes.slice(0, MAX_FINDINGS).flatMap((x) => changeOf(x) ?? []) : undefined;
   const chain = Array.isArray(r.chain) && r.chain.every((x) => typeof x === 'string' && COMMIT.test(x)) ? (r.chain as string[]).slice(0, 100) : undefined;
   return {
     version: 1,
@@ -258,6 +299,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
     findings: r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []),
     ...(control ? { control } : {}),
     ...(chain?.length ? { chain } : {}),
+    ...(changes?.length ? { changes } : {}),
     ...(typeof r.fixHead === 'string' && COMMIT.test(r.fixHead) ? { fixHead: r.fixHead } : {}),
     ...(typeof r.branch === 'string' && /^trimates\/(?:kerckhoffs\/)?[a-z2-7]{8}$/.test(r.branch) ? { branch: r.branch } : {}),
     ...(typeof r.continues === 'string' && RUN_ID.test(r.continues) ? { continues: r.continues } : {}),
