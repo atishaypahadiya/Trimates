@@ -337,6 +337,11 @@ function stepApp({ words, cwd }: Step, ctx: Ctx, depth: number): Opinion {
     return [...pkgs].find(([, p]) => p.name === x)?.[0];
   };
   const [program, ...args] = words;
+  // The form a Dockerfile gives a command of several steps.
+  if (/^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|dash|ash)$/.test(program ?? '') && /^-[a-z]*c$/.test(args[0] ?? '')) {
+    if (args[1] === undefined || args[1].includes('$')) return { why: 'uses shell syntax Trimates does not follow' };
+    return depth >= 3 ? { why: TOO_MUCH } : startedBy(args[1], cwd, ctx, depth + 1);
+  }
   if (words.some((w) => SEVERAL.test(w))) return { why: 'starts more than one app' };
   if (program === 'yarn' && args[0] === 'workspace') {
     const app = args[1] === undefined ? undefined : byName(args[1]);

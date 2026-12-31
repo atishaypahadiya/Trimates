@@ -797,10 +797,8 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
     if (hasWrangler) return { start: tool(pm, 'wrangler dev'), confidence: 'read', from: worker.file, text: 'wrangler dev' };
   }
   const daily = scripts.start ?? scripts.dev;
-  if (daily !== undefined && developed(daily)) {
-    const live = PRODUCTION.find((n) => scripts[n] !== undefined && !developed(scripts[n]) && !DETACHED.test(scripts[n]));
-    if (live) return script(live, true);
-  }
+  const live = PRODUCTION.find((n) => scripts[n] !== undefined && !developed(scripts[n]) && !DETACHED.test(scripts[n]));
+  if (live && daily !== undefined && developed(daily)) return script(live, true);
   if (scripts.start !== undefined) return script('start', true);
   if (scripts.dev !== undefined && !(pkg && WATCH_ONLY.test(scripts.dev) && !/[&|;]/.test(scripts.dev))) return script('dev');
   if (scripts.serve !== undefined) return script('serve');
@@ -808,6 +806,7 @@ function startOf(repo: Repo, dir: string, pkg: Pkg | undefined, pm: Pm, worker: 
   if (procfile !== undefined) return oneLine(procfile) ? { start: procfile, confidence: 'read', from: 'Procfile', text: procfile } : { why: "its Procfile's web line is not one printable line of at most 300 characters" };
   const docker = dockerStart(repo.read(at(dir, 'Dockerfile')) ?? '');
   if (docker) return oneLine(docker.line) ? { start: docker.line, confidence: 'guess', from: `a guess from Dockerfile's ${docker.which}`, text: docker.line, which: docker.which } : { why: `its Dockerfile's ${docker.which} is not one printable line of at most 300 characters` };
+  if (live) return script(live, true);
   const dev = framework && (framework !== 'vite' || repo.tracked.has(at(dir, 'index.html'))) && DEV_SERVER[framework];
   if (dev && (framework !== 'nest' || (nestCli && repo.tracked.has(at(dir, 'src/main.ts'))))) return { start: tool(pm, dev), confidence: 'guess', from: `a guess from the ${framework} dependency`, text: dev };
   const main = pkg?.main && posix.normalize(pkg.main).replace(/^\.\//, '');
@@ -837,7 +836,9 @@ function handsOff(scripts: Record<string, string>): string | undefined {
     return m && scripts[m[1]!] !== undefined && !serving.includes(m[1]!) ? scripts[m[1]!]! : text;
   };
   const texts = serving.map((s) => follow(scripts[s]!));
-  if (!texts.every((t) => HANDS_OFF.test(t))) return undefined;
+  // A start that is one command of a workspace starts that one, and dev may well run it beside others.
+  const one = scripts.start !== undefined && !/[&|;]/.test(texts[0]!) && /(?:^|\s)(?:-w|--workspace|-F|--filter)[\s=]/.test(texts[0]!);
+  if (!one && !texts.every((t) => HANDS_OFF.test(t))) return undefined;
   const t = texts[0]!;
   const target = /(?:^|\s)(?:-w|--workspace|-F|--filter)[\s=]+['"]?([@\w./*-]{1,100})/.exec(t)?.[1] ?? /\b(turbo|nx|lerna)\b/.exec(t)?.[1] ?? (/(?:^|\s)(?:-r|--recursive)\b/.test(t) ? 'every workspace' : undefined);
   return `its ${serving[0]} script hands off to ${target ?? 'other folders'}`;

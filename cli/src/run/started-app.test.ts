@@ -207,6 +207,15 @@ describe('what the start command says, and which app a finding is in', () => {
     }
   });
 
+  it('reads the command a shell is given, as a Dockerfile writes it', () => {
+    const dir = repo({ ...GROSHER, 'package.json': { workspaces: ['apps/*'], scripts: { migrate: 'x' } } });
+    expect(readStart(dir, "/bin/sh -c 'npm run migrate && exec node --enable-source-maps dist/index.js'")).toEqual({ app: '' });
+    expect(readStart(dir, "bash -ec 'cd apps/web && node server.js'")).toEqual({ app: 'apps/web' });
+    expect(readStart(dir, "sh -c 'node apps/web/a.js & node apps/resolver/b.js'")).toMatchObject({ why: expect.stringContaining('more than one app') });
+    expect(readStart(dir, 'sh -c')).toMatchObject({ why: expect.any(String) });
+    expect(readStart(dir, "sh -c \"sh -c 'sh -c x'\"")).toMatchObject({ why: expect.any(String) });
+  });
+
   it('reads the app from a file the command runs, directly or through a script', () => {
     const dir = repo({ ...GROSHER, 'package.json': { workspaces: ['apps/*'], scripts: { gate: 'node apps/resolver/scripts/ollama-gate.mjs' } } });
     expect(readStart(dir, 'node apps/resolver/scripts/ollama-gate.mjs')).toEqual({ app: 'apps/resolver' });

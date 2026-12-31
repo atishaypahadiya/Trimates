@@ -458,6 +458,19 @@ describe('what Trimates will run', () => {
     expect(only(findApps(repo({ ...files, 'package.json': pkg({ scripts: { build: 'tsc', start: 'tsx src/main.ts && node dist/a.js' } }) }), '', {})).build).toBe('npm run build');
   });
 
+  it('takes a root whose start only runs a workspace for that workspace, whatever its dev does', () => {
+    const files = (start: string) => repo({
+      'package.json': pkg({ workspaces: ['apps/*'], scripts: { start, dev: 'npm run a & npm run b', a: 'x', b: 'y' } }),
+      'apps/api/package.json': pkg({ name: '@x/api', scripts: { build: 'tsc', 'start:prod': 'node dist/main.js' }, dependencies: { express: '1' } }),
+      'apps/api/src/main.ts': 'app.listen(3000);\n',
+      'server.js': 'app.listen(3000);\n',
+    });
+    const found = findApps(files('npm run start:prod -w @x/api'), '', {});
+    expect(found.apps.map((a) => [a.dir, a.start])).toEqual([['apps/api', 'npm run start:prod']]);
+    expect(found.skipped).toEqual([{ dir: '', why: 'its start script hands off to @x/api' }]);
+    expect(findApps(files('node server.js'), '', {}).apps.map((a) => a.dir)).toEqual(['', 'apps/api']);
+  });
+
   it('takes a root that hands off to turbo, or that only lists workspaces, for no app', () => {
     const turbo = repo({ 'package.json': pkg({ workspaces: ['apps/*'], scripts: { dev: 'turbo run dev', start: 'turbo run start' } }), 'apps/a/package.json': pkg({ name: 'a', scripts: { start: 'node a.js' } }) });
     expect(findApps(turbo, '', {}).skipped).toEqual([{ dir: '', why: 'its start script hands off to turbo' }]);
@@ -941,6 +954,8 @@ describe('the project’s production command', () => {
     expect(app({ start: 'nodemon a.js', prod: 'node a.js' }).start).toBe('npm run prod');
     expect(app({ start: 'node a.js', 'start:prod': 'pm2 start a.js' }).start).toBe('npm start');
     expect(app({ dev: 'nodemon a.js', 'start:prod': 'nodemon --prod a.js' }).start).toBe('npm run dev');
+    // Where it is the only one: no guess comes before it.
+    expect(app({ 'start:dev': 'nodemon a.js', 'start:prod': 'node dist/a.js', build: 'tsc' })).toMatchObject({ start: 'npm run start:prod', build: 'npm run build' });
   });
 
   it('is the Dockerfile’s where no script has one', () => {
