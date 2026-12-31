@@ -240,3 +240,58 @@ export function accentColour({ code }, accent, hexed) {
   const sheet = code.entry();
   return sheet && takesRules(code, sheet) ? { edits: [added(sheet, `:root {\n  accent-color: ${hexed};\n}`)] } : none('the app names its colour nowhere');
 }
+
+// ------------------------------------------------- a gray that is too faint
+const lum = (c) => { const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const against = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const over = (c, a, g) => c.map((v, i) => v * a + g[i] * (1 - a));
+function colourIn(value) {
+  const m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*[,/]\s*(\d*\.?\d+)(%?)\s*\)$/.exec(value);
+  if (m) return { c: m.slice(1, 4).map(Number), a: m[4] / (m[5] ? 100 : 1), as: (c, a) => value.replace(/(\d*\.?\d+)(%?)(\s*\))$/, (_, n, pc, end) => `${pc ? Math.round(a * 100) : Math.round(a * 100) / 100}${pc}${end}`) };
+  const c = rgb(value);
+  if (!c) return null;
+  const hexed = (x) => `#${x.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  return { c, a: 1, as: (x) => (value[0] === '#' ? (/[A-F]/.test(value) ? hexed(x).toUpperCase() : hexed(x)) : value.replace(/\d+[\s,]+\d+[\s,]+\d+/, (t) => { const gaps = t.match(/[\s,]+/g); return `${x[0]}${gaps[0]}${x[1]}${gaps[1]}${x[2]}`; })) };
+}
+// The colour nearest to it that has the contrast asked for on every ground it is read on.
+function readable({ c, a }, texts) {
+  const good = (x, alpha) => texts.every((t) => against(over(x, alpha, t.under), t.under) >= (t.large ? 3 : 4.5) + 0.04);
+  if (a < 1) { for (let n = Math.round(a * 100) + 1; n <= 100; n++) if (good(c, n / 100)) return [c, n / 100]; return null; }
+  const end = lum(texts[0].under) > 0.18 ? 0 : 255;
+  for (let n = 1; n <= 100; n++) { const x = c.map((v) => Math.round(v + ((end - v) * n) / 100)); if (good(x, 1)) return [x, 1]; }
+  return null;
+}
+
+export function colours({ code, causeOf }, faint, fine) {
+  const lots = new Map();
+  for (const t of faint) {
+    if (!t.why) return none('no line of yours sets the colour');
+    if (t.why.selector === null) return none('the colour stands in a style attribute');
+    if (t.why.important) return none('the colour is forced with !important');
+    const cause = causeOf(code, t.why, 'color', t.classes, t.page), decl = cause.decl;
+    if (!decl || decl.prop === '@apply') return none('the colour is not set in a line of your own');
+    const key = `${decl.file}:${decl.at}`;
+    if (!lots.has(key)) lots.set(key, { decl, cause, texts: [] });
+    lots.get(key).texts.push(t);
+  }
+  const edits = [], told = [];
+  for (const { decl, cause, texts } of lots.values()) {
+    const now = colourIn(decl.value);
+    if (!now || texts.some((t) => t.colour.slice(0, 3).join() !== now.c.join() || Math.abs(t.colour[3] - now.a) > 0.011)) return none('the colour is put together from several');
+    const spread = (c) => Math.max(...c) - Math.min(...c);
+    if (spread(now.c) > 40 && texts.some((t) => spread(t.under) > 15 && now.c.indexOf(Math.max(...now.c)) === t.under.indexOf(Math.max(...t.under)))) return none('its ground is a tint of the same colour and would move with it');
+    const to = readable(now, texts), edit = to && valueEdit(decl, now.as(...to));
+    if (!edit) return none('no shade of it can be read on every ground it has');
+    edits.push({ edit });
+    if (cause.kind === 'token') {
+      const at = code.reach(decl.prop), key = (p) => `${p.file}:${p.at}`;
+      const seen = new Set(texts.map((t) => { const rule = t.why.selector && code.rule(t.why.selector, ['color'])?.decl; return rule ? key(rule) : key(code.classes(t.why.inherited ? t.why.classes : t.classes, null, t.page)?.spot ?? {}); }));
+      const others = at.filter((p) => !seen.has(key(p))).length;
+      if (others) told.push(`it sets ${at.length} places, and ${others} of them ${others === 1 ? 'is' : 'are'} not among these texts`);
+    }
+    const same = fine.filter((t) => t.colour.join() === texts[0].colour.join()).length;
+    if (same && !told.length) told.push(`${same} text${same === 1 ? '' : 's'} that can be read would change with it`);
+  }
+  const made = together(edits);
+  return made.edits && told.length ? { offer: made.edits, note: told.join('; ') } : made;
+}

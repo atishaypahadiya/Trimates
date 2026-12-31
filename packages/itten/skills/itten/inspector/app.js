@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -220,7 +220,7 @@ export function judge(pages, code = null) {
     if (!from.length) continue;
     say('raw-answer', 100, { head: `The link ${called(from[0].text, 'in your menu')} opens raw data, not a page.`, severity: 'error', count: 1, pages: pagesOf(from), key: p.path, elements: [], at: p.path,
       message: `The address ${short(p.path)} answers with raw JSON${p.status >= 400 ? ` and status ${p.status}` : ''}. A person who follows it, or reloads that page, sees code on a white page.`,
-      change: `Let ${short(p.path)} answer with the page.` });
+      change: `Let ${short(p.path)} answer with the page.`, fix: code && { none: 'which page belongs there is the server\'s to say' } });
   }
 
   // --- fields the phone zooms into
@@ -238,7 +238,7 @@ export function judge(pages, code = null) {
   if (loose.length) {
     say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, pages: pagesOf(loose), elements: elements(loose),
       message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
-      change: 'Give each field an id and its label a for with the same id.' });
+      change: 'Give each field an id and its label a for with the same id.', fix: code && { none: 'each label needs the id of its own field, one by one' } });
   }
 
   // --- a control inside a control
@@ -247,7 +247,7 @@ export function judge(pages, code = null) {
     const kinds = by(nested, (n) => `a ${n.inner === 'a' ? 'link' : n.inner} inside a ${n.outer === 'a' ? 'link' : n.outer}`), [kind] = [...kinds].sort((a, b) => b[1].length - a[1].length)[0];
     say('nested-control', 60, { head: `${called(nested[0].text, 'One control')} is one control inside another.`, count: nested.length, pages: pagesOf(nested), elements: elements(nested),
       message: `${upper(kind)}, ${plural(nested.length, 'time')} ${where(nested)}: ${quoted(nested.map((n) => n.text))}. The Tab key stops twice for one action, and a screen reader reads two controls.`,
-      change: 'Keep the outer one and give it the look of the inner one.' });
+      change: 'Keep the outer one and give it the look of the inner one.', fix: code && { none: 'which of the two stays is a choice' } });
   }
 
   // --- faint text: every gray in one line, the most used first; words on a colour, or in one, in another
@@ -266,7 +266,7 @@ export function judge(pages, code = null) {
     const others = rest.slice(0, 4).map((t) => `${pair(t)} (${t.xs.length}, ${where(t.xs)}, ${t.worst}:1)`);
     say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
       message: `${check === 'faint-text' ? `The gray ${named(colour)}` : `${pair(first)}`} is in ${plural(xs.length, 'text')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1${check === 'faint-text' ? ` on ${hex(ground)}` : ''}, where text needs 4.5:1.${others.length ? ` Also too faint: ${and(others)}${rest.length > 4 ? `, and ${rest.length - 4} more` : ''}.` : ''}`,
-      change: next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.' });
+      change: next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.', fix: code && colours(tools, lot, texts.filter((t) => !faint.includes(t))) });
   }
 
   // --- button heights
@@ -311,7 +311,7 @@ export function judge(pages, code = null) {
     const xs = twins.flatMap((t) => t.hs.slice(1).flatMap(([, ps]) => ps.map((p) => p.c)));
     say('button-twins', 50, { head: `${called(twins[0].text)} is not the same size on every page.`, count: twins.length, pages: pagesOf(twins.flatMap((t) => t.hs.flatMap(([, ps]) => ps))), elements: elements(xs), cause: mainCause(xs, 'height', (c) => c.why?.height).cause, shown: { kind: 'page', what: 'height', value: twins[0].hs[1][0], scale: [twins[0].hs[0][0]] },
       message: `The same button has another size on another page: ${and(twins.slice(0, 3).map((t) => `"${t.text}" is ${and(t.hs.map(([h, ps]) => `${h} px on ${short(ps[0].page)}`))}`))}.`,
-      change: 'Use one size for one action.' });
+      change: 'Use one size for one action.', fix: code && { none: 'which of its sizes is the right one is a choice' } });
   }
 
   // --- two controls in one row that miss each other by a hair
@@ -401,13 +401,13 @@ export function judge(pages, code = null) {
   const inset = uniq(all('tables', DESK).filter((t) => !t.box && t.by > NEAR && t.by <= 32), (t) => t.page + t.heading);
   if (inset.length) say('table-inset', 42, { head: `The table under ${called(inset[0].heading)} starts ${inset[0].by} px off its heading.`, count: inset.length, pages: pagesOf(inset), elements: elements(inset),
     message: `The words of a table begin ${and([...new Set(inset.map((t) => t.by))].map(String))} px further in than the heading over it, ${where(inset)}: ${quoted(inset.map((t) => t.heading))}. No box is drawn round the table, so the edge looks missed.`,
-    change: 'Take the left padding off the first column.' });
+    change: 'Take the left padding off the first column.', fix: code && { none: 'the padding may be there for the tables that have a box or a lit row' } });
 
   // --- fields nobody can see the edge of
   const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < 1.5);
   if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, pages: pagesOf(dim), elements: elements(dim),
     message: `The edge of ${plural(dim.length, 'field')} has ${Math.min(...dim.map((c) => c.edge))}:1 against the page, ${where(dim)}, where 3:1 is asked for. An empty field is hard to find.`,
-    change: 'Darken the outline of fields.' });
+    change: 'Darken the outline of fields.', fix: code && { none: 'how strong the line should be is a choice' } });
 
   found.sort((a, b) => b.rank - a.rank || b.count - a.count || a.check.localeCompare(b.check));
   const table = (xs) => sizes(xs).map(({ value, count, house, stray }) => ({ value, count, ...(house ? { house } : {}), ...(stray ? { near: stray } : {}) }));

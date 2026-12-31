@@ -31,11 +31,16 @@ const FIXED = [
   ['app', 'row-offset', '.pair', ['style.css:24'], true],
   ['app-ready', 'checkbox-blue', '[type=checkbox]', ['site.css:8'], false],
   ['app', 'checkbox-blue', '[type=checkbox]', ['style.css:2'], false],
+  ['app', 'faint-text', '.faint, .fainter, .out', ['style.css:35', 'style.css:2', 'style.css:9'], false],
 ];
 // Findings that must bring no edit, or only an offer, and what the reason must say.
 const HELD = [
+  ['app-ready', 'faint-text', 'offer', /^it sets 3 places, and 1 of them is not/],
+  ['app', 'faint-colour', 'reason', /not set in a line of your own/],
   ['app', 'button-border', 'reason', /padding of their own/],
   ['app', 'button-words', 'reason', /by one name/],
+  ['app', 'label-loose', 'reason', /id of its own/],
+  ['app', 'nested-control', 'reason', /choice/],
   ['app', 'filter-width', 'reason', /style attribute/],
   ['app', 'label-style', 'reason', /written out 2 times/],
 ];
@@ -87,6 +92,10 @@ export async function run({ only = [] } = {}) {
   try {
     const first = {}, was = {};
     for (const name of new Set([...FIXED, ...HELD].map(([n]) => n))) { const r = await read(join(ROOT, 'fixtures', name), name); first[name] = r.report; was[name] = r.boxes; }
+    for (const [name, { findings }] of Object.entries(first)) for (const f of findings) {
+      if ([f.itten.fix, f.itten.offer, f.itten.unready].filter(Boolean).length !== 1) fails.push(`${name}: ${f.check} says neither what to edit nor why not`);
+      if (f.itten.fix && !FIXED.some(([n, c]) => n === name && c === f.check)) fails.push(`${name}: nothing tries the edit of ${f.check}`);
+    }
     for (const [name, check, ...want] of HELD) {
       if (only.length && !only.includes(check)) continue;
       const f = first[name].findings.find((x) => x.check === check), [kind, words] = want;
