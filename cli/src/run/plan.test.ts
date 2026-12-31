@@ -55,6 +55,12 @@ describe('what the copy showed of a claim', () => {
     expect(await both(HELD)).toBe('seen');
   });
 
+  it('neither goes nor stands for a part of it, when the rest was not tried', async () => {
+    const some = { ...READS, partly: 'whether B can delete it' };
+    expect(await read(some, { state: 'refuted', facts: { status: 404 } })).toMatchObject({ state: 'none', partly: 'whether B can delete it', parts: [{ state: 'refuted' }] });
+    expect(await read(some, HELD)).toMatchObject({ state: 'seen', parts: [{ state: 'held' }] });
+  });
+
   it('is no answer when the VM said nothing, or something else', async () => {
     for (const text of [undefined, 'null', '{', '[]', vm('other', HELD), vm('c7', { state: 'proved' })]) {
       expect((await readPlans(text, { plans: [READS], routes: ROUTES, held: free, files: files({}), say: (s) => s }))[0]).toMatchObject({ state: 'none', parts: [{ kind: 'stopped' }] });

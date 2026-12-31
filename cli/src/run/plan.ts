@@ -10,7 +10,7 @@ import type { Files } from './shipped-settings.js';
 export type Step = { id: string; by: 'nobody' | 'A' | 'B' | 'owner'; send: string; json?: unknown; form?: Record<string, string>; broken?: true; keep?: Record<string, string> };
 export type PlanKind = 'reaches' | 'tells' | 'limit' | 'breaks' | 'shows' | 'keeps';
 export type PlanPart = { kind: PlanKind; steps: Step[]; ask: Record<string, unknown> };
-export type Plan = { id: string; claim: string; at?: string[]; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
+export type Plan = { id: string; claim: string; at?: string[]; partly?: string; people?: Record<string, { send: string; json?: unknown; form?: Record<string, string> }>; parts: PlanPart[] };
 export type PlansInput = { plans: Plan[]; routes: string[]; accounts?: AccountsInput };
 
 // held: the copy did it, and the app draws a line that says it should not. seen: the copy did it, and whether it should
@@ -19,7 +19,7 @@ export type PartState = 'held' | 'seen' | 'refuted' | 'none';
 const NONE = ['not-started', 'no-sign-in', 'control-failed', 'setting', 'not-expressible', 'stopped'] as const;
 export type NoneKind = (typeof NONE)[number];
 export type PartResult = { state: PartState; said: string; routes: string[]; kind?: NoneKind };
-export type PlanResult = { id: string; claim: string; state: PartState; parts: PartResult[] };
+export type PlanResult = { id: string; claim: string; state: PartState; parts: PartResult[]; partly?: string };
 
 type Guest = { checkPlan: (plan: unknown, routes: string[]) => string | undefined; routeOf: (send: string, routes: string[]) => string | undefined; LIMITS: { plans: number } };
 // The VM's own file, so that both sides refuse the same.
@@ -80,7 +80,7 @@ function sentence(part: PlanPart, state: PartState, facts: Record<string, unknow
       if (ask.want === 'round') return yes ? `after ${sent} the right password was turned away, and worked when the same account was written another way, on ${route(ask.wrong)}` : `after ${sent} the right password was turned away, written another way too, on ${route(ask.wrong)}`;
       return yes ? `${sent} were each ${answered(f.status)}, and the right one then worked, on ${route(ask.wrong)}${f.slower === true ? '; each took longer than the one before' : ''}; whether more would be stopped is not known` : `the app stopped wrong sign-ins ${num(f.at) ? `at number ${num(f.at)}` : `within ${num(f.times)}`}, on ${route(ask.wrong)}`;
     }
-    case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
+    case 'breaks': return !yes ? `the odd request was ${answered(f.status)} and the app went on answering, on ${route(ask.odd)}` : f.down === true && f.up !== true ? `one odd request to ${route(ask.odd)} ended the app, which did not come back` : f.down === true ? `one odd request to ${route(ask.odd)} ended the app, and something started it again` : f.silent === true ? `after one odd request to ${route(ask.odd)} the app stopped answering${state === 'held' ? '' : ' the one who had sent it; whether others too could not be told, or it answered again later'}` : `one odd request to ${route(ask.odd)} ${answered(f.status)}, and the app went on answering others`;
     case 'shows': {
       if (ask.status !== undefined) return `${WHO[part.steps.find((s) => s.id === ask.step)?.by ?? 'nobody']} was ${answered(f.status)}, on ${route(ask.step)}`;
       const what = ask.pattern === 'hash' ? "a password's hash" : ask.pattern === 'stack' ? 'where in the code an error came from' : ask.pattern === 'sql' ? "the database's own error" : ask.field !== undefined ? `a value at ${asData(String(ask.field))}` : ask.header !== undefined ? `the text it was searched for in its ${asData(String(ask.header))} header` : 'the text it was searched for';
@@ -134,7 +134,8 @@ export async function readPlans(text: string | undefined, c: PlanCopy): Promise<
     });
     const states = new Set(parts.map((p) => p.state));
     // A claim with two faults must not go because one was refuted, nor stand whole because one was held.
-    const state = states.size === 1 ? parts[0]!.state : states.has('held') || states.has('seen') ? 'seen' : 'none';
-    return { id: plan.id, claim: asData(plan.claim ?? '', 300), state, parts };
+    // What no part tried is open as well.
+    const state = states.size === 1 && !plan.partly ? parts[0]!.state : states.has('held') || states.has('seen') ? 'seen' : 'none';
+    return { id: plan.id, claim: asData(plan.claim ?? '', 300), state, parts, ...(plan.partly ? { partly: asData(plan.partly, 300) } : {}) };
   });
 }

@@ -206,8 +206,9 @@ function checkPeople(p, routes) {
 export function checkPlan(plan, routes) {
   try {
     if (!plain(plan) || JSON.stringify(plan).length > 60_000) no('a plan is one JSON object of at most 60,000 characters');
-    only(plan, ['id', 'claim', 'at', 'people', 'parts'], 'the plan');
+    only(plan, ['id', 'claim', 'at', 'people', 'parts', 'partly'], 'the plan');
     if (typeof plan.id !== 'string' || !/^[\w.-]{1,40}$/.test(plan.id)) no('the plan has no id');
+    if (plan.partly !== undefined && (typeof plan.partly !== 'string' || !plan.partly.trim())) no('partly says in words what of the claim no part tries');
     checkPeople(plan.people, routes);
     if (!Array.isArray(plan.parts) || !plan.parts.length || plan.parts.length > LIMITS.parts) no(`a plan has 1 to ${LIMITS.parts} parts`);
     plan.parts.forEach((p, i) => checkPart(p, routes, new Set(), `part ${i + 1}`));
