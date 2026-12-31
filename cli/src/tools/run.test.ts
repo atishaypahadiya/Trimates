@@ -98,7 +98,7 @@ const runs = (home: string) => join(home, 'Library', 'Caches', 'Trimates', 'runs
 const records = (project: string) => (existsSync(join(project, '.git', 'worktrees')) ? readdirSync(join(project, '.git', 'worktrees')) : []);
 
 // Each runs fenced inspectors in a checkout, as the fence tests do, and takes their time on a loaded machine.
-describe('start_run', { timeout: 30_000 }, () => {
+describe('start_run', () => {
   it('asks once, saying what it writes to .git, then runs each inspector in a clean checkout of HEAD and takes the checkout away', async () => {
     for (const mode of ['ask', 'auto'] as const) {
       const { ctx, home, project, head, asked, k, e } = setup({ mode });
@@ -399,7 +399,7 @@ describe('worktreeGit', () => {
   });
 });
 
-describe('start_run on a folder the last commit holds as a link', { timeout: 30_000 }, () => {
+describe('start_run on a folder the last commit holds as a link', () => {
   // The folder is real in the working tree, so every check before the checkout passes; in the commit it is a
   // link that leads out of the checkout.
   it("runs no inspector through it, and says the part couldn't test", async () => {
@@ -421,7 +421,7 @@ describe('start_run on a folder the last commit holds as a link', { timeout: 30_
   });
 });
 
-describe('start_run says what the last commit does not hold', { timeout: 30_000 }, () => {
+describe('start_run says what the last commit does not hold', () => {
   it("says a folder that is not in the last commit couldn't test, and runs nothing on it", async () => {
     const { ctx, project, head, k } = setup();
     mkdirSync(join(project, 'newdir'));
@@ -467,7 +467,7 @@ describe('start_run says what the last commit does not hold', { timeout: 30_000 
   });
 });
 
-describe('start_run as it goes', { timeout: 30_000 }, () => {
+describe('start_run as it goes', () => {
   type Update = Parameters<NonNullable<ToolContext['progress']>>[0];
   const watch = (ctx: ToolContext) => {
     const updates: Update[] = [];
@@ -513,7 +513,7 @@ describe('start_run as it goes', { timeout: 30_000 }, () => {
   });
 });
 
-describe('start_run proving on a copy', { timeout: 30_000 }, () => {
+describe('start_run proving on a copy', () => {
   const PKG = JSON.stringify({ name: 'shop', scripts: { start: 'node server.js', build: 'tsc' } });
   const HEADER = report1([{ check: 'csp-missing', severity: 'warning', file: 'server.js', line: 2, message: 'No Content-Security-Policy.' }, { check: 'rls-disabled', severity: 'error', file: 'api/db.sql', line: 2, message: 'Row-level security is off on public.payouts.' }]);
   // What Kerckhoffs in the VM wrote: the same static findings, and what its live probe saw.
@@ -1114,7 +1114,7 @@ describe('start_run proving on a copy', { timeout: 30_000 }, () => {
 // reads the bundle it is given, seeing csp-missing until server.js sets the header.
 // Two apps in one repository: each started in a VM of its own, the most findings first, each finding judged only by
 // its own app's VM, and the second app's fixes made on top of the first's.
-describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
+describe('start_run on a repository with two apps', () => {
   const SERVER = 'require("http").createServer((q, s) => s.end("ok")).listen(process.env.PORT)\n';
   const FILES = {
     // As a real one says it; without that, what an error answers is left to the person (full-strength.ts).
@@ -1593,7 +1593,7 @@ describe('start_run on a repository with two apps', { timeout: 60_000 }, () => {
   });
 });
 
-describe('start_run fixing what it proves', { timeout: 60_000 }, () => {
+describe('start_run fixing what it proves', () => {
   const PKG = JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' } });
   const CSP = { check: 'csp-missing', severity: 'warning' as const, file: 'server.js', line: 2, message: 'No Content-Security-Policy.' };
   const STATIC = report1([CSP]);

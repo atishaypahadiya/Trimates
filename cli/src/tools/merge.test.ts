@@ -114,7 +114,7 @@ const SAID = [
 
 const tipOf = (project: string) => execFileSync('git', ['rev-parse', '--short', BRANCH], { cwd: project, env: plainEnv() }).toString().trim();
 
-describe('merge_run', { timeout: 30_000 }, () => {
+describe('merge_run', () => {
   it('opens a pull request by default: asks once, pushes the recorded commit to the address shown with hooks off, and opens it with gh on that repository', async () => {
     const { ctx, project, base, origin, asked, ghCalls, hooksRan } = setup();
     const tip = tipOf(project);

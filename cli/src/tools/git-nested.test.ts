@@ -354,7 +354,7 @@ describe('the check of the repositories nested in this one', () => {
 
   it('asks about git add beside more nested repositories than it reads in one go', () => {
     expect(assess('git add -A', { cwd: many(40, false), home })).toMatchObject({ tier: 3, why: expect.stringContaining('more repositories nested') });
-  }, 60_000);
+  });
 
   it('gives git remote and git worktree the same check as git fetch', () => {
     const { outer } = nested();

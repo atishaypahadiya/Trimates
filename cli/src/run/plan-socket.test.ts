@@ -343,12 +343,12 @@ describe('an odd message', () => {
   const breaks = (ack = true) => ({ kind: 'breaks', steps: [sock('s', 'A'), sock('theirs', 'B'), says('plain', ['x'], ack), says('odd', [{ a: 1 }], ack), other, still], ask: { plain: 'plain', odd: 'odd', still: 'still', other: 'other' } });
   const takes = (odd: (p: Peer, ack: (...a: unknown[]) => void, server: Server) => void, plain: unknown = { ok: true }): App => ({ on: (p, _e, args, ack, { server }) => (typeof args[0] === 'string' ? ack(plain) : odd(p, ack, server)) });
   const dies = takes((p, _a, server) => { server.close(); server.closeAllConnections(); for (const w of [p]) w.wire.destroy(); });
-  it('is proof when it ends the app, answered or not', { timeout: 30_000 }, async () => {
+  it('is proof when it ends the app, answered or not', async () => {
     expect(await tried(dies, breaks())).toMatchObject({ state: 'held', facts: { down: true } });
     expect(await tried(dies, breaks(false))).toMatchObject({ state: 'held', facts: { down: true } });
   });
 
-  it('is proof where something starts the app again only when it ends it twice', { timeout: 30_000 }, async () => {
+  it('is proof where something starts the app again only when it ends it twice', async () => {
     const back = (times: number): App => { let n = 0; return takes((_p, _a, server) => { if (++n > times) return; const { port } = server.address() as { port: number }; server.close(() => setTimeout(() => server.listen(port, '127.0.0.1'), 150)); server.closeAllConnections(); for (const w of wires) w.destroy(); }); };
     const wires = new Set<Duplex>();
     const seen = (a: App): App => ({ ...a, enter: (p) => void wires.add(p.wire) });

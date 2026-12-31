@@ -147,7 +147,7 @@ describe('addRunWorktree', () => {
     expect(readFileSync(join(wt.path, 'a.txt'), 'utf8')).toBe('a\n');
     expect(git(wt.path, 'rev-parse', 'HEAD')).toBe(head);
     await remove(wt);
-  }, 30_000);
+  });
 
   // Every fenced program may write in the temporary folders, so a checkout there could be changed or moved
   // under a run by another run's inspector or agent.
@@ -159,7 +159,7 @@ describe('addRunWorktree', () => {
     for (const folder of [join(home, 'Library', 'Caches', 'Trimates'), runFolders(), dirname(wt.path)]) expect(statSync(folder).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(dirname(wt.path), 'owner'), 'utf8')).toBe(`${process.pid}\n`);
     await remove(wt);
-  }, 30_000);
+  });
 
   describe('refuses a folder for runs that a link leads to, or that is not a folder only the person can change', () => {
     const caches = () => join(home, 'Library', 'Caches');
@@ -209,7 +209,7 @@ describe('addRunWorktree', () => {
         expect(r).toEqual({ error: expect.stringContaining(bad) });
         expect(snapshot(join(dir, '.git'))).toEqual(before);
         if (target) expect(readdirSync(target)).toEqual([]);
-      }, 30_000);
+      });
 
     it('and sweeps nothing through a link', async () => {
       rmSync(join(home, 'Library'), { recursive: true, force: true });
@@ -222,7 +222,7 @@ describe('addRunWorktree', () => {
       const { dir } = repo();
       expect(await pruneRunWorktrees(dir, { home })).toEqual([]);
       expect(existsSync(join(left, 'owner'))).toBe(true);
-    }, 30_000);
+    });
   });
 
   it('leaves the project’s working tree, index and status as they were', async () => {
@@ -238,14 +238,14 @@ describe('addRunWorktree', () => {
     expect(snapshot(dir)).toEqual(before.tree);
     expect(readFileSync(join(dir, '.git', 'index')).equals(before.index)).toBe(true);
     expect(plain(dir, 'status', '--porcelain').stdout.toString()).toBe(before.status);
-  }, 30_000);
+  });
 
   it('leaves every file under .git as it found it once the checkout is gone', async () => {
     const { dir, head } = repo();
     const before = snapshot(join(dir, '.git'));
     await remove(await add(dir, head));
     expect(snapshot(join(dir, '.git'))).toEqual(before);
-  }, 30_000);
+  });
 
   it('writes nothing under .git but its own record while the checkout is there', async () => {
     const { dir, head } = repo();
@@ -260,7 +260,7 @@ describe('addRunWorktree', () => {
     expect(added.filter((p) => p !== 'worktrees' && p !== `worktrees/${name}` && !p.startsWith(`worktrees/${name}/`))).toEqual([]);
     expect(readFileSync(join(wt.gitDir, 'locked'), 'utf8').trim()).toBe(lockReason(wt.id));
     await remove(wt);
-  }, 30_000);
+  });
 
   describe('runs nothing the repository or the person’s git config sets up, where plain git would', () => {
     const cases: [string, (dir: string, mark: string) => void, ((dir: string) => void)?][] = [
@@ -291,7 +291,7 @@ describe('addRunWorktree', () => {
 
         plainCheckout(dir);
         expect(existsSync(mark)).toBe(true);
-      }, 30_000);
+      });
   });
 
   describe('refuses a repository whose own settings could run a program, and writes nothing', () => {
@@ -311,7 +311,7 @@ describe('addRunWorktree', () => {
         expect(existsSync(join(dir, '.git', 'worktrees'))).toBe(false);
         expect(leftovers(id)).toEqual([]);
         expect(existsSync(mark)).toBe(false);
-      }, 30_000);
+      });
   });
 
   it('works on the project, not on a repository that inherited GIT_DIR and GIT_WORK_TREE name', async () => {
@@ -332,7 +332,7 @@ describe('addRunWorktree', () => {
       else process.env[k] = v;
     }
     expect(snapshot(join(other.dir, '.git'))).toEqual(before);
-  }, 30_000);
+  });
 
   it('gives two runs at once their own checkouts and records, and takes both away', async () => {
     const { dir, head } = repo();
@@ -344,7 +344,7 @@ describe('addRunWorktree', () => {
     expect(git(b.path, 'rev-parse', '--absolute-git-dir')).toBe(b.gitDir);
     await Promise.all([remove(a), remove(b)]);
     expect(snapshot(join(dir, '.git'))).toEqual(before);
-  }, 30_000);
+  });
 
   it('locks its record, so git worktree prune keeps it even when its folder is gone', async () => {
     const { dir, head } = repo();
@@ -359,7 +359,7 @@ describe('addRunWorktree', () => {
     expect(existsSync(mineRecord)).toBe(false);
     expect(existsSync(wt.gitDir)).toBe(true);
     await remove(wt);
-  }, 30_000);
+  });
 
   describe('checks out every file of a project that uses a sparse checkout', () => {
     const layout = (dir: string) => {
@@ -393,7 +393,7 @@ describe('addRunWorktree', () => {
         expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'docs', 'src']);
         expect(git(wt.path, 'ls-files', '-t').split('\n').filter((l) => !l.startsWith('H '))).toEqual([]);
         await remove(wt);
-      }, 30_000);
+      });
 
     it('and takes away a checkout that still leaves files out', async () => {
       const { dir, head } = repo();
@@ -405,7 +405,7 @@ describe('addRunWorktree', () => {
       expect(r).toEqual({ error: expect.stringMatching(/sparse/) });
       expect(existsSync(join(dir, '.git', 'worktrees'))).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
   });
 
   it('checks out HEAD’s own tree when a replace ref names another commit in its place', async () => {
@@ -420,7 +420,7 @@ describe('addRunWorktree', () => {
     const wt = await add(dir, head);
     expect(readdirSync(wt.path).sort()).toEqual(['.git', 'a.txt', 'b.txt']);
     await remove(wt);
-  }, 30_000);
+  });
 
   describe('refuses, and writes nothing', () => {
     const nothingWritten = async (dir: string, head: string, id: string, why: RegExp) => {
@@ -435,20 +435,20 @@ describe('addRunWorktree', () => {
       writeFileSync(join(dir, 'a.txt'), 'moved\n');
       git(dir, 'commit', '-q', '-am', 'moved');
       await nothingWritten(dir, head, newId(), /HEAD moved/);
-    }, 30_000);
+    });
 
     it('when HEAD is unborn', async () => {
       const dir = join(home, `repo-${++count}`);
       mkdirSync(dir);
       git(dir, 'init', '-q', '-b', 'main');
       await nothingWritten(dir, '0'.repeat(40), newId(), /no commits yet/);
-    }, 30_000);
+    });
 
     it('when the repository has grafts, which give a commit other parents than it records', async () => {
       const { dir, head } = repo();
       writeFileSync(join(dir, '.git', 'info', 'grafts'), `${head}\n`);
       await nothingWritten(dir, head, newId(), /grafts/);
-    }, 30_000);
+    });
 
     // git writes a run's record wherever the link leads, under another repository's .git, before Trimates
     // can see that it went astray.
@@ -460,13 +460,13 @@ describe('addRunWorktree', () => {
       const theirs = snapshot(join(victim.dir, '.git'));
       await nothingWritten(dir, head, newId(), /worktree records/);
       expect(snapshot(join(victim.dir, '.git'))).toEqual(theirs);
-    }, 30_000);
+    });
 
     it('for an id that is not one shortId makes, or a head that is not a commit id', async () => {
       const { dir, head } = repo();
       for (const id of ['ABCDEFGH', 'abc', 'abcdefgh/../x', 'abcdefg1']) await nothingWritten(dir, head, id, /not a run id/);
       for (const bad of ['HEAD', '--orphan', head.slice(0, 12)]) await nothingWritten(dir, bad, newId(), /not a commit id/);
-    }, 30_000);
+    });
   });
 
   describe('leaves no record and no folder when it is stopped', () => {
@@ -487,7 +487,7 @@ describe('addRunWorktree', () => {
       expect(await r).toEqual({ error: expect.stringMatching(/stopped/) });
       expect(existsSync(join(dir, '.git', 'worktrees'))).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
 
     it('while git is checking out', async () => {
       const { dir, head } = big();
@@ -514,7 +514,7 @@ describe('addRunWorktree', () => {
       expect(leftovers(id)).toEqual([]);
       await new Promise((done) => setTimeout(done, 300));
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
 
     it('when git takes too long, while git is making the checkout', async () => {
       const { dir, head } = big();
@@ -563,7 +563,7 @@ describe('addRunWorktree', () => {
       });
       expect(existsSync(records)).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
 
     it('when git is stopped after making the lock file of its record but before writing the reason in it', async () => {
       const { dir, head } = repo();
@@ -575,7 +575,7 @@ describe('addRunWorktree', () => {
       });
       expect(existsSync(records)).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
 
     it('keeps a record git would name the same way whose lock holds a reason of someone else', async () => {
       const { dir, head } = repo();
@@ -590,7 +590,7 @@ describe('addRunWorktree', () => {
       expect(readdirSync(records)).toEqual([`${basename(dir)}7`]);
       expect(readFileSync(join(theirs, 'locked'), 'utf8')).toBe('on the backup drive\n');
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
 
     it('when git takes too long, before git starts', async () => {
       const { dir, head } = big();
@@ -598,7 +598,7 @@ describe('addRunWorktree', () => {
       expect(await addRunWorktree(dir, head, id, { home, timeoutMs: 1 })).toEqual({ error: expect.stringMatching(/too long/) });
       expect(existsSync(join(dir, '.git', 'worktrees'))).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    }, 30_000);
+    });
   });
 
   // A repository nested inside keeps its own settings, which the check of the outer one never reads.
@@ -628,7 +628,7 @@ describe('addRunWorktree', () => {
 
     plain(outer, 'status');
     expect(existsSync(mark)).toBe(true);
-  }, 30_000);
+  });
 });
 
 describe('removeRunWorktree', () => {
@@ -654,7 +654,7 @@ describe('removeRunWorktree', () => {
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
 
 describe('removeRunWorktree, on a checkout changed after it was made', () => {
@@ -673,7 +673,7 @@ describe('removeRunWorktree, on a checkout changed after it was made', () => {
     unlinkSync(wt.path);
     renameSync(`${wt.path}-moved`, wt.path);
     await remove(wt);
-  }, 30_000);
+  });
 
   it('refuses one whose .git now names another worktree’s record', async () => {
     const { dir, head } = repo();
@@ -688,7 +688,7 @@ describe('removeRunWorktree, on a checkout changed after it was made', () => {
     expect(existsSync(mineRecord)).toBe(true);
     writeFileSync(join(wt.path, '.git'), `gitdir: ${wt.gitDir}\n`);
     await remove(wt);
-  }, 30_000);
+  });
 });
 
 describe('pruneRunWorktrees', () => {
@@ -711,7 +711,7 @@ describe('pruneRunWorktrees', () => {
     expect(existsSync(wt.gitDir)).toBe(false);
     expect(leftovers(wt.id)).toEqual([]);
     expect(snapshot(join(dir, '.git'))).toEqual(before);
-  }, 30_000);
+  });
 
   it('takes away a run’s record whose folder is gone, and keeps one whose process is still running', async () => {
     const { dir, head } = repo();
@@ -722,7 +722,7 @@ describe('pruneRunWorktrees', () => {
     expect(existsSync(join(running.path, 'a.txt'))).toBe(true);
     expect(readFileSync(join(running.gitDir, 'locked'), 'utf8').trim()).toMatch(LOCK_REASON);
     await remove(running);
-  }, 30_000);
+  });
 
   it('sweeps the run folders no record names whose process is gone, or with no owner that are over an hour old, without following links', async () => {
     const outside = join(home, `outside-${++count}`);
@@ -745,7 +745,7 @@ describe('pruneRunWorktrees', () => {
     for (const f of gone) expect(existsSync(f)).toBe(false);
     for (const f of kept) expect(readFileSync(join(f, 'project', 'x.txt'), 'utf8')).toBe('x\n');
     expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('keep\n');
-  }, 30_000);
+  });
 
   it('keeps a run folder a record names, whatever its owner says, from any project’s prune', async () => {
     const { dir, head } = repo();
@@ -755,7 +755,7 @@ describe('pruneRunWorktrees', () => {
     expect(await pruneRunWorktrees(repo().dir, { home })).toEqual([]);
     expect(existsSync(join(wt.path, 'a.txt'))).toBe(true);
     await remove(wt);
-  }, 30_000);
+  });
 
   it('never touches a checkout that is not a run’s, whatever its lock or folder', async () => {
     const { dir } = repo();
@@ -785,7 +785,7 @@ describe('pruneRunWorktrees', () => {
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
 
 describe('fixing in a run’s checkout', () => {
