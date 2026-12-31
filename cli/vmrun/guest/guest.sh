@@ -42,6 +42,7 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
@@ -759,6 +760,17 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
+    # Last of all, since a claim may be that one request ends the app. As the probe's user, who may read the copy and
+    # write only its own folder. What the app was given says how a seed's account signs in, and whether it runs as in
+    # production.
+    if [[ $(recipe '.plans != null') == true && -s $OUT/.env-used ]]; then
+      local pfrom; pfrom=$(now_ms)
+      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
+      as_probe 540 /opt/vmrun/plan.mjs "$live.own" /srv/probe/plans.json || echo "guest: the trying of claims stopped" >&2
+      rm -f "$live.own"
+      jq -n --arg name plans --argjson ms "$(( $(now_ms) - pfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/plans.json ]]; then hidden_json /srv/probe/plans.json "$OUT/plans.json"; fi
+    fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
@@ -769,6 +781,7 @@ run_stage() {
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
+  [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
@@ -789,7 +802,7 @@ run_stage() {
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used
   chmod -R a+rX "$OUT"
 }
 

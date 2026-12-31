@@ -60,7 +60,7 @@ async function notes(holes: Holes = {}) {
     if (path === '/me' && holes.stack) return say(500, { error: 'Error: x\n    at run (/srv/app/server.js:3:9)' });
     if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: `$2b$10$${'a'.repeat(53)}` } : {}) });
     if (path === '/notes' && q.method === 'POST') {
-      if (typeof b.text !== 'string') return holes.crash ? void app.server.close(() => {}) ?? app.server.closeAllConnections() : say(400);
+      if (typeof b.text !== 'string') return holes.crash ? (app.server.close(), app.server.closeAllConnections()) : say(400);
       rows.push({ id: rows.length + 1, by: me, text: holes.field ? '' : b.text });
       return say(201, { id: rows.length });
     }

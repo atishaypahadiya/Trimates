@@ -51,7 +51,21 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json; do$/m);
+  });
+
+  it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toMatch(/as_probe 540 \/opt\/vmrun\/plan\.mjs "\$live\.own" \/srv\/probe\/plans\.json/);
+    expect(guest.match(/plan\.mjs/g)).toHaveLength(1);
+    expect(guest.indexOf('/opt/vmrun/plan.mjs')).toBeGreaterThan(guest.indexOf('/opt/vmrun/control.mjs more'));
+    // What the app was given is the probe's alone to read, and gone after.
+    expect(guest).toContain('chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"');
+    expect(guest).toMatch(/^ +rm -f "\$live\.own"$/m);
+    expect(guest).toMatch(/hidden_json \/srv\/probe\/plans\.json "\$OUT\/plans\.json"/);
+    const check = guest.match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(check).toContain('.plans == null or (.control == null and ((.checks // []) | length) == 0');
+    for (const f of ['accounts', 'count', 'plan']) expect(read('host/launch.sh')).toContain(`guest install -m 0644 /opt/vmrun/in/${f}.mjs /opt/vmrun/${f}.mjs\n`);
   });
 
   it("has Node's own fetch go through the proxy too, as corepack's download of pnpm does", () => {

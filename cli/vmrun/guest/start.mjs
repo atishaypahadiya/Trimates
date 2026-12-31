@@ -566,6 +566,7 @@ export async function main(recipePath, resultPath, secretsPath) {
     env = appEnv(recipe, added);
     if (recipe.devVars) devVars(dir, env);
   }
+  if (recipe.plans) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(env), { mode: 0o600 });
   if (result.state !== 'up') {
     log ||= journal();
     const said = needFrom(log, recipe.services ?? [], hide);
