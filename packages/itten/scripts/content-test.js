@@ -42,6 +42,7 @@ const PLANTED = [
   { check: 'focus-visible', severity: 'error', sel: /p:nth-of-type\(1\) > button$/, why: 'the button whose focus outline is styled away', message: /^Focus not visible/ },
   { check: 'focus-visible', severity: 'info', sel: /p:nth-of-type\(2\) > button$/, why: 'the 1 px ring, visible but under WCAG 2.4.13', message: /under the 2 px perimeter/ },
   { check: 'focus-visible', severity: 'info', sel: /p:nth-of-type\(3\) > button$/, why: 'the 1 px ring open on one side, which still shows', message: /is visible/ },
+  { check: 'focus-visible', severity: 'warning', sel: /p:nth-of-type\(4\) > button$/, why: 'the pale ring that two buttons share, as one finding', message: /^Focus is faint on 2 elements: .*2\.\d:1.*Without its transparency it has 4\.\d:1/ },
 ];
 
 // Each pattern's examples (must match) and near misses (must not).

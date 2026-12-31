@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A page with a service worker</title>
+<link rel="stylesheet" href="health.css">
+<!-- The planted finding is set here, so it is there with or without the stylesheet. -->
+<style>.wide { width: 2400px; height: 24px; background: #ccc; }</style>
+</head>
+<body>
+  <!-- scripts/health-test.js: the same planted box, in a page whose service worker answers for it. -->
+  <div class="band">The band</div>
+  <div class="wide"></div>
+  <script>navigator.serviceWorker.register('health-worker.js');</script>
+</body>
+</html>
