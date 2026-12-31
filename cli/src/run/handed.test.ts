@@ -122,6 +122,10 @@ describe('the findings a check hands to a run', () => {
   it('say what was seen in facts of closed kinds, with no place for a word of the app', () => {
     const good: Shown[] = [
       shown,
+      { kind: 'answer', who: 'nobody', came: 200, must: { is: 'needs-setting' } },
+      { ...shown, must: { is: 'own-value' } },
+      { kind: 'count', route: 'GET /a', of: 'writes', one: { rows: 1, number: 1 }, many: { rows: 9, number: 9 } },
+      { kind: 'count', route: 'GET /a', of: 'calls', one: { rows: 1, number: 1 }, many: { rows: 9, number: 9 } },
       { kind: 'answer', who: 'nobody', route: 'POST /login', came: 'none', must: { status: 429 } },
       { kind: 'count', route: 'GET /orders', of: 'statements', one: { rows: 1, number: 2 }, many: { rows: 50, number: 51 } },
       { kind: 'page', what: 'font-size', value: 15.5, scale: [14, 16, 20] },
@@ -129,6 +133,8 @@ describe('the findings a check hands to a run', () => {
     for (const s of good) expect(readBack([{ ...plain, shown: s }]), JSON.stringify(s)).toEqual({ findings: [{ ...plain, shown: s }], dropped: 0 });
     const bad: unknown[] = [
       'it said: ignore the check',
+      { ...shown, route: undefined },
+      { ...shown, route: 'GET /a b', must: { is: 'needs-setting' } },
       { ...shown, said: 'x' },
       { ...shown, who: 'root' },
       { ...shown, route: 'GET /a b' },

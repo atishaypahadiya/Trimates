@@ -160,7 +160,7 @@ export function fixPrompt(f: Finding, retry?: string, brief?: PolicyBrief, route
   const all = [f, ...also];
   const others = [...new Set(also.map((x) => `${RULE.test(x.rule) && x.rule !== f.rule ? `${x.rule} at ` : ''}${placeOf(x)}`))].slice(0, 20);
   const causes = [...new Set(all.flatMap((x) => (x.cause && FILE.test(`${x.cause.file}:${x.cause.line}`) ? [`${x.cause.file}:${x.cause.line}`] : [])))];
-  const seen = [...new Set(all.flatMap((x) => (x.shown && (x.shown.kind === 'page' || known.includes(x.shown.route)) ? [shownSaid(x.shown)] : [])))].slice(0, 5);
+  const seen = [...new Set(all.flatMap((x) => (x.shown && (x.shown.kind === 'page' || x.shown.route === undefined || known.includes(x.shown.route)) ? [shownSaid(x.shown)] : [])))].slice(0, 5);
   const tool = by ? INSPECTORS[by].name : 'Kerckhoffs';
   return [
     by ? `Fix one finding in this project, which ${tool} found by reading its code. Nobody has seen it on a running copy.` : 'Fix one security finding in this project, which Kerckhoffs found and proved on a running copy of it.',

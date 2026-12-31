@@ -42,14 +42,17 @@ export function commitMessage(...findings: Finding[]): string {
 }
 
 const ASKED = { nobody: 'someone who is not signed in', A: 'a signed-in person', B: 'another signed-in person', owner: 'the signed-in owner' } as const;
+const COUNT_SAID = { statements: 'database statement', writes: 'database write', calls: 'call' } as const;
+const counted = (of: keyof typeof COUNT_SAID, n: number) => `${n} ${COUNT_SAID[of]}${n === 1 ? '' : 's'}`;
 const rows = (n: number) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // What was seen, in sentences of Trimates' own: every word is from here, and the rest is numbers and the route.
 export function shownSaid(s: Shown): string {
   if (s.kind === 'answer') {
+    if (s.route === undefined) return `On a running copy, the app started with a setting missing. Once it is fixed, ${MUST[s.must.is]}.`;
     const came = s.came === 'none' ? 'got no answer' : `was answered ${s.came}`;
     return `On a running copy, ${s.route} asked by ${ASKED[s.who]} ${came}. Once it is fixed, ${'status' in s.must ? `the answer must be ${s.must.status}` : MUST[s.must.is]}.`;
   }
-  if (s.kind === 'count') return `On a running copy, ${s.route} sent ${s.one.number} database ${s.of} with ${rows(s.one.rows)} in the table and ${s.many.number} with ${rows(s.many.rows)}. Once it is fixed, the number must not grow with the rows, and the answer must hold the same rows as before.`;
+  if (s.kind === 'count') return `On a running copy, ${s.route} ${s.of === 'calls' ? 'made' : 'sent'} ${counted(s.of, s.one.number)} with ${rows(s.one.rows)} in the table and ${s.many.number} with ${rows(s.many.rows)}. Once it is fixed, the number must not grow with the rows, and the answer must hold the same rows as before.`;
   return `On the page, ${s.what} measured ${s.value}. Once it is fixed, it must be one of ${s.scale.join(', ')}.`;
 }

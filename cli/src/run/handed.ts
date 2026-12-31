@@ -42,6 +42,7 @@ function shownOf(v: unknown): Shown | undefined {
   if (s.kind === 'answer') {
     const m = obj(s.must);
     const must = only(m, ['status']) && status(m.status) ? { status: m.status } : only(m, ['is']) && oneOf(m.is, Object.keys(MUST) as Must[]) ? { is: m.is } : undefined;
+    if (s.route === undefined) return must && 'is' in must && must.is === 'needs-setting' && only(s, ['kind', 'who', 'came', 'must']) && oneOf(s.who, ASKERS) && (s.came === 'none' || status(s.came)) ? { kind: 'answer', who: s.who, came: s.came, must: { is: must.is } } : undefined;
     return must && only(s, ['kind', 'who', 'route', 'came', 'must']) && oneOf(s.who, ASKERS) && route(s.route) && (s.came === 'none' || status(s.came)) ? { kind: 'answer', who: s.who, route: s.route, came: s.came, must } : undefined;
   }
   if (s.kind === 'count') {

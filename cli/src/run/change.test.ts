@@ -38,6 +38,10 @@ describe('what was seen, as sentences', () => {
     expect(shownSaid({ kind: 'answer', who: 'nobody', route: 'GET /orders', came: 200, must: { is: 'turned-away' } })).toBe('On a running copy, GET /orders asked by someone who is not signed in was answered 200. Once it is fixed, the app must turn this request away, and neither show nor change anything for it.');
     expect(shownSaid({ kind: 'answer', who: 'B', route: 'GET /orders', came: 'none', must: { status: 404 } })).toBe('On a running copy, GET /orders asked by another signed-in person got no answer. Once it is fixed, the answer must be 404.');
     expect(shownSaid({ kind: 'count', route: 'GET /orders', of: 'statements', one: { rows: 1, number: 2 }, many: { rows: 50, number: 51 } })).toBe('On a running copy, GET /orders sent 2 database statements with 1 row in the table and 51 with 50 rows. Once it is fixed, the number must not grow with the rows, and the answer must hold the same rows as before.');
+    expect(shownSaid({ kind: 'count', route: 'POST /orders', of: 'writes', one: { rows: 1, number: 1 }, many: { rows: 50, number: 50 } })).toMatch(/^On a running copy, POST \/orders sent 1 database write with 1 row/);
+    expect(shownSaid({ kind: 'count', route: 'GET /orders', of: 'calls', one: { rows: 1, number: 1 }, many: { rows: 50, number: 50 } })).toMatch(/^On a running copy, GET \/orders made 1 call with 1 row/);
+    expect(shownSaid({ kind: 'answer', who: 'A', route: 'POST /orders', came: 201, must: { is: 'own-value' } })).toBe('On a running copy, POST /orders asked by a signed-in person was answered 201. Once it is fixed, the app must work this value out from its own data, whatever the request says.');
+    expect(shownSaid({ kind: 'answer', who: 'nobody', came: 200, must: { is: 'needs-setting' } })).toBe('On a running copy, the app started with a setting missing. Once it is fixed, the app must refuse to start without this setting, and say which one.');
     expect(shownSaid({ kind: 'page', what: 'font-size', value: 13.5, scale: [12, 14] })).toBe('On the page, font-size measured 13.5. Once it is fixed, it must be one of 12, 14.');
   });
 });

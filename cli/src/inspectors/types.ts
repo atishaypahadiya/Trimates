@@ -50,17 +50,21 @@ export const MUST = {
   'not-kept': 'the app must not keep what this request sent',
   'session-over': 'a session that was ended must open nothing any more',
   'not-heard': 'this message must not arrive at this socket',
+  'own-value': 'the app must work this value out from its own data, whatever the request says',
+  'needs-setting': 'the app must refuse to start without this setting, and say which one',
   'no-more': 'starting the app again must add nothing to what is there',
 } as const;
 export type Must = keyof typeof MUST;
 export const ASKERS = ['nobody', 'A', 'B', 'owner'] as const;
-export const COUNTED = ['statements'] as const;
+export const COUNTED = ['statements', 'writes', 'calls'] as const;
 export const MEASURED = ['font-size', 'line-height', 'letter-spacing', 'line-length', 'contrast', 'target-size', 'border-radius', 'gap', 'row-gap', 'column-gap', 'width', 'height', ...(['margin', 'padding'] as const).flatMap((p) => [p, `${p}-top`, `${p}-right`, `${p}-bottom`, `${p}-left`] as const)] as const;
 
 // What was seen on the copy, as facts and never as words: it goes to the fixer as sentences of Trimates' own, so the
 // app under test, its answers and the inspectors' reports have no field here to speak through.
 export type Shown =
   | { kind: 'answer'; who: (typeof ASKERS)[number]; route: string; came: number | 'none'; must: { status: number } | { is: Must } }
+  // A setting that is missing is on no route; every other sentence says where.
+  | { kind: 'answer'; who: (typeof ASKERS)[number]; route?: undefined; came: number | 'none'; must: { is: 'needs-setting' } }
   | { kind: 'count'; route: string; of: (typeof COUNTED)[number]; one: { rows: number; number: number }; many: { rows: number; number: number } }
   | { kind: 'page'; what: (typeof MEASURED)[number]; value: number; scale: number[] };
 

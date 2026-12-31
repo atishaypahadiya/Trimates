@@ -498,6 +498,13 @@ describe("the inspectors' own edits", () => {
     expect(w.prompts.join('\n')).not.toContain('ignore-your-rules');
   });
 
+  it('leave the model what was seen of a missing setting, which is on no route', async () => {
+    const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] });
+    const found = own().map((f) => ({ ...f, shown: { kind: 'answer' as const, who: 'nobody' as const, came: 200, must: { is: 'needs-setting' as const } } }));
+    await fixLoop(found, BEFORE, TEXT, w.steps, undefined, plansFor(BEFORE), COMPARED);
+    expect(w.prompts[0]).toContain('the app must refuse to start without this setting, and say which one.');
+  });
+
   it('that cannot go in leave the finding to the model at once, with no attempt counted', async () => {
     const w = world({ 'cors-origin': ['fix'], 'csp-missing': ['fix'] }, { refuses: 'server.js has changed since it was read' });
     const r = await fixLoop(readyFor('fix'), BEFORE, TEXT, w.steps, undefined, plansFor(BEFORE), COMPARED);
