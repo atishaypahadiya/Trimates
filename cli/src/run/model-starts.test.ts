@@ -252,7 +252,7 @@ describe('what a project says to the model', () => {
   const scripted = (...replies: (object | Asked)[]) => {
     const sent: string[] = [];
     const ask: Ask = async (_s, messages) => {
-      sent.push(messages.at(-1)!.content as string);
+      sent.push((messages.at(-1) as { content: string }).content);
       const r = replies.shift() ?? { none: true };
       return 'text' in r || 'error' in r || 'refused' in r ? (r as Asked) : { text: JSON.stringify(r), tokens: 1000 };
     };
