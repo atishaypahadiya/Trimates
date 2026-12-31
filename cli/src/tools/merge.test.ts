@@ -264,6 +264,29 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(lost).not.toContain('were not run');
   });
 
+  it('keeps a fix for what was only read apart from the proved ones, and never calls a branch with one proved', async () => {
+    const read = { rule: 'no-timeout', where: 'api/pay.js:1', checked: { routes: [], answers: [], read: 'erlang' as const, own: { passed: 1, unchecked: [] } } };
+    const proved = { ...CHECKED, checked: { ...CHECKED.checked, own: { passed: 1, unchecked: [] } } };
+    const said = checkedText({ proof: 'part-read', checked: [proved, read], compared: COMPARED }).split('\n');
+    expect(said[1]).toMatch(/^- csp-missing at server\.js:2: Kerckhoffs ran the same check/);
+    expect(said.slice(2, 4)).toEqual(['These problems were found by reading the code, and nobody has seen them on a running app. What was checked after the change:', "- no-timeout at api/pay.js:1: Erlang no longer reports it, and no inspector that reads the code reports anything new. The project's own check passes after it."]);
+    expect(said).toContain('The fixes for what was found by reading are not proved.');
+    expect(checkedText({ proof: 'part-read', checked: [read], compared: COMPARED })).not.toMatch(/Kerckhoffs|Each fix was checked/);
+    const s = setup({ record: false });
+    const stateOf = async (made: object) => {
+      const dir = join(s.ctx.agents!.trimatesHome, 'runs', 'abc123');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'branch.json'), JSON.stringify({ branch: BRANCH, commit: git(s.project, 'rev-parse', BRANCH), repo: realpathSync(s.project), compared: COMPARED, ...made }));
+      const state = await branchState(s.project, BRANCH, s.ctx.agents!.trimatesHome, plainEnv());
+      if ('error' in state) throw new Error(state.error);
+      return state;
+    };
+    expect(await stateOf({ proof: 'part-read', fixes: [proved, read] })).toMatchObject({ proof: 'part-read', checked: [proved, read] });
+    expect((await stateOf({ proof: 'proved', fixes: [read] })).proof).toBe('part-read');
+    // One that does not say who read it would be told as a fix Kerckhoffs checked.
+    expect((await stateOf({ proof: 'part-read', fixes: [{ ...read, checked: { ...read.checked, read: 'someone' } }] })).checked).toBeUndefined();
+  });
+
   it('says when the branch was not checked as a whole, and when there is no record of what was checked', async () => {
     const partial = setup({ proof: 'not-reproved' });
     await merge(partial.ctx, { branch: BRANCH });

@@ -60,7 +60,8 @@ async function askFirst(call: ToolCall, ctx: ToolContext): Promise<ToolOutcome |
 export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outcome: ToolOutcome; forModel: string }> {
   const tool = TOOLS.find((t) => t.spec.name === call.name);
   const clean = (t: string) => scrub(t, ctx.env);
-  const cleanFinding = <F extends Finding>(f: F): F => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
+  // The edits are for the run that applies them: the screen shows none, and a saved conversation keeps none.
+  const cleanFinding = <F extends Finding>({ ready: _, ...f }: F): Omit<F, 'ready'> => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
   const cleanPlan = (plan: RunPlan): RunPlan => ({ ...plan, scope: clean(plan.scope), parts: plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(plan.leftOut ? { leftOut: clean(plan.leftOut) } : {}) });
   const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}), ...(p.unproved ? { unproved: clean(p.unproved) } : {}) });
   // What it tells the screen as it goes is scrubbed as its outcome is.

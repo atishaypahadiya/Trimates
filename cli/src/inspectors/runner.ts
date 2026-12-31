@@ -9,6 +9,7 @@ import { launch, redact, shownLines } from '../sandbox/launch.js';
 import type { RunWorktree } from '../run/types.js';
 import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
+import { textsOf } from './ready.js';
 import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -247,7 +248,9 @@ export function inspect(request: InspectRequest): Inspection {
     const { located, ...judged } = parsed;
     const hideAll = hold && located?.length ? withShapes(hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length))) : hideValues;
     const clean = cleanWith(hideAll);
-    const findings: Finding[] = judged.findings.map((f) => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
+    // An edit with a value in it cannot be hidden in part and still be the same edit.
+    const safe = (s: string) => redact(hideAll(s), request.env) === s;
+    const findings: Finding[] = judged.findings.map(({ ready, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
     return {
       ...judged,
       findings,

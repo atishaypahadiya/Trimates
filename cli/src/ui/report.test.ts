@@ -490,3 +490,25 @@ describe('a part as the run goes', () => {
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs couldn’t test: the app didn’t start']);
   });
 });
+
+describe('what was fixed on a reading of the code', () => {
+  const erlang = (fix: ProvedFinding['fix']): PartResult => ({ inspector: 'erlang', findings: [{ ...k({ rule: 'no-timeout', file: 'api/pay.js', line: 1, ...(fix ? { fix } : {}) }), inspector: 'erlang' }] });
+
+  it('stands apart from what was proved, and says what was checked and no more', () => {
+    const said = text(reportLines({ parts: [GROSHER, erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 2, unchecked: [] } } })], plan: PLAN, compared: COMPARED }, 102));
+    expect(said).toContain('● Kerckhoffs fixed 1 problem · 2 to review');
+    expect(said).toContain('● Erlang fixed 1 problem found by reading the code');
+    const at = said.indexOf('  Fixed, found by reading');
+    expect(at).toBeGreaterThan(0);
+    expect(said.slice(at + 2, at + 4).map((l) => l.trim()).join(' ')).toBe("Erlang no longer reports it, and the app answers as before; the project's own 2 checks pass after it");
+    expect(said.slice(at).join('\n')).not.toMatch(/proved|live/);
+    expect(flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang' } })], plan: PLAN }, 102, true))).not.toMatch(/ran the check|saw it/);
+  });
+
+  it('is to be checked when one of the project’s own checks told nothing', () => {
+    const said = flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } } })], plan: PLAN }, 102));
+    expect(said).toContain('To check');
+    expect(said).toContain('Erlang no longer reports it, and the app answers as before.');
+    expect(said).toContain('npm test (it failed before the fix too)');
+  });
+});

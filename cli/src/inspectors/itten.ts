@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { takeReady } from './ready.js';
 import { readReport } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
@@ -68,7 +69,7 @@ const lastSaid = (lines: string[]) =>
 export function parseItten(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeReady('itten'));
   const reason = 'error' in report ? undefined : report.reason;
   if (code === 64) return error(`Itten was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
   if (code === 70) return error(`Itten failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);

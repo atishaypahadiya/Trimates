@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Inspector } from '../ui/theme.js';
-import { branchName, isSafeRef, planFor, shortId } from './ids.js';
+import { branchName, fixBranch, isSafeRef, planFor, shortId } from './ids.js';
 import { PHASES } from './types.js';
 
 const bytes = (...b: number[]) => () => Uint8Array.from(b);
@@ -40,6 +40,13 @@ describe('shortId', () => {
   it('gives distinct ids across many draws', () => {
     const ids = new Set(Array.from({ length: 10_000 }, () => shortId()));
     expect(ids.size).toBe(10_000);
+  });
+});
+
+describe('fixBranch', () => {
+  it('is one branch for a run, whichever inspectors found what it fixes', () => {
+    expect(fixBranch('abcd2345')).toBe('trimates/abcd2345');
+    for (const id of ['', 'main', 'ABCD2345', '../abcd2', 'abcd2345/x']) expect(() => fixBranch(id)).toThrow();
   });
 });
 

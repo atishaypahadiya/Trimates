@@ -24,7 +24,7 @@ export const mergeRun: Tool = {
   spec: {
     name: 'merge_run',
     description:
-      "Bring the fixes from a fix run's branch (trimates/kerckhoffs/…) into the user's work: open a pull request for it with gh, under the user's own GitHub login (pr, the default), or merge it into the branch checked out in their folder with a merge commit (merge, only when that folder has no uncommitted changes). Use it only when the user asks for one of these after seeing the run's result; it asks them first.",
+      "Bring the fixes from a fix run's branch (trimates/…) into the user's work: open a pull request for it with gh, under the user's own GitHub login (pr, the default), or merge it into the branch checked out in their folder with a merge commit (merge, only when that folder has no uncommitted changes). Use it only when the user asks for one of these after seeing the run's result; it asks them first.",
     parameters: {
       type: 'object',
       properties: {
@@ -41,7 +41,7 @@ export const mergeRun: Tool = {
     const target = how === 'merge' ? 'the fixes' : 'a pull request';
     const fail = (message: string) => failed(how === 'merge' ? 'Merged' : 'Opened', target, message);
     const branch = str(input.branch) ?? '';
-    if (!FIX_BRANCH.test(branch)) return fail('merge_run takes only a branch a fix run made, named trimates/kerckhoffs/ and the run’s id.');
+    if (!FIX_BRANCH.test(branch)) return fail('merge_run takes only a branch a fix run made, named trimates/ and the run’s id.');
     if (!ctx.permit) return fail("This needs the user's yes, and there is no one to ask here.");
     if (ctx.permit.rules.mode === 'read-only') return fail('Read-only mode changes nothing; the user can leave it with shift+tab.');
     const root = projectRoot(ctx.cwd);
@@ -85,7 +85,7 @@ export const mergeRun: Tool = {
     const gh = findProgram('gh', ctx.env, [repo.root, root, ctx.cwd]);
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
     const remote = { ...state.remote, repo: state.remote.repo };
-    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} security findings`;
+    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} ${state.checked?.some((f) => f.checked.read) ? 'findings' : 'security findings'}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,

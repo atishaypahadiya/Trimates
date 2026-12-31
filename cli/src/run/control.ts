@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding } from '../inspectors/types.js';
+import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -62,6 +63,10 @@ const BEFORE_PROBE = 40;
 
 export const newSalt = () => randomBytes(16).toString('hex');
 
+export const isBeside = (v: unknown): v is Beside => {
+  const b = record(v);
+  return typeof b.route === 'string' && KEY.test(b.route) && FEATURES.includes(b.part as Feature);
+};
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const status = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 100 && (v as number) <= 599;
 const hex = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v);
@@ -264,7 +269,11 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
 // owns, whose change is blamed on it alone. Every other route is in the compared set, checked for all.
 // alike: routes that answered with the same body as an earlier one before any fix, said once.
-export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike?: string[] };
+// may: what a change made for the finding may alter besides, declared before it is tried; anything else that differs
+// breaks it.
+export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike?: string[]; may?: Beside[] };
+// A part of a route's answer.
+export type Beside = { route: string; part: Feature };
 
 // Decided before the agent runs: a finding with no baseline is not sent to it, and the reason says what
 // would make it testable.
@@ -394,11 +403,12 @@ function unreadOn(t: string, c: Change, loads: Load[] | undefined): string | und
 
 // Whether one route still answers as it did: why not, or nothing. The words are Trimates' own, from fixed lists,
 // routes, status codes and the checkout's own file names and origins, so they can be the agent's retry prompt.
-function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): string | undefined {
+function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[], may: Beside[] = []): string | undefined {
   const asked = signIn ? 'a sign-in with a wrong password' : 'an ordinary request';
   if ('unreachable' in c) return `${t} no longer answers ${asked}`;
-  if (c.changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
-  if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
+  const changed = c.changed.filter((part) => !may.some((b) => b.route === t && b.part === part));
+  if (changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
+  if (changed.length) return `${t} ${c.status[0] === c.status[1] ? 'still' : 'now'} answers ${c.status[1]} to ${asked}, but its ${changed.map((x) => SAID[x]).join(', ')} changed`;
   if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
   const blocked = loadsOn(c, loads, true);
   if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${[...new Set(blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} ${b.load.file === undefined ? 'the app' : `that ${fileAt(b.load)}`} loads from ${originOf(b.load.url!)} (${b.directive})`))].join(', and ')}`;
@@ -408,7 +418,7 @@ function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): stri
 
 export type RouteChange = { route: string; reason: string };
 // What one VM's comparison says of every compared route: those that changed, and those it could not check.
-export function routeChanges(compared: Compared, changes: Changes | undefined): { broken: RouteChange[]; unsure: RouteChange[] } {
+export function routeChanges(compared: Compared, changes: Changes | undefined, may: Beside[] = []): { broken: RouteChange[]; unsure: RouteChange[] } {
   if (!changes) return { broken: [], unsure: [{ route: HOME, reason: 'the copy in the VM did not say whether the routes still answer as they did' }] };
   const broken: RouteChange[] = [];
   const unsure: RouteChange[] = [];
@@ -416,7 +426,7 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
     const c = changes[t];
     if (!c) unsure.push({ route: t, reason: `Trimates could not check that ${t} still answers as it did` });
     else {
-      const why = judgeRoute(t, c, compared.signIns.includes(t), compared.loads);
+      const why = judgeRoute(t, c, compared.signIns.includes(t), compared.loads, may);
       if (why) broken.push({ route: t, reason: why });
       const unread = unreadOn(t, c, compared.loads);
       if (unread) unsure.push({ route: t, reason: unread });
@@ -427,12 +437,12 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
 
 // Whether the routes a finding owns still answer as they did: broken with why, or unsure when they were not
 // all checked.
-export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: Load[]): { state: 'broken' | 'unsure'; reason: string } | undefined {
+export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: Load[], may: Beside[] = plan.may ?? []): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!changes) return { state: 'unsure', reason: 'the copy in the VM did not say whether the routes still answer as they did' };
   for (const t of plan.owned) {
     const c = changes[t];
     if (!c) return { state: 'unsure', reason: `Trimates could not check that ${t} still answers as it did` };
-    const why = judgeRoute(t, c, plan.signIns.includes(t), loads);
+    const why = judgeRoute(t, c, plan.signIns.includes(t), loads, may);
     if (why) return { state: 'broken', reason: why };
   }
   for (const t of plan.owned) {
@@ -462,16 +472,21 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // own: the project's own checks after the fix, those that passed and those that told nothing, with why; none
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
+// read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
+// besides: what else the fix altered, as it was declared to.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[] };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
-export type BranchProof = 'proved' | 'to-check' | 'not-reproved';
-export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'to-check', 'not-reproved'];
-export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0;
+// part-read: a VM did and nothing is left, but it holds changes for findings nobody proved.
+export type BranchProof = 'proved' | 'part-read' | 'to-check' | 'not-reproved';
+export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'part-read', 'to-check', 'not-reproved'];
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
 // Routes of the finding that refused the only request Trimates had for them, before the fix and after it: that they
 // still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
 const isRefusal = (status: number) => status >= 400 && status < 500;
+// All that is known of a fix for what was only read: never that the problem was there, or that it is gone when the app runs.
+export const readSaid = (by: Inspector) => `${INSPECTORS[by].name} no longer reports it, and no inspector that reads the code reports anything new`;
 export const refusals = (c: Checked | undefined) => (c?.answers ?? []).filter((a) => !a.signIn && isRefusal(a.status));
 export function refusedSaid(c: Checked | undefined): string {
   const r = refusals(c);
@@ -479,10 +494,18 @@ export function refusedSaid(c: Checked | undefined): string {
   return ` ${r.slice(0, 10).map((a) => `${a.route} answered ${a.status}`).join(', ')}${r.length > 10 ? `, and ${r.length - 10} more were refused` : ''} to the only request Trimates had for it, before the fix and after it, so whether a request it accepts still works was not checked: check that before you merge.`;
 }
 // All that is left for the person to check of one fix that held.
-export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
-export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
+const PART_SAID = (b: Beside) => `the ${SAID[b.part]} of ${b.route}`;
+export const besideSaid = (c: Checked | undefined): string => (c?.besides?.length ? ` As it was meant to, it also changed ${c.besides.slice(0, 10).map(PART_SAID).join(', ')}: check that before you merge.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+const besidesOf = (plan: Plan, changes: Changes): Beside[] =>
+  (plan.may ?? []).filter((b) => {
+    const c = changes[b.route];
+    return c && !('unreachable' in c) && c.changed.includes(b.part);
+  });
+export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck, besides = besidesOf(plan, changes)): Checked => ({
+  ...(besides.length ? { besides } : {}),
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
-  answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
+  answers: plan.owned.filter((t) => !plan.alike?.includes(t) && !besides.some((b) => b.route === t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
   ...(check && (check.hosts.length || check.unread.length || check.text?.length || check.uses?.length || check.unsafe?.length) ? { check } : {}),
 });
 

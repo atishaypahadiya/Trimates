@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, stillToCheck, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -578,5 +578,26 @@ describe('planning what a fix must leave working', () => {
       broken: [{ route: 'GET /', reason: "GET / loads a script of its own that now answers 404, and a stylesheet of its own that is now sent with a type that is not a stylesheet's" }],
       unsure: [{ route: 'GET /orders', reason: 'Trimates could not check that GET /orders still answers as it did' }],
     });
+  });
+});
+
+describe('what a fix may alter besides', () => {
+  const compared = { targets: ['GET /', 'GET /me'], requests: [], signIns: [], pages: false, left: [] };
+  const may = [{ route: 'GET /me', part: 'cookies' as const }];
+
+  it('covers that part of that route and nothing else', () => {
+    const cookies = { 'GET /': { status: [200, 200] as [number, number], changed: [] }, 'GET /me': { status: [200, 200] as [number, number], changed: ['cookies' as const] } };
+    expect(routeChanges(compared, cookies).broken).toHaveLength(1);
+    expect(routeChanges(compared, cookies, may).broken).toEqual([]);
+    const both = { ...cookies, 'GET /me': { status: [200, 200] as [number, number], changed: ['cookies' as const, 'keys' as const] } };
+    expect(routeChanges(compared, both, may).broken).toEqual([{ route: 'GET /me', reason: 'GET /me still answers 200 to an ordinary request, but its top-level JSON keys changed' }]);
+    expect(routeChanges(compared, { ...cookies, 'GET /': { status: [200, 200], changed: ['cookies'] } }, may).broken).toHaveLength(1);
+  });
+
+  it('is said, and left for the person to check', () => {
+    const checked = checkedOf({ routes: ['GET /me'], owned: ['GET /me'], signIns: [], may }, { 'GET /me': { status: [200, 200], changed: ['cookies'] } });
+    expect(checked).toEqual({ routes: ['GET /me'], answers: [], besides: may });
+    expect(leftToCheck(checked)).toBe(true);
+    expect(stillToCheck(checked)).toContain('As it was meant to, it also changed the cookies (one it set before is no longer set) of GET /me: check that before you merge.');
   });
 });
