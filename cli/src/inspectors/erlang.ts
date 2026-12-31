@@ -1,3 +1,4 @@
+import { takeReady } from './ready.js';
 import { readReport } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
@@ -59,7 +60,7 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Erlang ended without an exit code' : `Erlang ended with exit ${code}, which it never uses: ${said}`);
   // It writes the report before it prints anything, so with no report to read, what it printed vouches for
   // nothing, whatever the exit code said.
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeReady('erlang'));
   if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
   if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
