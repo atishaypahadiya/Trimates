@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
+import { tries, holding, moreFor, pageOnly, appSockets, askAt, complaints, devVars, lastFrom, madeFor, missingNames, needFrom, placeholder, readMade, sendable, shaped, shapesFrom, verdict, ownPorts } from '../../vmrun/guest/start.mjs';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
 import { plainWords } from '../../vmrun/guest/hide.mjs';
 
@@ -345,6 +345,69 @@ describe('what the app needed, from its log', () => {
 
   it('keeps nothing unprintable from the app’s log in what it says', () => {
     expect(needFrom('fatal: \u001b[31mboom\u001b[0m\u0007 failed', [])).not.toMatch(/[\u0000-\u001f]/);
+  });
+});
+
+describe('how often the app is started', () => {
+  const UNIT = 'Started trimates-app.service - /usr/bin/bash -c "npm start".';
+  // An app that stops at the first setting it finds wrong, its journal kept from one start to the next as systemd keeps it.
+  async function app(stopsAt: (env: Record<string, string>, n: number) => string | undefined, o: { recipe?: object; ms?: number } = {}) {
+    let at = 0;
+    let journal = '';
+    const starts: Record<string, string>[] = [];
+    const added: Record<string, string> = {};
+    const out = await tries(o.recipe ?? {}, added, async (env: Record<string, string>) => {
+      starts.push({ ...env });
+      at += o.ms ?? 2000;
+      const said = stopsAt(env, starts.length);
+      journal += `${UNIT}\n${said ?? 'listening'}\n`;
+      return said === undefined ? { state: 'up' } : { state: 'exited' };
+    }, () => journal, () => at);
+    return { ...out, starts, added };
+  }
+  const inTurn = (names: string[]) => (env: Record<string, string>) => {
+    const n = names.find((x) => !(x in env));
+    return n && `Error: ${n} is required`;
+  };
+  const NAMES = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN', 'ELEVEN', 'TWELVE'].map((n) => `${n}_ID`);
+
+  it('goes on past three while each try stops at a setting no try before it named', async () => {
+    const r = await app(inTurn(NAMES.slice(0, 6)));
+    expect([r.result.state, r.attempts, Object.keys(r.added)]).toEqual(['up', 7, NAMES.slice(0, 6)]);
+    // Missing first, then of the wrong form: each of the two counts once.
+    const forms = await app((env) => ['A_KEY', 'B_KEY'].map((n) => (!env[n] ? `${n} is required` : !/^[0-9a-f]{64}$/.test(env[n]) ? `${n} must be 64 hex characters` : undefined)).find(Boolean));
+    expect([forms.result.state, forms.attempts]).toEqual(['up', 5]);
+  });
+
+  it('ends at ten tries, and at the time three may take, however much further each gets', async () => {
+    const all = await app(inTurn(NAMES));
+    expect([all.result.state, all.attempts]).toEqual(['exited', 10]);
+    expect(Object.keys(all.added)).toEqual(NAMES.slice(0, 9));
+    // Three always run, as before; a fourth only when it can end within three waits of 120 s.
+    expect((await app(inTurn(NAMES), { ms: 119_000 })).attempts).toBe(3);
+    expect((await app(inTurn(NAMES), { ms: 80_000 })).attempts).toBe(4);
+  });
+
+  it('is not led on by the same setting again, a form that keeps changing, or a list that names an old one', async () => {
+    expect((await app(() => 'A_KEY is required')).attempts).toBe(2);
+    expect((await app((_e, n) => (n === 1 ? 'A_KEY is required' : `A_KEY must be at least ${n * 50} characters`))).attempts).toBe(4);
+    expect((await app((_e, n) => `${NAMES.slice(0, n).join(' is required\n')} is required`)).attempts).toBe(3);
+    // A guess at what a silent app lacks says nothing of how far it got.
+    expect((await app((_e, n) => (n === 1 ? 'it stopped' : `A_KEY must be ${n * 8} bytes`), { recipe: { spare: ['A_KEY'] } })).attempts).toBe(4);
+  });
+
+  it('names more settings than the report can hold only within the first three', async () => {
+    const many = (n: number) => Array.from({ length: 9 }, (_, i) => `S${n}X${i}_ID is required`).join('\n');
+    const r = await app((_e, n) => many(n));
+    expect([r.attempts, Object.keys(r.added).length]).toEqual([3, 18]);
+  });
+
+  it('reads why it stopped from its last start alone, and names no setting it was never started with', async () => {
+    const r = await app((env, n) => (n < 3 ? inTurn(NAMES)(env) : 'Error: the disk is on fire'));
+    expect(r.attempts).toBe(3);
+    expect(needFrom(r.log, [])).toBe('Error: the disk is on fire');
+    const stuck = await app((_e, n) => `A_KEY must be ${n * 8} bytes`);
+    expect(stuck.added).toEqual(stuck.starts.at(-1));
   });
 });
 

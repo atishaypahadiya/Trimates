@@ -2,6 +2,7 @@
 //   node start.mjs <recipe> <result>
 // The databases the recipe names, then its migrations and seeds as the app's user, then the app itself, up to
 // three times: each time it does not answer, the names of settings its log says are missing get made-up values.
+// A try that got further than all before it does not count against the three (tries).
 // An app is up when it listens on any port and answers an ordinary GET with anything but a server error, a 404
 // included: an API with no route at / is still up.
 import { spawnSync } from 'node:child_process';
@@ -16,6 +17,8 @@ const APP_USER = 'app';
 const UNIT = 'trimates-app';
 const ATTEMPTS = 3;
 const WAIT_MS = 120_000;
+// However much further each gets. The Mac reads no count above this (readStart in src/run/vm.ts).
+const MOST_TRIES = 10;
 // How long the server beside a page is waited for once the page answers.
 const BESIDE_MS = 60_000;
 const REQUEST_MS = 30_000;
@@ -519,6 +522,43 @@ export function moreFor(log, recipe, env, seen) {
   return more;
 }
 
+// Whether a try got further than all before it: every setting its log asks for that the next is given is one no log
+// asked for in that way, there at all or of another form, and none given before is asked for again. The app writes
+// the log, so this only lets a try go uncounted: MOST_TRIES and the time of three still end them.
+function gotFurther(log, more, env, added, seen) {
+  const asked = [...new Set([...missingNames(log), ...complaints(log).map((c) => c.name), ...shapesFrom(log).map(([n]) => n)])];
+  const ways = asked.filter((n) => n in more).map((n) => (n in env ? `${n}=` : n));
+  const further = ways.length > 0 && ways.every((w) => !seen.ways.has(w)) && !asked.some((n) => n in added && !(n in more));
+  for (const w of ways) seen.ways.add(w);
+  return further;
+}
+
+// The unit's journal holds every start. An error of an earlier one, since repaired, is not why the last one stopped.
+const lastStart = (log) => log.slice([...log.matchAll(/^Started trimates-app\.service\b/gm)].at(-1)?.index ?? 0);
+
+// Starts the app until it is up, nothing more can be given to it, or its tries are used up.
+export async function tries(recipe, added, once, journalOf, now = Date.now) {
+  const from = now();
+  const seen = { reshaped: new Set(), spared: false, ways: new Set() };
+  let counted = 0;
+  let log = '';
+  for (let attempts = 1; ; attempts++) {
+    const env = appEnv(recipe, added);
+    const result = await once(env, attempts);
+    if (result.state === 'up' && !result.alone) return { result, attempts, log };
+    log = lastStart(journalOf());
+    const more = moreFor(log, recipe, env, seen);
+    // The first has none before it to be further than.
+    if (!gotFurther(log, more, env, added, seen) || attempts === 1) counted++;
+    const extra = attempts >= ATTEMPTS;
+    // One past the three ends within the time three may take, and leaves the list of what was made up short enough
+    // for the Mac to read whole.
+    const fits = now() - from + WAIT_MS <= ATTEMPTS * WAIT_MS && Object.keys({ ...added, ...more }).length <= MAX_ADDED;
+    if (!Object.keys(more).length || counted >= ATTEMPTS || attempts >= MOST_TRIES || (extra && !fits)) return { result, attempts, log };
+    Object.assign(added, more);
+  }
+}
+
 // With none to read, every name with capitals inside is hidden.
 const namesIn = (path) => {
   try {
@@ -544,30 +584,19 @@ export async function main(recipePath, resultPath, secretsPath) {
   const needs = [];
   services(recipe, needs);
   const added = {};
-  let env = appEnv(recipe, added);
+  const env = appEnv(recipe, added);
   const unmade = unmadeSaid(recipe, process.env.TRIMATES_UNMADE);
   if (unmade) needs.push(unmade);
   if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
   steps(recipe, dir, env, needs, 'migrate', hide);
   steps(recipe, dir, env, needs, 'seed', hide);
   const startedAt = Date.now();
-  let attempt = 0;
-  let result;
-  let log = '';
-  const seen = { reshaped: new Set(), spared: false };
-  for (; attempt < ATTEMPTS; attempt++) {
-    start(recipe, dir, env);
-    result = await answer(recipe);
-    if (result.state === 'up' && !result.alone) break;
-    log = journal();
-    const more = moreFor(log, recipe, env, seen);
-    if (!Object.keys(more).length) break;
-    Object.assign(added, more);
-    env = appEnv(recipe, added);
-    if (recipe.devVars) devVars(dir, env);
-  }
+  const { result, attempts, log } = await tries(recipe, added, (given, n) => {
+    if (n > 1 && recipe.devVars) devVars(dir, given);
+    start(recipe, dir, given);
+    return answer(recipe);
+  }, journal);
   if (result.state !== 'up') {
-    log ||= journal();
     const said = needFrom(log, recipe.services ?? [], hide);
     const with_ = (s) => (said ? `${s}: ${said}` : s);
     const need =
@@ -579,7 +608,6 @@ export async function main(recipePath, resultPath, secretsPath) {
   }
   const up = result.state === 'up';
   if (result.alone) {
-    log ||= journal();
     const said = needFrom(log, recipe.services ?? [], hide);
     needs.unshift(`only the web page's own dev server answered, on port ${result.at.port}; the server its start command runs beside it did not${said ? `: ${said}` : ''}`);
   }
@@ -587,7 +615,7 @@ export async function main(recipePath, resultPath, secretsPath) {
     ready: up,
     ...(result.alone ? { alone: true } : {}),
     ...(up ? { url: `http://${result.at.host.includes(':') ? `[${result.at.host}]` : result.at.host}:${result.at.port}`, port: result.at.port, status: result.status, path: result.path } : {}),
-    attempts: Math.min(attempt + 1, ATTEMPTS),
+    attempts,
     added: Object.keys(added),
     needs: sendable(needs),
     ms: Date.now() - startedAt,
