@@ -4,9 +4,10 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { mkdtemp } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { secretName } from '../tools/paths.js';
+import { foldName, secretByAnySpelling } from '../tools/paths.js';
 import { gitEnv, KILL_GRACE_MS, killGroup, partialCloneNote } from '../tools/shell.js';
-import { LOCK_FILE } from './lock.js';
+import { commitFiles } from './commit-files.js';
+import { isLockPath } from './lock.js';
 import { probeRepo } from './repo.js';
 import type { RunWorktree } from './types.js';
 
@@ -440,7 +441,7 @@ export async function commitRunWorktree(wt: RunWorktree, base: string, message: 
   if (staged.code !== 0) return { error: `git could not list the change: ${firstLine(staged.stderr)}` };
   if (!staged.stdout) return { unchanged: true };
   // Only Trimates writes it, once the lock was seen to catch: an attempt that could would lock what nobody tried, or unlock.
-  const lock = staged.stdout.split('\0').find((f) => f.split('/').at(-1)!.toLowerCase() === LOCK_FILE);
+  const lock = staged.stdout.split('\0').find((f) => f && isLockPath(f));
   const inIndex = lock !== undefined ? `${lock} is written by Trimates alone` : await strayInIndex(wt, base, options);
   if (inIndex) {
     await inCheckout(wt, ['reset', '--quiet', '--', '.'], options);
@@ -493,7 +494,7 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
   return 'error' in at ? at : { ...at, kept, dropped };
 }
 
-// Files of Trimates' own written into the commits they belong to. add is given the checkout as each commit leaves it, and
+// Files of Trimates' own written into the commits they belong to. add is given the files of each commit, by their exact paths, and
 // gives the whole text of each file; last is one more commit after them, for what belongs to none.
 export type Added = Record<string, string>;
 type Reader = (path: string) => string | undefined;
@@ -512,7 +513,12 @@ export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { co
     }
     return 'file';
   };
-  const read: Reader = (path) => (plainAt(path) === 'file' ? readFileSync(join(wt.path, path), 'utf8') : undefined);
+  // From git's tree: the file system could open another file under this name.
+  const reader = async (): Promise<Reader> => {
+    const at = await headOfRunWorktree(wt, options);
+    const files = 'error' in at ? undefined : commitFiles(wt.path, at.head);
+    return (path) => files?.read(path);
+  };
   const put = async (files: Added): Promise<string | undefined> => {
     for (const [path, text] of Object.entries(files)) {
       if (plainAt(path) === 'other') return `${path} is not a plain file`;
@@ -534,14 +540,14 @@ export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { co
       await inCheckout(wt, ['cherry-pick', '--abort'], options);
       return { error: picked.stopped ?? `${c.commit.slice(0, 7)} no longer applied` };
     }
-    const files = c.add(read);
+    const files = c.add(await reader());
     const fault = Object.keys(files).length ? await put(files) : undefined;
     if (fault) return { error: fault };
     const made = Object.keys(files).length ? await commit(['--amend', '--no-edit']) : await headOfRunWorktree(wt, options);
     if ('error' in made) return made;
     kept.push('commit' in made ? made.commit : made.head);
   }
-  const files = last?.add(read) ?? {};
+  const files = last?.add(await reader()) ?? {};
   if (last && Object.keys(files).length) {
     const fault = await put(files);
     const made = fault ? { error: fault } : await commit(['--message', last.message]);
@@ -592,15 +598,15 @@ export async function strayInIndex(wt: RunWorktree, base: string, options: Workt
   const before = treeEntries(was.stdout);
   for (const [path, entry] of treeEntries(now.stdout)) {
     const parts = path.split('/');
-    if (parts.some((p) => p.toLowerCase() === '.git')) return `${path} is a git folder or file inside the checkout`;
+    if (parts.some((p) => foldName(p) === '.git')) return `${path} is a git folder or file inside the checkout`;
     const old = before.get(path);
     if (old?.mode === entry.mode && old.id === entry.id) continue;
     if (entry.mode === '120000') return `${path} is a link the commit did not have`;
     if (entry.mode === '160000') return `${path} is a nested repository the commit did not have`;
-    if (GIT_FILES.has(parts[parts.length - 1]!.toLowerCase())) return `${path} changes how git treats the files, which a fix has no need to do`;
-    if (!old && parts.some(secretName)) return `${path} is named as a credential, and the commit did not have it`;
+    if (GIT_FILES.has(foldName(parts[parts.length - 1]!))) return `${path} changes how git treats the files, which a fix has no need to do`;
+    if (!old && parts.some(secretByAnySpelling)) return `${path} is named as a credential, and the commit did not have it`;
   }
-  for (const path of before.keys()) if (GIT_FILES.has(path.split('/').pop()!.toLowerCase()) && !treeEntries(now.stdout).has(path)) return `${path} was taken out, which changes how git treats the files`;
+  for (const path of before.keys()) if (GIT_FILES.has(foldName(path.split('/').pop()!)) && !treeEntries(now.stdout).has(path)) return `${path} was taken out, which changes how git treats the files`;
   return undefined;
 }
 
@@ -623,14 +629,14 @@ export async function strayInRunWorktree(wt: RunWorktree, base: string, options:
       if (++seen > MAX_ENTRIES) return `the checkout holds more than ${MAX_ENTRIES} files and folders, too many to check`;
       const path = rel ? `${rel}/${entry.name}` : entry.name;
       if (path === '.git') continue;
-      if (entry.name.toLowerCase() === '.git') return `${path} is a git folder or file inside the checkout`;
+      if (foldName(entry.name) === '.git') return `${path} is a git folder or file inside the checkout`;
       const was = tracked.get(path);
       if (entry.isSymbolicLink()) {
         if (was?.mode !== '120000' || blobId(readlinkSync(join(dir, entry.name))) !== was.id) return `${path} is a link the commit did not have`;
         continue;
       }
       if (!entry.isFile() && !entry.isDirectory()) return `${path} is neither a file nor a folder`;
-      if (secretName(entry.name) && !was) return `${path} is named as a credential, and the commit did not have it`;
+      if (secretByAnySpelling(entry.name) && !was) return `${path} is named as a credential, and the commit did not have it`;
       if (entry.isDirectory()) {
         const inner = walk(join(dir, entry.name), path);
         if (inner) return inner;

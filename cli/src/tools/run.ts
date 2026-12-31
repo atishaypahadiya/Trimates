@@ -42,7 +42,7 @@ import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { lockFixes } from './locks.js';
 import { LOCK_FILE } from '../run/lock.js';
-import { asData, holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
+import { asData, foldName, holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const DECLINED = 'The user said no to the run. Stop here and wait for them to say what to do instead.';
@@ -480,7 +480,7 @@ const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckho
 async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string } | { error: string }> {
   const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
   if ('error' in changed) return changed;
-  const steers = changed.files.find((f) => STEERS.has(f.split('/').at(-1)!));
+  const steers = changed.files.find((f) => STEERS.has(foldName(f.split('/').at(-1)!)));
   if (steers) return { error: `a change of this run touches ${steers}, which tells an inspector what to report` };
   const readers = runnable.filter((p) => !p.page && before.some((b) => b.inspector === p.inspector && !b.couldntTest));
   const parts = await Promise.all(readers.map(async (p) => partResult(p.inspector, await inspectIn(p, folder, wt, `${scope} with the fixes`, ctx))));

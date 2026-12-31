@@ -1,5 +1,3 @@
-import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import type { Located } from '../inspectors/types.js';
 import { accountsFor, betterAuthAt } from '../run/accounts.js';
@@ -7,13 +5,13 @@ import { commitFiles } from '../run/commit-files.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import type { HandedFinding } from '../run/handed.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { isCheck, isFile, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, type Try } from '../run/lock.js';
+import { isCheck, isFile, isLockPath, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, type Try } from '../run/lock.js';
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
 import { changedSince, rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
 import { appFolderOf, heldOf, names, type Proving, startedApp, tryCopy } from './on-copy.js';
-import { asData } from './paths.js';
+import { asData, foldName } from './paths.js';
 import type { ToolContext } from './types.js';
 
 // As many as the VM takes at once (vmrun/guest/plan.mjs).
@@ -54,8 +52,14 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   const path = o.rel ? `${o.rel}/${LOCK_FILE}` : LOCK_FILE;
   const touched = await changedSince(o.wt, o.base, opts);
   // A lock this run did not write was judged by nobody. One carried from the run it continues was.
-  if ('error' in touched || (touched.files.includes(path) && !o.changes.some((c) => c.lock))) return same(`No lock was written: ${'error' in touched ? touched.error : `a fix changed ${path} itself`}.`);
-  const there = textAt(join(o.folder, LOCK_FILE));
+  const carried = o.changes.some((c) => c.lock);
+  const own = 'error' in touched ? undefined : touched.files.find((f) => isLockPath(f) && !(carried && f === path));
+  if ('error' in touched || own !== undefined) return same(`No lock was written: ${'error' in touched ? touched.error : `a fix changed ${asData(own!)} itself`}.`);
+  // By its exact path in the commit: the file system could open another file under this name.
+  const files = commitFiles(o.wt.path, o.head);
+  const near = files?.files.find((f) => f !== path && `${foldName(f)}/`.startsWith(`${foldName(path)}/`));
+  if (!files || near !== undefined) return same(`No lock was written: ${near === undefined ? 'git could not give the files of the commit' : `${asData(near)} stands where ${path} goes`}.`);
+  const there = files.files.includes(path) ? (files.read(path) ?? '') : undefined;
   const had = there === undefined ? undefined : await readLock(there);
   if (had && 'wrong' in had) return same(`${path} is wrong: ${had.wrong}. No lock was written, and the file was left as it is.`);
 
@@ -94,7 +98,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     undefined,
     opts,
   );
-  const whole = 'error' in sealed ? undefined : await readLock(textAt(join(o.folder, LOCK_FILE)) ?? '');
+  const whole = 'error' in sealed ? undefined : await readLock(commitFiles(o.wt.path, sealed.head)?.read(path) ?? '');
   if ('error' in sealed || !whole || 'wrong' in whole) {
     const why = 'error' in sealed ? sealed.error : `the file came out wrong: ${whole && 'wrong' in whole ? whole.wrong : 'it could not be read'}`;
     const lost = (l: NonNullable<RecordChange['lock']>) => ({ ...(l.read !== undefined ? { read: l.read === true ? why : l.read } : {}), ...(l.try !== undefined ? { try: l.try === true ? why : l.try } : {}) });
@@ -109,15 +113,6 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     changes: changes.map((c) => (c.commit && moved.has(c.commit) ? { ...c, commit: moved.get(c.commit)! } : c)),
     notes: [`Trimates wrote ${said.length === 1 ? 'a lock' : 'locks'} into ${path}, in the commit of the fix it belongs to, so that the mistake is seen if it comes back: ${names(said)}. The file was added after the last VM ran.`, ...refused],
   };
-}
-
-function textAt(path: string): string | undefined {
-  try {
-    // A link here could lead out of the checkout.
-    return lstatSync(path).isFile() ? readFileSync(path, 'utf8') : '';
-  } catch {
-    return undefined;
-  }
 }
 
 type ReadSaid = { said: true | string; locks: ReadLock[] };

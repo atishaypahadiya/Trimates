@@ -797,7 +797,7 @@ describe('fixing in a run’s checkout', () => {
   };
   const logOf = (wt: RunWorktree) => git(wt.path, 'log', '--format=%an <%ae> %s', '-3');
 
-  it.each(['trimates.lock.json', 'apps/web/trimates.lock.json', 'Trimates.Lock.json'])('commits no attempt that writes or takes away %s, which Trimates alone writes', async (path) => {
+  it.each(['trimates.lock.json', 'apps/web/trimates.lock.json', 'Trimates.Lock.json', 'trimate\u017f.lock.json', 'trimates.loc\u212a.json', 'trimates.lock.json/notes.txt'])('commits no attempt that writes or takes away %s, which Trimates alone writes', async (path) => {
     const { dir, head } = fixRepo();
     const wt = await add(dir, head);
     mkdirSync(dirname(join(wt.path, path)), { recursive: true });
@@ -807,6 +807,16 @@ describe('fixing in a run’s checkout', () => {
     git(wt.path, 'commit', '-qm', 'as if it had been there');
     rmSync(join(wt.path, path));
     expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: `${path} is written by Trimates alone` });
+  });
+
+  it.each([
+    ['.gitattribute\u017f', /changes how git treats the files/],
+    ['id_r\u017fa', /is named as a credential/],
+  ])('commits no attempt with %s, which a Mac opens as the plain name', async (path, says) => {
+    const { dir, head } = fixRepo();
+    const wt = await add(dir, head);
+    writeFileSync(join(wt.path, path), 'x');
+    expect(await commitRunWorktree(wt, head, 'Fix')).toEqual({ error: expect.stringMatching(says) });
   });
 
   it('commits what changed under the person’s own name, with no hook and no signing, and says when nothing did', async () => {

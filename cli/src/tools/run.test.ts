@@ -2029,6 +2029,16 @@ describe('start_run fixing what it proves', () => {
     expect(two.forModel).toContain('trimates.lock.json is wrong');
   });
 
+  it('writes no lock where a file of nearly the same name stands in its place, and leaves that file as it is', async () => {
+    const near = 'trimate\u017f.lock.json';
+    const { ctx, project } = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', [near]: 'mine' } });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    expect(git(project, 'show', `${branch}:${near}`)).toBe('mine');
+    expect(lockAt(project, branch)).toBeUndefined();
+    expect(forModel).toContain('No lock was written: ');
+  });
+
   // What a check handed over: the plan that showed the missing header, tried on both copies.
   const PLAN = { id: 'p', claim: 'words of a model', parts: [{ kind: 'shows', steps: [{ id: 'page', by: 'nobody', send: 'GET /' }], ask: { step: 'page', header: 'content-security-policy', lacks: 'default-src' } }] };
   const withPlan = (judge: (fixed: boolean) => string, over: { error?: string } = {}) => {

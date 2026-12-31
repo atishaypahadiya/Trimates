@@ -1,6 +1,7 @@
 import { isPath, only } from '../inspectors/ready.js';
 import { hidingShapes } from '../inspectors/env-examples.js';
 import { redact } from '../sandbox/launch.js';
+import { foldName } from '../tools/paths.js';
 import { checkedPlans, guest, type Plan } from './plan.js';
 import { secretSetting } from './recipe-model.js';
 
@@ -9,6 +10,8 @@ import { secretSetting } from './recipe-model.js';
 // report means that something mended is broken again. tries: requests with made-up people and values that only a running
 // copy can answer. It is written with the fix alone, so it never says where an open hole is.
 export const LOCK_FILE = 'trimates.lock.json';
+// Whether a path is the lock file's, or lies under its name, by any spelling a file system could take for it.
+export const isLockPath = (path: string) => path.split('/').some((p) => foldName(p) === LOCK_FILE);
 const FORMAT = 'trimates-lock/1';
 const READERS = ['kerckhoffs', 'erlang'] as const;
 const MAX_LOCKS = 500;

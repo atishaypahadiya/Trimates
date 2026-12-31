@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, re
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { type Brain, BrainError, type ChatMessage, type Native, type ToolCall, type ToolResult, type ToolSpec } from '../brain/brain.js';
 import { scrub } from '../term/errors.js';
-import { oneLine, secretName } from '../tools/paths.js';
+import { foldName, oneLine, secretByAnySpelling } from '../tools/paths.js';
 
 // A fix written by the model the person talks to, inside Trimates' own process. There is no sandbox around
 // it, so the tools below are the whole fence: they reach only regular files of the checkout, never through
@@ -52,12 +52,9 @@ class Refused extends Error {}
 type Fence = { root: string; git?: Stats; beforeCreate?: () => void };
 type Place = { rel: string; parts: string[]; full: string };
 
-// APFS matches names case- and normalisation-insensitively, and HFS+ also ignored some invisible characters,
-// so .GIT, .Git and .g\u200cit can all be the real .git. Matching more loosely than any of them only refuses
-// a few names nobody needs.
+// .GIT, .Git and .g\u200cit can all be the real .git.
 export function isGitName(name: string): boolean {
-  const plain = name.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').toUpperCase().toLowerCase();
-  return plain.replace(/[. ]+$/, '') === '.git';
+  return foldName(name).replace(/[. ]+$/, '') === '.git';
 }
 
 function place(fence: Fence, raw: unknown, root: boolean): Place {
@@ -70,14 +67,10 @@ function place(fence: Fence, raw: unknown, root: boolean): Place {
   if (parts.includes('..')) throw new Refused('the path may not use ..');
   if (parts.some(isGitName)) throw new Refused('.git is out of bounds');
   // As for every file tool of Trimates': a credential committed to the repository stays unread.
-  if (parts.some(isSecret)) throw new Refused('Blocked: Trimates never reads or writes credentials such as keys, tokens and .env files');
+  if (parts.some(secretByAnySpelling)) throw new Refused('Blocked: Trimates never reads or writes credentials such as keys, tokens and .env files');
   if (!parts.length && !root) throw new Refused('name a file, not the checkout');
   return { rel: parts.join('/') || '.', parts, full: join(fence.root, ...parts) };
 }
-
-// Folded as isGitName folds, since APFS would open ID_RSA or a name with an invisible character in it as id_rsa.
-const fold = (name: string) => name.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').toUpperCase().toLowerCase();
-const isSecret = (name: string) => [name, name.normalize('NFC'), fold(name)].some(secretName);
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
@@ -198,7 +191,7 @@ function listDir(fence: Fence, at: Place): string {
   insideRoot(fence, at.full);
   const entries = readdirSync(at.full, { withFileTypes: true })
     .filter((e) => !isGitName(e.name))
-    .map((e) => (isSecret(e.name) ? `${e.name} (credentials, not opened)` : e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, out of bounds)` : e.name))
+    .map((e) => (secretByAnySpelling(e.name) ? `${e.name} (credentials, not opened)` : e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, out of bounds)` : e.name))
     .sort();
   if (!entries.length) return `${at.rel} is empty.`;
   const shown = entries.slice(0, LIST_CAP).join('\n');
@@ -218,7 +211,7 @@ function search(fence: Fence, text: unknown, at: Place, signal: AbortSignal): st
       const full = join(fence.root, ...parts);
       for (const e of readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         // Dirents come from the folder itself, as lstat would: a link is neither a file nor a folder here.
-        if (isGitName(e.name) || isSecret(e.name) || e.isSymbolicLink()) continue;
+        if (isGitName(e.name) || secretByAnySpelling(e.name) || e.isSymbolicLink()) continue;
         if (e.isDirectory()) visit([...parts, e.name], true);
         else if (e.isFile()) visit([...parts, e.name], false);
       }
